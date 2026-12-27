@@ -80,6 +80,23 @@ end
 `flags` is a comma list of `tiled`, `floating`, `minimized`, `maximized`, `fullscreen`,
 `active`. Titles have tabs and newlines replaced by spaces.
 
+## Bar status
+
+`polaris-bar` refreshes its right-side status every 5 s and redraws only when a value
+changes:
+
+- volume: `wpctl get-volume @DEFAULT_AUDIO_SINK@` (`vol 42%`, `vol muted`), falling
+  back to `pactl get-sink-volume`/`get-sink-mute`; each helper runs with a 300 ms total
+  deadline and without a shell. If neither tool works the item is hidden.
+- network: interfaces in `/sys/class/net` (except `lo`) with operstate `up` or
+  `unknown`; `wifi` (with quality from `/proc/net/wireless` when available), `eth`,
+  or `net down` when interfaces exist but none is up; hidden if the directory is absent.
+- battery: first `Battery` in `/sys/class/power_supply` with an integer capacity
+  0..100; adds `+` while `Charging`; hidden if no battery is readable.
+- clock: local `HH:MM`, updated on the minute boundary.
+
+For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`).
+
 ## Files
 
 - `~/.config/polaris/config` — `key = value` settings. Unknown keys ignored; values clamped;

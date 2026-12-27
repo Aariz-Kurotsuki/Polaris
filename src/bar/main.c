@@ -475,9 +475,18 @@ static int wireless_quality(const char *ifname) {
 	return result;
 }
 
+/* Sysfs root, overridable with POLARIS_SYSFS for testing missing sources. */
+static const char *sysfs_root(void) {
+	const char *r = getenv("POLARIS_SYSFS");
+	return (r && *r) ? r : "/sys";
+}
+
 static void status_network(struct bar_state *st) {
 	st->net[0] = 0;
-	DIR *dir = opendir("/sys/class/net");
+	const char *root = sysfs_root();
+	char dirpath[1024];
+	snprintf(dirpath, sizeof(dirpath), "%s/class/net", root);
+	DIR *dir = opendir(dirpath);
 	if (!dir)
 		return;
 	bool any = false;
@@ -488,13 +497,13 @@ static void status_network(struct bar_state *st) {
 		if (de->d_name[0] == '.' || strcmp(de->d_name, "lo") == 0)
 			continue;
 		any = true;
-		char path[512];
-		snprintf(path, sizeof(path), "/sys/class/net/%s/operstate", de->d_name);
+		char path[1024];
+		snprintf(path, sizeof(path), "%s/class/net/%s/operstate", root, de->d_name);
 		char state[32] = "";
 		read_trim_sys(path, state, sizeof(state));
 		if (strcmp(state, "up") != 0 && strcmp(state, "unknown") != 0)
 			continue;
-		snprintf(path, sizeof(path), "/sys/class/net/%s/wireless", de->d_name);
+		snprintf(path, sizeof(path), "%s/class/net/%s/wireless", root, de->d_name);
 		bool wireless = access(path, F_OK) == 0;
 		if (wireless || strncmp(de->d_name, "wl", 2) == 0) {
 			if (!have_wifi) {
@@ -522,19 +531,22 @@ static void status_network(struct bar_state *st) {
 
 static void status_battery(struct bar_state *st) {
 	st->bat[0] = 0;
-	DIR *dir = opendir("/sys/class/power_supply");
+	const char *root = sysfs_root();
+	char dirpath[1024];
+	snprintf(dirpath, sizeof(dirpath), "%s/class/power_supply", root);
+	DIR *dir = opendir(dirpath);
 	if (!dir)
 		return;
 	struct dirent *de;
 	while ((de = readdir(dir)) != NULL) {
 		if (de->d_name[0] == '.')
 			continue;
-		char path[512];
-		snprintf(path, sizeof(path), "/sys/class/power_supply/%s/type", de->d_name);
+		char path[1024];
+		snprintf(path, sizeof(path), "%s/class/power_supply/%s/type", root, de->d_name);
 		char type[32] = "";
 		if (!read_trim_sys(path, type, sizeof(type)) || strcmp(type, "Battery") != 0)
 			continue;
-		snprintf(path, sizeof(path), "/sys/class/power_supply/%s/capacity", de->d_name);
+		snprintf(path, sizeof(path), "%s/class/power_supply/%s/capacity", root, de->d_name);
 		char cap[32] = "";
 		if (!read_trim_sys(path, cap, sizeof(cap)))
 			continue;
@@ -542,7 +554,7 @@ static void status_battery(struct bar_state *st) {
 		long pct = strtol(cap, &end, 10);
 		if (!end || end == cap || pct < 0 || pct > 100)
 			continue;
-		snprintf(path, sizeof(path), "/sys/class/power_supply/%s/status", de->d_name);
+		snprintf(path, sizeof(path), "%s/class/power_supply/%s/status", root, de->d_name);
 		char status[32] = "";
 		read_trim_sys(path, status, sizeof(status));
 		if (strcmp(status, "Charging") == 0)

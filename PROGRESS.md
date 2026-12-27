@@ -1,6 +1,6 @@
 # Polaris progress
 
-## Checkpoint — M6 complete
+## Checkpoint — M7 complete
 
 - Goal: build Polaris (C99/Wayland WM + bar + launcher + settings + services) per `PLAN.md`.
 - Workspace: `/home/artix/Projects/atlas-wm`, branch `main` (SHA-256), origin
@@ -26,8 +26,8 @@
 | M4 | done | config file + inotify reload + set-config |
 | M5 | done | bar client (polaris-bar): Start button, pinned apps, window tokens, status, clock; pin/unpin/pinned IPC |
 | M6 | done | launcher client (polaris-launcher): apps search + menu with pinned chips; compositor-owned geometry scales with ui_scale; Esc/Enter/click launch via spawn-desktop |
-| M7 | next | bar status (workspace/window/title/clock) |
-| M8 | pending | lazy XWayland |
+| M7 | done | bar status: volume (wpctl/pactl fallback), network (sysfs wifi/eth/down), battery (sysfs, charging +), clock; 5s refresh, items hide when sources missing |
+| M8 | next | lazy XWayland |
 | M9 | pending | docs, final state, README |
 | Settings | pending | `polaris-settings` client |
 | Services | pending | notifications, screenshot, clipboard history (memory-only), autostart, power menu, idle, lid |
@@ -79,5 +79,19 @@
   click on rows/pinned chips and wheel scrolling (no keyboard/pointer injection tool in
   the headless session); launch path via spawn-desktop exercised only through the apps
   listing/visual review.
+- M7: /tmp/polaris/test-m7.sh (normal + ASan/UBSan) passes with OCR reading the bar:
+  wpctl path shows vol 42% then vol muted; battery disappears when power_supply is
+  removed; wifi + charging battery shows wifi bat 91%+; failing/removed audio tool hides
+  volume; removing net + power_supply leaves only the clock; all-down interface shows
+  net down; pactl fallback shows vol 55% then vol muted with no wpctl; empty PATH and
+  empty sysfs leave only the clock; real environment shows eth bat 0% (no audio session
+  in isolated XDG_RUNTIME_DIR so volume hidden). Compositor rc=0 every case, no
+  sanitizer reports.
+  Fixed/added during M7: POLARIS_SYSFS test override for sysfs root in bar status;
+  pui_run_capture now enforces a total deadline (not per read) and stops when the output
+  buffer is full.
+- M7 NOT verified yet: status refresh timing on a real battery/network change on the live
+  session (headless verified with fake sysfs); touchpad/wifi quality values (wireless
+  interface on the test box was down).
 - M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
   pointer interactions, titlebar button clicks, multi-output, XWayland.

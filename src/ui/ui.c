@@ -911,6 +911,13 @@ void pui_ellipsize(cairo_t *cr, const char *font, double scale, const char *text
 
 /* ------------------------------------------------------------------ process capture */
 
+static int64_t run_capture_now_ms(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0;
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 bool pui_run_capture(char *const argv[], char *out, size_t cap, int timeout_ms) {
 	if (out && cap > 0)
 		out[0] = 0;
@@ -943,9 +950,15 @@ bool pui_run_capture(char *const argv[], char *out, size_t cap, int timeout_ms) 
 	}
 	close(pipefd[1]);
 	size_t len = 0;
+	int64_t deadline = run_capture_now_ms() + (timeout_ms < 0 ? 0 : timeout_ms);
 	struct pollfd pfd = { .fd = pipefd[0], .events = POLLIN, .revents = 0 };
 	for (;;) {
-		int pr = poll(&pfd, 1, timeout_ms < 0 ? 0 : timeout_ms);
+		/* Total deadline, not per-read: a tool that dribbles output or hangs
+		 * can never hold the caller longer than timeout_ms. */
+		int64_t remain = deadline - run_capture_now_ms();
+		if (remain <= 0)
+			break;
+		int pr = poll(&pfd, 1, (int)remain);
 		if (pr < 0) {
 			if (errno == EINTR)
 				continue;
@@ -965,6 +978,8 @@ bool pui_run_capture(char *const argv[], char *out, size_t cap, int timeout_ms) 
 				memcpy(out + len, chunk, take);
 				len += take;
 			}
+			if (len + 1 >= cap)
+				break;
 		} else {
 			break;
 		}
