@@ -200,8 +200,9 @@ char *ipc_state_json(struct polaris_server *s) {
 	strbuf_append_json_string(&sb, s->theme.name);
 	strbuf_append(&sb, ",\"font\":");
 	strbuf_append_json_string(&sb, s->config.font);
-	strbuf_appendf(&sb, ",\"ui_scale\":%.2f,\"timestamp\":%lld}",
-		s->config.ui_scale, (long long)time(NULL));
+	strbuf_appendf(&sb, ",\"ui_scale\":%.2f", s->config.ui_scale);
+	services_append_state_json(s, &sb);
+	strbuf_appendf(&sb, ",\"timestamp\":%lld}", (long long)time(NULL));
 	return sb.data;
 }
 
@@ -259,7 +260,14 @@ static char *ipc_snapshot_text(struct polaris_server *s) {
 			t == s->focused ? "active" : "",
 			toplevel_app_id(t), title);
 	}
-	strbuf_appendf(&sb, "active %d\nend\n", s->focused ? s->focused->id : -1);
+	strbuf_appendf(&sb, "active %d\n", s->focused ? s->focused->id : -1);
+	if (s->notification_count > 0) {
+		struct polaris_notification *n = &s->notifications[s->notification_count - 1];
+		strbuf_appendf(&sb, "notif %d %s\n", s->notification_count, n->title);
+	} else {
+		strbuf_append(&sb, "notif 0\n");
+	}
+	strbuf_append(&sb, "end\n");
 	return sb.data;
 }
 
@@ -281,6 +289,35 @@ void ipc_broadcast_snapshot(struct polaris_server *s) {
 }
 
 /* ------------------------------------------------------------------ screenshot */
+
+static char *default_screenshot_path(void) {
+	const char *pics = getenv("XDG_PICTURES_DIR");
+	char *fallback = NULL;
+	if (!pics || !*pics) {
+		const char *home = getenv("HOME");
+		if (home && *home)
+			fallback = xasprintf("%s/Pictures", home);
+		if (fallback) {
+			struct stat sb;
+			if (stat(fallback, &sb) == 0 && S_ISDIR(sb.st_mode))
+				pics = fallback;
+		}
+	}
+	if (pics && *pics) {
+		struct stat sb;
+		if (stat(pics, &sb) != 0 || !S_ISDIR(sb.st_mode))
+			pics = NULL;
+	}
+	const char *dir = pics ? pics : (getenv("HOME") && *getenv("HOME") ? getenv("HOME") : "/tmp");
+	time_t now = time(NULL);
+	struct tm tmv;
+	localtime_r(&now, &tmv);
+	char ts[32];
+	strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &tmv);
+	char *path = xasprintf("%s/polaris-%s.png", dir, ts);
+	free(fallback);
+	return path;
+}
 
 bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap) {
 	if (!s || !path || !*path) {
@@ -596,13 +633,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 			const char *tail = ipc_tail(orig, 1);
 			path = xstrdup(tail ? tail : "");
 		} else {
-			const char *home = getenv("HOME");
-			time_t now = time(NULL);
-			struct tm tmv;
-			localtime_r(&now, &tmv);
-			char ts[32];
-			strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &tmv);
-			path = xasprintf("%s/polaris-%s.png", home && *home ? home : "/tmp", ts);
+			path = default_screenshot_path();
 		}
 		char err[128] = "";
 		if (ipc_screenshot(s, path, err, sizeof(err)))
@@ -689,6 +720,73 @@ static void handle_command(struct ipc_client *c, char *line) {
 		client_reply(c, "pins %s\n", csv ? csv : "");
 		free(csv);
 		client_ok(c);
+	} else if (strcmp(cmd, "notify") == 0) {
+		const char *tail = ipc_tail(orig, 1);
+		if (!tail || !*tail) {
+			client_err(c, "usage: notify <title>[<TAB>body]");
+		} else {
+			const char *tab = strchr(tail, '\t');
+			char *title = tab ? xstrndup(tail, (size_t)(tab - tail)) : xstrdup(tail);
+			char *body = tab ? xstrdup(tab + 1) : xstrdup("");
+			char *t = trim_inplace(title ? title : (char *)"");
+			char *b = trim_inplace(body ? body : (char *)"");
+			if (*t) {
+				services_notify(s, t, b);
+				client_ok(c);
+			} else {
+				client_err(c, "notify needs a title");
+			}
+			free(title);
+			free(body);
+		}
+	} else if (strcmp(cmd, "notifications") == 0) {
+		bool json = (argc > 1 && strcmp(argv[1], "--json") == 0) || getenv("POLARIS_IPC_JSON");
+		char *out = json ? services_notifications_json(s) : services_notifications_text(s);
+		if (out) {
+			client_write_raw(c, out, strlen(out));
+			if (json)
+				client_write_raw(c, "\n", 1);
+			free(out);
+		}
+		client_ok(c);
+	} else if (strcmp(cmd, "notifications-clear") == 0) {
+		services_notifications_clear(s);
+		client_ok(c);
+	} else if (strcmp(cmd, "clipboard") == 0) {
+		bool json = (argc > 1 && strcmp(argv[1], "--json") == 0) || getenv("POLARIS_IPC_JSON");
+		char *out = json ? services_clipboard_json(s) : services_clipboard_text(s);
+		if (out) {
+			client_write_raw(c, out, strlen(out));
+			if (json)
+				client_write_raw(c, "\n", 1);
+			free(out);
+		}
+		client_ok(c);
+	} else if (strcmp(cmd, "clipboard-clear") == 0) {
+		services_clipboard_clear(s);
+		client_ok(c);
+	} else if (strcmp(cmd, "power") == 0) {
+		const char *act = argc > 1 ? argv[1] : NULL;
+		bool yes = false;
+		for (int i = 2; i < argc; i++)
+			if (strcmp(argv[i], "--yes") == 0)
+				yes = true;
+		bool known = act && (strcmp(act, "logout") == 0 || strcmp(act, "suspend") == 0 ||
+			strcmp(act, "reboot") == 0 || strcmp(act, "poweroff") == 0);
+		if (!known) {
+			client_err(c, "usage: power logout|suspend|reboot|poweroff --yes");
+		} else if (!yes) {
+			client_err(c, "power action requires --yes confirmation");
+		} else if (strcmp(act, "logout") == 0) {
+			client_ok(c);
+			server_request_quit(s);
+			free(orig);
+			return;
+		} else if (services_run_power(s, act)) {
+			client_ok(c);
+		} else {
+			client_err(c, "cannot run power action");
+		}
 	} else if (strcmp(cmd, "subscribe") == 0) {
 		c->subscribed = true;
 		client_ok(c);

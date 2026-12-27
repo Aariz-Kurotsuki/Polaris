@@ -50,8 +50,8 @@ key overrides this.
 | `keyboard_repeat_delay` | `600` | key repeat delay (ms) |
 | `xwayland` | `auto` | `auto` (lazy start) or `off` |
 | `lock_enabled` | `off` | lock screen service (off unless explicitly enabled) |
-| `idle_timeout` | `0` | idle seconds before screen-off blank (0 = off) |
-| `lid_action` | `ignore` | `ignore`, `suspend` or `lock` when the lid closes |
+| `idle_timeout` | `0` | idle seconds before `state.json` reports `"idle": true`; any input clears it (0 = off) |
+| `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (disabled, logged) when the lid closes |
 
 
 ## Configurable actions

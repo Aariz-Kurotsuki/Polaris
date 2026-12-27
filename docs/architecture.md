@@ -69,7 +69,9 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `move <id> <x> <y>`, `resize <id> <w> <h>`, `workspace <1-9>`,
 `movetoworkspace <id> <1-9>`, `tiling [on|off]`, `switch [prev]`, `launcher [open|close|menu|toggle]`,
 `pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `reload`, `quit`,
-`screenshot [path]`, `set-config <key> <value>`, `subscribe`.
+`screenshot [path]`, `set-config <key> <value>`, `subscribe`,
+`notify <title>[<TAB>body]`, `notifications [--json]`, `notifications-clear`,
+`clipboard [--json]`, `clipboard-clear`, `power <action> --yes`.
 
 With `subscribe`, the server pushes a full snapshot whenever windows/workspaces/focus change:
 
@@ -78,6 +80,7 @@ pinned <id> <id> ...
 workspace <current> <tiling 0|1>
 window <id> <workspace> <flags> <app_id> <title>
 active <id|-1>
+notif <count> [latest title]
 end
 ```
 
@@ -100,6 +103,36 @@ changes:
 - clock: local `HH:MM`, updated on the minute boundary.
 
 For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`).
+
+## Services
+
+`src/compositor/services.c` holds the lightweight in-compositor services; none of them
+block the event loop.
+
+- **Notifications**: a ring of the last 8 entries (`title[128]`, `body[256]`, id, timestamp)
+  in memory. They are serialised into `state.json` (`"notifications":[{id,title,body,ts}]`),
+  listed by `notifications [--json]`, cleared by `notifications-clear`, and summarised in
+  the subscribe snapshot as `notif <count> <latest title>`. The bar draws `N  Title` in
+  the accent colour before the status items.
+- **Clipboard history**: `request_set_selection` checks the seat's accepted
+  `selection_source` (wlroots validates the client's serial, so only a genuinely focused
+  client can set it). The accepted text source is read asynchronously through a pipe with a
+  1 s deadline, bounded to 4096 bytes, and stored in a ring of the last 8 strings (memory
+  only, consecutive duplicates skipped). The ring is cleared on exit and never written to
+  disk; `state.json` carries only `clipboard_count`. If the source exits, its already-read
+  entry stays.
+- **Idle**: `idle_timeout` (seconds, 0 = off) arms a timer; on expiry `idle` becomes true
+  in state and `state.json`. Pointer/keyboard activity resets the timer and clears idle.
+  Reloading config re-arms or disarms the timer.
+- **Lid switch**: `WLR_INPUT_DEVICE_SWITCH` devices are tracked; `WLR_SWITCH_TYPE_LID` in
+  the closed state runs `lid_action`: `ignore` (default) nothing, `suspend` runs
+  `systemctl --no-ask-password suspend`, `lock` logs that the lock screen is disabled.
+- **Power**: `power <logout|suspend|reboot|poweroff> --yes`. The trailing `--yes` is
+  mandatory; `logout` quits the compositor, the others fork/exec
+  `systemctl --no-ask-password <action>` without a shell or sudo.
+- **Screenshot default path**: without an explicit path, `screenshot` picks the first
+  existing directory of `$XDG_PICTURES_DIR`, `$HOME/Pictures`, `$HOME` and writes
+  `polaris-YYYYMMDD-HHMMSS.png`.
 
 ## Files
 

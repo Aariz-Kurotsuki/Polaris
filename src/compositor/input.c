@@ -120,6 +120,7 @@ void server_cursor_update(struct polaris_server *s) {
 static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	if (!s || !s->cursor || !s->seat)
 		return;
+	server_activity(s);
 	if (s->cursor_mode == CUR_MOVE && s->grabbed) {
 		struct polaris_toplevel *t = s->grabbed;
 		int nx = (int)lround(s->cursor->x - s->grab_x);
@@ -199,6 +200,7 @@ static void cursor_motion_absolute(struct wl_listener *listener, void *data) {
 
 static void cursor_axis(struct wl_listener *listener, void *data) {
 	struct polaris_server *s = wl_container_of(listener, s, cursor_axis);
+	server_activity(s);
 	struct wlr_pointer_axis_event *ev = data;
 	if (!ev || !s->seat)
 		return;
@@ -250,6 +252,7 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_button_event *ev = data;
 	if (!ev || !s->seat || !s->cursor)
 		return;
+	server_activity(s);
 	wlr_seat_pointer_notify_button(s->seat, ev->time_msec, ev->button, ev->state);
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (s->cursor_mode != CUR_NORMAL && ev->button == BTN_LEFT)
@@ -322,8 +325,11 @@ static void seat_request_set_cursor(struct wl_listener *listener, void *data) {
 static void seat_request_set_selection(struct wl_listener *listener, void *data) {
 	struct polaris_server *s = wl_container_of(listener, s, seat_request_set_selection);
 	struct wlr_seat_request_set_selection_event *ev = data;
-	if (ev && s->seat)
+	if (ev && s->seat) {
 		wlr_seat_set_selection(s->seat, ev->source, ev->serial);
+		if (s->seat->selection_source == ev->source)
+			services_clipboard_selection(s, ev->source);
+	}
 }
 
 static void seat_request_set_primary_selection(struct wl_listener *listener, void *data) {
@@ -524,6 +530,7 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	struct wlr_keyboard *kb = pk->wlr_keyboard;
 	if (!ev || !kb || !kb->xkb_state || !s->seat)
 		return;
+	server_activity(s);
 	wlr_seat_set_keyboard(s->seat, kb);
 	xkb_keycode_t kc = ev->keycode + 8;
 	const xkb_keysym_t *syms = NULL;
@@ -721,6 +728,9 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 		apply_pointer_dev(s, dev);
 		break;
 	}
+	case WLR_INPUT_DEVICE_SWITCH:
+		services_handle_switch(s, dev);
+		break;
 	default:
 		break;
 	}

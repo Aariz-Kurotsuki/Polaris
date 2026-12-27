@@ -295,6 +295,7 @@ int main(int argc, char **argv) {
 		LOG_ERR("failed to start IPC server");
 		return 1;
 	}
+	services_init(s);
 
 	/* Signals via the event loop. */
 	wl_event_loop_add_signal(s->loop, SIGCHLD, sigchld_handler, s);
@@ -321,6 +322,7 @@ int main(int argc, char **argv) {
 	LOG_INFO("Polaris exiting");
 	server_stop_bar(s);
 	server_xwayland_fini(s);
+	services_fini(s);
 	ipc_server_stop(s);
 	if (s->config_watch) {
 		wl_event_source_remove(s->config_watch);

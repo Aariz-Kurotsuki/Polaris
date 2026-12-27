@@ -56,8 +56,10 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	if (strcmp(key, "modifier") == 0) {
 		if (one_of(value, "auto", "super", "alt"))
 			copy_str(c->modifier, sizeof(c->modifier), value);
-		else
+		else {
 			LOG_WARN("config: invalid modifier '%s' (auto|super|alt)", value);
+			return false;
+		}
 	} else if (strcmp(key, "terminal") == 0) {
 		if (*value)
 			copy_str(c->terminal, sizeof(c->terminal), value);
@@ -101,8 +103,10 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	} else if (strcmp(key, "xwayland") == 0) {
 		if (one_of(value, "auto", "off", NULL))
 			copy_str(c->xwayland, sizeof(c->xwayland), value);
-		else
+		else {
 			LOG_WARN("config: invalid xwayland '%s' (auto|off)", value);
+			return false;
+		}
 	} else if (strcmp(key, "lock_enabled") == 0) {
 		c->lock_enabled = parse_bool(value, c->lock_enabled);
 	} else if (strcmp(key, "idle_timeout") == 0) {
@@ -110,8 +114,10 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	} else if (strcmp(key, "lid_action") == 0) {
 		if (one_of(value, "ignore", "suspend", "lock"))
 			copy_str(c->lid_action, sizeof(c->lid_action), value);
-		else
+		else {
 			LOG_WARN("config: invalid lid_action '%s'", value);
+			return false;
+		}
 	} else {
 		return false;
 	}

@@ -38,6 +38,17 @@
 #define POLARIS_WORKSPACES 9
 #define POLARIS_TITLE_BASE_H 24
 #define POLARIS_BORDER_GRAB 8
+#define POLARIS_NOTIF_MAX 8
+#define POLARIS_CLIP_MAX 8
+
+struct strbuf;
+
+struct polaris_notification {
+	uint64_t id;
+	char title[128];
+	char body[256];
+	long long timestamp;
+};
 
 enum cursor_mode {
 	CUR_NORMAL,
@@ -286,6 +297,23 @@ struct polaris_server {
 	pid_t launcher_pid;
 	pid_t settings_pid;
 
+	/* Services: notifications, clipboard (memory only), idle, lid. */
+	struct wl_list switches;
+	struct polaris_notification notifications[POLARIS_NOTIF_MAX];
+	int notification_count;
+	uint64_t next_notification_id;
+	char *clipboard[POLARIS_CLIP_MAX];
+	size_t clipboard_len[POLARIS_CLIP_MAX];
+	int clipboard_count;
+	int clip_pending_fd;
+	struct wl_event_source *clip_pending_src;
+	struct wl_event_source *clip_pending_timer;
+	char *clip_pending_buf;
+	size_t clip_pending_len;
+	struct wl_event_source *idle_timer;
+	int64_t idle_last_ms;
+	bool idle;
+
 	/* Config / theme / state. */
 	struct pconfig config;
 	struct ptheme theme;
@@ -316,6 +344,22 @@ void server_update_bar_metrics(struct polaris_server *s);
 void server_publish_appearance(struct polaris_server *s);
 void server_notify_changed(struct polaris_server *s);
 void server_request_quit(struct polaris_server *s);
+/* services.c */
+void services_init(struct polaris_server *s);
+void services_fini(struct polaris_server *s);
+void server_activity(struct polaris_server *s);
+void server_apply_idle_config(struct polaris_server *s);
+bool services_notify(struct polaris_server *s, const char *title, const char *body);
+char *services_notifications_json(struct polaris_server *s);
+char *services_notifications_text(struct polaris_server *s);
+void services_notifications_clear(struct polaris_server *s);
+char *services_clipboard_json(struct polaris_server *s);
+char *services_clipboard_text(struct polaris_server *s);
+void services_clipboard_clear(struct polaris_server *s);
+void services_clipboard_selection(struct polaris_server *s, struct wlr_data_source *source);
+void services_handle_switch(struct polaris_server *s, struct wlr_input_device *dev);
+bool services_run_power(struct polaris_server *s, const char *action);
+void services_append_state_json(struct polaris_server *s, struct strbuf *sb);
 bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out);
 bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_out);
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id);

@@ -1,6 +1,6 @@
 # Polaris progress
 
-## Checkpoint — M9 complete
+## Checkpoint — Services complete (M0–M9, clock, settings, services)
 
 - Goal: build Polaris (C99/Wayland WM + bar + launcher + settings + services) per `PLAN.md`.
 - Workspace: `/home/artix/Projects/atlas-wm`, branch `main` (SHA-256), origin
@@ -30,7 +30,7 @@
 | M8 | done | lazy XWayland (auto|off), X11 toplevel management, override-redirect overlay, DISPLAY propagation |
 | M9 | done | cached state readable while stopped: `polaris --status [--json]`, `polaris-ctl --status`, README Integration |
 | Settings | done | `polaris-settings` UI: sections Appearance/Display/Input/Keybinds/Apps/System, live set-config edits, key capture, theme discovery, `--print`/`--section` |
-| Services | pending | notifications, screenshot, clipboard history (memory-only), autostart, power menu, idle, lid |
+| Services | done | notifications + bar indicator, clipboard history (memory-only, never on disk), idle flag, lid switch, power with --yes confirmation, screenshot default path under XDG_PICTURES_DIR; autostart from M4 |
 | Clock app | done | `polaris-clock`: big clock + date, alarm (default 05:00), synthesized loud WAV, UI + no-window daemon, clock.json; launched live for 05:00 |
 
 ## Verification log
@@ -131,3 +131,21 @@
   rc=0, no sanitizer reports. Pointer nodes now freed with listeners removed at shutdown.
   NOT verified: real pointer/keyboard injection into the settings window (no injection
   tool available); touchpad keys on real hardware; key capture with a physical keyboard.
+
+- Services: /tmp/polaris/test-services.sh (normal + ASan/UBSan) passes: notify title+body
+  and title-only queue list/json, notifications in state.json, empty notify rejected,
+  notifications-clear; clipboard capture via a toplevel Wayland client that sets the
+  selection with its keyboard-enter serial (fake serials are rejected by wlroots, which
+  is correct), json has both entries, consecutive duplicates are skipped, clipboard text
+  never appears in state.json (count only), clipboard-clear, entry survives source client
+  exit, cleared at exit; idle_timeout=1 flips state.json idle false -> true, disabling
+  returns false; lid_action suspend accepted/persisted, bogus lid_action rejected; power
+  without --yes refused with message, bad action rejected, power logout --yes exits
+  compositor rc=0; screenshot without path lands in XDG_PICTURES_DIR as
+  polaris-YYYYMMDD-HHMMSS.png; compositor rc=0, no sanitizer reports. Bar notification
+  indicator verified visually: accent "1  Build done" before eth/bat/clock (screenshot
+  crop inspected). make test ALL TESTS PASSED; make asan clean.
+  NOT verified: real lid-switch hardware event, real suspend/reboot/poweroff (would touch
+  the machine; only logout and refusal paths exercised), clipboard with real desktop apps
+  beyond the test client, idle screen-blanking (only the idle flag is implemented),
+  autostart already covered in M4.

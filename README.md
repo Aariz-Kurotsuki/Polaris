@@ -45,6 +45,34 @@ adjust, Enter edits text or captures a keybinding, Tab switches sections, Esc cl
 a section directly. Changes are sent through the compositor's `set-config` IPC and
 written to the config file; with no compositor running the file is written directly.
 
+## Services
+
+Small services live inside the compositor and are driven through `polaris-ctl`:
+
+- **Notifications** — `polaris-ctl notify "Title" "Body"` (body optional) adds to a
+  memory queue of the last 8; the bar shows `N  Title` in the accent colour and
+  `state.json` includes the queue. `polaris-ctl notifications [--json]` lists it,
+  `notifications-clear` empties it.
+- **Clipboard history** — the last 8 copied text selections are kept in memory only
+  (never written to disk; `state.json` stores just `clipboard_count`), consecutive
+  duplicates are ignored, and the history is discarded on exit. `polaris-ctl clipboard
+  [--json]` lists entries, `clipboard-clear` empties them. A selection is captured when
+  a focus-serialised Wayland client sets it; a source that exits after its content was
+  read does not lose the entry.
+- **Idle** — `idle_timeout = seconds` (0 = off). After that many seconds without input
+  the compositor sets `"idle": true` in `state.json` (and `false` again on activity or
+  when disabled with `idle_timeout = 0`).
+- **Lid** — the lid switch is read through wlroots; `lid_action = ignore|suspend|lock`
+  (default `ignore`). `suspend` runs `systemctl --no-ask-password suspend` on close;
+  `lock` is accepted but the lock screen is disabled and logs that it is ignored.
+- **Power** — `polaris-ctl power logout|suspend|reboot|poweroff --yes`. Without
+  `--yes` the request is refused with a confirmation message. `logout` quits the
+  compositor; the other actions run `systemctl --no-ask-password <action>` directly
+  (no shell, no sudo).
+- **Screenshots** — `polaris-ctl screenshot [path]`. Without a path the file goes to
+  `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it exists, else `$HOME`,
+  named `polaris-YYYYMMDD-HHMMSS.png`.
+
 ## Documentation
 
 - [PLAN.md](PLAN.md) — the detailed build plan and approved additions.
@@ -61,7 +89,8 @@ Polaris publishes its state for the other ATLAS projects:
 - `~/.local/state/polaris/appearance.json` — `theme`, `font` and `ui_scale` for apps that
   want to match Polaris. Optional: Polaris works normally if no one reads it.
 - `~/.cache/polaris/state.json` — versioned live state (workspace, active window, windows,
-  bar height, config values). Readable while Polaris is stopped.
+  bar height, config values, idle, clipboard_count, notifications). Readable while Polaris is
+  stopped.
 - `$XDG_RUNTIME_DIR/polaris/ipc.sock` — line-oriented control and event socket
   (`polaris-ctl status --json` is the easy hook; `polaris-ctl subscribe` gives live events).
 

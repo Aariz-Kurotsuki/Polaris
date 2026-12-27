@@ -18,7 +18,8 @@ static void usage(FILE *f) {
 		"Commands: version, status, windows, focus, close, spawn, spawn-desktop, snap,\n"
 		"  maximize, fullscreen, minimize, restore, float, tile, move, resize,\n"
 		"  workspace, movetoworkspace, tiling, switch, launcher, reload, quit,\n"
-		"  screenshot, set-config, subscribe\n");
+		"  screenshot, set-config, subscribe, notify, notifications, notifications-clear,\n"
+		"  clipboard, clipboard-clear, power <logout|suspend|reboot|poweroff> --yes\n");
 }
 
 int main(int argc, char **argv) {
@@ -55,9 +56,10 @@ int main(int argc, char **argv) {
 	if (argi >= argc) {
 		strbuf_append(&sb, "status");
 	} else {
+		char sep = strcmp(cmdname, "notify") == 0 ? '\t' : ' ';
 		for (int i = argi; i < argc; i++) {
 			if (i > argi)
-				strbuf_append_ch(&sb, ' ');
+				strbuf_append_ch(&sb, sep);
 			strbuf_append(&sb, argv[i]);
 		}
 	}

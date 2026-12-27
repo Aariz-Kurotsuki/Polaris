@@ -81,6 +81,10 @@ struct bar_state {
 	int pend_ws;
 	bool pend_tiling;
 	int pend_active;
+	int notif_count;
+	int pend_notif_count;
+	char notif_title[128];
+	char pend_notif_title[128];
 
 	int ipc_fd;
 	char ipc_buf[BAR_IPC_BUF];
@@ -239,6 +243,8 @@ static void snapshot_commit(struct bar_state *st) {
 	st->ws = st->pend_ws;
 	st->tiling = st->pend_tiling;
 	st->active_id = st->pend_active;
+	st->notif_count = st->pend_notif_count;
+	snprintf(st->notif_title, sizeof(st->notif_title), "%s", st->pend_notif_title);
 	st->have_snapshot = true;
 	desktops_check(st);
 	if (st->app)
@@ -263,6 +269,8 @@ static void snapshot_line(struct bar_state *st, char *line) {
 		st->pend_active = -1;
 		st->pend_ws = st->ws;
 		st->pend_tiling = st->tiling;
+		st->pend_notif_count = 0;
+		st->pend_notif_title[0] = 0;
 		for (int i = 1; i < argc && st->npend_pins < BAR_MAX_PINS; i++) {
 			if (!argv[i][0] || strlen(argv[i]) >= BAR_ID_LEN)
 				continue;
@@ -294,6 +302,13 @@ static void snapshot_line(struct bar_state *st, char *line) {
 		st->npend_windows++;
 	} else if (strcmp(argv[0], "active") == 0 && argc >= 2) {
 		st->pend_active = atoi(argv[1]);
+	} else if (strcmp(argv[0], "notif") == 0 && argc >= 2) {
+		st->pend_notif_count = atoi(argv[1]);
+		if (st->pend_notif_count < 0)
+			st->pend_notif_count = 0;
+		const char *title = ipc_tail(orig, 2);
+		sanitize_line_field(st->pend_notif_title, sizeof(st->pend_notif_title), title ? title : "");
+
 	} else if (strcmp(argv[0], "end") == 0) {
 		snapshot_commit(st);
 	}
@@ -666,6 +681,20 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 		pui_draw_text(cr, font, sc, items[i], ix, 0, tw, height,
 			st->theme.fg_dim, 0, false);
 		right_edge = ix - gap * 2.0;
+	}
+	if (st->notif_count > 0) {
+		char label[192];
+		snprintf(label, sizeof(label), "%d  %s", st->notif_count, st->notif_title);
+		double maxw = 240.0 * sc;
+		double tw = pui_text_width(cr, font, sc, label);
+		if (tw > maxw)
+			tw = maxw;
+		double nx = right_edge - tw;
+		if (nx > pad) {
+			pui_draw_text(cr, font, sc, label, nx, 0, tw, height,
+				st->theme.accent, 2, true);
+			right_edge = nx - gap * 2.0;
+		}
 	}
 	double right_start = right_edge - pad;
 	if (right_start < width * 0.45)
