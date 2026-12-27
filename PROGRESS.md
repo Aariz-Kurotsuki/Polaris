@@ -218,3 +218,16 @@
   navigation landed on Suspend and the double Enter ran a real `systemctl suspend` at 04:09
   (machine slept until 04:32). winput now has Home/End and the headless-only test power
   block prevents recurrence.
+
+- Wrap-up: the 05:00 alarm was cancelled by the user in the clock UI (~04:40; clock.json
+  alarm_enabled false, live process gone). The transient fallback user timer
+  polaris-wake-fallback.timer was still active after the cancel and was stopped at 04:41;
+  no clock/alarm processes or polaris timers remain. Real 05:00 firing was not observed;
+  test-clock.sh verifies +2s alarm firing, WAV synthesis/playback, ringing state, SIGTERM
+  stop and --ring-now.
+  Final checks on the committed tree: make clean, make asan build clean, make test ALL
+  TESTS PASSED, test-services FAIL=0 (normal + ASan), test-clock FAIL=0, test-nested
+  FAIL=0, test-m8 FAIL=0, test-settings FAIL=0, test-input FAIL=0 normal and ASan (one ASan
+  flake: Super+Q check waited only 0.8 s for foot to close under ASan; now polls up to 3 s),
+  probe-power-ui FAIL=0. MORNING.md rewritten with final status, unverified items, nested
+  commands and questions. Fixed stray guillemets in README/docs/architecture.

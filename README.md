@@ -13,8 +13,9 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 
 ## Status
 
-Early development. See `PROGRESS.md` for what is actually verified and `MORNING.md` for
-open notes.
+Milestones M0–M9 plus settings, services and clock are implemented and tested. See
+`PROGRESS.md` for the verified feature list, `docs/benchmarks.md` for measurements and
+`MORNING.md` for open notes and unverified hardware items.
 
 ## Build
 
@@ -32,15 +33,16 @@ make asan       # sanitizer build in build-asan/
 
 - Headless (for tests): `WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman ./build/polaris`
 - Nested inside another Wayland session: `./build/polaris --nested` (uses `Alt` as the
-  modifier and its own socket/runtime directory under `/tmp/polaris-nested`).
+  modifier and moves its own socket and IPC to `/tmp/polaris-nested-<uid>`; clients and
+  `polaris-ctl` for that instance need `XDG_RUNTIME_DIR` pointing there).
 - On a real session: run `polaris` from a TTY or display manager; it does not stop or change
   the running desktop.
 
 - Test-only virtual input: with `POLARIS_VIRTUAL_INPUT=1` (headless tests only) Polaris
   exports the wlroots virtual-keyboard and virtual-pointer protocols, so a test client can
   inject real key combos and pointer moves/clicks/drags. Off by default.
-  With `POLARIS_TEST_POWER_BLOCK=1» on the headless backend only, suspend/reboot/poweroff
-  requests are logged instead of run with `systemctl», so UI tests cannot touch the machine.
+  With `POLARIS_TEST_POWER_BLOCK=1` on the headless backend only, suspend/reboot/poweroff
+  requests are logged instead of run with `systemctl`, so UI tests cannot touch the machine.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
 `~/.config/polaris/config`, themes in `~/.config/polaris/themes/` (built-in `polestar`).
