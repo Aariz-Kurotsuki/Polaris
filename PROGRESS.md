@@ -107,8 +107,9 @@
   and restores tiling when the window was tiled; screenshot format selection.
 - M8 NOT verified yet: pointer-driven X11 move/resize, override-redirect popups/menus and
   X11 focus-follows-request on the live session (headless, no pointer injection tool).
-- M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
-  pointer interactions, titlebar button clicks, multi-output.
+- M1/M2 NOT verified yet: nested run on the live mango session (verified under a headless
+  Sway parent instead, see below), keyboard keybind actions, pointer interactions, titlebar
+  button clicks, multi-output.
 
 - Clock app: /tmp/polaris/test-clock.sh (normal + ASan/UBSan) passes: version; no-window
   runs until SIGTERM (rc=0) and publishes default alarm 05:00:00 in clock.json; alarm set
@@ -152,3 +153,16 @@
   Follow-up: `screenshot` configurable keybind action added (default Super+S, key name "s");
   Settings Keybinds section lists it; --print shows screenshot = Super+S, override p shows Super+P;
   test-settings.sh normal passes; key press itself still needs input injection to verify.
+
+- Nested: /tmp/polaris/test-nested.sh (normal + ASan/UBSan) passes inside a headless Sway
+  parent (isolated runtime dir, never touches the live session): Polaris --nested uses the
+  Wayland backend (output WL-1, 1280x720 parent -> 1276x691 output), log says "nested
+  Wayland (modifier Alt, socket wayland-0)", parent sway tree shows the window
+  "wlroots - WL-1", nested bar maps at 28 px, ctl status and screenshot work, quit rc=0, no
+  sanitizer reports. First attempt inherited the parent's WLR_BACKENDS=headless, so it ran
+  a headless backend and was not a genuine nested test; the script now clears the parent's
+  WLR_* variables for the child. A nested run on the live mango session was not attempted
+  (left the user's session untouched).
+- Services follow-up: re-arming/changing idle config now clears the idle flag and
+  publishes the state change; idle re-arm fires again and config change clears it verified
+  in test-services.sh (normal + ASan).

@@ -11,18 +11,13 @@ value divided by risk; each item is small, tested headless with isolated HOME/XD
    (e.g. wlr virtual keyboard/pointer) to exercise keybinds, bar/launcher/settings clicks,
    titlebar buttons, real X11 move/resize and lid switches headlessly so the UNVERIFIED
    list shrinks. Medium value, medium risk.
-3. **Nested session check** — run `polaris --nested` on the live session briefly
-   (reversible) and verify Alt modifier, cursor and window placement; the exact command is
-   in MORNING.md. Medium value, low risk.
-4. **Screenshot keybind + power menu UI** — add a `screenshot` configurable action and a
-   small power menu in the bar/launcher that calls `polaris-ctl power <action> --yes`
-   only after an explicit on-screen confirmation. Low-to-medium value, low risk.
-5. **Settings coverage for services** — expose `idle_timeout` and `lid_action` in the
-   Settings System section, and show the notification/clipboard counts read-only. Low risk.
-6. **Idle actions** — optionally blank/dim the output after `idle_timeout` (needs a safe
+3. **Power menu UI** — a small menu (bar/launcher or a System row in Settings) that calls
+   `polaris-ctl power <action> --yes` only after an explicit on-screen confirmation; the
+   screenshot configurable action and Settings rows for idle/lid are already done. Low risk.
+4. **Idle actions** — optionally blank/dim the output after `idle_timeout` (needs a safe
    test path) and a real lock screen only if it can be verified without locking the user
    out. Medium risk.
-7. **Polish** — tray/notification history view, brightness, multi-monitor output config,
+5. **Polish** — tray/notification history view, brightness, multi-monitor output config,
    theme presets, and further memory/CPU measurements on real hardware.
 
 Safety and testing rules stay as in `AGENTS.md`: no sudo, no package installs, no writes

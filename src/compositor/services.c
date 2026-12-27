@@ -343,7 +343,9 @@ static int idle_timer_cb(void *data) {
 void server_apply_idle_config(struct polaris_server *s) {
 	if (!s)
 		return;
+	bool was_idle = s->idle;
 	s->idle_last_ms = mono_ms();
+	s->idle = false;
 	if (s->config.idle_timeout > 0 && s->loop) {
 		if (!s->idle_timer)
 			s->idle_timer = wl_event_loop_add_timer(s->loop, idle_timer_cb, s);
@@ -351,8 +353,9 @@ void server_apply_idle_config(struct polaris_server *s) {
 			wl_event_source_timer_update(s->idle_timer, s->config.idle_timeout * 1000);
 	} else if (s->idle_timer) {
 		wl_event_source_timer_update(s->idle_timer, 0);
-		s->idle = false;
 	}
+	if (was_idle)
+		server_notify_changed(s);
 }
 
 void server_activity(struct polaris_server *s) {
