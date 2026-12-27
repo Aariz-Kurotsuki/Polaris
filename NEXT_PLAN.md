@@ -12,9 +12,11 @@ value divided by risk; each item is small, tested headless with isolated HOME/XD
    buttons/drag/resize, bar-start click and launcher toggle; found and fixed Shift keybinds
    and titlebar hit zones. XWayland pointer drag/click/close, launcher row click and
    settings sidebar/row clicks are now verified with the virtual pointer too.
-3. **Power menu UI** — a small menu (bar/launcher or a System row in Settings) that calls
-   `polaris-ctl power <action> --yes` only after an explicit on-screen confirmation; the
-   screenshot configurable action and Settings rows for idle/lid are already done. Low risk.
+3. **Power menu UI** — done: Settings -> System has Log out / Suspend / Reboot / Power off
+   rows that arm on first activation and dispatch `power <action> --yes` only on a second
+   consecutive activation; cancelled by any other key, move, click or section change.
+   `POLARIS_TEST_POWER_BLOCK=1` (headless only) logs instead of running systemctl for safe
+   UI tests (verified in probe-power-ui.sh).
 4. **Idle actions** — optionally blank/dim the output after `idle_timeout` (needs a safe
    test path) and a real lock screen only if it can be verified without locking the user
    out. Medium risk.

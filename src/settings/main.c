@@ -21,7 +21,7 @@
 #define S_MAX_THEMES 16
 #define S_MAX_BINDS 10
 
-enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND };
+enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND, K_ACTION };
 
 struct srow {
 	const char *label;
@@ -83,6 +83,10 @@ static const struct srow rows_apps[] = {
 static const struct srow rows_system[] = {
 	{ "Idle timeout (seconds)", "idle_timeout", K_INT, 0, 3600, 30, NULL, 0 },
 	{ "Lid action", "lid_action", K_ENUM, 0, 0, 1, enum_lid, 3 },
+	{ "Log out", "logout", K_ACTION, 0, 0, 0, NULL, 0 },
+	{ "Suspend", "suspend", K_ACTION, 0, 0, 0, NULL, 0 },
+	{ "Reboot", "reboot", K_ACTION, 0, 0, 0, NULL, 0 },
+	{ "Power off", "poweroff", K_ACTION, 0, 0, 0, NULL, 0 },
 };
 
 static const struct ssection sections[] = {
@@ -118,6 +122,7 @@ struct settings_state {
 	char editing_key[64];
 	char edit_buf[512];
 	char capturing_action[32];
+	char confirm_action[32];
 
 	/* key bindings, parallel to bind_actions */
 	char binds[S_MAX_BINDS][64];
@@ -289,7 +294,22 @@ static void section_changed(struct settings_state *st) {
 	st->hover = -1;
 	st->editing_key[0] = 0;
 	st->capturing_action[0] = 0;
+	st->confirm_action[0] = 0;
 	st->message[0] = 0;
+	pui_app_request_redraw(st->app);
+}
+
+/* Power action: only reached on the second explicit activation of the same row. */
+static void run_power_action(struct settings_state *st, const char *action, const char *label) {
+	int fd = ipc_connect();
+	if (fd < 0) {
+		set_message(st, "urgent", "No compositor reachable for %s", label);
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	ipc_send_line(fd, "power %s --yes", action);
+	close(fd);
+	set_message(st, "ok", "%s requested", label);
 	pui_app_request_redraw(st->app);
 }
 
@@ -362,7 +382,20 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 		if (activate) {
 			snprintf(st->capturing_action, sizeof(st->capturing_action), "%s", row->key);
 			st->editing_key[0] = 0;
+			st->confirm_action[0] = 0;
 			set_message(st, "ok", "Press a key for %s (Esc cancels)", row->label);
+			pui_app_request_redraw(st->app);
+		}
+		return;
+	case K_ACTION:
+		if (!activate || dir != 0)
+			return;
+		if (strcmp(st->confirm_action, row->key) == 0) {
+			st->confirm_action[0] = 0;
+			run_power_action(st, row->key, row->label);
+		} else {
+			snprintf(st->confirm_action, sizeof(st->confirm_action), "%s", row->key);
+			set_message(st, "urgent", "Press Enter again to confirm: %s (any other key cancels)", row->label);
 			pui_app_request_redraw(st->app);
 		}
 		return;
@@ -524,6 +557,12 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 		} else if (capturing) {
 			pui_draw_text(cr, st->config.font, sc, "Press a key...", px + label_w, y,
 				pw - label_w - 8.0 * sc, row_h, st->theme.accent, 2, true);
+		} else if (row->kind == K_ACTION) {
+			bool armed = strcmp(st->confirm_action, row->key) == 0;
+			pui_draw_text(cr, st->config.font, sc,
+				armed ? "Press Enter to confirm" : "Enter", px + label_w, y,
+				pw - label_w - 8.0 * sc, row_h,
+				armed ? st->theme.urgent : st->theme.accent, 2, true);
 		} else {
 			get_row_value(st, row, val, sizeof(val));
 			bool on = row->kind == K_BOOL && strcasecmp(val, "on") == 0;
@@ -680,6 +719,13 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 	}
 
 	const struct ssection *sec = &sections[st->section];
+	/* Any key other than Enter/space disarms a pending power confirmation. */
+	if (st->confirm_action[0] && sym != XKB_KEY_Return &&
+	    sym != XKB_KEY_KP_Enter && sym != XKB_KEY_space) {
+		st->confirm_action[0] = 0;
+		st->message[0] = 0;
+		pui_app_request_redraw(app);
+	}
 	switch (sym) {
 	case XKB_KEY_Escape:
 		pui_app_quit(app);
@@ -708,6 +754,7 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 		if (sec->nrows > 0)
 			st->selected = (st->selected + 1) % sec->nrows;
 		st->message[0] = 0;
+		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_Up:
@@ -715,14 +762,17 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 		if (sec->nrows > 0)
 			st->selected = (st->selected + sec->nrows - 1) % sec->nrows;
 		st->message[0] = 0;
+		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_Home:
 		st->selected = 0;
+		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_End:
 		st->selected = sec->nrows > 0 ? sec->nrows - 1 : 0;
+		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_Left:
@@ -763,6 +813,8 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		int idx = st->scroll_top + r;
 		if (idx < 0 || idx >= sec->nrows)
 			return;
+		if (idx != st->selected)
+			st->confirm_action[0] = 0;
 		st->selected = idx;
 		st->message[0] = 0;
 		double rel = (x - st->panel_x) / (st->panel_w > 1 ? st->panel_w : 1);
@@ -770,8 +822,12 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			adjust_row(st, idx, -1, false);
 		else if (rel > 0.66)
 			adjust_row(st, idx, 1, false);
-		else if (sec->rows[idx].kind == K_BOOL)
+		else if (sec->rows[idx].kind == K_BOOL || sec->rows[idx].kind == K_ACTION)
 			adjust_row(st, idx, 0, true);
+		pui_app_request_redraw(app);
+	} else if (st->confirm_action[0]) {
+		st->confirm_action[0] = 0;
+		st->message[0] = 0;
 		pui_app_request_redraw(app);
 	}
 	(void)sc;

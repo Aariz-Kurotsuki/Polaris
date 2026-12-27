@@ -431,6 +431,14 @@ bool services_run_power(struct polaris_server *s, const char *action) {
 	if (strcmp(action, "suspend") != 0 && strcmp(action, "reboot") != 0 &&
 		strcmp(action, "poweroff") != 0)
 		return false;
+	/* Test-only safety: on the headless backend, log instead of running systemctl
+	 * so UI tests can exercise the confirm flow without touching the machine. */
+	const char *block = getenv("POLARIS_TEST_POWER_BLOCK");
+	const char *backends = getenv("WLR_BACKENDS");
+	if (block && strcmp(block, "1") == 0 && backends && strstr(backends, "headless")) {
+		LOG_INFO("power (test block): %s requested", action);
+		return true;
+	}
 	LOG_INFO("power: %s requested", action);
 	char *argv[] = { "systemctl", "--no-ask-password", (char *)action, NULL };
 	return server_spawn_argv(s, argv, NULL);

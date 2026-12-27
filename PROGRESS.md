@@ -202,3 +202,19 @@
   + ASan, test-settings.sh, test-services.sh and test-nested.sh all FAIL=0. Still NOT
   verified with real hardware: physical keyboard/pointer, touchpad gestures, lid switch,
   XWayland resize via pointer, power actions (would touch the machine).
+
+- Power menu UI (Settings -> System): rows Log out, Suspend, Reboot, Power off (K_ACTION).
+  A single activation (Enter/space/center click) only arms the row and draws
+  "Press Enter to confirm" in the urgent colour plus a status message; any other key, a
+  selection move, another row/outside click, or a section change cancels it. A second
+  consecutive activation of the same row sends `power <action> --yes` over IPC.
+  Test-only safety: `POLARIS_TEST_POWER_BLOCK=1` on the headless backend logs
+  `power (test block): <action>` and returns without running systemctl.
+  Verified in /tmp/polaris/probe-power-ui.sh: single Enter on Log out arms without quitting,
+  'a' cancels (OCR confirm text cleared), double Enter on Suspend logs only the test-blocked
+  action with the compositor and settings still alive, double Enter on Log out quits rc=0.
+  Re-ran test-settings.sh and test-input.sh: FAIL=0; normal build clean.
+  Incident: an earlier probe version hit a missing Home/End key in /tmp/polaris/winput, so
+  navigation landed on Suspend and the double Enter ran a real `systemctl suspend` at 04:09
+  (machine slept until 04:32). winput now has Home/End and the headless-only test power
+  block prevents recurrence.

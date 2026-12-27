@@ -174,6 +174,8 @@ rejects malformed or truncated JSON without touching live state.
   tests. Virtual keyboards reuse the normal attach path without overwriting the client's
   keymap; virtual pointers attach to the cursor like any other pointer. Both managers are
   removed cleanly before display teardown.
+- `POLARIS_TEST_POWER_BLOCK=1» on the headless backend only: `services_run_power()» logs
+  the action and returns without running `systemctl», for safe power-menu UI tests.
 - Keybindings match both the produced keysym and the unshifted keysym of the same keycode,
   so `Shift` combos (`Super+Shift+1..9`, `Super+Shift+R/E/S`) and `Alt+Shift+Tab` work.
   Workspace digits use the unshifted sym.

@@ -39,6 +39,8 @@ make asan       # sanitizer build in build-asan/
 - Test-only virtual input: with `POLARIS_VIRTUAL_INPUT=1` (headless tests only) Polaris
   exports the wlroots virtual-keyboard and virtual-pointer protocols, so a test client can
   inject real key combos and pointer moves/clicks/drags. Off by default.
+  With `POLARIS_TEST_POWER_BLOCK=1» on the headless backend only, suspend/reboot/poweroff
+  requests are logged instead of run with `systemctl», so UI tests cannot touch the machine.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
 `~/.config/polaris/config`, themes in `~/.config/polaris/themes/` (built-in `polestar`).
