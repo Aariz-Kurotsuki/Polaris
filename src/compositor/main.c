@@ -343,6 +343,10 @@ int main(int argc, char **argv) {
 		wl_list_remove(&pp->link);
 		free(pp);
 	}
+	if (s->virtual_keyboard_mgr)
+		wl_list_remove(&s->new_virtual_keyboard.link);
+	if (s->virtual_pointer_mgr)
+		wl_list_remove(&s->new_virtual_pointer.link);
 	if (s->display) {
 		wl_list_remove(&s->new_xdg_toplevel.link);
 		wl_list_remove(&s->new_layer_surface.link);

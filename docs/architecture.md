@@ -166,3 +166,16 @@ as RGB24 so the unused alpha byte is ignored when writing PNG.
 changes. `polaris --status [--json]` reads that cached file directly; `polaris-ctl status`
 falls back to it when the IPC socket is not reachable. The reader caps the file at 1 MiB and
 rejects malformed or truncated JSON without touching live state.
+
+## Input test hook and hit-testing notes
+
+- `POLARIS_VIRTUAL_INPUT=1` (ignored when unset or `0`) creates
+  `wlr_virtual_keyboard_manager_v1` and `wlr_virtual_pointer_manager_v1` for headless
+  tests. Virtual keyboards reuse the normal attach path without overwriting the client's
+  keymap; virtual pointers attach to the cursor like any other pointer. Both managers are
+  removed cleanly before display teardown.
+- Keybindings match both the produced keysym and the unshifted keysym of the same keycode,
+  so `Shift` combos (`Super+Shift+1..9`, `Super+Shift+R/E/S`) and `Alt+Shift+Tab` work.
+  Workspace digits use the unshifted sym.
+- Titlebar hit zones use the drawn titlebar width; buttons are the rightmost `3 * th`
+  columns (minimize, maximize/restore, close). Titlebar clicks also work while maximized.

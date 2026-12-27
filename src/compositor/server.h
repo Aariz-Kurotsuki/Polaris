@@ -27,6 +27,8 @@
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/util/box.h>
 #include <wlr/util/edges.h>
 
@@ -248,6 +250,10 @@ struct polaris_server {
 	struct wl_listener cursor_frame;
 	struct wl_listener new_input;
 	struct wl_listener new_output;
+	struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_mgr;
+	struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
+	struct wl_listener new_virtual_keyboard;
+	struct wl_listener new_virtual_pointer;
 	struct wl_listener seat_request_set_cursor;
 	struct wl_listener seat_request_set_selection;
 	struct wl_listener seat_request_set_primary_selection;

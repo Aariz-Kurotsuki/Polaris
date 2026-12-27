@@ -227,8 +227,9 @@ static bool titlebar_click(struct polaris_toplevel *t, double lx, double ly) {
 	double fx = t->frame_tree->node.x;
 	double fy = t->frame_tree->node.y;
 	int th = t->title_offset;
-	int tw = t->last_pw + t->title_offset;
-	if (ly < fy || ly >= fy + th || lx < fx || lx >= fx + tw)
+	/* Hit zones match the drawn titlebar width (buttons are the rightmost 3*th). */
+	int tw = t->title_w > 0 ? t->title_w : t->last_pw;
+	if (tw <= 0 || ly < fy || ly >= fy + th || lx < fx || lx >= fx + tw)
 		return false;
 	double bx = lx - fx;
 	if (bx >= tw - th) {
@@ -279,17 +280,16 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	wm_focus(s, t);
 	if (ev->button != BTN_LEFT)
 		return;
+	if (t->title_offset > 0 && !t->fullscreen && (t->floating || t->maximized)) {
+		if (titlebar_click(t, lx, ly))
+			return;
+	}
 	if (t->floating && !t->maximized && !t->fullscreen) {
 		double fx = t->frame_tree->node.x;
 		double fy = t->frame_tree->node.y;
 		int tw = t->last_pw;
 		int th = t->last_ph;
 		int b = POLARIS_BORDER_GRAB;
-		if (t->title_offset > 0 && ly >= fy && ly < fy + t->title_offset &&
-			lx >= fx && lx < fx + tw + t->title_offset) {
-			if (titlebar_click(t, lx, ly))
-				return;
-		}
 		if (lx >= fx && lx < fx + tw && ly >= fy + t->title_offset && ly < fy + t->title_offset + th) {
 			bool left = lx < fx + b;
 			bool right = lx >= fx + tw - b;
@@ -456,7 +456,8 @@ static bool run_binding(struct polaris_server *s, int act) {
 	}
 }
 
-static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xkb_keysym_t sym) {
+static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xkb_keysym_t sym,
+		xkb_keysym_t base_sym) {
 	bool shift = server_shift_active(kb);
 	struct polaris_toplevel *f = s->focused;
 	if (f && f->is_launcher && sym != XKB_KEY_Escape) {
@@ -466,10 +467,13 @@ static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xk
 		}
 	}
 	int act = match_binding(s, shift, sym);
+	if (act < 0 && base_sym != sym)
+		act = match_binding(s, shift, base_sym);
 	if (act >= 0)
 		return run_binding(s, act);
 	switch (sym) {
 	case XKB_KEY_Tab:
+	case XKB_KEY_ISO_Left_Tab:
 		wm_focus_next(s, shift);
 		return true;
 	case XKB_KEY_Left:
@@ -507,8 +511,8 @@ static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xk
 	default:
 		break;
 	}
-	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
-		int ws = (int)(sym - XKB_KEY_1);
+	if (base_sym >= XKB_KEY_1 && base_sym <= XKB_KEY_9) {
+		int ws = (int)(base_sym - XKB_KEY_1);
 		if (shift) {
 			if (f)
 				wm_toplevel_move_to_workspace(f, ws);
@@ -543,6 +547,15 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	const xkb_keysym_t *syms = NULL;
 	int nsyms = xkb_state_key_get_syms(kb->xkb_state, kc, &syms);
 	xkb_keysym_t sym = (nsyms > 0 && syms) ? syms[0] : XKB_KEY_NoSymbol;
+	/* Unshifted sym of the same key: Shift+2 yields '@', Shift+r yields 'R'. */
+	xkb_keysym_t base_sym = sym;
+	if (kb->keymap && sym != XKB_KEY_NoSymbol) {
+		xkb_layout_index_t layout = xkb_state_key_get_layout(kb->xkb_state, kc);
+		const xkb_keysym_t *bsyms = NULL;
+		int nb = xkb_keymap_key_get_syms_by_level(kb->keymap, kc, layout, 0, &bsyms);
+		if (nb > 0 && bsyms)
+			base_sym = bsyms[0];
+	}
 	bool pressed = ev->state == WL_KEYBOARD_KEY_STATE_PRESSED;
 
 	if (!pressed) {
@@ -577,11 +590,11 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			handled = false;
 		} else if (s->use_alt) {
 			if (server_mod_active(s, kb))
-				handled = handle_binding(s, kb, sym);
+				handled = handle_binding(s, kb, sym, base_sym);
 		} else {
 			if (server_mod_active(s, kb)) {
 				s->super_combo = true;
-				handled = handle_binding(s, kb, sym);
+				handled = handle_binding(s, kb, sym, base_sym);
 			} else if (sym == XKB_KEY_Tab && alt_active(kb)) {
 				wm_focus_next(s, server_shift_active(kb));
 				handled = true;
@@ -695,29 +708,34 @@ static void pointer_destroy(struct wl_listener *listener, void *data) {
 	free(pp);
 }
 
-static void handle_new_input(struct wl_listener *listener, void *data) {
-	struct polaris_server *s = wl_container_of(listener, s, new_input);
-	struct wlr_input_device *dev = data;
+static void attach_keyboard(struct polaris_server *s, struct wlr_keyboard *kb, bool configure) {
+	if (!s || !kb)
+		return;
+	struct polaris_keyboard *pk = xcalloc(1, sizeof(*pk));
+	if (!pk)
+		return;
+	pk->server = s;
+	pk->wlr_keyboard = kb;
+	if (configure)
+		setup_keymap(s, kb);
+	pk->modifiers.notify = keyboard_modifiers;
+	wl_signal_add(&kb->events.modifiers, &pk->modifiers);
+	pk->key.notify = keyboard_key;
+	wl_signal_add(&kb->events.key, &pk->key);
+	pk->destroy.notify = keyboard_destroy;
+	wl_signal_add(&kb->base.events.destroy, &pk->destroy);
+	wl_list_insert(&s->keyboards, &pk->link);
+	if (s->seat)
+		wlr_seat_set_keyboard(s->seat, kb);
+}
+
+static void attach_input_device(struct polaris_server *s, struct wlr_input_device *dev) {
 	if (!s || !dev)
 		return;
 	switch (dev->type) {
 	case WLR_INPUT_DEVICE_KEYBOARD: {
 		struct wlr_keyboard *kb = wlr_keyboard_from_input_device(dev);
-		if (!kb)
-			return;
-		struct polaris_keyboard *pk = xcalloc(1, sizeof(*pk));
-		pk->server = s;
-		pk->wlr_keyboard = kb;
-		setup_keymap(s, kb);
-		pk->modifiers.notify = keyboard_modifiers;
-		wl_signal_add(&kb->events.modifiers, &pk->modifiers);
-		pk->key.notify = keyboard_key;
-		wl_signal_add(&kb->events.key, &pk->key);
-		pk->destroy.notify = keyboard_destroy;
-		wl_signal_add(&dev->events.destroy, &pk->destroy);
-		wl_list_insert(&s->keyboards, &pk->link);
-		if (s->seat)
-			wlr_seat_set_keyboard(s->seat, kb);
+		attach_keyboard(s, kb, true);
 		break;
 	}
 	case WLR_INPUT_DEVICE_POINTER: {
@@ -747,6 +765,36 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 			caps |= WL_SEAT_CAPABILITY_KEYBOARD;
 		wlr_seat_set_capabilities(s->seat, caps);
 	}
+}
+
+static void handle_new_input(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, new_input);
+	attach_input_device(s, data);
+}
+
+/* Opt-in test path (POLARIS_VIRTUAL_INPUT=1): accept virtual keyboards and pointers. */
+static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, new_virtual_keyboard);
+	struct wlr_virtual_keyboard_v1 *vk = data;
+	if (!s || !vk)
+		return;
+	attach_keyboard(s, &vk->keyboard, false);
+	if (s->seat) {
+		uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+		if (!wl_list_empty(&s->keyboards))
+			caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+		wlr_seat_set_capabilities(s->seat, caps);
+		if (s->focused)
+			wm_focus(s, s->focused);
+	}
+}
+
+static void handle_new_virtual_pointer(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, new_virtual_pointer);
+	struct wlr_virtual_pointer_v1_new_pointer_event *ev = data;
+	if (!s || !ev || !ev->new_pointer)
+		return;
+	attach_input_device(s, &ev->new_pointer->pointer.base);
 }
 
 void server_input_init(struct polaris_server *s) {
@@ -788,4 +836,21 @@ void server_input_init(struct polaris_server *s) {
 	wl_signal_add(&s->seat->events.request_set_selection, &s->seat_request_set_selection);
 	s->seat_request_set_primary_selection.notify = seat_request_set_primary_selection;
 	wl_signal_add(&s->seat->events.request_set_primary_selection, &s->seat_request_set_primary_selection);
+
+	const char *vinput = getenv("POLARIS_VIRTUAL_INPUT");
+	if (vinput && *vinput && strcmp(vinput, "0") != 0) {
+		s->virtual_keyboard_mgr = wlr_virtual_keyboard_manager_v1_create(s->display);
+		if (s->virtual_keyboard_mgr) {
+			s->new_virtual_keyboard.notify = handle_new_virtual_keyboard;
+			wl_signal_add(&s->virtual_keyboard_mgr->events.new_virtual_keyboard,
+				&s->new_virtual_keyboard);
+		}
+		s->virtual_pointer_mgr = wlr_virtual_pointer_manager_v1_create(s->display);
+		if (s->virtual_pointer_mgr) {
+			s->new_virtual_pointer.notify = handle_new_virtual_pointer;
+			wl_signal_add(&s->virtual_pointer_mgr->events.new_virtual_pointer,
+				&s->new_virtual_pointer);
+		}
+		LOG_INFO("virtual input enabled (test only)");
+	}
 }

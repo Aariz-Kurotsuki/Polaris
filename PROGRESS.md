@@ -166,3 +166,30 @@
 - Services follow-up: re-arming/changing idle config now clears the idle flag and
   publishes the state change; idle re-arm fires again and config change clears it verified
   in test-services.sh (normal + ASan).
+
+- Input verification: opt-in `POLARIS_VIRTUAL_INPUT=1` exposes wlroots virtual keyboard and
+  pointer managers for headless tests (no effect unless set to a non-zero value; managers
+  and their listeners are torn down before display destruction). /tmp/polaris/winput (built
+  from the wlroots 0.20.3 protocol XMLs) injects key combos and pointer move/click/drag via
+  a real wl_seat and keyboard keymap. /tmp/polaris/test-input.sh (normal + ASan/UBSan)
+  passes FAIL=0: Super tap launcher, Escape close, Super+D toggle, Super+Return spawns foot,
+  Super+2/1 workspace switch, Super+T float, titlebar drag moves window by exact cursor
+  delta, right-edge drag resizes width, maximize button toggles maximized/restored,
+  titlebar close button closes, bar start click opens launcher and outside click dismisses,
+  Super+Shift+2 moves window to workspace 2, Super+2 then Super+Q closes focused window,
+  Super+S writes a screenshot into XDG_PICTURES_DIR, 25 virtual device create/destroy
+  cycles leave the compositor healthy, quit rc=0, no sanitizer reports.
+  Bugs found and fixed by this test:
+  - Shift combos never matched: bindings now also compare the unshifted keysym of the same
+    keycode (Shift+2 gave '@', Shift+r gave 'R'), workspace digits use the unshifted sym,
+    and Alt+Shift+Tab (ISO_Left_Tab) now focuses the previous window.
+  - Titlebar hit-testing was shifted right by one titlebar height (last_pw + title_offset
+    instead of the drawn titlebar width), which made the close button unreachable and made
+    the visible close zone trigger maximize. Zones now use title_w (buttons are the
+    rightmost 3*th).
+  - Titlebar buttons were ignored on maximized windows; clicks now reach titlebar_click
+    while maximized or floating (resize/move still require floating).
+  Re-ran after the changes: make test ALL TESTS PASSED, make asan clean, test-settings.sh,
+  test-services.sh and test-nested.sh all FAIL=0. Still NOT verified with real hardware:
+  physical keyboard/pointer, touchpad gestures, XWayland pointer clicks, settings/launcher
+  clicks beyond the launcher open/dismiss path (no setting changed by pointer), lid switch.

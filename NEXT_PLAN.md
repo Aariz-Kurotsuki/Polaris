@@ -7,10 +7,11 @@ value divided by risk; each item is small, tested headless with isolated HOME/XD
 1. **Clock alarm follow-through** — the live `polaris-clock --alarm 05:00` process and the
    fallback systemd timer stay in place until 05:00; after the alarm, confirm it rang and
    dismissed/re-armed as needed.
-2. **Input verification tooling** — a tiny in-repo test helper or virtual input path
-   (e.g. wlr virtual keyboard/pointer) to exercise keybinds, bar/launcher/settings clicks,
-   titlebar buttons, real X11 move/resize and lid switches headlessly so the UNVERIFIED
-   list shrinks. Medium value, medium risk.
+2. **Input verification tooling** — done: `POLARIS_VIRTUAL_INPUT=1` exposes wlroots virtual
+   keyboard/pointer managers for headless tests; test-input.sh verifies keybinds, titlebar
+   buttons/drag/resize, bar-start click and launcher toggle; found and fixed Shift keybinds
+   and titlebar hit zones. Follow-ups: exercise XWayland (xterm) move/resize via virtual
+   pointer, and settings/launcher item clicks with the virtual pointer.
 3. **Power menu UI** — a small menu (bar/launcher or a System row in Settings) that calls
    `polaris-ctl power <action> --yes` only after an explicit on-screen confirmation; the
    screenshot configurable action and Settings rows for idle/lid are already done. Low risk.

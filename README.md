@@ -36,6 +36,10 @@ make asan       # sanitizer build in build-asan/
 - On a real session: run `polaris` from a TTY or display manager; it does not stop or change
   the running desktop.
 
+- Test-only virtual input: with `POLARIS_VIRTUAL_INPUT=1` (headless tests only) Polaris
+  exports the wlroots virtual-keyboard and virtual-pointer protocols, so a test client can
+  inject real key combos and pointer moves/clicks/drags. Off by default.
+
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
 `~/.config/polaris/config`, themes in `~/.config/polaris/themes/` (built-in `polestar`).
 
