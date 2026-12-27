@@ -45,7 +45,8 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `fullscreen <id>`, `minimize <id>`, `restore <id>`, `float <id>`, `tile <id>`,
 `move <id> <x> <y>`, `resize <id> <w> <h>`, `workspace <1-9>`,
 `movetoworkspace <id> <1-9>`, `tiling [on|off]`, `switch [prev]`, `launcher [menu]`,
-`reload`, `quit`, `screenshot [path]`, `set-config <key> <value>`, `subscribe`.
+`pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `reload`, `quit`,
+`screenshot [path]`, `set-config <key> <value>`, `subscribe`.
 
 With `subscribe`, the server pushes a full snapshot whenever windows/workspaces/focus change:
 

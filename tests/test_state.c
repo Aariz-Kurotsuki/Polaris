@@ -26,7 +26,8 @@ int main(void) {
 
 	double r, g, b, a;
 	ptheme_rgba(0xff0080ff, &r, &g, &b, &a);
-	CHECK(r == 0.0 && g > 0.49 && g < 0.51 && b == 1.0 && a == 1.0);
+	/* Colours are 0xRRGGBBAA. */
+	CHECK(r == 1.0 && g == 0.0 && b > 0.49 && b < 0.51 && a == 1.0);
 
 	char tdir[512];
 	snprintf(tdir, sizeof(tdir), "%s/polaris/themes", root);

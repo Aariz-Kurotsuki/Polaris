@@ -39,6 +39,7 @@ static int sigchld_handler(int signal, void *data) {
 			} else if (s->bar_restarts >= 5) {
 				LOG_ERR("bar crashed too often; not restarting");
 			}
+			wm_update_bar(s);
 			server_notify_changed(s);
 		} else if (pid == s->launcher_pid) {
 			s->launcher_pid = 0;

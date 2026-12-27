@@ -516,6 +516,14 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 	t->geom = (struct wlr_box){0, 0, 800, 560};
 	t->title_dirty = true;
 	xdg->base->data = t;
+	if (xdg->app_id) {
+		if (strcmp(xdg->app_id, "polaris-bar") == 0)
+			t->is_bar = true;
+		else if (strcmp(xdg->app_id, "polaris-launcher") == 0)
+			t->is_launcher = true;
+		else if (strcmp(xdg->app_id, "polaris-settings") == 0)
+			t->is_settings = true;
+	}
 
 	t->frame_tree = wlr_scene_tree_create(s->layer_windows);
 	if (!t->frame_tree) {

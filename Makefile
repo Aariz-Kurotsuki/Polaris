@@ -8,7 +8,7 @@ WAYLAND_SCANNER ?= wayland-scanner
 BUILD ?= build
 CFLAGS ?= -O2 -g
 WARNINGS := -Wall -Wextra -Werror
-CPPFLAGS += -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -Isrc/common -I$(BUILD)/generated
+CPPFLAGS += -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -Isrc/common -Isrc/ui -I$(BUILD)/generated
 LDFLAGS ?=
 
 COMMON_PKGS := wayland-client cairo xkbcommon
@@ -65,15 +65,19 @@ $(BUILD)/obj/compositor/%.o: src/compositor/%.c $(BUILD)/generated/wlr-layer-she
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(WLROOTS_CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/obj/bar/%.o: src/bar/%.c
+$(BUILD)/obj/bar/%.o: src/bar/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/obj/launcher/%.o: src/launcher/%.c
+$(BUILD)/obj/launcher/%.o: src/launcher/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/obj/settings/%.o: src/settings/%.c
+$(BUILD)/obj/settings/%.o: src/settings/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/obj/ui/%.o: src/ui/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
 
@@ -100,14 +104,18 @@ COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS)
 $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(WLROOTS_LIBS) $(COMMON_LIBS) $(MATH_LIBS)
 
-$(BUILD)/polaris-bar: $(BUILD)/obj/bar/main.o $(BUILD)/libpolaris-common.a
-	$(CC) $(LDFLAGS) -o $@ $^ $(UI_LIBS)
+UI_SRCS := ui.c
+UI_OBJS := $(patsubst %.c,$(BUILD)/obj/ui/%.o,$(UI_SRCS))
+XDG_CLIENT_OBJS := $(BUILD)/obj/generated/xdg-shell-protocol.o
 
-$(BUILD)/polaris-launcher: $(BUILD)/obj/launcher/main.o $(BUILD)/libpolaris-common.a
-	$(CC) $(LDFLAGS) -o $@ $^ $(UI_LIBS)
+$(BUILD)/polaris-bar: $(BUILD)/obj/bar/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
-$(BUILD)/polaris-settings: $(BUILD)/obj/settings/main.o $(BUILD)/libpolaris-common.a
-	$(CC) $(LDFLAGS) -o $@ $^ $(UI_LIBS)
+$(BUILD)/polaris-launcher: $(BUILD)/obj/launcher/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+
+$(BUILD)/polaris-settings: $(BUILD)/obj/settings/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
 $(BUILD)/polaris-ctl: $(BUILD)/obj/ctl/main.o $(BUILD)/libpolaris-common.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(COMMON_LIBS)
@@ -137,6 +145,6 @@ clean:
 	rm -rf $(BUILD) $(BUILD)-asan
 
 -include $(COMMON_OBJS:.o=.d)
--include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/settings/% src/ctl/%,$(wildcard src/*/*.c)))
+-include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/settings/% src/ctl/% src/ui/%,$(wildcard src/*/*.c)))
 
 .PHONY: all test asan clean

@@ -46,6 +46,7 @@ bool pinned_remove(struct pinned_list *l, const char *id) {
 	for (int i = idx; i + 1 < l->count; i++)
 		l->ids[i] = l->ids[i + 1];
 	l->count--;
+	l->ids[l->count] = NULL;
 	return true;
 }
 

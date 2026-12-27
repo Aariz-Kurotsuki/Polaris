@@ -99,6 +99,8 @@ int main(int argc, char **argv) {
 		}
 		if (n < 0)
 			break;
+		if (n == 0)
+			continue;
 		if (strcmp(line, "ok") == 0) {
 			ok = true;
 			if (!subscribe)

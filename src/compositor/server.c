@@ -115,6 +115,13 @@ void server_reload(struct polaris_server *s) {
 	if (!ptheme_load(&s->theme, s->config.theme))
 		ptheme_load(&s->theme, "polestar");
 	s->use_alt = s->nested || strcmp(s->config.modifier, "alt") == 0;
+	pinned_list_free(&s->pinned);
+	if (!pinned_load(&s->pinned) || s->pinned.count == 0) {
+		if (s->pinned.count == 0 && s->config.pinned[0]) {
+			pinned_list_free(&s->pinned);
+			pinned_parse_csv(s->config.pinned, &s->pinned);
+		}
+	}
 	server_apply_keyboard_config(s);
 	server_output_apply_scale(s);
 	server_update_bg(s);

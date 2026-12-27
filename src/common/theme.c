@@ -55,10 +55,11 @@ bool ptheme_parse_color(const char *s, uint32_t fallback, uint32_t *out) {
 }
 
 void ptheme_rgba(uint32_t color, double *r, double *g, double *b, double *a) {
-	if (r) *r = ((color >> 16) & 0xff) / 255.0;
-	if (g) *g = ((color >> 8) & 0xff) / 255.0;
-	if (b) *b = (color & 0xff) / 255.0;
-	if (a) *a = ((color >> 24) & 0xff) / 255.0;
+	/* Colours are stored as 0xRRGGBBAA (#rrggbbaa). */
+	if (r) *r = ((color >> 24) & 0xff) / 255.0;
+	if (g) *g = ((color >> 16) & 0xff) / 255.0;
+	if (b) *b = ((color >> 8) & 0xff) / 255.0;
+	if (a) *a = (color & 0xff) / 255.0;
 }
 
 bool ptheme_load_file(struct ptheme *t, const char *path) {

@@ -1,6 +1,6 @@
 # Polaris progress
 
-## Checkpoint — M1 complete
+## Checkpoint — M5 complete
 
 - Goal: build Polaris (C99/Wayland WM + bar + launcher + settings + services) per `PLAN.md`.
 - Workspace: `/home/artix/Projects/atlas-wm`, branch `main` (SHA-256), origin
@@ -24,8 +24,8 @@
 | M2 | done | float/move/resize, snap 8 zones, maximize/restore, fullscreen, minimize/restore, tile, tiling toggle, workspaces, subscribe, errors — tested via polaris-ctl |
 | M3 | done | input: keybinds, Alt+Tab, pointer move/resize, borders |
 | M4 | done | config file + inotify reload + set-config |
-| M5 | next | bar client |
-| M6 | pending | launcher client |
+| M5 | done | bar client (polaris-bar): Start button, pinned apps, window tokens, status, clock; pin/unpin/pinned IPC |
+| M6 | next | launcher client (polaris-launcher) |
 | M7 | pending | bar status (workspace/window/title/clock) |
 | M8 | pending | lazy XWayland |
 | M9 | pending | docs, final state, README |
@@ -47,5 +47,21 @@
 - M4: `/tmp/polaris/test-m4.sh` normal + ASan pass: missing/empty/100KB garbage/2MB+100KB-line
   config, invalid/out-of-range values, inotify direct write, set-config write-back, unknown key
   error, config as directory, reload, spawn afterwards; compositor rc=0 throughout.
+- M5: /tmp/polaris/test-m5.sh (normal + ASan/UBSan) and /tmp/polaris/test-m5-stress.sh pass:
+  bar auto-starts/maps at output width x (bar_height * ui_scale); pin/unpin/pinned canonicalise
+  and persist under $XDG_STATE_HOME/polaris/pinned (0600); invalid desktop rejected; bar
+  SIGKILL restarts and re-maps (5/min cap verified: "bar crashed too often" stops restarting and
+  bar height returns to 0); live ui_scale/bar_height reload re-maps bar and reflows tiles;
+  unicode/CJK/Cyrillic and very long titles ellipsize; 17 windows fit in the bar; screenshot
+  PNGs inspected visually.
+  Fixed during M5: screenshot path read the right buffer (wlroots 0.20 wlr_scene_output_build_state
+  renders into the output swapchain and puts the buffer in state.buffer); ptheme_rgba channel
+  order was wrong (colours are #rrggbbaa, not ARGB) which shifted every colour; UI toolkit
+  deadlocked when the compositor still held its only buffer (now keeps up to 3 in-flight
+  buffers); IPC server treated a partial line as an empty command and flooded "err empty command";
+  bar role detected at toplevel create so the first configure has the right size; build-*/
+  untracked from git.
+- M5 NOT verified yet: mouse/keyboard clicks in the bar (no pointer injection tool in the
+  headless session); bar click logic reviewed only.
 - M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
   pointer interactions, titlebar button clicks, multi-output, XWayland.

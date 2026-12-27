@@ -290,40 +290,6 @@ void ipc_broadcast_snapshot(struct polaris_server *s) {
 
 /* ------------------------------------------------------------------ screenshot */
 
-struct shot_buffer {
-	struct wlr_buffer base;
-	void *data;
-	size_t size;
-	int width, height, stride;
-};
-
-static void shot_buffer_destroy(struct wlr_buffer *buf) {
-	struct shot_buffer *b = wl_container_of(buf, b, base);
-	wlr_buffer_finish(&b->base);
-	free(b->data);
-	free(b);
-}
-
-static bool shot_begin_access(struct wlr_buffer *buf, uint32_t flags, void **data,
-		uint32_t *format, size_t *stride) {
-	(void)flags;
-	struct shot_buffer *b = wl_container_of(buf, b, base);
-	*data = b->data;
-	*format = DRM_FORMAT_ARGB8888;
-	*stride = (size_t)b->stride;
-	return true;
-}
-
-static void shot_end_access(struct wlr_buffer *buf) {
-	(void)buf;
-}
-
-static const struct wlr_buffer_impl shot_impl = {
-	.destroy = shot_buffer_destroy,
-	.begin_data_ptr_access = shot_begin_access,
-	.end_data_ptr_access = shot_end_access,
-};
-
 bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap) {
 	if (!s || !path || !*path) {
 		snprintf(err, errcap, "missing path");
@@ -340,45 +306,47 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 		snprintf(err, errcap, "bad output size");
 		return false;
 	}
-	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, w);
-	if (stride <= 0 || (size_t)stride > SIZE_MAX / (size_t)h) {
-		snprintf(err, errcap, "bad stride");
-		return false;
-	}
-	struct shot_buffer *sb = xcalloc(1, sizeof(*sb));
-	sb->width = w;
-	sb->height = h;
-	sb->stride = stride;
-	sb->size = (size_t)stride * (size_t)h;
-	sb->data = xcalloc(1, sb->size);
-	wlr_buffer_init(&sb->base, &shot_impl, w, h);
 
+	/* wlr_scene_output_build_state renders into the output's swapchain and
+	 * publishes the rendered buffer in state.buffer. */
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
-	wlr_output_state_set_buffer(&state, &sb->base);
 	bool rendered = wlr_scene_output_build_state(po->scene_output, &state, NULL);
-	wlr_output_state_finish(&state);
-	if (!rendered) {
-		/* Fall back to a direct cairo-rendered path is not available; report. */
-		wlr_buffer_drop(&sb->base);
+	if (!rendered || !state.buffer) {
+		wlr_output_state_finish(&state);
 		snprintf(err, errcap, "render failed");
 		return false;
 	}
-
-	cairo_surface_t *surface = cairo_image_surface_create_for_data(
-		(unsigned char *)sb->data, CAIRO_FORMAT_ARGB32, w, h, stride);
-	if (!surface || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-		if (surface)
-			cairo_surface_destroy(surface);
-		wlr_buffer_drop(&sb->base);
-		snprintf(err, errcap, "cairo surface failed");
+	void *data = NULL;
+	uint32_t format = 0;
+	size_t stride = 0;
+	if (!wlr_buffer_begin_data_ptr_access(state.buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+			&data, &format, &stride) || !data) {
+		wlr_output_state_finish(&state);
+		snprintf(err, errcap, "buffer access failed");
 		return false;
 	}
-	cairo_surface_mark_dirty(surface);
-	cairo_status_t st = cairo_surface_write_to_png(surface, path);
-	cairo_surface_destroy(surface);
-	wlr_buffer_drop(&sb->base);
-	if (st != CAIRO_STATUS_SUCCESS) {
+	int bw = state.buffer->width;
+	int bh = state.buffer->height;
+	if (bw <= 0 || bh <= 0 || bw > 16384 || bh > 16384 ||
+		stride < (size_t)bw * 4) {
+		wlr_buffer_end_data_ptr_access(state.buffer);
+		wlr_output_state_finish(&state);
+		snprintf(err, errcap, "bad buffer");
+		return false;
+	}
+	cairo_surface_t *surface = cairo_image_surface_create_for_data((unsigned char *)data,
+		CAIRO_FORMAT_ARGB32, bw, bh, (int)stride);
+	bool ok = false;
+	if (surface && cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
+		cairo_surface_mark_dirty(surface);
+		ok = cairo_surface_write_to_png(surface, path) == CAIRO_STATUS_SUCCESS;
+	}
+	if (surface)
+		cairo_surface_destroy(surface);
+	wlr_buffer_end_data_ptr_access(state.buffer);
+	wlr_output_state_finish(&state);
+	if (!ok) {
 		snprintf(err, errcap, "write failed");
 		return false;
 	}
@@ -665,6 +633,65 @@ static void handle_command(struct ipc_client *c, char *line) {
 			}
 			free(val);
 		}
+	} else if (strcmp(cmd, "pin") == 0 || strcmp(cmd, "unpin") == 0) {
+		bool adding = strcmp(cmd, "pin") == 0;
+		if (argc != 2 || !argv[1][0] || strlen(argv[1]) > 200) {
+			client_err(c, adding ? "usage: pin <desktop-id>" : "usage: unpin <desktop-id>");
+		} else if (!adding) {
+			int before = s->pinned.count;
+			if (!pinned_remove(&s->pinned, argv[1])) {
+				char *with_suffix = xasprintf("%s.desktop", argv[1]);
+				bool removed = pinned_remove(&s->pinned, with_suffix);
+				free(with_suffix);
+				if (!removed) {
+					client_err(c, "not pinned");
+					free(orig);
+					return;
+				}
+			}
+			(void)before;
+			if (!pinned_save(&s->pinned)) {
+				pinned_add(&s->pinned, argv[1]);
+				client_err(c, "cannot save pins");
+			} else {
+				server_notify_changed(s);
+				client_ok(c);
+			}
+		} else if (pinned_index_of(&s->pinned, argv[1]) >= 0) {
+			client_ok(c);
+		} else if (strpbrk(argv[1], " \t\r\n")) {
+			client_err(c, "bad desktop id");
+		} else {
+			struct desktop_list list;
+			memset(&list, 0, sizeof(list));
+			desktop_list_load(&list);
+			struct desktop_entry *e = desktop_list_find(&list, argv[1]);
+			char *with_suffix = NULL;
+			if (!e) {
+				with_suffix = xasprintf("%s.desktop", argv[1]);
+				e = desktop_list_find(&list, with_suffix);
+			}
+			if (!e) {
+				client_err(c, "desktop entry not found");
+			} else if (s->pinned.count >= 32) {
+				client_err(c, "too many pins");
+			} else if (!pinned_add(&s->pinned, e->id)) {
+				client_err(c, "out of memory");
+			} else if (!pinned_save(&s->pinned)) {
+				pinned_remove(&s->pinned, e->id);
+				client_err(c, "cannot save pins");
+			} else {
+				server_notify_changed(s);
+				client_ok(c);
+			}
+			free(with_suffix);
+			desktop_list_free(&list);
+		}
+	} else if (strcmp(cmd, "pinned") == 0) {
+		char *csv = pinned_join_csv(&s->pinned);
+		client_reply(c, "pins %s\n", csv ? csv : "");
+		free(csv);
+		client_ok(c);
 	} else if (strcmp(cmd, "subscribe") == 0) {
 		c->subscribed = true;
 		client_ok(c);
@@ -714,6 +741,8 @@ static int client_readable_cb(int fd, uint32_t mask, void *data) {
 		}
 		if (n < 0)
 			break;
+		if (n == 0)
+			break; /* partial line: need more data */
 		handle_command(c, line);
 		if (c->closing) {
 			ipc_client_close(c);
