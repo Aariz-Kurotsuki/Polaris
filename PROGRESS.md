@@ -22,8 +22,8 @@
 | M0 | done | scaffold, common lib, unit tests (`make test`), commit c1ee484 pushed |
 | M1 | done | headless compositor, xdg-shell toplevels, tiling master/stack, titlebar, IPC, state.json, appearance.json, polaris-ctl |
 | M2 | done | float/move/resize, snap 8 zones, maximize/restore, fullscreen, minimize/restore, tile, tiling toggle, workspaces, subscribe, errors — tested via polaris-ctl |
-| M3 | next | input: keybinds, Alt+Tab, pointer move/resize, borders |
-| M4 | pending | config file + inotify reload + set-config |
+| M3 | done | input: keybinds, Alt+Tab, pointer move/resize, borders |
+| M4 | next | config file + inotify reload + set-config |
 | M5 | pending | bar client |
 | M6 | pending | launcher client |
 | M7 | pending | bar status (workspace/window/title/clock) |
@@ -41,5 +41,8 @@
   at 1268x708+6+6; compositor rc=0 on quit; log clean.
 - M2: `/tmp/polaris/test-m2.sh` normal + ASan/UBSan builds both pass; compositor rc=0, no
   sanitizer reports. Fixed infinite self-recursion in xdg configure helper wrappers.
+- M3: `/tmp/polaris/test-m3.sh` normal + ASan pass: 0/1/2/10 windows tiled with no overlaps,
+  gaps=0 then live gaps=8 (inner + outer), per-workspace tiling, empty ws2/ws9, single window fills
+  area.
 - M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
   pointer interactions, titlebar button clicks, multi-output, XWayland.
