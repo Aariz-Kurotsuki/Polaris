@@ -8,6 +8,7 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-bar` — the top bar (start menu, pinned apps, window list, clock, status).
 - `polaris-launcher` — application menu and type-to-find launcher.
 - `polaris-settings` — settings window for appearance, input, display and apps.
+- `polaris-clock` — clock and alarm app (default 05:00, loud alarm, `--alarm HH:MM[:SS]`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client.
 
 ## Status
@@ -57,6 +58,8 @@ Polaris publishes its state for the other ATLAS projects:
   bar height, config values). Readable while Polaris is stopped.
 - `$XDG_RUNTIME_DIR/polaris/ipc.sock` — line-oriented control and event socket
   (`polaris-ctl status --json` is the easy hook; `polaris-ctl subscribe` gives live events).
+
+- `~/.cache/polaris/clock.json` — `polaris-clock` time, alarm time, alarm_enabled and ringing. Optional.
 
 One-line hook for other nodes: `polaris-ctl --json status` prints the same live state that
 `~/.cache/polaris/state.json` holds. When Polaris is not running, `polaris --status [--json]`
