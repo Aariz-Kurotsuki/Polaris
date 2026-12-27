@@ -19,7 +19,7 @@
 #include <xkbcommon/xkbcommon-compose.h>
 
 #define S_MAX_THEMES 16
-#define S_MAX_BINDS 8
+#define S_MAX_BINDS 10
 
 enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND };
 
@@ -73,6 +73,7 @@ static const struct srow rows_keybinds[] = {
 	{ "Fullscreen", "fullscreen", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Reload config", "reload", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Quit Polaris", "quit", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Screenshot", "screenshot", K_KEYBIND, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_apps[] = {
 	{ "Pinned apps (CSV ids)", "pinned", K_TEXT, 0, 0, 0, NULL, 0 },
@@ -95,10 +96,11 @@ static const struct ssection sections[] = {
 #define S_NSECTIONS ((int)(sizeof(sections) / sizeof(sections[0])))
 
 static const char *const bind_actions[S_MAX_BINDS] = {
-	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit", NULL
+	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
+	"screenshot", NULL
 };
 static const char *const bind_defaults[S_MAX_BINDS] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", NULL
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", NULL
 };
 
 struct settings_state {

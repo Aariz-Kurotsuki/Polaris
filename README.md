@@ -69,7 +69,7 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   `--yes` the request is refused with a confirmation message. `logout` quits the
   compositor; the other actions run `systemctl --no-ask-password <action>` directly
   (no shell, no sudo).
-- **Screenshots** — `polaris-ctl screenshot [path]`. Without a path the file goes to
+- **Screenshots** — `Super+S` or `polaris-ctl screenshot [path]`. Without a path the file goes to
   `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it exists, else `$HOME`,
   named `polaris-YYYYMMDD-HHMMSS.png`.
 

@@ -17,6 +17,7 @@ key overrides this.
 | `Super+T` | toggle tiling on the current workspace |
 | `Super+1..9` | go to workspace 1..9 |
 | `Super+Shift+1..9` | move focused window to workspace 1..9 |
+| `Super+S` | take a screenshot (saved to the pictures directory) |
 | `Super+F` | toggle fullscreen |
 | `Super+Shift+R` | reload configuration, theme and pins |
 | `Super+Shift+E` | exit Polaris |
@@ -58,8 +59,8 @@ key overrides this.
 
 The `keybinds` key overrides the key for the configurable actions. Format:
 `action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
-are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload` and `quit`
-(defaults `Return`, `d`, `q`, `t`, `f`, `Shift+r`, `Shift+e`). Example:
+are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit` and
+`screenshot` (defaults `Return`, `d`, `q`, `t`, `f`, `Shift+r`, `Shift+e`, `s`). Example:
 
     keybinds = launcher=w;quit=Shift+x
 

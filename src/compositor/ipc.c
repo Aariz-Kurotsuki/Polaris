@@ -319,6 +319,13 @@ static char *default_screenshot_path(void) {
 	return path;
 }
 
+bool ipc_screenshot_default(struct polaris_server *s, char *err, size_t errcap) {
+	char *path = default_screenshot_path();
+	bool ok = ipc_screenshot(s, path, err, errcap);
+	free(path);
+	return ok;
+}
+
 bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap) {
 	if (!s || !path || !*path) {
 		snprintf(err, errcap, "missing path");

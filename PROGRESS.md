@@ -149,3 +149,6 @@
   the machine; only logout and refusal paths exercised), clipboard with real desktop apps
   beyond the test client, idle screen-blanking (only the idle flag is implemented),
   autostart already covered in M4.
+  Follow-up: `screenshot` configurable keybind action added (default Super+S, key name "s");
+  Settings Keybinds section lists it; --print shows screenshot = Super+S, override p shows Super+P;
+  test-settings.sh normal passes; key press itself still needs input injection to verify.

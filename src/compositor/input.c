@@ -356,14 +356,15 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 
 enum bind_action {
 	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
-	BA_COUNT
+	BA_SCREENSHOT, BA_COUNT
 };
 
 static const char *const bind_action_names[BA_COUNT] = {
-	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit"
+	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
+	"screenshot"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e"
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s"
 };
 
 static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
@@ -444,6 +445,12 @@ static bool run_binding(struct polaris_server *s, int act) {
 	case BA_QUIT:
 		server_request_quit(s);
 		return true;
+	case BA_SCREENSHOT: {
+		char err[128] = "";
+		if (!ipc_screenshot_default(s, err, sizeof(err)))
+			LOG_WARN("screenshot: %s", err[0] ? err : "failed");
+		return true;
+	}
 	default:
 		return false;
 	}

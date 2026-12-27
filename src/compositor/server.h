@@ -445,6 +445,7 @@ char *ipc_state_json(struct polaris_server *s);
 void ipc_broadcast_snapshot(struct polaris_server *s);
 void ipc_client_close(struct ipc_client *client);
 bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap);
+bool ipc_screenshot_default(struct polaris_server *s, char *err, size_t errcap);
 
 /* state.c */
 bool server_state_write(struct polaris_server *s, const char *json);
