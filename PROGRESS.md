@@ -23,8 +23,8 @@
 | M1 | done | headless compositor, xdg-shell toplevels, tiling master/stack, titlebar, IPC, state.json, appearance.json, polaris-ctl |
 | M2 | done | float/move/resize, snap 8 zones, maximize/restore, fullscreen, minimize/restore, tile, tiling toggle, workspaces, subscribe, errors — tested via polaris-ctl |
 | M3 | done | input: keybinds, Alt+Tab, pointer move/resize, borders |
-| M4 | next | config file + inotify reload + set-config |
-| M5 | pending | bar client |
+| M4 | done | config file + inotify reload + set-config |
+| M5 | next | bar client |
 | M6 | pending | launcher client |
 | M7 | pending | bar status (workspace/window/title/clock) |
 | M8 | pending | lazy XWayland |
@@ -44,5 +44,8 @@
 - M3: `/tmp/polaris/test-m3.sh` normal + ASan pass: 0/1/2/10 windows tiled with no overlaps,
   gaps=0 then live gaps=8 (inner + outer), per-workspace tiling, empty ws2/ws9, single window fills
   area.
+- M4: `/tmp/polaris/test-m4.sh` normal + ASan pass: missing/empty/100KB garbage/2MB+100KB-line
+  config, invalid/out-of-range values, inotify direct write, set-config write-back, unknown key
+  error, config as directory, reload, spawn afterwards; compositor rc=0 throughout.
 - M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
   pointer interactions, titlebar button clicks, multi-output, XWayland.

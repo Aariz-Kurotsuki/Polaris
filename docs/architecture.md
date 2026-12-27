@@ -62,7 +62,9 @@ end
 
 ## Files
 
-- `~/.config/polaris/config` — `key = value` settings.
+- `~/.config/polaris/config` — `key = value` settings. Unknown keys ignored; values clamped;
+  files larger than 256 KiB are read only up to the limit and lines longer than 1 KiB are ignored.
+  `tiling` sets the startup mode of workspaces; runtime per-workspace toggles are not written back.
 - `~/.config/polaris/theme` — theme colours and font.
 - `~/.local/state/polaris/pinned` — one desktop id per line, written atomically.
 - `~/.local/state/polaris/appearance.json` — published appearance for ATLAS apps.
