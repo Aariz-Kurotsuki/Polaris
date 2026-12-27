@@ -22,14 +22,14 @@
 | M0 | done | scaffold, common lib, unit tests (`make test`), commit c1ee484 pushed |
 | M1 | done | headless compositor, xdg-shell toplevels, tiling master/stack, titlebar, IPC, state.json, appearance.json, polaris-ctl |
 | M2 | done | float/move/resize, snap 8 zones, maximize/restore, fullscreen, minimize/restore, tile, tiling toggle, workspaces, subscribe, errors — tested via polaris-ctl |
-| M3 | done | input: keybinds, Alt+Tab, pointer move/resize, borders |
+| M3 | done | input: keybinds, Alt+Tab, pointer move/resize, borders; configurable `keybinds`, live libinput touchpad/mouse keys, pointer device list cleanup |
 | M4 | done | config file + inotify reload + set-config |
 | M5 | done | bar client (polaris-bar): Start button, pinned apps, window tokens, status, clock; pin/unpin/pinned IPC |
 | M6 | done | launcher client (polaris-launcher): apps search + menu with pinned chips; compositor-owned geometry scales with ui_scale; Esc/Enter/click launch via spawn-desktop |
 | M7 | done | bar status: volume (wpctl/pactl fallback), network (sysfs wifi/eth/down), battery (sysfs, charging +), clock; 5s refresh, items hide when sources missing |
 | M8 | done | lazy XWayland (auto|off), X11 toplevel management, override-redirect overlay, DISPLAY propagation |
 | M9 | done | cached state readable while stopped: `polaris --status [--json]`, `polaris-ctl --status`, README Integration |
-| Settings | pending | `polaris-settings` client |
+| Settings | done | `polaris-settings` UI: sections Appearance/Display/Input/Keybinds/Apps/System, live set-config edits, key capture, theme discovery, `--print`/`--section` |
 | Services | pending | notifications, screenshot, clipboard history (memory-only), autostart, power menu, idle, lid |
 | Clock app | done | `polaris-clock`: big clock + date, alarm (default 05:00), synthesized loud WAV, UI + no-window daemon, clock.json; launched live for 05:00 |
 
@@ -120,3 +120,14 @@
   session with XDG cache/state/config under /tmp/polaris/clock-live for the 05:00 alarm;
   fallback systemd timer left in place as backup. Clock ticks/keys (Space toggle, arrows
   adjust, click dismiss) verified by code review only — no injection tool.
+
+- Settings/keybinds/touchpad: /tmp/polaris/test-settings.sh (normal + ASan/UBSan) passes:
+  version; --print defaults (ui_scale 1.00, terminal Super+Return, touchpad on); --section
+  works and unknown section rejected; config overrides (theme night, ui_scale 1.10,
+  launcher=w, quit=Shift+x, touchpad off) reflected; settings window maps as Polaris
+  Settings with app_id polaris-settings at 760x560; screenshot OCR reads Appearance/UI
+  scale (preprocessed with magick+tesseract); set-config keybinds and
+  touchpad_tap_to_click accepted and persisted to config; bogus key rejected; compositor
+  rc=0, no sanitizer reports. Pointer nodes now freed with listeners removed at shutdown.
+  NOT verified: real pointer/keyboard injection into the settings window (no injection
+  tool available); touchpad keys on real hardware; key capture with a physical keyboard.

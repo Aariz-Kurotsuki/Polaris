@@ -7,7 +7,7 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris` — the compositor/window manager (wlroots scene graph).
 - `polaris-bar` — the top bar (start menu, pinned apps, window list, clock, status).
 - `polaris-launcher` — application menu and type-to-find launcher.
-- `polaris-settings` — settings window for appearance, input, display and apps.
+- `polaris-settings` — settings window for appearance, display, input, keybinds, apps and system (live edits; `--print`, `--section NAME`).
 - `polaris-clock` — clock and alarm app (default 05:00, loud alarm, `--alarm HH:MM[:SS]`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client.
 
@@ -37,7 +37,13 @@ make asan       # sanitizer build in build-asan/
   the running desktop.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
-`~/.config/polaris/config`, themes in `~/.config/polaris/theme`.
+`~/.config/polaris/config`, themes in `~/.config/polaris/themes/` (built-in `polestar`).
+
+Run `polaris-settings` inside the session to change settings live: arrow keys select and
+adjust, Enter edits text or captures a keybinding, Tab switches sections, Esc closes.
+`polaris-settings --print` prints every setting and binding; `--section Keybinds` opens
+a section directly. Changes are sent through the compositor's `set-config` IPC and
+written to the config file; with no compositor running the file is written directly.
 
 ## Documentation
 

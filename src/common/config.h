@@ -19,6 +19,7 @@ struct pconfig {
 	char wallpaper[512];
 	char pinned[1024];
 	char autostart[1024];
+	char keybinds[512];          /* optional action=key;... overrides */
 	double output_scale;
 	bool mouse_natural_scroll;
 	bool touchpad_natural_scroll;

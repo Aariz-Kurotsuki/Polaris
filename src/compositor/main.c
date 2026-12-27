@@ -232,6 +232,7 @@ int main(int argc, char **argv) {
 	wl_list_init(&s->outputs);
 	wl_list_init(&s->toplevels);
 	wl_list_init(&s->keyboards);
+	wl_list_init(&s->pointers);
 	wl_list_init(&s->ipc_clients);
 	for (int i = 0; i < POLARIS_WORKSPACES; i++) {
 		wl_list_init(&s->workspaces[i].windows);
@@ -333,6 +334,12 @@ int main(int argc, char **argv) {
 		wl_list_remove(&s->seat_request_set_cursor.link);
 		wl_list_remove(&s->seat_request_set_selection.link);
 		wl_list_remove(&s->seat_request_set_primary_selection.link);
+	}
+	while (!wl_list_empty(&s->pointers)) {
+		struct polaris_pointer *pp = wl_container_of(s->pointers.next, pp, link);
+		wl_list_remove(&pp->destroy.link);
+		wl_list_remove(&pp->link);
+		free(pp);
 	}
 	if (s->display) {
 		wl_list_remove(&s->new_xdg_toplevel.link);

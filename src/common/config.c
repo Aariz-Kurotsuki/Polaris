@@ -31,6 +31,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->wallpaper[0] = 0;
 	c->pinned[0] = 0;
 	c->autostart[0] = 0;
+	c->keybinds[0] = 0;
 	c->output_scale = 1.0;
 	c->mouse_natural_scroll = false;
 	c->touchpad_natural_scroll = false;
@@ -80,6 +81,8 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		copy_str(c->pinned, sizeof(c->pinned), value);
 	} else if (strcmp(key, "autostart") == 0) {
 		copy_str(c->autostart, sizeof(c->autostart), value);
+	} else if (strcmp(key, "keybinds") == 0) {
+		copy_str(c->keybinds, sizeof(c->keybinds), value);
 	} else if (strcmp(key, "output_scale") == 0) {
 		c->output_scale = parse_double(value, c->output_scale, 0.5, 4.0);
 	} else if (strcmp(key, "mouse_natural_scroll") == 0) {
@@ -164,6 +167,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "wallpaper") == 0) copy_str(out, cap, c->wallpaper);
 	else if (strcmp(key, "pinned") == 0) copy_str(out, cap, c->pinned);
 	else if (strcmp(key, "autostart") == 0) copy_str(out, cap, c->autostart);
+	else if (strcmp(key, "keybinds") == 0) copy_str(out, cap, c->keybinds);
 	else if (strcmp(key, "output_scale") == 0) snprintf(out, cap, "%.2f", c->output_scale);
 	else if (strcmp(key, "mouse_natural_scroll") == 0) copy_str(out, cap, c->mouse_natural_scroll ? "on" : "off");
 	else if (strcmp(key, "touchpad_natural_scroll") == 0) copy_str(out, cap, c->touchpad_natural_scroll ? "on" : "off");

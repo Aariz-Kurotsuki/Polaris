@@ -2,6 +2,8 @@
 #include "util.h"
 #include "log.h"
 
+#include <libinput.h>
+#include <wlr/backend/libinput.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdlib.h>
@@ -343,6 +345,104 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 	wlr_seat_keyboard_notify_modifiers(s->seat, &pk->wlr_keyboard->modifiers);
 }
 
+
+/* ---------------------------------------------------------- configurable keybinds */
+
+enum bind_action {
+	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
+	BA_COUNT
+};
+
+static const char *const bind_action_names[BA_COUNT] = {
+	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit"
+};
+static const char *const bind_action_defaults[BA_COUNT] = {
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e"
+};
+
+static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
+	if (!spec || !*spec)
+		return false;
+	bool sh = false;
+	if (strncmp(spec, "Shift+", 6) == 0) {
+		sh = true;
+		spec += 6;
+	}
+	xkb_keysym_t ks = xkb_keysym_from_name(spec, XKB_KEYSYM_NO_FLAGS);
+	if (ks == XKB_KEY_NoSymbol)
+		return false;
+	*shift = sh;
+	*sym = ks;
+	return true;
+}
+
+static int match_binding(struct polaris_server *s, bool shift, xkb_keysym_t sym) {
+	if (!s)
+		return -1;
+	for (int i = 0; i < BA_COUNT; i++) {
+		const char *spec = bind_action_defaults[i];
+		char *copy = s->config.keybinds[0] ? xstrdup(s->config.keybinds) : NULL;
+		if (copy) {
+			char *save = NULL;
+			for (char *part = strtok_r(copy, ";", &save); part;
+					part = strtok_r(NULL, ";", &save)) {
+				char *eq = strchr(part, '=');
+				if (!eq)
+					continue;
+				*eq = 0;
+				char *name = trim_inplace(part);
+				char *val = trim_inplace(eq + 1);
+				if (strcmp(name, bind_action_names[i]) == 0 && *val)
+					spec = val;
+			}
+		}
+		bool bsh = false;
+		xkb_keysym_t bsym = XKB_KEY_NoSymbol;
+		if (!bind_parse_spec(spec, &bsh, &bsym))
+			bind_parse_spec(bind_action_defaults[i], &bsh, &bsym);
+		bool hit = (bsh == shift && bsym == sym);
+		free(copy);
+		if (hit)
+			return i;
+	}
+	return -1;
+}
+
+static bool run_binding(struct polaris_server *s, int act) {
+	struct polaris_toplevel *f = s->focused;
+	switch (act) {
+	case BA_TERMINAL: {
+		char *term = server_default_terminal(s);
+		if (term && *term)
+			server_spawn_line(s, term, NULL);
+		free(term);
+		return true;
+	}
+	case BA_LAUNCHER:
+		server_toggle_launcher(s, false);
+		return true;
+	case BA_CLOSE:
+		if (f)
+			wm_toplevel_close(f);
+		return true;
+	case BA_TILING:
+		wm_toggle_tiling(s);
+		return true;
+	case BA_FULLSCREEN:
+		if (f)
+			wm_toplevel_set_fullscreen(f, !f->fullscreen);
+		return true;
+	case BA_RELOAD:
+		server_reload(s);
+		return true;
+	case BA_QUIT:
+		server_request_quit(s);
+		return true;
+	default:
+		return false;
+	}
+}
+
 static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xkb_keysym_t sym) {
 	bool shift = server_shift_active(kb);
 	struct polaris_toplevel *f = s->focused;
@@ -352,49 +452,10 @@ static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xk
 			/* fallthrough for launcher-specific handling below */
 		}
 	}
+	int act = match_binding(s, shift, sym);
+	if (act >= 0)
+		return run_binding(s, act);
 	switch (sym) {
-	case XKB_KEY_Return:
-	case XKB_KEY_KP_Enter: {
-		if (shift)
-			return false;
-		char *term = server_default_terminal(s);
-		if (term && *term)
-			server_spawn_line(s, term, NULL);
-		free(term);
-		return true;
-	}
-	case XKB_KEY_q:
-		if (shift)
-			return false;
-		if (f)
-			wm_toplevel_close(f);
-		return true;
-	case XKB_KEY_d:
-		if (shift)
-			return false;
-		server_toggle_launcher(s, false);
-		return true;
-	case XKB_KEY_t:
-		if (shift)
-			return false;
-		wm_toggle_tiling(s);
-		return true;
-	case XKB_KEY_f:
-		if (shift)
-			return false;
-		if (f)
-			wm_toplevel_set_fullscreen(f, !f->fullscreen);
-		return true;
-	case XKB_KEY_e:
-		if (!shift)
-			return false;
-		server_request_quit(s);
-		return true;
-	case XKB_KEY_r:
-		if (!shift)
-			return false;
-		server_reload(s);
-		return true;
 	case XKB_KEY_Tab:
 		wm_focus_next(s, shift);
 		return true;
@@ -586,6 +647,40 @@ void server_apply_keyboard_config(struct polaris_server *s) {
 	}
 }
 
+static void apply_pointer_dev(struct polaris_server *s, struct wlr_input_device *dev) {
+	if (!s || !dev || dev->type != WLR_INPUT_DEVICE_POINTER)
+		return;
+	if (!wlr_input_device_is_libinput(dev))
+		return;
+	struct libinput_device *ld = wlr_libinput_get_device_handle(dev);
+	if (!ld)
+		return;
+	if (libinput_device_config_tap_get_finger_count(ld) > 0) {
+		libinput_device_config_tap_set_enabled(ld, s->config.touchpad_tap_to_click
+			? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
+		libinput_device_config_scroll_set_natural_scroll_enabled(ld,
+			s->config.touchpad_natural_scroll);
+	}
+}
+
+void server_apply_pointer_config(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_pointer *pp;
+	wl_list_for_each(pp, &s->pointers, link) {
+		if (pp->dev)
+			apply_pointer_dev(s, pp->dev);
+	}
+}
+
+static void pointer_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_pointer *pp = wl_container_of(listener, pp, destroy);
+	wl_list_remove(&pp->destroy.link);
+	wl_list_remove(&pp->link);
+	free(pp);
+}
+
 static void handle_new_input(struct wl_listener *listener, void *data) {
 	struct polaris_server *s = wl_container_of(listener, s, new_input);
 	struct wlr_input_device *dev = data;
@@ -615,6 +710,15 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 		struct wlr_pointer *ptr = wlr_pointer_from_input_device(dev);
 		if (ptr && s->cursor)
 			wlr_cursor_attach_input_device(s->cursor, dev);
+		struct polaris_pointer *pp = xcalloc(1, sizeof(*pp));
+		if (pp) {
+			pp->server = s;
+			pp->dev = dev;
+			pp->destroy.notify = pointer_destroy;
+			wl_signal_add(&dev->events.destroy, &pp->destroy);
+			wl_list_insert(&s->pointers, &pp->link);
+		}
+		apply_pointer_dev(s, dev);
 		break;
 	}
 	default:

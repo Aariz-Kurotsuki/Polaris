@@ -170,6 +170,13 @@ struct polaris_keyboard {
 	struct wl_listener destroy;
 };
 
+struct polaris_pointer {
+	struct wl_list link;
+	struct polaris_server *server;
+	struct wlr_input_device *dev;
+	struct wl_listener destroy;
+};
+
 struct ipc_client {
 	struct wl_list link;
 	struct polaris_server *server;
@@ -234,6 +241,7 @@ struct polaris_server {
 	struct wl_listener seat_request_set_selection;
 	struct wl_listener seat_request_set_primary_selection;
 	struct wl_list keyboards;
+	struct wl_list pointers;
 
 	struct wl_list toplevels;
 	struct polaris_workspace workspaces[POLARIS_WORKSPACES];
@@ -336,6 +344,7 @@ void server_cursor_update(struct polaris_server *s);
 bool server_mod_active(struct polaris_server *s, struct wlr_keyboard *kb);
 bool server_shift_active(struct wlr_keyboard *kb);
 void server_apply_keyboard_config(struct polaris_server *s);
+void server_apply_pointer_config(struct polaris_server *s);
 
 /* xdg.c */
 void server_xdg_init(struct polaris_server *s);

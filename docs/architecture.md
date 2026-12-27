@@ -24,7 +24,11 @@ settings are regular xdg-shell clients using reserved app_ids:
   height `bar_height * ui_scale`. Its area is excluded from the tiling work area.
 - `polaris-launcher`: centred overlay, sized by the compositor in proportion to the output,
   focused while open; `Esc` closes it.
-- `polaris-settings`: ordinary floating window.
+- `polaris-settings`: ordinary floating window (760x560 before `ui_scale`), sections
+  Appearance/Display/Input/Keybinds/Apps/System. Edits are applied live through
+  `set-config` (or written to the config file when the compositor is not running);
+  keybinding rows capture the next key press. Themes are discovered from
+  `~/.config/polaris/themes/` plus the built-in `polestar`.
 
 Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output clients
 work at the wlroots global level only where no XML is required to create them. Polaris'
@@ -102,7 +106,7 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 - `~/.config/polaris/config` — `key = value` settings. Unknown keys ignored; values clamped;
   files larger than 256 KiB are read only up to the limit and lines longer than 1 KiB are ignored.
   `tiling` sets the startup mode of workspaces; runtime per-workspace toggles are not written back.
-- `~/.config/polaris/theme` — theme colours and font.
+- `~/.config/polaris/themes/<name>` — theme colours and font (built-in `polestar`).
 - `~/.local/state/polaris/pinned` — one desktop id per line, written atomically.
 - `~/.local/state/polaris/appearance.json` — published appearance for ATLAS apps.
 - `~/.cache/polaris/state.json` — versioned state, written only when it changes.

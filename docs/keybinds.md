@@ -29,6 +29,7 @@ key overrides this.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `keybinds` | defaults | override action keys: `action=key;...` (see below) |
 | `modifier` | `super` (nested: `alt`) | modifier for key bindings |
 | `terminal` | `foot` | terminal command for `Super+Enter` |
 | `bar_height` | `28` | bar height in logical pixels before `ui_scale` |
@@ -51,3 +52,21 @@ key overrides this.
 | `lock_enabled` | `off` | lock screen service (off unless explicitly enabled) |
 | `idle_timeout` | `0` | idle seconds before screen-off blank (0 = off) |
 | `lid_action` | `ignore` | `ignore`, `suspend` or `lock` when the lid closes |
+
+
+## Configurable actions
+
+The `keybinds` key overrides the key for the configurable actions. Format:
+`action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
+are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload` and `quit`
+(defaults `Return`, `d`, `q`, `t`, `f`, `Shift+r`, `Shift+e`). Example:
+
+    keybinds = launcher=w;quit=Shift+x
+
+The active modifier (`Super` or `Alt`) still applies. Unknown actions or keys fall back
+to the default for that action. The Settings window (Keybinds section) captures keys
+and writes this value through `set-config`.
+
+Mouse and touchpad keys (`mouse_natural_scroll`, `touchpad_natural_scroll`,
+`touchpad_tap_to_click`) and keyboard repeat keys are applied live on reload and via
+`set-config` to existing libinput devices, and stored for devices connected later.
