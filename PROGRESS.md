@@ -1,6 +1,6 @@
 # Polaris progress
 
-## Checkpoint — M5 complete
+## Checkpoint — M6 complete
 
 - Goal: build Polaris (C99/Wayland WM + bar + launcher + settings + services) per `PLAN.md`.
 - Workspace: `/home/artix/Projects/atlas-wm`, branch `main` (SHA-256), origin
@@ -25,8 +25,8 @@
 | M3 | done | input: keybinds, Alt+Tab, pointer move/resize, borders |
 | M4 | done | config file + inotify reload + set-config |
 | M5 | done | bar client (polaris-bar): Start button, pinned apps, window tokens, status, clock; pin/unpin/pinned IPC |
-| M6 | next | launcher client (polaris-launcher) |
-| M7 | pending | bar status (workspace/window/title/clock) |
+| M6 | done | launcher client (polaris-launcher): apps search + menu with pinned chips; compositor-owned geometry scales with ui_scale; Esc/Enter/click launch via spawn-desktop |
+| M7 | next | bar status (workspace/window/title/clock) |
 | M8 | pending | lazy XWayland |
 | M9 | pending | docs, final state, README |
 | Settings | pending | `polaris-settings` client |
@@ -63,5 +63,21 @@
   untracked from git.
 - M5 NOT verified yet: mouse/keyboard clicks in the bar (no pointer injection tool in the
   headless session); bar click logic reviewed only.
+- M6: /tmp/polaris/test-m6.sh (normal + ASan/UBSan) passes: launcher opens/closes via
+  polaris-ctl launcher open|close|menu|toggle, status/JSON show launcher_open, screenshots
+  diffed against baseline confirm exact geometry 620x400 at (330,160) on 1280x720, live
+  ui_scale 1.4 grows to 868x560 at (206,80) and shrinks back to 620x400 at (330,160)
+  while open, menu mode shows pinned chips (btop++, Foot) and runs with --menu, killing
+  the launcher mid-open clears launcher_open and refocuses the window behind, invalid
+  mode returns rc=1, compositor exits rc=0 with no sanitizer reports. Screenshots
+  launcher1.png, menu1.png, launcher14.png inspected visually.
+  Fixed during M6: launcher compile warnings; compositor launcher helper
+  launcher_geometry/wm_update_launcher so size follows ui_scale/output, called from
+  server_reload and output configure/new/destroy; launcher reloads config/theme on
+  configure; status text gained a launcher open/closed line.
+- M6 NOT verified yet: typing in the launcher, Esc/BackSpace/Enter/arrow keys, mouse
+  click on rows/pinned chips and wheel scrolling (no keyboard/pointer injection tool in
+  the headless session); launch path via spawn-desktop exercised only through the apps
+  listing/visual review.
 - M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
   pointer interactions, titlebar button clicks, multi-output, XWayland.

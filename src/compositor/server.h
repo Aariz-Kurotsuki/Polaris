@@ -342,6 +342,7 @@ void wm_update_visibility(struct polaris_server *s);
 void wm_apply_geometry(struct polaris_toplevel *t);
 void wm_apply_activation(struct polaris_server *s);
 void wm_update_bar(struct polaris_server *s);
+void wm_update_launcher(struct polaris_server *s);
 void wm_begin_interactive(struct polaris_toplevel *t, enum cursor_mode mode, uint32_t edges);
 void wm_end_interactive(struct polaris_server *s);
 struct wlr_box wm_toplevel_box(struct polaris_toplevel *t);

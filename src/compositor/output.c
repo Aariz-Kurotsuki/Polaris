@@ -132,6 +132,7 @@ void server_output_apply_scale(struct polaris_server *s) {
 			wlr_xcursor_manager_load(s->cursor_mgr, (float)sc);
 	}
 	wm_update_bar(s);
+	wm_update_launcher(s);
 	wm_arrange(s);
 	server_update_bg(s);
 }
@@ -178,6 +179,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 		return;
 	server_update_bg(s);
 	wm_update_bar(s);
+	wm_update_launcher(s);
 	wm_arrange(s);
 	server_notify_changed(s);
 }
@@ -224,6 +226,7 @@ void server_handle_new_output(struct wl_listener *listener, void *data) {
 
 	server_update_bg(s);
 	wm_update_bar(s);
+	wm_update_launcher(s);
 	wm_arrange(s);
 	if (s->bg_rect) {
 		struct wlr_box lb = {0};

@@ -441,6 +441,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 					po->wlr_output->width, po->wlr_output->height, (double)po->wlr_output->scale);
 			client_reply(c, "bar %s height %d pid %d\n", s->bar_mapped ? "mapped" : "down",
 				s->bar_height_px, (int)s->bar_pid);
+			client_reply(c, "launcher %s\n", s->launcher_open ? "open" : "closed");
 			if (wins) {
 				client_write_raw(c, wins, strlen(wins));
 				free(wins);

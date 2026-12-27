@@ -136,6 +136,34 @@ static void cascade_geom(struct polaris_server *s, struct polaris_toplevel *t) {
 
 /* ------------------------------------------------------------------ geometry */
 
+static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box from_client) {
+	(void)from_client;
+	double sc = s->config.ui_scale;
+	if (sc < 0.75)
+		sc = 0.75;
+	if (sc > 2.0)
+		sc = 2.0;
+	int w = (int)lround(620.0 * sc);
+	int h = (int)lround(400.0 * sc);
+	struct polaris_output *po = server_primary_output(s);
+	struct wlr_box ob = po ? server_output_box(s, po->wlr_output)
+		: (struct wlr_box){0, 0, 1280, 800};
+	if (ob.width > 20 && w > ob.width - 20)
+		w = ob.width - 20;
+	if (ob.height > 20 && h > ob.height - 20)
+		h = ob.height - 20;
+	if (w < 200)
+		w = 200;
+	if (h < 120)
+		h = 120;
+	return (struct wlr_box){
+		.x = ob.x + (ob.width - w) / 2,
+		.y = ob.y + (ob.height - h) / 2,
+		.width = w,
+		.height = h,
+	};
+}
+
 void wm_apply_geometry(struct polaris_toplevel *t) {
 	if (!t || !t->xdg)
 		return;
@@ -624,26 +652,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		t->visible = true;
 		wlr_scene_node_set_enabled(&t->frame_tree->node, true);
 		t->workspace = -1;
-		struct polaris_output *po = server_primary_output(s);
-		if (po) {
-			struct wlr_box ob = server_output_box(s, po->wlr_output);
-			int w = g.width > 0 ? g.width : 620;
-			int h = g.height > 0 ? g.height : 400;
-			if (w > ob.width - 20)
-				w = ob.width - 20;
-			if (h > ob.height - 20)
-				h = ob.height - 20;
-			if (w < 200)
-				w = 200;
-			if (h < 120)
-				h = 120;
-			t->geom = (struct wlr_box){
-				.x = ob.x + (ob.width - w) / 2,
-				.y = ob.y + (ob.height - h) / 2,
-				.width = w,
-				.height = h,
-			};
-		}
+		t->geom = launcher_geometry(s, g);
 		t->last_pw = t->last_ph = 0;
 		wm_apply_geometry(t);
 		wm_focus(s, t);
@@ -1376,6 +1385,18 @@ void wm_update_bar(struct polaris_server *s) {
 			if (t->mapped && t->maximized && t->workspace == s->current_workspace)
 				wm_apply_geometry(t);
 		}
+	}
+}
+
+void wm_update_launcher(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!t->is_launcher || !t->mapped)
+			continue;
+		t->geom = launcher_geometry(s, t->geom);
+		wm_apply_geometry(t);
 	}
 }
 

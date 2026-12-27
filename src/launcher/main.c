@@ -1,9 +1,688 @@
+#include "ui.h"
 #include "util.h"
+#include "log.h"
+#include "config.h"
+#include "theme.h"
+#include "desktop.h"
+#include "ipc.h"
+
+#include <errno.h>
+#include <linux/input-event-codes.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <unistd.h>
+#include <xkbcommon/xkbcommon.h>
+
+#define L_MAX_RESULTS 256
+#define L_MAX_PINS 32
+#define L_ID_LEN 256
+#define L_QUERY_LEN 128
+
+struct pin_hit {
+	double x, y, w, h;
+	int index;
+};
+
+struct launcher_state {
+	struct pui_app *app;
+	struct pconfig config;
+	struct ptheme theme;
+	struct desktop_list desktops;
+	bool menu;
+	char query[L_QUERY_LEN];
+	int results[L_MAX_RESULTS];
+	int nresults;
+	int selected;
+	int scroll_top;
+	int hover;
+
+	char pins[L_MAX_PINS][L_ID_LEN];
+	int npins;
+	struct pin_hit pin_hits[L_MAX_PINS];
+	int npin_hits;
+
+	/* Layout of the last painted frame, in logical pixels. */
+	double list_x, list_y, list_w, row_h;
+	int vis_rows;
+
+	char message[160];
+};
+
+static double ui_scale(const struct launcher_state *st) {
+	double sc = st->config.ui_scale;
+	if (sc < 0.75)
+		sc = 0.75;
+	if (sc > 2.0)
+		sc = 2.0;
+	return sc;
+}
+
+static const char *entry_name(const struct desktop_entry *e) {
+	if (!e)
+		return "";
+	if (e->name && *e->name)
+		return e->name;
+	return e->id ? e->id : "";
+}
+
+static void id_display(const char *id, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return;
+	out[0] = 0;
+	if (!id)
+		return;
+	size_t n = strlen(id);
+	if (n > 8 && strcmp(id + n - 8, ".desktop") == 0)
+		n -= 8;
+	if (n >= cap)
+		n = cap - 1;
+	memcpy(out, id, n);
+	out[n] = 0;
+}
+
+static void refresh_results(struct launcher_state *st, bool reset_selection) {
+	st->nresults = desktop_search(&st->desktops, st->query, st->results, L_MAX_RESULTS);
+	if (st->nresults < 0)
+		st->nresults = 0;
+	if (reset_selection)
+		st->selected = st->nresults > 0 ? 0 : -1;
+	if (st->nresults == 0)
+		st->selected = -1;
+	else if (st->selected < 0)
+		st->selected = 0;
+	else if (st->selected >= st->nresults)
+		st->selected = st->nresults - 1;
+	if (st->selected >= 0) {
+		if (st->selected < st->scroll_top)
+			st->scroll_top = st->selected;
+		if (st->vis_rows > 0 && st->selected >= st->scroll_top + st->vis_rows)
+			st->scroll_top = st->selected - st->vis_rows + 1;
+	}
+	if (st->scroll_top < 0)
+		st->scroll_top = 0;
+	st->hover = -1;
+}
+
+static void fetch_pins(struct launcher_state *st) {
+	st->npins = 0;
+	if (!st->menu)
+		return;
+	int fd = ipc_connect();
+	if (fd < 0)
+		return;
+	if (!ipc_send_line(fd, "pinned")) {
+		close(fd);
+		return;
+	}
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+	if (poll(&pfd, 1, 500) <= 0) {
+		close(fd);
+		return;
+	}
+	struct ipc_reader r;
+	ipc_reader_init(&r, fd);
+	char line[8192];
+	for (;;) {
+		int n = ipc_reader_line(&r, line, sizeof(line));
+		if (n <= 0)
+			break;
+		if (strcmp(line, "ok") == 0)
+			break;
+		if (strncmp(line, "pins", 4) == 0 && (line[4] == ' ' || line[4] == 0)) {
+			char *p = line + 4;
+			while (*p == ' ')
+				p++;
+			while (*p && st->npins < L_MAX_PINS) {
+				char *comma = strchr(p, ',');
+				if (comma)
+					*comma = 0;
+				while (*p == ' ')
+					p++;
+				size_t len = strlen(p);
+				while (len > 0 && p[len - 1] == ' ')
+					p[--len] = 0;
+				if (len > 0 && len < L_ID_LEN)
+					snprintf(st->pins[st->npins++], L_ID_LEN, "%.*s", L_ID_LEN - 1, p);
+				if (!comma)
+					break;
+				p = comma + 1;
+			}
+		}
+	}
+	close(fd);
+}
+
+static void launch_desktop(struct launcher_state *st, const char *id) {
+	if (!st || !id || !*id)
+		return;
+	st->message[0] = 0;
+	int fd = ipc_connect();
+	if (fd < 0) {
+		snprintf(st->message, sizeof(st->message), "Cannot reach Polaris");
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	bool ok = false;
+	if (ipc_send_line(fd, "spawn-desktop %s", id)) {
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+		int pr = poll(&pfd, 1, 800);
+		if (pr > 0) {
+			struct ipc_reader r;
+			ipc_reader_init(&r, fd);
+			char line[1024];
+			for (;;) {
+				int n = ipc_reader_line(&r, line, sizeof(line));
+				if (n <= 0)
+					break;
+				if (strcmp(line, "ok") == 0) {
+					ok = true;
+					break;
+				}
+				if (strncmp(line, "err", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
+					const char *m = line[4] ? line + 4 : "launch failed";
+					snprintf(st->message, sizeof(st->message), "%.150s", m);
+					break;
+				}
+			}
+		}
+	}
+	close(fd);
+	if (ok) {
+		pui_app_quit(st->app);
+		return;
+	}
+	if (!st->message[0])
+		snprintf(st->message, sizeof(st->message), "Could not launch");
+	pui_app_request_redraw(st->app);
+}
+
+/* ------------------------------------------------------------------ drawing */
+
+static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
+	(void)app;
+	struct launcher_state *st = user;
+	if (width <= 0 || height <= 0)
+		return;
+	double sc = ui_scale(st);
+	const char *font = st->config.font[0] ? st->config.font : "Sans 10";
+	double pad = 14.0 * sc;
+	double radius = 10.0 * sc;
+
+	pui_rgba(cr, st->theme.bg);
+	pui_rrect(cr, 0, 0, width, height, radius);
+	cairo_fill(cr);
+	pui_rgba(cr, st->theme.border);
+	cairo_set_line_width(cr, 1.0 * sc);
+	pui_rrect(cr, 0.5 * sc, 0.5 * sc, width - sc, height - sc, radius);
+	cairo_stroke(cr);
+
+	/* Search field. */
+	double sx = pad;
+	double sy = pad;
+	double sw = width - pad * 2.0;
+	double sh = 40.0 * sc;
+	pui_rgba(cr, st->theme.bg_alt);
+	pui_rrect(cr, sx, sy, sw, sh, 8.0 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, st->theme.selection);
+	cairo_set_line_width(cr, 1.0 * sc);
+	pui_rrect(cr, sx + 0.5 * sc, sy + 0.5 * sc, sw - sc, sh - sc, 8.0 * sc);
+	cairo_stroke(cr);
+	double tx = sx + 12.0 * sc;
+	double tw_avail = sw - 24.0 * sc;
+	bool has_query = st->query[0] != 0;
+	const char *shown = has_query ? st->query
+		: (st->menu ? "Type to search applications" : "Search applications");
+	pui_draw_text(cr, font, sc, shown, tx, sy, tw_avail, sh,
+		has_query ? st->theme.fg : st->theme.fg_dim, 0, true);
+	if (has_query) {
+		double qw = pui_text_width(cr, font, sc, st->query);
+		double cx = tx + qw + 2.0 * sc;
+		if (cx > sx + sw - 14.0 * sc)
+			cx = sx + sw - 14.0 * sc;
+		pui_rgba(cr, st->theme.accent);
+		cairo_rectangle(cr, cx, sy + 10.0 * sc, 1.6 * sc, sh - 20.0 * sc);
+		cairo_fill(cr);
+	}
+
+	double y = sy + sh + 10.0 * sc;
+
+	/* Pinned chips (menu mode). */
+	st->npin_hits = 0;
+	if (st->menu && st->npins > 0) {
+		double chip_h = 28.0 * sc;
+		double gap = 6.0 * sc;
+		double cx = pad;
+		for (int i = 0; i < st->npins; i++) {
+			struct desktop_entry *e = desktop_list_find(&st->desktops, st->pins[i]);
+			const char *label = entry_name(e);
+			char idbuf[L_ID_LEN];
+			if (!e || !label[0]) {
+				id_display(st->pins[i], idbuf, sizeof(idbuf));
+				label = idbuf;
+			}
+			double maxw = 130.0 * sc;
+			double lw = pui_text_width(cr, font, sc, label);
+			if (lw > maxw)
+				lw = maxw;
+			double chip_w = lw + 28.0 * sc;
+			if (cx + chip_w > width - pad)
+				break;
+			pui_rgba(cr, st->theme.bg_alt);
+			pui_rrect(cr, cx, y, chip_w, chip_h, 6.0 * sc);
+			cairo_fill(cr);
+			pui_rgba(cr, st->theme.accent);
+			cairo_arc(cr, cx + 11.0 * sc, y + chip_h / 2.0, 3.0 * sc, 0, 6.283185307179586);
+			cairo_fill(cr);
+			pui_draw_text(cr, font, sc, label, cx + 19.0 * sc, y, lw, chip_h,
+				st->theme.fg, 0, true);
+			if (st->npin_hits < L_MAX_PINS) {
+				struct pin_hit *h = &st->pin_hits[st->npin_hits++];
+				h->x = cx;
+				h->y = y;
+				h->w = chip_w;
+				h->h = chip_h;
+				h->index = i;
+			}
+			cx += chip_w + gap;
+		}
+		y += chip_h + 10.0 * sc;
+	}
+
+	/* Results list. */
+	double foot_h = 26.0 * sc;
+	double foot_y = height - foot_h - 6.0 * sc;
+	double list_h = foot_y - 6.0 * sc - y;
+	if (list_h < 20.0 * sc)
+		list_h = 20.0 * sc;
+	double row_h = 42.0 * sc;
+	int vis = (int)(list_h / row_h);
+	if (vis < 1)
+		vis = 1;
+	st->row_h = row_h;
+	st->vis_rows = vis;
+	st->list_x = pad;
+	st->list_y = y;
+	st->list_w = width - pad * 2.0;
+
+	if (st->selected < 0)
+		st->selected = st->nresults > 0 ? 0 : -1;
+	if (st->selected >= 0) {
+		if (st->selected < st->scroll_top)
+			st->scroll_top = st->selected;
+		if (st->selected >= st->scroll_top + vis)
+			st->scroll_top = st->selected - vis + 1;
+	}
+	int max_top = st->nresults > vis ? st->nresults - vis : 0;
+	if (st->scroll_top > max_top)
+		st->scroll_top = max_top;
+	if (st->scroll_top < 0)
+		st->scroll_top = 0;
+
+	if (st->nresults == 0) {
+		char msg[220];
+		if (st->query[0])
+			snprintf(msg, sizeof(msg), "No applications match \"%s\"", st->query);
+		else
+			snprintf(msg, sizeof(msg), "No applications found");
+		pui_draw_text(cr, font, sc, msg, pad, y, width - pad * 2.0, row_h * 2.0,
+			st->theme.fg_dim, 1, true);
+	} else {
+		double badge = 26.0 * sc;
+		for (int r = 0; r < vis; r++) {
+			int idx = st->scroll_top + r;
+			if (idx >= st->nresults)
+				break;
+			struct desktop_entry *e = &st->desktops.items[st->results[idx]];
+			if (!e)
+				continue;
+			double ry = y + (double)r * row_h;
+			bool sel = idx == st->selected;
+			bool hov = idx == st->hover && !sel;
+			if (sel || hov) {
+				pui_rgba(cr, sel ? st->theme.selection : st->theme.bg_alt);
+				pui_rrect(cr, pad, ry + 1.0 * sc, st->list_w, row_h - 2.0 * sc, 6.0 * sc);
+				cairo_fill(cr);
+			}
+			double bx = pad + 8.0 * sc;
+			double by = ry + (row_h - badge) / 2.0;
+			pui_rgba(cr, sel ? st->theme.accent : st->theme.bg_alt);
+			pui_rrect(cr, bx, by, badge, badge, 6.0 * sc);
+			cairo_fill(cr);
+			char letter[8] = "?";
+			const char *nm = entry_name(e);
+			if (nm && *nm) {
+				unsigned char c0 = (unsigned char)nm[0];
+				size_t cl = c0 < 0x80 ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
+				if (cl <= strlen(nm)) {
+					memcpy(letter, nm, cl);
+					letter[cl] = 0;
+				}
+				if (c0 >= 'a' && c0 <= 'z')
+					letter[0] = (char)(c0 - 'a' + 'A');
+			}
+			pui_draw_text(cr, font, sc * 0.95, letter, bx, by, badge, badge,
+				sel ? st->theme.bg : st->theme.accent, 1, false);
+
+			double text_x = bx + badge + 10.0 * sc;
+			double text_w = width - pad - 12.0 * sc - text_x;
+			if (text_w > 20.0 * sc) {
+				pui_draw_text(cr, font, sc, nm, text_x, ry + row_h * 0.10,
+					text_w, row_h * 0.46, st->theme.fg, 0, true);
+				char idbuf[L_ID_LEN];
+				id_display(e->id, idbuf, sizeof(idbuf));
+				pui_draw_text(cr, font, sc * 0.78, idbuf, text_x, ry + row_h * 0.52,
+					text_w, row_h * 0.38, st->theme.fg_dim, 0, true);
+			}
+		}
+		if (st->nresults > vis) {
+			double track_x = width - pad - 4.0 * sc;
+			double track_y = y + 2.0 * sc;
+			double track_h = (double)vis * row_h - 4.0 * sc;
+			if (track_h > 4.0 * sc) {
+				pui_rgba(cr, st->theme.bg_alt);
+				pui_rrect(cr, track_x, track_y, 3.0 * sc, track_h, 1.5 * sc);
+				cairo_fill(cr);
+				double thumb_h = track_h * (double)vis / (double)st->nresults;
+				if (thumb_h < 8.0 * sc)
+					thumb_h = 8.0 * sc;
+				double denom = st->nresults > vis ? (double)(st->nresults - vis) : 1.0;
+				double thumb_y = track_y + (track_h - thumb_h) * (double)st->scroll_top / denom;
+				pui_rgba(cr, st->theme.accent);
+				pui_rrect(cr, track_x, thumb_y, 3.0 * sc, thumb_h, 1.5 * sc);
+				cairo_fill(cr);
+			}
+		}
+	}
+
+	/* Footer: hints on the left, counter or error on the right. */
+	char count[48] = "";
+	if (st->nresults > 0)
+		snprintf(count, sizeof(count), "%d / %d", st->selected + 1, st->nresults);
+	double count_w = count[0] ? pui_text_width(cr, font, sc * 0.82, count) : 0.0;
+	double msg_w = count_w > 0 ? count_w + 12.0 * sc : 0.0;
+	if (st->message[0]) {
+		msg_w = width * 0.55;
+		pui_rgba(cr, st->theme.urgent);
+		pui_draw_text(cr, font, sc * 0.82, st->message, width - pad - msg_w, foot_y,
+			msg_w, foot_h, st->theme.urgent, 2, true);
+	} else if (count[0]) {
+		pui_draw_text(cr, font, sc * 0.82, count, width - pad - msg_w, foot_y,
+			msg_w, foot_h, st->theme.fg_dim, 2, false);
+	}
+	double hint_w = width - pad * 2.0 - msg_w - 8.0 * sc;
+	if (hint_w > 20.0 * sc) {
+		pui_draw_text(cr, font, sc * 0.82, "\xe2\x86\x91\xe2\x86\x93 move   Enter open   Esc close",
+			pad, foot_y, hint_w, foot_h, st->theme.fg_dim, 0, true);
+	}
+}
+
+/* ------------------------------------------------------------------ input */
+
+static void trim_utf8(char *s) {
+	size_t n = strlen(s);
+	if (n == 0)
+		return;
+	n--;
+	while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80)
+		n--;
+	s[n] = 0;
+}
+
+static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint32_t mods,
+		bool pressed, void *user) {
+	(void)mods;
+	struct launcher_state *st = user;
+	if (!pressed)
+		return;
+	st->message[0] = 0;
+	switch (sym) {
+	case XKB_KEY_Escape:
+		pui_app_quit(app);
+		return;
+	case XKB_KEY_BackSpace:
+		if (st->query[0]) {
+			trim_utf8(st->query);
+			refresh_results(st, true);
+			pui_app_request_redraw(app);
+		}
+		return;
+	case XKB_KEY_Down:
+	case XKB_KEY_KP_Down:
+		if (st->nresults > 0) {
+			st->selected = st->selected < 0 ? 0 : (st->selected + 1) % st->nresults;
+			pui_app_request_redraw(app);
+		}
+		return;
+	case XKB_KEY_Up:
+	case XKB_KEY_KP_Up:
+		if (st->nresults > 0) {
+			st->selected = st->selected <= 0 ? st->nresults - 1 : st->selected - 1;
+			pui_app_request_redraw(app);
+		}
+		return;
+	case XKB_KEY_Page_Down:
+		if (st->nresults > 0) {
+			int step = st->vis_rows > 1 ? st->vis_rows : 1;
+			st->selected += step;
+			if (st->selected >= st->nresults)
+				st->selected = st->nresults - 1;
+			pui_app_request_redraw(app);
+		}
+		return;
+	case XKB_KEY_Page_Up:
+		if (st->nresults > 0) {
+			int step = st->vis_rows > 1 ? st->vis_rows : 1;
+			st->selected -= step;
+			if (st->selected < 0)
+				st->selected = 0;
+			pui_app_request_redraw(app);
+		}
+		return;
+	case XKB_KEY_Home:
+		if (st->nresults > 0) {
+			st->selected = 0;
+			st->scroll_top = 0;
+			pui_app_request_redraw(app);
+		}
+		return;
+	case XKB_KEY_End:
+		if (st->nresults > 0) {
+			st->selected = st->nresults - 1;
+			pui_app_request_redraw(app);
+		}
+		return;
+	case XKB_KEY_Return:
+	case XKB_KEY_KP_Enter:
+		if (st->selected >= 0 && st->selected < st->nresults) {
+			struct desktop_entry *e = &st->desktops.items[st->results[st->selected]];
+			if (e && e->id)
+				launch_desktop(st, e->id);
+		}
+		return;
+	default:
+		break;
+	}
+	if (!text || !*text)
+		return;
+	unsigned char c0 = (unsigned char)text[0];
+	if (c0 < 0x20 || c0 == 0x7f)
+		return;
+	size_t cur = strlen(st->query);
+	size_t add = strlen(text);
+	if (cur + add >= sizeof(st->query))
+		return;
+	memcpy(st->query + cur, text, add + 1);
+	refresh_results(st, true);
+	pui_app_request_redraw(app);
+}
+
+static int hit_pin(struct launcher_state *st, double x, double y) {
+	for (int i = 0; i < st->npin_hits; i++) {
+		struct pin_hit *h = &st->pin_hits[i];
+		if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h)
+			return h->index;
+	}
+	return -1;
+}
+
+static int hit_row(struct launcher_state *st, double x, double y) {
+	if (st->row_h <= 0 || st->vis_rows <= 0 || st->nresults <= 0)
+		return -1;
+	if (x < st->list_x || x >= st->list_x + st->list_w)
+		return -1;
+	if (y < st->list_y)
+		return -1;
+	int r = (int)((y - st->list_y) / st->row_h);
+	if (r < 0 || r >= st->vis_rows)
+		return -1;
+	int idx = st->scroll_top + r;
+	if (idx < 0 || idx >= st->nresults)
+		return -1;
+	return idx;
+}
+
+static void pointer_motion_cb(struct pui_app *app, double x, double y, void *user) {
+	struct launcher_state *st = user;
+	int idx = hit_row(st, x, y);
+	if (idx != st->hover) {
+		st->hover = idx;
+		pui_app_request_redraw(app);
+	}
+}
+
+static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t button,
+		bool pressed, void *user) {
+	(void)app;
+	struct launcher_state *st = user;
+	if (!pressed || button != BTN_LEFT)
+		return;
+	int pin = hit_pin(st, x, y);
+	if (pin >= 0 && pin < st->npins) {
+		launch_desktop(st, st->pins[pin]);
+		return;
+	}
+	int idx = hit_row(st, x, y);
+	if (idx >= 0) {
+		st->selected = idx;
+		struct desktop_entry *e = &st->desktops.items[st->results[idx]];
+		if (e && e->id)
+			launch_desktop(st, e->id);
+	}
+}
+
+static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t axis,
+		double value, void *user) {
+	(void)x;
+	(void)y;
+	if (axis != 0)
+		return;
+	struct launcher_state *st = user;
+	if (st->nresults <= 0)
+		return;
+	int step = value > 0 ? 1 : -1;
+	st->selected += step;
+	if (st->selected < 0)
+		st->selected = 0;
+	if (st->selected >= st->nresults)
+		st->selected = st->nresults - 1;
+	pui_app_request_redraw(app);
+}
+
+static void closed_cb(struct pui_app *app, void *user) {
+	(void)app;
+	(void)user;
+}
+
+/* Reload appearance on configure so a live ui_scale reload resizes the layout
+ * together with the window. */
+static void configure_cb(struct pui_app *app, int width, int height, void *user) {
+	(void)width;
+	(void)height;
+	struct launcher_state *st = user;
+	char *dir = polaris_config_dir();
+	char *cfgpath = dir ? path_join(dir, "config") : NULL;
+	pconfig_defaults(&st->config);
+	if (cfgpath)
+		pconfig_load(&st->config, cfgpath);
+	free(cfgpath);
+	free(dir);
+	if (!ptheme_load(&st->theme, st->config.theme))
+		ptheme_load(&st->theme, "polestar");
+	pui_app_request_redraw(app);
+}
+
+static const struct pui_callbacks launcher_callbacks = {
+	.draw = draw_launcher,
+	.key = key_cb,
+	.pointer_motion = pointer_motion_cb,
+	.pointer_button = pointer_button_cb,
+	.pointer_axis = pointer_axis_cb,
+	.configure = configure_cb,
+	.closed = closed_cb,
+};
+
+/* ------------------------------------------------------------------ main */
 
 int main(int argc, char **argv) {
-	(void)argc;
-	(void)argv;
-	printf("polaris-launcher %s (stub)\n", POLARIS_VERSION);
+	signal(SIGPIPE, SIG_IGN);
+	bool menu = false;
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--version") == 0) {
+			printf("polaris-launcher %s\n", POLARIS_VERSION);
+			return 0;
+		}
+		if (strcmp(argv[i], "--menu") == 0)
+			menu = true;
+		else if (strcmp(argv[i], "--apps") == 0)
+			menu = false;
+	}
+	struct launcher_state *st = xcalloc(1, sizeof(*st));
+	if (!st)
+		return 1;
+	st->menu = menu;
+	st->selected = -1;
+	st->hover = -1;
+	char *dir = polaris_config_dir();
+	char *cfgpath = dir ? path_join(dir, "config") : NULL;
+	pconfig_defaults(&st->config);
+	if (cfgpath)
+		pconfig_load(&st->config, cfgpath);
+	free(cfgpath);
+	free(dir);
+	if (!ptheme_load(&st->theme, st->config.theme))
+		ptheme_load(&st->theme, "polestar");
+	desktop_list_load(&st->desktops);
+	fetch_pins(st);
+	refresh_results(st, true);
+
+	double sc = ui_scale(st);
+	int pref_w = (int)lround(620.0 * sc);
+	int pref_h = (int)lround(400.0 * sc);
+	if (pref_w < 200)
+		pref_w = 200;
+	if (pref_h < 120)
+		pref_h = 120;
+	st->app = pui_app_create("polaris-launcher", menu ? "Polaris Menu" : "Polaris Launcher",
+		pref_w, pref_h, &launcher_callbacks, st);
+	if (!st->app) {
+		LOG_ERR("polaris-launcher: cannot create Wayland window");
+		desktop_list_free(&st->desktops);
+		free(st);
+		return 1;
+	}
+	pui_app_request_redraw(st->app);
+	while (!pui_app_should_quit(st->app)) {
+		if (pui_app_iterate(st->app, -1) < 0)
+			break;
+	}
+	pui_app_destroy(st->app);
+	desktop_list_free(&st->desktops);
+	free(st);
 	return 0;
 }

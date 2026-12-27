@@ -30,6 +30,25 @@ Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output 
 work at the wlroots global level only where no XML is required to create them. Polaris'
 own IPC provides window list, focus and screenshot functionality.
 
+## Launcher
+
+`polaris-launcher [--menu|--apps]` (default `--apps`):
+
+- Geometry is owned by the compositor: `round(620 * ui_scale) x round(400 * ui_scale)`
+  with `ui_scale` clamped to 0.75..2.0, clamped to the primary output minus 20 px, minimum
+  200x120 and centred on the primary output. It follows output and `ui_scale` changes,
+  including while open; on configure the client reloads config/theme so its padding and
+  fonts scale with the window.
+- Loads the same config/theme and scans XDG `.desktop` entries. Rows show a letter badge,
+  the application name and a dim desktop id; Up/Down/PageUp/PageDown/Home/End move the
+  selection, the wheel scrolls, Enter or a left click on a row launches it, BackSpace
+  edits the query and Esc closes the window. A scrollbar appears when there are more
+  results than fit; the footer shows `selected / total`, or an error.
+- `--menu` additionally fetches the pinned list and draws clickable chips above the list;
+  left click launches the pin.
+- Launching sends `spawn-desktop <id>` over IPC and closes the launcher on `ok`
+  (the compositor runs the entry via fork/exec without a shell).
+
 ## IPC
 
 Socket: `$XDG_RUNTIME_DIR/polaris/ipc.sock` inside a `0700` directory, socket mode `0600`.
@@ -44,7 +63,7 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `spawn-desktop <desktop-id>`, `snap <id> left|right|top|bottom|tl|tr|bl|br`, `maximize <id>`,
 `fullscreen <id>`, `minimize <id>`, `restore <id>`, `float <id>`, `tile <id>`,
 `move <id> <x> <y>`, `resize <id> <w> <h>`, `workspace <1-9>`,
-`movetoworkspace <id> <1-9>`, `tiling [on|off]`, `switch [prev]`, `launcher [menu]`,
+`movetoworkspace <id> <1-9>`, `tiling [on|off]`, `switch [prev]`, `launcher [open|close|menu|toggle]`,
 `pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `reload`, `quit`,
 `screenshot [path]`, `set-config <key> <value>`, `subscribe`.
 
