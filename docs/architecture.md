@@ -1,0 +1,69 @@
+# Architecture
+
+## Processes
+
+| Process | Role | Rendering |
+| --- | --- | --- |
+| `polaris` | Wayland compositor, window manager, IPC hub, config/state owner | wlroots 0.20 scene graph |
+| `polaris-bar` | Top bar (start button, pinned apps, window list, clock, status) | xdg-shell client, cairo + pango + wl_shm |
+| `polaris-launcher` | Application menu and search launcher | xdg-shell client, cairo + pango + wl_shm |
+| `polaris-settings` | Settings window | xdg-shell client, cairo + pango + wl_shm |
+| `polaris-ctl` | Command-line control client | none |
+
+## Scene layers (bottom to top)
+
+`background`, `bottom`, `windows`, `top` (bar), `fullscreen`, `overlay` (launcher and
+screenshot flash). Each is a `wlr_scene_tree` child of the scene root.
+
+## Own clients without wlr-protocols XML
+
+`wlr-protocols` XML files are not installed on this machine, so the bar, launcher and
+settings are regular xdg-shell clients using reserved app_ids:
+
+- `polaris-bar`: placed by the compositor at the top of every output, full width, with
+  height `bar_height * ui_scale`. Its area is excluded from the tiling work area.
+- `polaris-launcher`: centred overlay, sized by the compositor in proportion to the output,
+  focused while open; `Esc` closes it.
+- `polaris-settings`: ordinary floating window.
+
+Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output clients
+work at the wlroots global level only where no XML is required to create them. Polaris'
+own IPC provides window list, focus and screenshot functionality.
+
+## IPC
+
+Socket: `$XDG_RUNTIME_DIR/polaris/ipc.sock` inside a `0700` directory, socket mode `0600`.
+One request per line (max 64 KiB), one response per line:
+
+```
+ok [payload...]
+err <message>
+```
+
+Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cmd...>`,
+`spawn-desktop <desktop-id>`, `snap <id> left|right|top|bottom|tl|tr|bl|br`, `maximize <id>`,
+`fullscreen <id>`, `minimize <id>`, `restore <id>`, `float <id>`, `tile <id>`,
+`move <id> <x> <y>`, `resize <id> <w> <h>`, `workspace <1-9>`,
+`movetoworkspace <id> <1-9>`, `tiling [on|off]`, `switch [prev]`, `launcher [menu]`,
+`reload`, `quit`, `screenshot [path]`, `set-config <key> <value>`, `subscribe`.
+
+With `subscribe`, the server pushes a full snapshot whenever windows/workspaces/focus change:
+
+```
+pinned <id> <id> ...
+workspace <current> <tiling 0|1>
+window <id> <workspace> <flags> <app_id> <title>
+active <id|-1>
+end
+```
+
+`flags` is a comma list of `tiled`, `floating`, `minimized`, `maximized`, `fullscreen`,
+`active`. Titles have tabs and newlines replaced by spaces.
+
+## Files
+
+- `~/.config/polaris/config` — `key = value` settings.
+- `~/.config/polaris/theme` — theme colours and font.
+- `~/.local/state/polaris/pinned` — one desktop id per line, written atomically.
+- `~/.local/state/polaris/appearance.json` — published appearance for ATLAS apps.
+- `~/.cache/polaris/state.json` — versioned state, written only when it changes.

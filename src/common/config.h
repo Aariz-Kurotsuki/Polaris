@@ -1,0 +1,48 @@
+#ifndef POLARIS_CONFIG_H
+#define POLARIS_CONFIG_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#define PCONFIG_MAX_FILE (256 * 1024)
+#define PCONFIG_MAX_LINE 1024
+
+struct pconfig {
+	char modifier[16];          /* auto | super | alt */
+	char terminal[256];
+	int bar_height;
+	char font[128];
+	double ui_scale;
+	int gaps;
+	bool tiling;
+	char theme[64];
+	char wallpaper[512];
+	char pinned[1024];
+	char autostart[1024];
+	double output_scale;
+	bool mouse_natural_scroll;
+	bool touchpad_natural_scroll;
+	bool touchpad_tap_to_click;
+	char keyboard_layout[128];
+	int keyboard_repeat_rate;
+	int keyboard_repeat_delay;
+	char xwayland[16];
+	bool lock_enabled;
+	int idle_timeout;
+	char lid_action[16];
+};
+
+void pconfig_defaults(struct pconfig *c);
+/* Applies key/value. Returns true if the key is known. Value is validated/clamped. */
+bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value);
+/* Loads defaults then the file (if any). Never fails hard; returns false only if the
+ * file existed but could not be read. Logs warnings for bad lines/values. */
+bool pconfig_load(struct pconfig *c, const char *path);
+/* Formats value for storage ("on"/"off" for booleans, %.2f for reals). */
+bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, size_t cap);
+/* Updates key in an existing config file text, preserving comments/other lines. */
+bool pconfig_write_key(const char *path, const char *key, const char *value);
+/* Splits "Sans 10" into family ("Sans") and size (10). Returns default size when absent. */
+void pconfig_parse_font(const char *spec, char *family, size_t family_cap, double *size_out);
+
+#endif

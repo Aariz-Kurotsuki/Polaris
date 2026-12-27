@@ -1,0 +1,13 @@
+build/
+*.o
+*.a
+*.so
+*.d
+*.png
+*.ppm
+*.mp4
+*.webm
+*.log
+core
+core.*
+compile_commands.json

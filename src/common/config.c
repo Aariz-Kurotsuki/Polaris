@@ -1,0 +1,265 @@
+#include "config.h"
+#include "util.h"
+#include "log.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+static void copy_str(char *dst, size_t cap, const char *src) {
+	if (!dst || cap == 0)
+		return;
+	if (!src) {
+		dst[0] = 0;
+		return;
+	}
+	snprintf(dst, cap, "%s", src);
+}
+
+void pconfig_defaults(struct pconfig *c) {
+	memset(c, 0, sizeof(*c));
+	copy_str(c->modifier, sizeof(c->modifier), "auto");
+	copy_str(c->terminal, sizeof(c->terminal), "foot");
+	c->bar_height = 28;
+	copy_str(c->font, sizeof(c->font), "Sans 10");
+	c->ui_scale = 1.0;
+	c->gaps = 6;
+	c->tiling = true;
+	copy_str(c->theme, sizeof(c->theme), "polestar");
+	c->wallpaper[0] = 0;
+	c->pinned[0] = 0;
+	c->autostart[0] = 0;
+	c->output_scale = 1.0;
+	c->mouse_natural_scroll = false;
+	c->touchpad_natural_scroll = false;
+	c->touchpad_tap_to_click = true;
+	copy_str(c->keyboard_layout, sizeof(c->keyboard_layout), "us");
+	c->keyboard_repeat_rate = 25;
+	c->keyboard_repeat_delay = 600;
+	copy_str(c->xwayland, sizeof(c->xwayland), "auto");
+	c->lock_enabled = false;
+	c->idle_timeout = 0;
+	copy_str(c->lid_action, sizeof(c->lid_action), "ignore");
+}
+
+static bool one_of(const char *v, const char *a, const char *b, const char *c) {
+	return (a && strcasecmp(v, a) == 0) || (b && strcasecmp(v, b) == 0) ||
+		(c && strcasecmp(v, c) == 0);
+}
+
+bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
+	if (!c || !key || !value)
+		return false;
+	if (strcmp(key, "modifier") == 0) {
+		if (one_of(value, "auto", "super", "alt"))
+			copy_str(c->modifier, sizeof(c->modifier), value);
+		else
+			LOG_WARN("config: invalid modifier '%s' (auto|super|alt)", value);
+	} else if (strcmp(key, "terminal") == 0) {
+		if (*value)
+			copy_str(c->terminal, sizeof(c->terminal), value);
+	} else if (strcmp(key, "bar_height") == 0) {
+		c->bar_height = parse_int(value, c->bar_height, 16, 96);
+	} else if (strcmp(key, "font") == 0) {
+		if (*value)
+			copy_str(c->font, sizeof(c->font), value);
+	} else if (strcmp(key, "ui_scale") == 0) {
+		c->ui_scale = parse_double(value, c->ui_scale, 0.75, 2.0);
+	} else if (strcmp(key, "gaps") == 0) {
+		c->gaps = parse_int(value, c->gaps, 0, 64);
+	} else if (strcmp(key, "tiling") == 0) {
+		c->tiling = parse_bool(value, c->tiling);
+	} else if (strcmp(key, "theme") == 0) {
+		if (*value)
+			copy_str(c->theme, sizeof(c->theme), value);
+	} else if (strcmp(key, "wallpaper") == 0) {
+		copy_str(c->wallpaper, sizeof(c->wallpaper), value);
+	} else if (strcmp(key, "pinned") == 0) {
+		copy_str(c->pinned, sizeof(c->pinned), value);
+	} else if (strcmp(key, "autostart") == 0) {
+		copy_str(c->autostart, sizeof(c->autostart), value);
+	} else if (strcmp(key, "output_scale") == 0) {
+		c->output_scale = parse_double(value, c->output_scale, 0.5, 4.0);
+	} else if (strcmp(key, "mouse_natural_scroll") == 0) {
+		c->mouse_natural_scroll = parse_bool(value, c->mouse_natural_scroll);
+	} else if (strcmp(key, "touchpad_natural_scroll") == 0) {
+		c->touchpad_natural_scroll = parse_bool(value, c->touchpad_natural_scroll);
+	} else if (strcmp(key, "touchpad_tap_to_click") == 0) {
+		c->touchpad_tap_to_click = parse_bool(value, c->touchpad_tap_to_click);
+	} else if (strcmp(key, "keyboard_layout") == 0) {
+		if (*value)
+			copy_str(c->keyboard_layout, sizeof(c->keyboard_layout), value);
+	} else if (strcmp(key, "keyboard_repeat_rate") == 0) {
+		c->keyboard_repeat_rate = parse_int(value, c->keyboard_repeat_rate, 1, 100);
+	} else if (strcmp(key, "keyboard_repeat_delay") == 0) {
+		c->keyboard_repeat_delay = parse_int(value, c->keyboard_repeat_delay, 100, 5000);
+	} else if (strcmp(key, "xwayland") == 0) {
+		if (one_of(value, "auto", "off", NULL))
+			copy_str(c->xwayland, sizeof(c->xwayland), value);
+		else
+			LOG_WARN("config: invalid xwayland '%s' (auto|off)", value);
+	} else if (strcmp(key, "lock_enabled") == 0) {
+		c->lock_enabled = parse_bool(value, c->lock_enabled);
+	} else if (strcmp(key, "idle_timeout") == 0) {
+		c->idle_timeout = parse_int(value, c->idle_timeout, 0, 86400);
+	} else if (strcmp(key, "lid_action") == 0) {
+		if (one_of(value, "ignore", "suspend", "lock"))
+			copy_str(c->lid_action, sizeof(c->lid_action), value);
+		else
+			LOG_WARN("config: invalid lid_action '%s'", value);
+	} else {
+		return false;
+	}
+	return true;
+}
+
+bool pconfig_load(struct pconfig *c, const char *path) {
+	pconfig_defaults(c);
+	size_t len = 0;
+	char *data = read_file(path, PCONFIG_MAX_FILE, &len);
+	if (!data)
+		return false;
+	char *p = data;
+	while (*p) {
+		char *nl = strchr(p, '\n');
+		if (nl)
+			*nl = 0;
+		size_t linelen = strlen(p);
+		if (linelen > 0 && p[linelen - 1] == '\r')
+			p[linelen - 1] = 0;
+		if (linelen <= PCONFIG_MAX_LINE) {
+			char *line = trim_inplace(p);
+			if (*line && *line != '#') {
+				char *eq = strchr(line, '=');
+				if (eq) {
+					*eq = 0;
+					char *key = trim_inplace(line);
+					char *val = trim_inplace(eq + 1);
+					if (*key && !pconfig_apply_kv(c, key, val))
+						LOG_DEBUG("config: ignoring unknown key '%s'", key);
+				}
+			}
+		}
+		if (!nl)
+			break;
+		p = nl + 1;
+	}
+	free(data);
+	return true;
+}
+
+bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, size_t cap) {
+	if (!c || !key || !out || cap == 0)
+		return false;
+	if (strcmp(key, "modifier") == 0) copy_str(out, cap, c->modifier);
+	else if (strcmp(key, "terminal") == 0) copy_str(out, cap, c->terminal);
+	else if (strcmp(key, "bar_height") == 0) snprintf(out, cap, "%d", c->bar_height);
+	else if (strcmp(key, "font") == 0) copy_str(out, cap, c->font);
+	else if (strcmp(key, "ui_scale") == 0) snprintf(out, cap, "%.2f", c->ui_scale);
+	else if (strcmp(key, "gaps") == 0) snprintf(out, cap, "%d", c->gaps);
+	else if (strcmp(key, "tiling") == 0) copy_str(out, cap, c->tiling ? "on" : "off");
+	else if (strcmp(key, "theme") == 0) copy_str(out, cap, c->theme);
+	else if (strcmp(key, "wallpaper") == 0) copy_str(out, cap, c->wallpaper);
+	else if (strcmp(key, "pinned") == 0) copy_str(out, cap, c->pinned);
+	else if (strcmp(key, "autostart") == 0) copy_str(out, cap, c->autostart);
+	else if (strcmp(key, "output_scale") == 0) snprintf(out, cap, "%.2f", c->output_scale);
+	else if (strcmp(key, "mouse_natural_scroll") == 0) copy_str(out, cap, c->mouse_natural_scroll ? "on" : "off");
+	else if (strcmp(key, "touchpad_natural_scroll") == 0) copy_str(out, cap, c->touchpad_natural_scroll ? "on" : "off");
+	else if (strcmp(key, "touchpad_tap_to_click") == 0) copy_str(out, cap, c->touchpad_tap_to_click ? "on" : "off");
+	else if (strcmp(key, "keyboard_layout") == 0) copy_str(out, cap, c->keyboard_layout);
+	else if (strcmp(key, "keyboard_repeat_rate") == 0) snprintf(out, cap, "%d", c->keyboard_repeat_rate);
+	else if (strcmp(key, "keyboard_repeat_delay") == 0) snprintf(out, cap, "%d", c->keyboard_repeat_delay);
+	else if (strcmp(key, "xwayland") == 0) copy_str(out, cap, c->xwayland);
+	else if (strcmp(key, "lock_enabled") == 0) copy_str(out, cap, c->lock_enabled ? "on" : "off");
+	else if (strcmp(key, "idle_timeout") == 0) snprintf(out, cap, "%d", c->idle_timeout);
+	else if (strcmp(key, "lid_action") == 0) copy_str(out, cap, c->lid_action);
+	else return false;
+	return true;
+}
+
+bool pconfig_write_key(const char *path, const char *key, const char *value) {
+	if (!path || !key || !value || !*key)
+		return false;
+	if (strchr(key, '=') || strchr(key, '\n') || strchr(value, '\n'))
+		return false;
+	size_t len = 0;
+	char *old = read_file(path, PCONFIG_MAX_FILE, &len);
+	struct strbuf sb;
+	strbuf_init(&sb);
+	bool replaced = false;
+	if (old) {
+		char *p = old;
+		while (*p) {
+			char *nl = strchr(p, '\n');
+			size_t l = nl ? (size_t)(nl - p) : strlen(p);
+			char *line = xstrndup(p, l);
+			char *trimmed = line;
+			while (*trimmed == ' ' || *trimmed == '\t')
+				trimmed++;
+			bool match = false;
+			if (*trimmed && *trimmed != '#') {
+				char *eq = strchr(trimmed, '=');
+				if (eq) {
+					*eq = 0;
+					char *k = trim_inplace(trimmed);
+					match = strcmp(k, key) == 0;
+				}
+			}
+			if (match) {
+				if (!replaced) {
+					strbuf_appendf(&sb, "%s = %s\n", key, value);
+					replaced = true;
+				}
+			} else {
+				strbuf_append_n(&sb, p, l);
+				strbuf_append_ch(&sb, '\n');
+			}
+			free(line);
+			if (!nl)
+				break;
+			p = nl + 1;
+		}
+		free(old);
+	}
+	if (!replaced)
+		strbuf_appendf(&sb, "%s = %s\n", key, value);
+	bool ok = write_file_atomic(path, sb.data ? sb.data : "", sb.len);
+	strbuf_free(&sb);
+	return ok;
+}
+
+void pconfig_parse_font(const char *spec, char *family, size_t family_cap, double *size_out) {
+	if (size_out)
+		*size_out = 10.0;
+	if (!family || family_cap == 0)
+		return;
+	family[0] = 0;
+	if (!spec || !*spec) {
+		copy_str(family, family_cap, "Sans");
+		return;
+	}
+	char *copy = xstrdup(spec);
+	char *t = trim_inplace(copy);
+	char *last_space = strrchr(t, ' ');
+	bool have_size = false;
+	if (last_space && last_space[1]) {
+		char *end = NULL;
+		double v = strtod(last_space + 1, &end);
+		if (end && *end == 0 && v >= 4.0 && v <= 72.0) {
+			have_size = true;
+			if (size_out)
+				*size_out = v;
+			*last_space = 0;
+		}
+	}
+	t = trim_inplace(t);
+	if (!*t) {
+		copy_str(t, strlen(t), "Sans");
+		t = "Sans";
+	}
+	copy_str(family, family_cap, *t ? t : "Sans");
+	(void)have_size;
+	free(copy);
+}

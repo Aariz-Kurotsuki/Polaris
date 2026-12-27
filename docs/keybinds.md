@@ -1,0 +1,53 @@
+# Key bindings and configuration
+
+Default modifier is `Super`; when Polaris runs nested it switches to `Alt` automatically
+(`--nested`, `POLARIS_NESTED=1`, or the Wayland backend). The `modifier = super|alt` config
+key overrides this.
+
+| Keys | Action |
+| --- | --- |
+| `Super` (tap) | open the start menu (launcher in menu mode) |
+| `Super+D` | toggle the launcher (type to find, Enter runs, Esc closes) |
+| `Super+Enter` | open the terminal (`terminal` config key, default `foot`) |
+| `Super+Q` | close the focused window |
+| `Super+Left/Right` | snap left / right half |
+| `Super+Up/Down` | maximize (or restore) / minimize |
+| `Super+Shift+Arrows` | snap to quarters and halves |
+| `Alt+Tab` | switch windows (Shift reverses) |
+| `Super+T` | toggle tiling on the current workspace |
+| `Super+1..9` | go to workspace 1..9 |
+| `Super+Shift+1..9` | move focused window to workspace 1..9 |
+| `Super+F` | toggle fullscreen |
+| `Super+Shift+R` | reload configuration, theme and pins |
+| `Super+Shift+E` | exit Polaris |
+
+`Ctrl+Alt+F1..F12` are left alone for VT switching.
+
+## Config file
+
+`~/.config/polaris/config`, plain `key = value`, `#` comments. Unknown keys are ignored.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `modifier` | `super` (nested: `alt`) | modifier for key bindings |
+| `terminal` | `foot` | terminal command for `Super+Enter` |
+| `bar_height` | `28` | bar height in logical pixels before `ui_scale` |
+| `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
+| `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |
+| `gaps` | `6` | tiling gap in logical pixels before `ui_scale` |
+| `tiling` | `on` | start with tiling enabled |
+| `theme` | `polestar` | theme file name in `~/.config/polaris/themes/` (or `polestar`) |
+| `wallpaper` | (empty) | background image path |
+| `pinned` | (empty) | comma-separated desktop ids pinned to the bar |
+| `autostart` | (empty) | comma-separated desktop ids or commands started at login |
+| `output_scale` | `1.0` | output scale factor (separate from `ui_scale`) |
+| `mouse_natural_scroll` | `off` | invert mouse wheel |
+| `touchpad_natural_scroll` | `off` | invert touchpad scroll |
+| `touchpad_tap_to_click` | `on` | touchpad tap-to-click |
+| `keyboard_layout` | `us` | xkb layout |
+| `keyboard_repeat_rate` | `25` | key repeat rate (Hz) |
+| `keyboard_repeat_delay` | `600` | key repeat delay (ms) |
+| `xwayland` | `auto` | `auto` (lazy start) or `off` |
+| `lock_enabled` | `off` | lock screen service (off unless explicitly enabled) |
+| `idle_timeout` | `0` | idle seconds before screen-off blank (0 = off) |
+| `lid_action` | `ignore` | `ignore`, `suspend` or `lock` when the lid closes |
