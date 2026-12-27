@@ -1,0 +1,237 @@
+#include "server.h"
+#include "util.h"
+#include "log.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* ------------------------------------------------------------------ decorations */
+
+struct deco_ctx {
+	struct wlr_xdg_toplevel_decoration_v1 *deco;
+	struct wl_listener request_mode;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	bool commit_attached;
+};
+
+static bool deco_ready(struct deco_ctx *ctx) {
+	if (!ctx || !ctx->deco || !ctx->deco->toplevel || !ctx->deco->toplevel->base)
+		return false;
+	return ctx->deco->toplevel->base->initialized;
+}
+
+static void deco_apply(struct deco_ctx *ctx) {
+	if (!ctx || !ctx->deco)
+		return;
+	/* wlroots 0.20 asserts surface->initialized inside set_mode -> schedule_configure.
+	 * Until the toplevel's first commit has landed, the answer is staged and sent
+	 * from deco_commit(). */
+	if (!deco_ready(ctx))
+		return;
+	wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco,
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+}
+
+static void deco_commit(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct deco_ctx *ctx = wl_container_of(listener, ctx, commit);
+	if (!ctx || !ctx->deco || !deco_ready(ctx))
+		return;
+	wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco,
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	if (ctx->commit_attached) {
+		wl_list_remove(&ctx->commit.link);
+		ctx->commit_attached = false;
+	}
+}
+
+static void deco_request_mode(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct deco_ctx *ctx = wl_container_of(listener, ctx, request_mode);
+	deco_apply(ctx);
+}
+
+static void deco_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct deco_ctx *ctx = wl_container_of(listener, ctx, destroy);
+	if (ctx->commit_attached)
+		wl_list_remove(&ctx->commit.link);
+	wl_list_remove(&ctx->request_mode.link);
+	wl_list_remove(&ctx->destroy.link);
+	free(ctx);
+}
+
+void server_decoration_handle(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, new_decoration);
+	(void)s;
+	struct wlr_xdg_toplevel_decoration_v1 *deco = data;
+	if (!deco)
+		return;
+	struct deco_ctx *ctx = xcalloc(1, sizeof(*ctx));
+	if (!ctx)
+		return;
+	ctx->deco = deco;
+	deco->data = ctx;
+	ctx->request_mode.notify = deco_request_mode;
+	wl_signal_add(&deco->events.request_mode, &ctx->request_mode);
+	ctx->destroy.notify = deco_destroy;
+	wl_signal_add(&deco->events.destroy, &ctx->destroy);
+	if (deco->toplevel && deco->toplevel->base && deco->toplevel->base->surface) {
+		ctx->commit.notify = deco_commit;
+		wl_signal_add(&deco->toplevel->base->surface->events.commit, &ctx->commit);
+		ctx->commit_attached = true;
+	}
+	deco_apply(ctx);
+}
+
+/* ------------------------------------------------------------------ layer shell (third-party clients) */
+
+struct layer_ctx {
+	struct polaris_server *server;
+	struct wlr_layer_surface_v1 *ls;
+	struct wlr_scene_layer_surface_v1 *scene;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	struct wl_listener new_popup;
+};
+
+static struct wlr_scene_tree *layer_tree_for(struct polaris_server *s, uint32_t layer) {
+	switch (layer) {
+	case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND:
+		return s->layer_bg;
+	case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
+		return s->layer_bottom;
+	case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
+		return s->layer_top;
+	case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+	default:
+		return s->layer_overlay;
+	}
+}
+
+static void layer_popup_new(struct wl_listener *listener, void *data) {
+	struct layer_ctx *ctx = wl_container_of(listener, ctx, new_popup);
+	struct wlr_xdg_popup *popup = data;
+	if (!ctx || !ctx->ls || !popup)
+		return;
+	struct wlr_output *wo = ctx->ls->output;
+	if (!wo) {
+		struct polaris_output *po = server_primary_output(ctx->server);
+		wo = po ? po->wlr_output : NULL;
+	}
+	if (!wo)
+		return;
+	struct wlr_box ob = server_output_box(ctx->server, wo);
+	struct wlr_box box = {
+		.x = 0, .y = 0, .width = ob.width, .height = ob.height,
+	};
+	if (box.width > 0 && box.height > 0)
+		wlr_xdg_popup_unconstrain_from_box(popup, &box);
+}
+
+static void layer_configure(struct layer_ctx *ctx) {
+	struct polaris_server *s = ctx->server;
+	struct wlr_layer_surface_v1 *ls = ctx->ls;
+	struct wlr_output *wo = ls->output;
+	if (!wo) {
+		struct polaris_output *po = server_primary_output(s);
+		wo = po ? po->wlr_output : NULL;
+	}
+	if (!wo)
+		return;
+	struct wlr_box full = server_output_box(s, wo);
+	struct wlr_box usable = full;
+	int top = s->bar_height_px;
+	if (top > 0 && top < usable.height)
+		usable.height -= top;
+	wlr_scene_layer_surface_v1_configure(ctx->scene, &full, &usable);
+}
+
+static void layer_commit(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct layer_ctx *ctx = wl_container_of(listener, ctx, commit);
+	if (!ctx || !ctx->ls || !ctx->ls->surface)
+		return;
+	if (ctx->ls->initial_commit) {
+		layer_configure(ctx);
+		return;
+	}
+	if (ctx->ls->surface->mapped)
+		server_notify_changed(ctx->server);
+}
+
+static void layer_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct layer_ctx *ctx = wl_container_of(listener, ctx, destroy);
+	if (ctx->ls && ctx->ls->surface)
+		wl_list_remove(&ctx->commit.link);
+	wl_list_remove(&ctx->new_popup.link);
+	wl_list_remove(&ctx->destroy.link);
+	if (ctx->ls)
+		ctx->ls->data = NULL;
+	free(ctx);
+}
+
+static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, new_layer_surface);
+	struct wlr_layer_surface_v1 *ls = data;
+	if (!ls)
+		return;
+	struct layer_ctx *ctx = xcalloc(1, sizeof(*ctx));
+	if (!ctx)
+		return;
+	ctx->server = s;
+	ctx->ls = ls;
+	ls->data = ctx;
+	struct wlr_scene_tree *tree = layer_tree_for(s, ls->pending.layer);
+	ctx->scene = wlr_scene_layer_surface_v1_create(tree, ls);
+	if (!ctx->scene) {
+		LOG_WARN("layer surface: failed to create scene node");
+		free(ctx);
+		ls->data = NULL;
+		wlr_layer_surface_v1_destroy(ls);
+		return;
+	}
+	ctx->commit.notify = layer_commit;
+	wl_signal_add(&ls->surface->events.commit, &ctx->commit);
+	ctx->new_popup.notify = layer_popup_new;
+	wl_signal_add(&ls->events.new_popup, &ctx->new_popup);
+	ctx->destroy.notify = layer_destroy;
+	wl_signal_add(&ls->events.destroy, &ctx->destroy);
+}
+
+/* ------------------------------------------------------------------ xdg shell */
+
+static void handle_new_xdg_toplevel(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, new_xdg_toplevel);
+	struct wlr_xdg_toplevel *xdg = data;
+	if (!s || !xdg)
+		return;
+	wm_toplevel_create(s, xdg);
+}
+
+void server_xdg_init(struct polaris_server *s) {
+	if (!s)
+		return;
+	s->xdg_shell = wlr_xdg_shell_create(s->display, 6);
+	if (!s->xdg_shell) {
+		LOG_WARN("xdg-shell v6 unavailable, falling back");
+		s->xdg_shell = wlr_xdg_shell_create(s->display, 3);
+	}
+	if (s->xdg_shell) {
+		s->new_xdg_toplevel.notify = handle_new_xdg_toplevel;
+		wl_signal_add(&s->xdg_shell->events.new_toplevel, &s->new_xdg_toplevel);
+	} else {
+		LOG_ERR("failed to create xdg-shell");
+	}
+
+	s->layer_shell = wlr_layer_shell_v1_create(s->display, 4);
+	if (s->layer_shell) {
+		s->new_layer_surface.notify = handle_new_layer_surface;
+		wl_signal_add(&s->layer_shell->events.new_surface, &s->new_layer_surface);
+	}
+
+	s->xdg_output_mgr = wlr_xdg_output_manager_v1_create(s->display, s->output_layout);
+	s->screencopy_mgr = wlr_screencopy_manager_v1_create(s->display);
+}

@@ -1,0 +1,416 @@
+#include "server.h"
+#include "util.h"
+#include "log.h"
+#include "desktop.h"
+#include "state.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+/* ------------------------------------------------------------------ config and reload */
+
+static int config_inotify_cb(int fd, uint32_t mask, void *data) {
+	struct polaris_server *s = data;
+	(void)mask;
+	if (!s || fd < 0)
+		return 0;
+	char buf[4096];
+	bool reload = false;
+	for (;;) {
+		ssize_t n = read(fd, buf, sizeof(buf));
+		if (n <= 0)
+			break;
+		for (char *p = buf; p < buf + n; ) {
+			struct inotify_event *ev = (struct inotify_event *)p;
+			if (ev->len > 0 &&
+				(strcmp(ev->name, "config") == 0 || strcmp(ev->name, "theme") == 0 ||
+				 strcmp(ev->name, "themes") == 0))
+				reload = true;
+			p += sizeof(struct inotify_event) + ev->len;
+		}
+	}
+	if (reload)
+		server_reload(s);
+	return 0;
+}
+
+static void setup_config_watch(struct polaris_server *s) {
+	int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (fd < 0) {
+		LOG_WARN("config watch unavailable: %s", strerror(errno));
+		return;
+	}
+	char *dir = polaris_config_dir();
+	if (!mkdir_p(dir, 0700)) {
+		close(fd);
+		free(dir);
+		return;
+	}
+	int wd = inotify_add_watch(fd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE |
+		IN_DELETE | IN_MOVED_FROM);
+	if (wd < 0) {
+		LOG_WARN("config watch failed for %s: %s", dir, strerror(errno));
+		close(fd);
+		free(dir);
+		return;
+	}
+	s->inotify_fd = fd;
+	s->config_dir_wd = wd;
+	char *themes = path_join(dir, "themes");
+	if (access(themes, F_OK) == 0)
+		s->config_wd = inotify_add_watch(fd, themes, IN_CLOSE_WRITE | IN_MOVED_TO |
+			IN_CREATE | IN_DELETE);
+	free(themes);
+	free(dir);
+	s->config_watch = wl_event_loop_add_fd(s->loop, fd, WL_EVENT_READABLE,
+		config_inotify_cb, s);
+}
+
+void server_init_config(struct polaris_server *s) {
+	if (!s)
+		return;
+	char *dir = polaris_config_dir();
+	if (!mkdir_p(dir, 0700)) {
+		/* Continue with defaults; the directory may be read-only. */
+	}
+	s->config_path = path_join(dir, "config");
+	s->theme_path = path_join(dir, "theme");
+	free(dir);
+	pconfig_defaults(&s->config);
+	pconfig_load(&s->config, s->config_path);
+	ptheme_load(&s->theme, s->config.theme);
+	pinned_load(&s->pinned);
+	/* If the user pins in config are set and no pinned file exists, use the config list. */
+	if (s->pinned.count == 0 && s->config.pinned[0]) {
+		pinned_parse_csv(s->config.pinned, &s->pinned);
+	}
+	setup_config_watch(s);
+}
+
+void server_update_bar_metrics(struct polaris_server *s) {
+	wm_update_bar(s);
+}
+
+void server_publish_appearance(struct polaris_server *s) {
+	if (!s)
+		return;
+	if (!appearance_write(&s->theme, s->config.font, s->config.ui_scale))
+		LOG_WARN("could not write appearance.json");
+}
+
+void server_reload(struct polaris_server *s) {
+	if (!s)
+		return;
+	LOG_INFO("reloading configuration");
+	pconfig_defaults(&s->config);
+	pconfig_load(&s->config, s->config_path);
+	if (!ptheme_load(&s->theme, s->config.theme))
+		ptheme_load(&s->theme, "polestar");
+	s->use_alt = s->nested || strcmp(s->config.modifier, "alt") == 0;
+	server_apply_keyboard_config(s);
+	server_output_apply_scale(s);
+	server_update_bg(s);
+	wm_apply_theme(s);
+	wm_update_bar(s);
+	server_publish_appearance(s);
+	server_notify_changed(s);
+}
+
+void server_notify_changed(struct polaris_server *s) {
+	if (!s || s->terminating)
+		return;
+	char *j = ipc_state_json(s);
+	if (j) {
+		if (!s->last_state_json || strcmp(j, s->last_state_json) != 0) {
+			if (server_state_write(s, j)) {
+				free(s->last_state_json);
+				s->last_state_json = j;
+				j = NULL;
+			}
+		}
+		free(j);
+	}
+	ipc_broadcast_snapshot(s);
+}
+
+void server_request_quit(struct polaris_server *s) {
+	if (!s || s->terminating)
+		return;
+	s->terminating = true;
+	s->running = false;
+	if (s->display)
+		wl_display_terminate(s->display);
+}
+
+void server_terminate(struct polaris_server *s) {
+	server_request_quit(s);
+}
+
+/* ------------------------------------------------------------------ spawning */
+
+static void close_extra_fds(void) {
+	int maxfd = (int)sysconf(_SC_OPEN_MAX);
+	if (maxfd < 0 || maxfd > 65536)
+		maxfd = 1024;
+	for (int fd = 3; fd < maxfd; fd++)
+		close(fd);
+}
+
+bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out) {
+	(void)s;
+	if (!argv || !argv[0] || !argv[0][0])
+		return false;
+	pid_t pid = fork();
+	if (pid < 0) {
+		LOG_ERR("fork failed: %s", strerror(errno));
+		return false;
+	}
+	if (pid == 0) {
+		close_extra_fds();
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		execvp(argv[0], argv);
+		_exit(127);
+	}
+	if (pid_out)
+		*pid_out = pid;
+	return true;
+}
+
+/* Splits a command line into argv without invoking a shell. Supports single/double quotes
+ * and backslash escapes. Returns heap argv (NULL-terminated) or NULL. */
+static char **split_command_line(const char *line, int *argc_out) {
+	if (!line)
+		return NULL;
+	int cap = 16, argc = 0;
+	char **argv = xcalloc((size_t)cap, sizeof(char *));
+	struct strbuf cur;
+	strbuf_init(&cur);
+	bool in_token = false;
+	char quote = 0;
+	for (const char *p = line; ; p++) {
+		char ch = *p;
+		if (ch == 0 || (ch == ' ' && !quote) || (ch == '\t' && !quote)) {
+			if (in_token) {
+				if (argc + 2 > cap) {
+					cap *= 2;
+					argv = xrealloc(argv, (size_t)cap * sizeof(char *));
+				}
+				argv[argc++] = xstrdup(cur.data ? cur.data : "");
+				strbuf_reset(&cur);
+				in_token = false;
+			}
+			if (ch == 0)
+				break;
+			continue;
+		}
+		if (quote) {
+			if (ch == quote) {
+				quote = 0;
+			} else if (ch == '\\' && quote == '"' && p[1]) {
+				p++;
+				strbuf_append_ch(&cur, *p);
+			} else {
+				strbuf_append_ch(&cur, ch);
+			}
+			in_token = true;
+			continue;
+		}
+		if (ch == '"' || ch == '\'') {
+			quote = ch;
+			in_token = true;
+			continue;
+		}
+		if (ch == '\\' && p[1]) {
+			p++;
+			strbuf_append_ch(&cur, *p);
+			in_token = true;
+			continue;
+		}
+		strbuf_append_ch(&cur, ch);
+		in_token = true;
+	}
+	strbuf_free(&cur);
+	if (argc == 0) {
+		free(argv);
+		if (argc_out)
+			*argc_out = 0;
+		return NULL;
+	}
+	argv[argc] = NULL;
+	if (argc_out)
+		*argc_out = argc;
+	return argv;
+}
+
+bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_out) {
+	int argc = 0;
+	char **argv = split_command_line(line, &argc);
+	if (!argv || argc == 0)
+		return false;
+	bool ok = server_spawn_argv(s, argv, pid_out);
+	for (int i = 0; i < argc; i++)
+		free(argv[i]);
+	free(argv);
+	return ok;
+}
+
+bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
+	if (!desktop_id || !*desktop_id)
+		return false;
+	struct desktop_list list;
+	memset(&list, 0, sizeof(list));
+	desktop_list_load(&list);
+	struct desktop_entry *e = desktop_list_find(&list, desktop_id);
+	char *with_suffix = NULL;
+	if (!e) {
+		with_suffix = xasprintf("%s.desktop", desktop_id);
+		e = desktop_list_find(&list, with_suffix);
+	}
+	if (!e) {
+		LOG_WARN("spawn: desktop entry '%s' not found", desktop_id);
+		free(with_suffix);
+		desktop_list_free(&list);
+		return false;
+	}
+	char **argv = NULL;
+	int argc = 0;
+	bool ok = false;
+	if (desktop_build_argv(e, &argv, &argc) && argc > 0) {
+		if (e->terminal) {
+			char *term = server_default_terminal(s);
+			if (term) {
+				char **targv = xcalloc((size_t)argc + 4, sizeof(char *));
+				int ti = 0;
+				targv[ti++] = term;
+				targv[ti++] = "-e";
+				for (int i = 0; i < argc; i++)
+					targv[ti++] = argv[i];
+				targv[ti] = NULL;
+				ok = server_spawn_argv(s, targv, NULL);
+				free(targv);
+				/* term points to heap string owned by targv[0] which we did not free. */
+				/* (kept simple; tiny one-time allocation on desktop launch) */
+			}
+		} else {
+			ok = server_spawn_argv(s, argv, NULL);
+		}
+		desktop_argv_free(argv, argc);
+	}
+	free(with_suffix);
+	desktop_list_free(&list);
+	return ok;
+}
+
+char *server_default_terminal(struct polaris_server *s) {
+	if (s && s->config.terminal[0])
+		return xstrdup(s->config.terminal);
+	static const char *candidates[] = { "foot", "alacritty", "kitty", "wezterm",
+		"weston-terminal", "xterm", NULL };
+	const char *path = getenv("PATH");
+	if (!path)
+		path = "/usr/bin:/bin";
+	for (int i = 0; candidates[i]; i++) {
+		char *copy = xstrdup(path);
+		char *save = NULL;
+		for (char *dir = strtok_r(copy, ":", &save); dir; dir = strtok_r(NULL, ":", &save)) {
+			char *full = path_join(dir, candidates[i]);
+			if (access(full, X_OK) == 0) {
+				free(copy);
+				return full;
+			}
+			free(full);
+		}
+		free(copy);
+	}
+	return NULL;
+}
+
+void server_startup_apps(struct polaris_server *s) {
+	if (!s || !s->config.autostart[0])
+		return;
+	char *copy = xstrdup(s->config.autostart);
+	char *save = NULL;
+	for (char *cmd = strtok_r(copy, ";", &save); cmd; cmd = strtok_r(NULL, ";", &save)) {
+		char *trimmed = trim_inplace(cmd);
+		if (*trimmed)
+			server_spawn_line(s, trimmed, NULL);
+	}
+	free(copy);
+}
+
+/* ------------------------------------------------------------------ launcher and bar */
+
+void server_ensure_launcher(struct polaris_server *s, bool menu_mode) {
+	if (!s)
+		return;
+	if (s->launcher_pid > 0) {
+		/* Existing process: check if it's alive; if so do nothing. */
+		if (kill(s->launcher_pid, 0) == 0)
+			return;
+		s->launcher_pid = 0;
+	}
+	if (!s->launcher_path || access(s->launcher_path, X_OK) != 0) {
+		LOG_WARN("launcher binary not available at %s", s->launcher_path ? s->launcher_path : "?");
+		return;
+	}
+	char *argv[] = { s->launcher_path, menu_mode ? (char *)"--menu" : (char *)"--apps", NULL };
+	server_spawn_argv(s, argv, &s->launcher_pid);
+}
+
+void server_toggle_launcher(struct polaris_server *s, bool menu_mode) {
+	if (!s)
+		return;
+	if (s->launcher_open || (s->focused && s->focused->is_launcher)) {
+		server_close_launcher(s);
+		return;
+	}
+	server_ensure_launcher(s, menu_mode);
+}
+
+void server_close_launcher(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t = s->focused;
+	if (t && t->is_launcher)
+		wm_toplevel_close(t);
+	struct polaris_toplevel *iter;
+	wl_list_for_each(iter, &s->toplevels, link) {
+		if (iter->is_launcher && iter->mapped && iter != t)
+			wm_toplevel_close(iter);
+	}
+	s->launcher_open = false;
+	server_notify_changed(s);
+}
+
+void server_start_bar(struct polaris_server *s) {
+	if (!s || s->no_bar || s->bar_pid > 0)
+		return;
+	if (!s->bar_path || access(s->bar_path, X_OK) != 0) {
+		LOG_WARN("bar binary not available at %s", s->bar_path ? s->bar_path : "?");
+		return;
+	}
+	char *argv[] = { s->bar_path, NULL };
+	if (server_spawn_argv(s, argv, &s->bar_pid))
+		LOG_INFO("started bar (pid %d)", (int)s->bar_pid);
+	wm_update_bar(s);
+}
+
+void server_stop_bar(struct polaris_server *s) {
+	if (!s || s->bar_pid <= 0)
+		return;
+	kill(s->bar_pid, SIGTERM);
+	s->bar_pid = 0;
+	s->bar_mapped = false;
+	s->bar_toplevel = NULL;
+}

@@ -1,9 +1,310 @@
+#include "server.h"
 #include "util.h"
+#include "log.h"
+
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <wlr/util/log.h>
+#include <wlr/backend/wayland.h>
+
+static int sigchld_handler(int signal, void *data) {
+	(void)signal;
+	struct polaris_server *s = data;
+	for (;;) {
+		int status = 0;
+		pid_t pid = waitpid(-1, &status, WNOHANG);
+		if (pid <= 0)
+			break;
+		if (pid == s->bar_pid) {
+			LOG_WARN("bar process %d exited (status %d)", (int)pid, status);
+			s->bar_pid = 0;
+			s->bar_mapped = false;
+			/* Restart policy: at most 5 times per minute. */
+			time_t now = time(NULL);
+			if (now - s->bar_restart_window > 60) {
+				s->bar_restart_window = now;
+				s->bar_restarts = 0;
+			}
+			if (!s->no_bar && s->bar_restarts < 5 && s->running) {
+				s->bar_restarts++;
+				LOG_INFO("restarting bar (%d/5 this minute)", s->bar_restarts);
+				char *argv[] = { s->bar_path, NULL };
+				server_spawn_argv(s, argv, &s->bar_pid);
+			} else if (s->bar_restarts >= 5) {
+				LOG_ERR("bar crashed too often; not restarting");
+			}
+			server_notify_changed(s);
+		} else if (pid == s->launcher_pid) {
+			s->launcher_pid = 0;
+		} else if (pid == s->settings_pid) {
+			s->settings_pid = 0;
+		}
+	}
+	return 0;
+}
+
+static int sigterm_handler(int signal, void *data) {
+	(void)signal;
+	struct polaris_server *s = data;
+	server_terminate(s);
+	return 0;
+}
+
+static void usage(void) {
+	printf("Usage: polaris [options]\n"
+		"  --headless      run with the headless backend (for tests)\n"
+		"  --nested        run as a Wayland client inside another compositor (Alt modifier)\n"
+		"  --no-bar        do not start polaris-bar\n"
+		"  --version       print version\n"
+		"  --help          show this help\n");
+}
 
 int main(int argc, char **argv) {
-	(void)argc;
-	(void)argv;
-	printf("polaris %s (compositor stub)\n", POLARIS_VERSION);
+	struct polaris_server *s = xcalloc(1, sizeof(*s));
+	plog_set_prog("polaris");
+	plog_set_level_from_env();
+
+	bool headless = false;
+	bool nested = false;
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--help") == 0) {
+			usage();
+			free(s);
+			return 0;
+		} else if (strcmp(argv[i], "--version") == 0) {
+			printf("polaris %s\n", POLARIS_VERSION);
+			free(s);
+			return 0;
+		} else if (strcmp(argv[i], "--headless") == 0) {
+			headless = true;
+		} else if (strcmp(argv[i], "--nested") == 0) {
+			nested = true;
+		} else if (strcmp(argv[i], "--no-bar") == 0) {
+			s->no_bar = true;
+		} else {
+			fprintf(stderr, "polaris: unknown option '%s'\n", argv[i]);
+			usage();
+			free(s);
+			return 2;
+		}
+	}
+	if (getenv("POLARIS_NO_BAR"))
+		s->no_bar = true;
+	if (headless) {
+		setenv("WLR_BACKENDS", "headless", 1);
+		if (!getenv("WLR_HEADLESS_OUTPUTS"))
+			setenv("WLR_HEADLESS_OUTPUTS", "1", 1);
+		if (!getenv("WLR_RENDERER"))
+			setenv("WLR_RENDERER", "pixman", 1);
+	}
+	if (getenv("POLARIS_NESTED"))
+		nested = true;
+	s->nested = nested;
+
+	/* Determine our own executable directory for sibling helpers. */
+	char exe[4096];
+	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	if (n > 0) {
+		exe[n] = 0;
+		s->exe_dir = path_dirname(exe);
+	} else {
+		s->exe_dir = xstrdup(".");
+	}
+	s->bar_path = path_join(s->exe_dir, "polaris-bar");
+	s->launcher_path = path_join(s->exe_dir, "polaris-launcher");
+	s->settings_path = path_join(s->exe_dir, "polaris-settings");
+
+	char *parent_display = NULL;
+	if (s->nested) {
+		const char *wd = getenv("WAYLAND_DISPLAY");
+		const char *rt = getenv("XDG_RUNTIME_DIR");
+		if (wd && wd[0] == '/') {
+			parent_display = xstrdup(wd);
+		} else {
+			if (!wd || !*wd)
+				wd = "wayland-0";
+			parent_display = rt ? xasprintf("%s/%s", rt, wd) : xstrdup(wd);
+		}
+		char *myrt = xasprintf("/tmp/polaris-nested-%u", (unsigned)getuid());
+		if (!mkdir_p(myrt, 0700)) {
+			LOG_ERR("cannot create %s", myrt);
+			return 1;
+		}
+		chmod(myrt, 0700);
+		setenv("XDG_RUNTIME_DIR", myrt, 1);
+		setenv("WAYLAND_DISPLAY", parent_display, 1);
+		free(myrt);
+	}
+
+	s->display = wl_display_create();
+	if (!s->display) {
+		LOG_ERR("cannot create Wayland display");
+		return 1;
+	}
+	s->loop = wl_display_get_event_loop(s->display);
+	struct wlr_session *session = NULL;
+	s->backend = wlr_backend_autocreate(s->loop, &session);
+	if (!s->backend) {
+		LOG_ERR("failed to create backend");
+		return 1;
+	}
+	/* Detect nested Wayland backend automatically. */
+	const char *btype = getenv("WLR_BACKENDS");
+	if (!s->nested && btype && strstr(btype, "wayland"))
+		s->nested = true;
+	if (!s->nested && wlr_backend_is_wl(s->backend))
+		s->nested = true;
+
+	s->renderer = wlr_renderer_autocreate(s->backend);
+	if (!s->renderer) {
+		LOG_ERR("failed to create renderer");
+		return 1;
+	}
+	if (!wlr_renderer_init_wl_display(s->renderer, s->display)) {
+		LOG_ERR("failed to initialize renderer on display");
+		return 1;
+	}
+	s->allocator = wlr_allocator_autocreate(s->backend, s->renderer);
+	if (!s->allocator) {
+		LOG_ERR("failed to create allocator");
+		return 1;
+	}
+
+	server_init_config(s);
+
+	/* Scene layers bottom to top. */
+	s->scene = wlr_scene_create();
+	if (!s->scene) {
+		LOG_ERR("failed to create scene");
+		return 1;
+	}
+	struct wlr_scene_tree *root = &s->scene->tree;
+	s->layer_bg = wlr_scene_tree_create(root);
+	s->layer_bottom = wlr_scene_tree_create(root);
+	s->layer_windows = wlr_scene_tree_create(root);
+	s->layer_top = wlr_scene_tree_create(root);
+	s->layer_fullscreen = wlr_scene_tree_create(root);
+	s->layer_overlay = wlr_scene_tree_create(root);
+
+	s->output_layout = wlr_output_layout_create(s->display);
+	s->scene_output_layout = wlr_scene_attach_output_layout(s->scene, s->output_layout);
+
+	wl_list_init(&s->outputs);
+	wl_list_init(&s->toplevels);
+	wl_list_init(&s->keyboards);
+	wl_list_init(&s->ipc_clients);
+	for (int i = 0; i < POLARIS_WORKSPACES; i++) {
+		wl_list_init(&s->workspaces[i].windows);
+		s->workspaces[i].tiling = s->config.tiling;
+	}
+	s->current_workspace = 0;
+	s->next_id = 1;
+	s->running = true;
+	s->use_alt = s->nested || strcmp(s->config.modifier, "alt") == 0;
+
+	s->new_output.notify = server_handle_new_output;
+	wl_signal_add(&s->backend->events.new_output, &s->new_output);
+
+	if (!(s->compositor = wlr_compositor_create(s->display, 6, s->renderer)))
+		LOG_WARN("wlr_compositor_create failed");
+	if (!wlr_subcompositor_create(s->display))
+		LOG_WARN("wlr_subcompositor_create failed");
+	server_xdg_init(s);
+	server_input_init(s);
+
+	s->decoration_mgr = wlr_xdg_decoration_manager_v1_create(s->display);
+	if (s->decoration_mgr) {
+		s->new_decoration.notify = server_decoration_handle;
+		wl_signal_add(&s->decoration_mgr->events.new_toplevel_decoration, &s->new_decoration);
+	}
+	s->data_device_mgr = wlr_data_device_manager_create(s->display);
+	s->primary_selection_mgr = wlr_primary_selection_v1_device_manager_create(s->display);
+
+	/* Seed background rect; real size is updated once outputs exist. */
+	double bgd[4];
+	ptheme_rgba(s->theme.bg, &bgd[0], &bgd[1], &bgd[2], &bgd[3]);
+	float bg[4] = { (float)bgd[0], (float)bgd[1], (float)bgd[2], (float)bgd[3] };
+	struct wlr_box lb = {0};
+	wlr_output_layout_get_box(s->output_layout, NULL, &lb);
+	int bw = lb.width > 0 ? lb.width : 1280;
+	int bh = lb.height > 0 ? lb.height : 800;
+	s->bg_rect = wlr_scene_rect_create(s->layer_bg, bw, bh, bg);
+	if (s->bg_rect)
+		wlr_scene_node_set_position(&s->bg_rect->node, lb.x, lb.y);
+
+	/* Ensure our runtime directory is private before exposing IPC/socket. */
+	char *rtdir = polaris_runtime_dir();
+	if (mkdir_p(rtdir, 0700))
+		chmod(rtdir, 0700);
+	free(rtdir);
+
+	const char *sock = wl_display_add_socket_auto(s->display);
+	if (!sock) {
+		LOG_ERR("failed to add Wayland socket");
+		return 1;
+	}
+	s->socket_name = xstrdup(sock);
+	/* Children (and own clients) connect to us through WAYLAND_DISPLAY. */
+	setenv("WAYLAND_DISPLAY", s->socket_name, 1);
+	free(parent_display);
+	parent_display = NULL;
+
+	if (!ipc_server_start(s)) {
+		LOG_ERR("failed to start IPC server");
+		return 1;
+	}
+
+	/* Signals via the event loop. */
+	wl_event_loop_add_signal(s->loop, SIGCHLD, sigchld_handler, s);
+	wl_event_loop_add_signal(s->loop, SIGTERM, sigterm_handler, s);
+	wl_event_loop_add_signal(s->loop, SIGINT, sigterm_handler, s);
+	signal(SIGPIPE, SIG_IGN);
+
+	if (!wlr_backend_start(s->backend)) {
+		LOG_ERR("failed to start backend");
+		return 1;
+	}
+	LOG_INFO("Polaris %s running on %s (modifier %s, socket %s)", POLARIS_VERSION,
+		s->nested ? "nested Wayland" : (headless ? "headless" : "backend"),
+		s->use_alt ? "Alt" : "Super", s->socket_name);
+	server_publish_appearance(s);
+	server_notify_changed(s);
+
+	/* Spawn bar and autostart apps after backend start so an output exists. */
+	if (!s->no_bar)
+		server_start_bar(s);
+	server_startup_apps(s);
+
+	wl_display_run(s->display);
+	LOG_INFO("Polaris exiting");
+	server_stop_bar(s);
+	ipc_server_stop(s);
+	if (s->config_watch) {
+		wl_event_source_remove(s->config_watch);
+		s->config_watch = NULL;
+	}
+	if (s->inotify_fd >= 0)
+		close(s->inotify_fd);
+	wl_list_remove(&s->new_input.link);
+	wl_list_remove(&s->new_output.link);
+	if (s->seat) {
+		wl_list_remove(&s->seat_request_set_cursor.link);
+		wl_list_remove(&s->seat_request_set_selection.link);
+		wl_list_remove(&s->seat_request_set_primary_selection.link);
+	}
+	if (s->display) {
+		wl_list_remove(&s->new_xdg_toplevel.link);
+		wl_list_remove(&s->new_layer_surface.link);
+		if (s->decoration_mgr)
+			wl_list_remove(&s->new_decoration.link);
+		wl_display_destroy_clients(s->display);
+		wl_display_destroy(s->display);
+	}
 	return 0;
 }

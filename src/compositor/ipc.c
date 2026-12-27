@@ -1,0 +1,847 @@
+#include "server.h"
+#include "util.h"
+#include "log.h"
+#include "desktop.h"
+#include "state.h"
+
+#include <cairo/cairo.h>
+#include <drm_fourcc.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+#include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/drm_format_set.h>
+#include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_output.h>
+
+/* ------------------------------------------------------------------ output buffering */
+
+
+static void client_update_events(struct ipc_client *c) {
+	if (!c || !c->source)
+		return;
+	uint32_t mask = 0;
+	if (!c->closing)
+		mask |= WL_EVENT_READABLE;
+	if (c->outlen > 0)
+		mask |= WL_EVENT_WRITABLE;
+	if (mask == 0)
+		mask = WL_EVENT_READABLE;
+	wl_event_source_fd_update(c->source, mask);
+}
+
+void ipc_client_close(struct ipc_client *c) {
+	if (!c)
+		return;
+	if (c->source) {
+		wl_event_source_remove(c->source);
+		c->source = NULL;
+	}
+	if (c->fd >= 0) {
+		close(c->fd);
+		c->fd = -1;
+	}
+	wl_list_remove(&c->link);
+	free(c);
+}
+
+static void client_write_raw(struct ipc_client *c, const char *data, size_t len) {
+	if (!c || c->closing)
+		return;
+	while (len > 0) {
+		size_t space = sizeof(c->outbuf) - c->outlen;
+		if (space == 0) {
+			/* Client is not reading; drop it to protect the compositor. */
+			c->closing = true;
+			c->outlen = 0;
+			return;
+		}
+		size_t n = len < space ? len : space;
+		memcpy(c->outbuf + c->outlen, data, n);
+		c->outlen += n;
+		data += n;
+		len -= n;
+	}
+	/* Try an immediate write; anything left is flushed on WL_EVENT_WRITABLE. */
+	while (c->outlen > 0) {
+		ssize_t n = send(c->fd, c->outbuf, c->outlen, MSG_NOSIGNAL);
+		if (n > 0) {
+			memmove(c->outbuf, c->outbuf + n, c->outlen - (size_t)n);
+			c->outlen -= (size_t)n;
+			continue;
+		}
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			break;
+		c->closing = true;
+		c->outlen = 0;
+		break;
+	}
+	client_update_events(c);
+}
+
+static void client_reply(struct ipc_client *c, const char *fmt, ...) {
+	char buf[4096];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	if (n < 0)
+		return;
+	size_t len = (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1;
+	client_write_raw(c, buf, len);
+}
+
+static void client_ok(struct ipc_client *c) {
+	client_write_raw(c, "ok\n", 3);
+}
+
+static void client_err(struct ipc_client *c, const char *msg) {
+	char buf[512];
+	snprintf(buf, sizeof(buf), "err %s\n", msg ? msg : "error");
+	client_write_raw(c, buf, strlen(buf));
+}
+
+/* ------------------------------------------------------------------ state JSON / text */
+
+static const char *toplevel_app_id(struct polaris_toplevel *t) {
+	if (!t)
+		return "";
+	if (t->is_bar)
+		return "polaris-bar";
+	if (t->is_launcher)
+		return "polaris-launcher";
+	if (t->is_settings)
+		return "polaris-settings";
+	return (t->xdg && t->xdg->app_id) ? t->xdg->app_id : "";
+}
+
+static const char *toplevel_state_word(struct polaris_toplevel *t) {
+	if (t->minimized)
+		return "minimized";
+	if (t->fullscreen)
+		return "fullscreen";
+	if (t->maximized)
+		return "maximized";
+	if (t->snap_zone)
+		return "snapped";
+	if (t->floating)
+		return "floating";
+	return "tiled";
+}
+
+static void json_append_toplevel(struct strbuf *sb, struct polaris_toplevel *t, bool active) {
+	struct wlr_box b = wm_toplevel_box(t);
+	char title[256];
+	sanitize_line_field(title, sizeof(title), t->title);
+	strbuf_appendf(sb, "{\"id\":%d,\"title\":", t->id);
+	strbuf_append_json_string(sb, title);
+	strbuf_append(sb, ",\"app_id\":");
+	strbuf_append_json_string(sb, toplevel_app_id(t));
+	strbuf_appendf(sb, ",\"workspace\":%d,\"state\":\"%s\",\"x\":%d,\"y\":%d,"
+		"\"width\":%d,\"height\":%d,\"minimized\":%s,\"maximized\":%s,"
+		"\"fullscreen\":%s,\"floating\":%s,\"tiled\":%s,\"active\":%s}",
+		t->workspace + 1, toplevel_state_word(t), b.x, b.y, b.width, b.height,
+		t->minimized ? "true" : "false", t->maximized ? "true" : "false",
+		t->fullscreen ? "true" : "false", t->floating ? "true" : "false",
+		(!t->floating) ? "true" : "false", active ? "true" : "false");
+}
+
+char *ipc_state_json(struct polaris_server *s) {
+	if (!s)
+		return NULL;
+	struct strbuf sb;
+	strbuf_init(&sb);
+	strbuf_append(&sb, "{\"version\":1,\"compositor\":\"polaris\",\"version_str\":\"");
+	strbuf_append(&sb, POLARIS_VERSION);
+	strbuf_appendf(&sb, "\",\"workspace\":%d,\"workspace_count\":%d,\"tiling\":%s,",
+		s->current_workspace + 1, POLARIS_WORKSPACES,
+		s->workspaces[s->current_workspace].tiling ? "true" : "false");
+	strbuf_appendf(&sb, "\"modifier\":\"%s\",\"focused\":%d,\"windows\":[",
+		s->use_alt ? "alt" : "super", s->focused ? s->focused->id : -1);
+	bool first = true;
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!t->mapped || t->is_bar || t->is_launcher)
+			continue;
+		if (!first)
+			strbuf_append(&sb, ",");
+		first = false;
+		json_append_toplevel(&sb, t, t == s->focused);
+	}
+	strbuf_append(&sb, "],\"outputs\":[");
+	first = true;
+	struct polaris_output *o;
+	wl_list_for_each(o, &s->outputs, link) {
+		if (!o->wlr_output)
+			continue;
+		if (!first)
+			strbuf_append(&sb, ",");
+		first = false;
+		struct wlr_box ob = server_output_box(s, o->wlr_output);
+		strbuf_append(&sb, "{\"name\":");
+		strbuf_append_json_string(&sb, o->wlr_output->name ? o->wlr_output->name : "");
+		strbuf_appendf(&sb, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"scale\":%.2f}",
+			ob.x, ob.y, ob.width, ob.height, (double)o->wlr_output->scale);
+	}
+	strbuf_appendf(&sb, "],\"bar\":{\"mapped\":%s,\"height\":%d,\"pid\":%d},",
+		s->bar_mapped ? "true" : "false", s->bar_height_px, (int)s->bar_pid);
+	strbuf_append(&sb, "\"launcher_open\":");
+	strbuf_append(&sb, s->launcher_open ? "true" : "false");
+	strbuf_append(&sb, ",\"pinned\":[");
+	for (int i = 0; i < s->pinned.count; i++) {
+		if (i)
+			strbuf_append(&sb, ",");
+		strbuf_append_json_string(&sb, s->pinned.ids[i]);
+	}
+	strbuf_append(&sb, "],\"theme\":");
+	strbuf_append_json_string(&sb, s->theme.name);
+	strbuf_append(&sb, ",\"font\":");
+	strbuf_append_json_string(&sb, s->config.font);
+	strbuf_appendf(&sb, ",\"ui_scale\":%.2f,\"timestamp\":%lld}",
+		s->config.ui_scale, (long long)time(NULL));
+	return sb.data;
+}
+
+char *ipc_status_json(struct polaris_server *s) {
+	return ipc_state_json(s);
+}
+
+char *ipc_windows_text(struct polaris_server *s) {
+	if (!s)
+		return NULL;
+	struct strbuf sb;
+	strbuf_init(&sb);
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!t->mapped || t->is_bar || t->is_launcher)
+			continue;
+		struct wlr_box b = wm_toplevel_box(t);
+		char title[256];
+		sanitize_line_field(title, sizeof(title), t->title);
+		strbuf_appendf(&sb, "%d %d %s %s %dx%d+%d+%d %s%s\n",
+			t->id, t->workspace + 1, toplevel_state_word(t), toplevel_app_id(t),
+			b.width, b.height, b.x, b.y, title, t == s->focused ? " [active]" : "");
+	}
+	if (sb.len == 0)
+		strbuf_append(&sb, "none\n");
+	return sb.data;
+}
+
+static char *ipc_snapshot_text(struct polaris_server *s) {
+	struct strbuf sb;
+	strbuf_init(&sb);
+	if (s->pinned.count == 0) {
+		strbuf_append(&sb, "pinned\n");
+	} else {
+		strbuf_append(&sb, "pinned");
+		for (int i = 0; i < s->pinned.count; i++) {
+			strbuf_appendf(&sb, " %s", s->pinned.ids[i]);
+		}
+		strbuf_append(&sb, "\n");
+	}
+	strbuf_appendf(&sb, "workspace %d %d\n", s->current_workspace + 1,
+		s->workspaces[s->current_workspace].tiling ? 1 : 0);
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!t->mapped || t->is_bar || t->is_launcher)
+			continue;
+		char title[256];
+		sanitize_line_field(title, sizeof(title), t->title);
+		strbuf_appendf(&sb, "window %d %d %s%s%s%s%s %s %s\n", t->id,
+			t->workspace + 1,
+			(!t->floating) ? "tiled," : "floating,",
+			t->minimized ? "minimized," : "",
+			t->maximized ? "maximized," : "",
+			t->fullscreen ? "fullscreen," : "",
+			t == s->focused ? "active" : "",
+			toplevel_app_id(t), title);
+	}
+	strbuf_appendf(&sb, "active %d\nend\n", s->focused ? s->focused->id : -1);
+	return sb.data;
+}
+
+void ipc_broadcast_snapshot(struct polaris_server *s) {
+	if (!s)
+		return;
+	char *snap = ipc_snapshot_text(s);
+	if (!snap)
+		return;
+	struct ipc_client *c, *tmp;
+	wl_list_for_each_safe(c, tmp, &s->ipc_clients, link) {
+		if (!c->subscribed)
+			continue;
+		client_write_raw(c, snap, strlen(snap));
+		if (c->closing && c->outlen == 0)
+			ipc_client_close(c);
+	}
+	free(snap);
+}
+
+/* ------------------------------------------------------------------ screenshot */
+
+struct shot_buffer {
+	struct wlr_buffer base;
+	void *data;
+	size_t size;
+	int width, height, stride;
+};
+
+static void shot_buffer_destroy(struct wlr_buffer *buf) {
+	struct shot_buffer *b = wl_container_of(buf, b, base);
+	wlr_buffer_finish(&b->base);
+	free(b->data);
+	free(b);
+}
+
+static bool shot_begin_access(struct wlr_buffer *buf, uint32_t flags, void **data,
+		uint32_t *format, size_t *stride) {
+	(void)flags;
+	struct shot_buffer *b = wl_container_of(buf, b, base);
+	*data = b->data;
+	*format = DRM_FORMAT_ARGB8888;
+	*stride = (size_t)b->stride;
+	return true;
+}
+
+static void shot_end_access(struct wlr_buffer *buf) {
+	(void)buf;
+}
+
+static const struct wlr_buffer_impl shot_impl = {
+	.destroy = shot_buffer_destroy,
+	.begin_data_ptr_access = shot_begin_access,
+	.end_data_ptr_access = shot_end_access,
+};
+
+bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap) {
+	if (!s || !path || !*path) {
+		snprintf(err, errcap, "missing path");
+		return false;
+	}
+	struct polaris_output *po = server_primary_output(s);
+	if (!po || !po->wlr_output || !po->scene_output) {
+		snprintf(err, errcap, "no output");
+		return false;
+	}
+	struct wlr_output *wo = po->wlr_output;
+	int w = wo->width, h = wo->height;
+	if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
+		snprintf(err, errcap, "bad output size");
+		return false;
+	}
+	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, w);
+	if (stride <= 0 || (size_t)stride > SIZE_MAX / (size_t)h) {
+		snprintf(err, errcap, "bad stride");
+		return false;
+	}
+	struct shot_buffer *sb = xcalloc(1, sizeof(*sb));
+	sb->width = w;
+	sb->height = h;
+	sb->stride = stride;
+	sb->size = (size_t)stride * (size_t)h;
+	sb->data = xcalloc(1, sb->size);
+	wlr_buffer_init(&sb->base, &shot_impl, w, h);
+
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_buffer(&state, &sb->base);
+	bool rendered = wlr_scene_output_build_state(po->scene_output, &state, NULL);
+	wlr_output_state_finish(&state);
+	if (!rendered) {
+		/* Fall back to a direct cairo-rendered path is not available; report. */
+		wlr_buffer_drop(&sb->base);
+		snprintf(err, errcap, "render failed");
+		return false;
+	}
+
+	cairo_surface_t *surface = cairo_image_surface_create_for_data(
+		(unsigned char *)sb->data, CAIRO_FORMAT_ARGB32, w, h, stride);
+	if (!surface || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+		if (surface)
+			cairo_surface_destroy(surface);
+		wlr_buffer_drop(&sb->base);
+		snprintf(err, errcap, "cairo surface failed");
+		return false;
+	}
+	cairo_surface_mark_dirty(surface);
+	cairo_status_t st = cairo_surface_write_to_png(surface, path);
+	cairo_surface_destroy(surface);
+	wlr_buffer_drop(&sb->base);
+	if (st != CAIRO_STATUS_SUCCESS) {
+		snprintf(err, errcap, "write failed");
+		return false;
+	}
+	return true;
+}
+
+/* ------------------------------------------------------------------ command dispatch */
+
+static struct polaris_toplevel *find_target(struct polaris_server *s, const char *arg) {
+	if (!arg)
+		return s->focused;
+	if (strcmp(arg, "focused") == 0 || strcmp(arg, "active") == 0)
+		return s->focused;
+	char *end = NULL;
+	long id = strtol(arg, &end, 10);
+	if (!end || *end != 0)
+		return NULL;
+	return server_toplevel_by_id(s, (int)id);
+}
+
+static int parse_ws(const char *arg) {
+	if (!arg)
+		return -1;
+	char *end = NULL;
+	long v = strtol(arg, &end, 10);
+	if (!end || *end != 0)
+		return -1;
+	if (v < 1 || v > POLARIS_WORKSPACES)
+		return -1;
+	return (int)v - 1;
+}
+
+static bool parse_onoff(const char *arg, bool current) {
+	if (!arg)
+		return !current;
+	if (strcmp(arg, "on") == 0 || strcmp(arg, "1") == 0 || strcmp(arg, "true") == 0)
+		return true;
+	if (strcmp(arg, "off") == 0 || strcmp(arg, "0") == 0 || strcmp(arg, "false") == 0)
+		return false;
+	return current;
+}
+
+static int snap_parse(const char *z) {
+	if (!z)
+		return -1;
+	if (strcmp(z, "left") == 0 || strcmp(z, "l") == 0) return SNAP_LEFT;
+	if (strcmp(z, "right") == 0 || strcmp(z, "r") == 0) return SNAP_RIGHT;
+	if (strcmp(z, "top") == 0 || strcmp(z, "t") == 0) return SNAP_TOP;
+	if (strcmp(z, "bottom") == 0 || strcmp(z, "b") == 0) return SNAP_BOTTOM;
+	if (strcmp(z, "tl") == 0 || strcmp(z, "topleft") == 0) return SNAP_TOPLEFT;
+	if (strcmp(z, "tr") == 0 || strcmp(z, "topright") == 0) return SNAP_TOPRIGHT;
+	if (strcmp(z, "bl") == 0 || strcmp(z, "bottomleft") == 0) return SNAP_BOTTOMLEFT;
+	if (strcmp(z, "br") == 0 || strcmp(z, "bottomright") == 0) return SNAP_BOTTOMRIGHT;
+	if (strcmp(z, "none") == 0 || strcmp(z, "off") == 0) return SNAP_NONE;
+	return -1;
+}
+
+static void handle_command(struct ipc_client *c, char *line) {
+	struct polaris_server *s = c->server;
+	char *orig = xstrdup(line);
+	char *argv[IPC_MAX_ARGS];
+	int argc = ipc_split(line, argv, IPC_MAX_ARGS);
+	if (argc <= 0) {
+		free(orig);
+		client_err(c, "empty command");
+		return;
+	}
+	const char *cmd = argv[0];
+	if (strcmp(cmd, "version") == 0) {
+		client_reply(c, "polaris %s\n", POLARIS_VERSION);
+		client_ok(c);
+	} else if (strcmp(cmd, "status") == 0) {
+		bool json = (argc > 1 && strcmp(argv[1], "--json") == 0) || getenv("POLARIS_IPC_JSON");
+		if (json) {
+			char *j = ipc_status_json(s);
+			if (j) {
+				client_write_raw(c, j, strlen(j));
+				client_write_raw(c, "\n", 1);
+				free(j);
+			}
+			client_ok(c);
+		} else {
+			char *j = ipc_state_json(s);
+			struct polaris_output *po = server_primary_output(s);
+			char *wins = ipc_windows_text(s);
+			client_reply(c, "workspace %d/%d tiling %s\n", s->current_workspace + 1,
+				POLARIS_WORKSPACES, s->workspaces[s->current_workspace].tiling ? "on" : "off");
+			client_reply(c, "focused %d\n", s->focused ? s->focused->id : -1);
+			if (po && po->wlr_output)
+				client_reply(c, "output %s %dx%d scale %.2f\n",
+					po->wlr_output->name ? po->wlr_output->name : "?",
+					po->wlr_output->width, po->wlr_output->height, (double)po->wlr_output->scale);
+			client_reply(c, "bar %s height %d pid %d\n", s->bar_mapped ? "mapped" : "down",
+				s->bar_height_px, (int)s->bar_pid);
+			if (wins) {
+				client_write_raw(c, wins, strlen(wins));
+				free(wins);
+			}
+			free(j);
+			client_ok(c);
+		}
+	} else if (strcmp(cmd, "windows") == 0) {
+		char *wins = ipc_windows_text(s);
+		if (wins) {
+			client_write_raw(c, wins, strlen(wins));
+			free(wins);
+		}
+		client_ok(c);
+	} else if (strcmp(cmd, "focus") == 0 || strcmp(cmd, "close") == 0 ||
+		strcmp(cmd, "maximize") == 0 || strcmp(cmd, "fullscreen") == 0 ||
+		strcmp(cmd, "minimize") == 0 || strcmp(cmd, "restore") == 0 ||
+		strcmp(cmd, "float") == 0 || strcmp(cmd, "tile") == 0) {
+		struct polaris_toplevel *t = find_target(s, argc > 1 ? argv[1] : NULL);
+		if (!t) {
+			client_err(c, "no such window");
+		} else if (strcmp(cmd, "focus") == 0) {
+			if (t->workspace >= 0 && t->workspace != s->current_workspace)
+				wm_workspace_switch(s, t->workspace);
+			wm_focus(s, t);
+			client_ok(c);
+		} else if (strcmp(cmd, "close") == 0) {
+			wm_toplevel_close(t);
+			client_ok(c);
+		} else if (strcmp(cmd, "maximize") == 0) {
+			wm_toplevel_set_maximized(t, parse_onoff(argc > 2 ? argv[2] : NULL, t->maximized));
+			client_ok(c);
+		} else if (strcmp(cmd, "fullscreen") == 0) {
+			wm_toplevel_set_fullscreen(t, parse_onoff(argc > 2 ? argv[2] : NULL, t->fullscreen));
+			client_ok(c);
+		} else if (strcmp(cmd, "minimize") == 0) {
+			wm_toplevel_minimize(t, true);
+			client_ok(c);
+		} else if (strcmp(cmd, "restore") == 0) {
+			wm_toplevel_restore(t);
+			client_ok(c);
+		} else if (strcmp(cmd, "float") == 0) {
+			wm_toplevel_set_floating(t, true);
+			client_ok(c);
+		} else if (strcmp(cmd, "tile") == 0) {
+			wm_toplevel_set_floating(t, false);
+			client_ok(c);
+		} else {
+			client_ok(c);
+		}
+	} else if (strcmp(cmd, "spawn") == 0) {
+		const char *tail = ipc_tail(orig, 1);
+		if (!tail || !*tail) {
+			client_err(c, "spawn needs a command");
+		} else if (server_spawn_line(s, tail, NULL)) {
+			client_ok(c);
+		} else {
+			client_err(c, "spawn failed");
+		}
+	} else if (strcmp(cmd, "spawn-desktop") == 0) {
+		if (argc < 2) {
+			client_err(c, "spawn-desktop needs an id");
+		} else if (server_spawn_desktop(s, argv[1])) {
+			client_ok(c);
+		} else {
+			client_err(c, "desktop entry not found");
+		}
+	} else if (strcmp(cmd, "snap") == 0) {
+		struct polaris_toplevel *t = find_target(s, argc > 1 ? argv[1] : NULL);
+		int z = (argc > 2) ? snap_parse(argv[2]) : -1;
+		if (!t) {
+			client_err(c, "no such window");
+		} else if (z < 0) {
+			client_err(c, "usage: snap <id> left|right|top|bottom|tl|tr|bl|br");
+		} else {
+			wm_toplevel_snap(t, z);
+			client_ok(c);
+		}
+	} else if (strcmp(cmd, "move") == 0 || strcmp(cmd, "resize") == 0) {
+		struct polaris_toplevel *t = find_target(s, argc > 1 ? argv[1] : NULL);
+		if (!t) {
+			client_err(c, "no such window");
+		} else if (argc < 4) {
+			client_err(c, "move/resize need <id> <a> <b>");
+		} else {
+			char *e1 = NULL, *e2 = NULL;
+			long a = strtol(argv[2], &e1, 10);
+			long b = strtol(argv[3], &e2, 10);
+			if (!e1 || *e1 || !e2 || *e2) {
+				client_err(c, "bad number");
+			} else if (strcmp(cmd, "move") == 0) {
+				wm_toplevel_move_to(t, (int)a, (int)b);
+				client_ok(c);
+			} else {
+				wm_toplevel_resize_to(t, (int)a, (int)b);
+				client_ok(c);
+			}
+		}
+	} else if (strcmp(cmd, "workspace") == 0) {
+		int ws = parse_ws(argc > 1 ? argv[1] : NULL);
+		if (ws < 0) {
+			client_err(c, "usage: workspace <1-9>");
+		} else {
+			wm_workspace_switch(s, ws);
+			client_ok(c);
+		}
+	} else if (strcmp(cmd, "movetoworkspace") == 0) {
+		struct polaris_toplevel *t = find_target(s, argc > 1 ? argv[1] : NULL);
+		int ws = parse_ws(argc > 2 ? argv[2] : NULL);
+		if (!t) {
+			client_err(c, "no such window");
+		} else if (ws < 0) {
+			client_err(c, "usage: movetoworkspace <id> <1-9>");
+		} else {
+			wm_toplevel_move_to_workspace(t, ws);
+			client_ok(c);
+		}
+	} else if (strcmp(cmd, "tiling") == 0) {
+		if (argc > 1) {
+			bool want = parse_onoff(argv[1], s->workspaces[s->current_workspace].tiling);
+			if (want != s->workspaces[s->current_workspace].tiling)
+				wm_toggle_tiling(s);
+		} else {
+			wm_toggle_tiling(s);
+		}
+		client_ok(c);
+	} else if (strcmp(cmd, "switch") == 0) {
+		bool prev = argc > 1 && (strcmp(argv[1], "prev") == 0 || strcmp(argv[1], "reverse") == 0);
+		wm_focus_next(s, prev);
+		client_ok(c);
+	} else if (strcmp(cmd, "launcher") == 0) {
+		const char *mode = argc > 1 ? argv[1] : "toggle";
+		if (strcmp(mode, "close") == 0) {
+			server_close_launcher(s);
+		} else if (strcmp(mode, "open") == 0) {
+			server_toggle_launcher(s, false);
+		} else if (strcmp(mode, "menu") == 0) {
+			server_toggle_launcher(s, true);
+		} else if (strcmp(mode, "toggle") == 0) {
+			server_toggle_launcher(s, false);
+		} else {
+			client_err(c, "unknown launcher mode");
+			free(orig);
+			return;
+		}
+		client_ok(c);
+	} else if (strcmp(cmd, "reload") == 0) {
+		server_reload(s);
+		client_ok(c);
+	} else if (strcmp(cmd, "quit") == 0) {
+		client_ok(c);
+		server_request_quit(s);
+	} else if (strcmp(cmd, "screenshot") == 0) {
+		char *path = NULL;
+		if (argc > 1) {
+			const char *tail = ipc_tail(orig, 1);
+			path = xstrdup(tail ? tail : "");
+		} else {
+			const char *home = getenv("HOME");
+			time_t now = time(NULL);
+			struct tm tmv;
+			localtime_r(&now, &tmv);
+			char ts[32];
+			strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &tmv);
+			path = xasprintf("%s/polaris-%s.png", home && *home ? home : "/tmp", ts);
+		}
+		char err[128] = "";
+		if (ipc_screenshot(s, path, err, sizeof(err)))
+			client_ok(c);
+		else
+			client_err(c, err[0] ? err : "screenshot failed");
+		free(path);
+	} else if (strcmp(cmd, "set-config") == 0) {
+		if (argc < 3) {
+			client_err(c, "usage: set-config <key> <value>");
+		} else {
+			const char *tail = ipc_tail(orig, 2);
+			char *val = xstrdup(tail ? tail : "");
+			char *trimmed = trim_inplace(val);
+			if (!pconfig_apply_kv(&s->config, argv[1], trimmed)) {
+				client_err(c, "unknown config key");
+			} else {
+				if (s->config_path)
+					pconfig_write_key(s->config_path, argv[1], trimmed);
+				free(val);
+				server_reload(s);
+				client_ok(c);
+				free(orig);
+				return;
+			}
+			free(val);
+		}
+	} else if (strcmp(cmd, "subscribe") == 0) {
+		c->subscribed = true;
+		client_ok(c);
+		char *snap = ipc_snapshot_text(s);
+		if (snap) {
+			client_write_raw(c, snap, strlen(snap));
+			free(snap);
+		}
+	} else {
+		client_err(c, "unknown command");
+	}
+	free(orig);
+}
+
+static int client_readable_cb(int fd, uint32_t mask, void *data) {
+	(void)fd;
+	struct ipc_client *c = data;
+	if (!c)
+		return 0;
+	if (mask & WL_EVENT_WRITABLE) {
+		client_write_raw(c, NULL, 0);
+		if (c->closing && c->outlen == 0) {
+			ipc_client_close(c);
+			return 0;
+		}
+	}
+	if (c->closing)
+		return 0;
+	if (!(mask & (WL_EVENT_READABLE | WL_EVENT_HANGUP | WL_EVENT_ERROR)))
+		return 0;
+	for (;;) {
+		char line[IPC_MAX_LINE + 2];
+		int n = ipc_reader_line(&c->reader, line, sizeof(line));
+		if (n == -1) {
+			if (c->outlen == 0)
+				ipc_client_close(c);
+			else {
+				c->closing = true;
+				client_update_events(c);
+			}
+			return 0;
+		}
+		if (n == -2) {
+			client_err(c, "line too long");
+			ipc_client_close(c);
+			return 0;
+		}
+		if (n < 0)
+			break;
+		handle_command(c, line);
+		if (c->closing) {
+			ipc_client_close(c);
+			return 0;
+		}
+	}
+	return 0;
+}
+
+static int ipc_accept_cb(int fd, uint32_t mask, void *data) {
+	struct polaris_server *s = data;
+	(void)fd;
+	(void)mask;
+	if (!s)
+		return 0;
+	for (;;) {
+		int cfd = accept(fd, NULL, NULL);
+		if (cfd < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		set_nonblock(cfd);
+		set_cloexec(cfd);
+		struct ipc_client *c = xcalloc(1, sizeof(*c));
+		c->server = s;
+		c->fd = cfd;
+		ipc_reader_init(&c->reader, cfd);
+		c->source = wl_event_loop_add_fd(s->loop, cfd, WL_EVENT_READABLE,
+			client_readable_cb, c);
+		if (!c->source) {
+			close(cfd);
+			free(c);
+			continue;
+		}
+		wl_list_insert(&s->ipc_clients, &c->link);
+	}
+	return 0;
+}
+
+bool ipc_server_start(struct polaris_server *s) {
+	if (!s)
+		return false;
+	char *path = ipc_socket_path();
+	if (!path)
+		return false;
+	char *dir = path_dirname(path);
+	if (!mkdir_p(dir, 0700)) {
+		LOG_ERR("ipc: cannot create %s", dir);
+		free(dir);
+		free(path);
+		return false;
+	}
+	chmod(dir, 0700);
+	struct stat st;
+	if (lstat(path, &st) == 0 && S_ISSOCK(st.st_mode))
+		unlink(path);
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0) {
+		LOG_ERR("ipc: socket failed: %s", strerror(errno));
+		free(dir);
+		free(path);
+		return false;
+	}
+	struct sockaddr_un addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	if (strlen(path) >= sizeof(addr.sun_path)) {
+		LOG_ERR("ipc: socket path too long");
+		close(fd);
+		free(dir);
+		free(path);
+		return false;
+	}
+	strcpy(addr.sun_path, path);
+	mode_t old = umask(0177);
+	int rc = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
+	umask(old);
+	if (rc < 0) {
+		LOG_ERR("ipc: bind %s failed: %s", path, strerror(errno));
+		close(fd);
+		free(dir);
+		free(path);
+		return false;
+	}
+	chmod(path, 0600);
+	if (listen(fd, 32) < 0) {
+		LOG_ERR("ipc: listen failed: %s", strerror(errno));
+		close(fd);
+		unlink(path);
+		free(dir);
+		free(path);
+		return false;
+	}
+	s->ipc_fd = fd;
+	s->ipc_source = wl_event_loop_add_fd(s->loop, fd, WL_EVENT_READABLE, ipc_accept_cb, s);
+	if (!s->ipc_source) {
+		close(fd);
+		s->ipc_fd = -1;
+		unlink(path);
+		free(dir);
+		free(path);
+		return false;
+	}
+	LOG_INFO("ipc: listening on %s", path);
+	free(dir);
+	free(path);
+	return true;
+}
+
+void ipc_server_stop(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct ipc_client *c, *tmp;
+	wl_list_for_each_safe(c, tmp, &s->ipc_clients, link) {
+		ipc_client_close(c);
+	}
+	if (s->ipc_source) {
+		wl_event_source_remove(s->ipc_source);
+		s->ipc_source = NULL;
+	}
+	if (s->ipc_fd >= 0) {
+		close(s->ipc_fd);
+		s->ipc_fd = -1;
+	}
+	char *path = ipc_socket_path();
+	if (path) {
+		unlink(path);
+		free(path);
+	}
+}

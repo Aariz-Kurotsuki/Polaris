@@ -1,0 +1,364 @@
+#ifndef POLARIS_SERVER_H
+#define POLARIS_SERVER_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <sys/types.h>
+#include <time.h>
+
+#include <wayland-server-core.h>
+#include <wlr/backend.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/render/allocator.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_primary_selection.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/util/box.h>
+#include <wlr/util/edges.h>
+
+#include "config.h"
+#include "theme.h"
+#include "state.h"
+#include "ipc.h"
+
+#define POLARIS_WORKSPACES 9
+#define POLARIS_TITLE_BASE_H 24
+#define POLARIS_BORDER_GRAB 8
+
+enum cursor_mode {
+	CUR_NORMAL,
+	CUR_MOVE,
+	CUR_RESIZE,
+};
+
+enum snap_zone {
+	SNAP_NONE = 0,
+	SNAP_LEFT,
+	SNAP_RIGHT,
+	SNAP_TOP,
+	SNAP_BOTTOM,
+	SNAP_TOPLEFT,
+	SNAP_TOPRIGHT,
+	SNAP_BOTTOMLEFT,
+	SNAP_BOTTOMRIGHT,
+};
+
+struct polaris_server;
+
+struct polaris_workspace {
+	struct wl_list windows; /* ws_link of toplevels in stacking order (top = tail) */
+	bool tiling;
+};
+
+struct polaris_output {
+	struct wl_list link;
+	struct polaris_server *server;
+	struct wlr_output *wlr_output;
+	struct wlr_scene_output *scene_output;
+	struct wlr_output_layout_output *layout_output;
+	struct wl_listener frame;
+	struct wl_listener request_state;
+	struct wl_listener destroy;
+};
+
+struct polaris_toplevel {
+	struct wl_list link;      /* server->toplevels */
+	struct wl_list ws_link;   /* workspace windows list */
+	bool in_ws_list;
+
+	struct polaris_server *server;
+	struct wlr_xdg_toplevel *xdg;
+
+	/* frame_tree holds the title bar buffer and the xdg scene tree (content). */
+	struct wlr_scene_tree *frame_tree;
+	struct wlr_scene_tree *scene_tree;
+	struct wlr_scene_buffer *titlebar;
+	int title_w, title_h;      /* current title bar buffer size (0 = hidden) */
+	int title_offset;          /* vertical content offset (title height when shown) */
+	uint32_t title_hash;
+	bool title_dirty;
+
+	/* Scale-independent bar geometry. */
+	int bar_w, bar_h;
+
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	struct wl_listener request_move;
+	struct wl_listener request_resize;
+	struct wl_listener request_maximize;
+	struct wl_listener request_fullscreen;
+	struct wl_listener request_minimize;
+	struct wl_listener set_title;
+	struct wl_listener set_app_id;
+	struct wl_listener set_parent;
+	struct wl_listener new_popup;
+
+	int id;
+	int workspace;
+	bool mapped;
+	bool floating;
+	bool tiled;
+	bool minimized;
+	bool maximized;
+	bool fullscreen;
+	bool is_bar;
+	bool is_launcher;
+	bool is_settings;
+	bool visible;
+	int snap_zone;
+	struct wlr_box geom;       /* floating geometry (x, y, w, h) in layout coords */
+	struct wlr_box tile_geom;  /* computed tiling geometry */
+	struct wlr_box saved_geom; /* restore geometry for maximize/fullscreen/snap */
+	bool has_saved;
+	bool configure_sent;
+	int last_pw, last_ph;      /* last size we configured */
+	uint32_t last_tiled_edges;
+	bool last_activated;
+	char title[256];
+};
+
+struct polaris_keyboard {
+	struct wl_list link;
+	struct polaris_server *server;
+	struct wlr_keyboard *wlr_keyboard;
+	struct wl_listener modifiers;
+	struct wl_listener key;
+	struct wl_listener destroy;
+};
+
+struct ipc_client {
+	struct wl_list link;
+	struct polaris_server *server;
+	int fd;
+	struct wl_event_source *source;
+	struct ipc_reader reader;
+	bool subscribed;
+	char outbuf[IPC_MAX_LINE * 2];
+	size_t outlen;
+	bool closing;
+};
+
+struct polaris_server {
+	struct wl_display *display;
+	struct wl_event_loop *loop;
+	struct wlr_backend *backend;
+	struct wlr_renderer *renderer;
+	struct wlr_allocator *allocator;
+	struct wlr_compositor *compositor;
+	struct wlr_scene *scene;
+	struct wlr_scene_tree *layer_bg;
+	struct wlr_scene_tree *layer_bottom;
+	struct wlr_scene_tree *layer_windows;
+	struct wlr_scene_tree *layer_top;
+	struct wlr_scene_tree *layer_fullscreen;
+	struct wlr_scene_tree *layer_overlay;
+	struct wlr_scene_rect *bg_rect;
+
+	struct wlr_output_layout *output_layout;
+	struct wlr_scene_output_layout *scene_output_layout;
+	struct wl_list outputs;
+
+	struct wlr_xdg_shell *xdg_shell;
+	struct wl_listener new_xdg_toplevel;
+
+	struct wlr_layer_shell_v1 *layer_shell;
+	struct wl_listener new_layer_surface;
+
+	/* Globals for third-party clients. */
+	struct wlr_xdg_decoration_manager_v1 *decoration_mgr;
+	struct wl_listener new_decoration;
+	struct wlr_data_device_manager *data_device_mgr;
+	struct wlr_primary_selection_v1_device_manager *primary_selection_mgr;
+	struct wlr_xdg_output_manager_v1 *xdg_output_mgr;
+	struct wlr_screencopy_manager_v1 *screencopy_mgr;
+
+	struct wlr_seat *seat;
+	struct wlr_cursor *cursor;
+	struct wlr_xcursor_manager *cursor_mgr;
+	struct wl_listener cursor_motion;
+	struct wl_listener cursor_motion_absolute;
+	struct wl_listener cursor_button;
+	struct wl_listener cursor_axis;
+	struct wl_listener cursor_frame;
+	struct wl_listener new_input;
+	struct wl_listener new_output;
+	struct wl_listener seat_request_set_cursor;
+	struct wl_listener seat_request_set_selection;
+	struct wl_listener seat_request_set_primary_selection;
+	struct wl_list keyboards;
+
+	struct wl_list toplevels;
+	struct polaris_workspace workspaces[POLARIS_WORKSPACES];
+	int current_workspace;
+	struct polaris_toplevel *focused;
+	int next_id;
+
+	/* Interactive move/resize state. */
+	enum cursor_mode cursor_mode;
+	struct polaris_toplevel *grabbed;
+	struct wlr_box grab_geobox;
+	double grab_x, grab_y;
+	uint32_t grab_edges;
+
+	/* Key state. */
+	bool super_pressed;
+	bool super_used;
+	bool super_combo;
+	uint32_t super_time;
+	uint32_t consumed_keys[32];
+	int consumed_count;
+
+	/* Runtime options. */
+	bool running;
+	bool nested;
+	bool use_alt;
+	bool no_bar;
+	bool terminating;
+	char *socket_name;
+	char *exe_dir;
+	struct wl_event_source *sigchld_source;
+	pid_t bar_pid;
+	time_t bar_restart_window;
+	int bar_restarts;
+	bool bar_mapped;
+	struct polaris_toplevel *bar_toplevel;
+	bool launcher_open;
+	int bar_height_px;
+	char *bar_path;
+	char *launcher_path;
+	char *settings_path;
+	pid_t launcher_pid;
+	pid_t settings_pid;
+
+	/* Config / theme / state. */
+	struct pconfig config;
+	struct ptheme theme;
+	struct pinned_list pinned;
+	char *config_path;
+	char *theme_path;
+	struct wl_event_source *config_watch;
+	int inotify_fd;
+	int config_wd;
+	int config_dir_wd;
+
+	/* IPC. */
+	int ipc_fd;
+	struct wl_event_source *ipc_source;
+	struct wl_list ipc_clients;
+
+	/* Cached state.json content to avoid rewriting unchanged data. */
+	char *last_state_json;
+};
+
+/* main.c */
+void server_terminate(struct polaris_server *s);
+
+/* server.c */
+void server_init_config(struct polaris_server *s);
+void server_reload(struct polaris_server *s);
+void server_update_bar_metrics(struct polaris_server *s);
+void server_publish_appearance(struct polaris_server *s);
+void server_notify_changed(struct polaris_server *s);
+void server_request_quit(struct polaris_server *s);
+bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out);
+bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_out);
+bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id);
+void server_ensure_launcher(struct polaris_server *s, bool menu_mode);
+void server_toggle_launcher(struct polaris_server *s, bool menu_mode);
+void server_close_launcher(struct polaris_server *s);
+void server_start_bar(struct polaris_server *s);
+void server_stop_bar(struct polaris_server *s);
+char *server_default_terminal(struct polaris_server *s);
+void server_startup_apps(struct polaris_server *s);
+
+/* output.c */
+void server_handle_new_output(struct wl_listener *listener, void *data);
+struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *out);
+struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out);
+struct wlr_output *server_output_for_box(struct polaris_server *s, const struct wlr_box *box);
+struct polaris_output *server_primary_output(struct polaris_server *s);
+struct polaris_output *server_output_of(struct polaris_server *s, struct wlr_output *out);
+void server_update_bg(struct polaris_server *s);
+void server_output_configure(struct polaris_output *output);
+void server_output_apply_scale(struct polaris_server *s);
+
+/* input.c */
+void server_input_init(struct polaris_server *s);
+void server_cursor_update(struct polaris_server *s);
+bool server_mod_active(struct polaris_server *s, struct wlr_keyboard *kb);
+bool server_shift_active(struct wlr_keyboard *kb);
+void server_apply_keyboard_config(struct polaris_server *s);
+
+/* xdg.c */
+void server_xdg_init(struct polaris_server *s);
+void server_decoration_handle(struct wl_listener *listener, void *data);
+
+/* titlebar.c */
+void titlebar_update(struct polaris_toplevel *t, int w, int h);
+int titlebar_height(struct polaris_server *s);
+void titlebar_handle_click(struct polaris_toplevel *t, double lx, double ly);
+
+/* wm.c */
+struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr_xdg_toplevel *xdg);
+void wm_toplevel_destroy(struct polaris_toplevel *t);
+void wm_toplevel_map(struct polaris_toplevel *t);
+void wm_toplevel_unmap(struct polaris_toplevel *t);
+void wm_toplevel_commit(struct polaris_toplevel *t);
+struct polaris_toplevel *wm_toplevel_at(struct polaris_server *s, double lx, double ly,
+	struct wlr_surface **surface, double *sx, double *sy);
+struct polaris_toplevel *server_toplevel_by_id(struct polaris_server *s, int id);
+void wm_focus(struct polaris_server *s, struct polaris_toplevel *t);
+void wm_focus_next(struct polaris_server *s, bool reverse);
+void wm_toplevel_close(struct polaris_toplevel *t);
+void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize);
+void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize);
+void wm_toplevel_set_fullscreen(struct polaris_toplevel *t, bool fullscreen);
+void wm_toplevel_restore(struct polaris_toplevel *t);
+void wm_toplevel_snap(struct polaris_toplevel *t, int zone);
+void wm_toplevel_set_floating(struct polaris_toplevel *t, bool floating);
+void wm_toplevel_move_to(struct polaris_toplevel *t, int x, int y);
+void wm_toplevel_resize_to(struct polaris_toplevel *t, int w, int h);
+void wm_workspace_switch(struct polaris_server *s, int ws);
+void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws);
+void wm_toggle_tiling(struct polaris_server *s);
+void wm_arrange(struct polaris_server *s);
+void wm_update_visibility(struct polaris_server *s);
+void wm_apply_geometry(struct polaris_toplevel *t);
+void wm_apply_activation(struct polaris_server *s);
+void wm_update_bar(struct polaris_server *s);
+void wm_begin_interactive(struct polaris_toplevel *t, enum cursor_mode mode, uint32_t edges);
+void wm_end_interactive(struct polaris_server *s);
+struct wlr_box wm_toplevel_box(struct polaris_toplevel *t);
+void wm_apply_theme(struct polaris_server *s);
+
+/* ipc.c */
+bool ipc_server_start(struct polaris_server *s);
+void ipc_server_stop(struct polaris_server *s);
+char *ipc_status_json(struct polaris_server *s);
+char *ipc_windows_text(struct polaris_server *s);
+char *ipc_state_json(struct polaris_server *s);
+void ipc_broadcast_snapshot(struct polaris_server *s);
+void ipc_client_close(struct ipc_client *client);
+bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap);
+
+/* state.c */
+bool server_state_write(struct polaris_server *s, const char *json);
+char *server_state_path(void);
+
+#endif

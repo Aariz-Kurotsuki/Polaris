@@ -8,7 +8,7 @@ WAYLAND_SCANNER ?= wayland-scanner
 BUILD ?= build
 CFLAGS ?= -O2 -g
 WARNINGS := -Wall -Wextra -Werror
-CPPFLAGS += -D_POSIX_C_SOURCE=200809L -Isrc/common -I$(BUILD)/generated
+CPPFLAGS += -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -Isrc/common -I$(BUILD)/generated
 LDFLAGS ?=
 
 COMMON_PKGS := wayland-client cairo xkbcommon
@@ -18,7 +18,7 @@ UI_PKGS := cairo pangocairo pango wayland-client xkbcommon
 COMMON_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(COMMON_PKGS))
 COMMON_LIBS := $(shell $(PKG_CONFIG) --libs $(COMMON_PKGS))
 WLROOTS_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(WLROOTS_PKGS) 2>/dev/null)
-WLROOTS_LIBS := $(shell $(PKG_CONFIG) --libs wlroots-0.20 wayland-server pixman-1 xkbcommon 2>/dev/null)
+WLROOTS_LIBS := $(shell $(PKG_CONFIG) --libs wlroots-0.20 wayland-server pixman-1 xkbcommon cairo pangocairo libinput libdrm 2>/dev/null) -lwayland-server -lm
 UI_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UI_PKGS))
 UI_LIBS := $(shell $(PKG_CONFIG) --libs $(UI_PKGS)) -lm
 MATH_LIBS := -lm
@@ -35,6 +35,20 @@ $(BUILD)/generated/xdg-shell-protocol.c: protocols/xdg-shell.xml
 	@mkdir -p $(dir $@)
 	$(WAYLAND_SCANNER) private-code $< $@
 
+$(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h: protocols/wlr-layer-shell-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) server-header $< $@
+
+$(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.c: protocols/wlr-layer-shell-unstable-v1.xml $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) private-code $< $@
+
+GEN_OBJS := $(BUILD)/obj/generated/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/obj/generated/xdg-shell-protocol.o
+
+$(BUILD)/obj/generated/%.o: $(BUILD)/generated/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(WLROOTS_CFLAGS) -c $< -o $@
+
 # ---------------------------------------------------------------- common library
 COMMON_SRCS := \
 	src/common/log.c \
@@ -46,6 +60,26 @@ COMMON_SRCS := \
 	src/common/state.c
 
 COMMON_OBJS := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(COMMON_SRCS))
+
+$(BUILD)/obj/compositor/%.o: src/compositor/%.c $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(WLROOTS_CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/obj/bar/%.o: src/bar/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/obj/launcher/%.o: src/launcher/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/obj/settings/%.o: src/settings/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/obj/ctl/%.o: src/ctl/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/obj/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -60,8 +94,11 @@ BINS := polaris polaris-bar polaris-launcher polaris-settings polaris-ctl
 
 all: $(addprefix $(BUILD)/,$(BINS))
 
-$(BUILD)/polaris: $(BUILD)/obj/compositor/main.o $(BUILD)/libpolaris-common.a
-	$(CC) $(LDFLAGS) -o $@ $^ $(COMMON_LIBS) $(MATH_LIBS)
+COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c
+COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
+
+$(BUILD)/polaris: $(COMPOSITOR_OBJS) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(WLROOTS_LIBS) $(COMMON_LIBS) $(MATH_LIBS)
 
 $(BUILD)/polaris-bar: $(BUILD)/obj/bar/main.o $(BUILD)/libpolaris-common.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(UI_LIBS)

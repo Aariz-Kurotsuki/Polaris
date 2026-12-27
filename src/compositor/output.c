@@ -1,0 +1,238 @@
+#include "server.h"
+#include "util.h"
+#include "log.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct polaris_output *server_output_of(struct polaris_server *s, struct wlr_output *out) {
+	if (!s || !out)
+		return NULL;
+	struct polaris_output *o;
+	wl_list_for_each(o, &s->outputs, link) {
+		if (o->wlr_output == out)
+			return o;
+	}
+	return NULL;
+}
+
+struct polaris_output *server_primary_output(struct polaris_server *s) {
+	if (!s || wl_list_empty(&s->outputs))
+		return NULL;
+	struct polaris_output *first = wl_container_of(s->outputs.next, first, link);
+	return first;
+}
+
+struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *out) {
+	struct wlr_box box = {0};
+	if (!s || !s->output_layout || !out)
+		return box;
+	wlr_output_layout_get_box(s->output_layout, out, &box);
+	return box;
+}
+
+struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out) {
+	struct wlr_box box = server_output_box(s, out);
+	int top = s ? s->bar_height_px : 0;
+	if (top < 0)
+		top = 0;
+	if (box.height > 0 && box.height - top < 64)
+		top = box.height > 64 ? box.height - 64 : 0;
+	box.y += top;
+	box.height -= top;
+	if (box.height < 1)
+		box.height = 1;
+	return box;
+}
+
+struct wlr_output *server_output_for_box(struct polaris_server *s, const struct wlr_box *box) {
+	if (!s || wl_list_empty(&s->outputs))
+		return NULL;
+	if (!box)
+		return server_primary_output(s)->wlr_output;
+	double cx = box->x + box->width / 2.0;
+	double cy = box->y + box->height / 2.0;
+	struct polaris_output *best = NULL;
+	double best_d = 1e30;
+	struct polaris_output *o;
+	wl_list_for_each(o, &s->outputs, link) {
+		struct wlr_box ob = server_output_box(s, o->wlr_output);
+		if (ob.width <= 0 || ob.height <= 0)
+			continue;
+		if (cx >= ob.x && cx < ob.x + ob.width && cy >= ob.y && cy < ob.y + ob.height)
+			return o->wlr_output;
+		double dx = cx - (ob.x + ob.width / 2.0);
+		double dy = cy - (ob.y + ob.height / 2.0);
+		double d = dx * dx + dy * dy;
+		if (d < best_d) {
+			best_d = d;
+			best = o;
+		}
+	}
+	return best ? best->wlr_output : server_primary_output(s)->wlr_output;
+}
+
+void server_update_bg(struct polaris_server *s) {
+	if (!s || !s->bg_rect)
+		return;
+	struct wlr_box lb = {0};
+	wlr_output_layout_get_box(s->output_layout, NULL, &lb);
+	if (lb.width < 1 || lb.height < 1) {
+		/* Keep a sane default before the first output arrives. */
+		lb.x = 0;
+		lb.y = 0;
+		lb.width = 1280;
+		lb.height = 800;
+	}
+	wlr_scene_rect_set_size(s->bg_rect, lb.width, lb.height);
+	wlr_scene_node_set_position(&s->bg_rect->node, lb.x, lb.y);
+}
+
+void server_output_configure(struct polaris_output *o) {
+	if (!o || !o->wlr_output)
+		return;
+	struct polaris_server *s = o->server;
+	double sc = s->config.output_scale;
+	if (sc < 0.5)
+		sc = 0.5;
+	if (sc > 4.0)
+		sc = 4.0;
+	struct wlr_output_state st;
+	wlr_output_state_init(&st);
+	wlr_output_state_set_enabled(&st, true);
+	if (!wl_list_empty(&o->wlr_output->modes)) {
+		struct wlr_output_mode *mode = wlr_output_preferred_mode(o->wlr_output);
+		if (mode)
+			wlr_output_state_set_mode(&st, mode);
+	}
+	wlr_output_state_set_scale(&st, (float)sc);
+	if (!wlr_output_commit_state(o->wlr_output, &st))
+		LOG_WARN("failed to configure output %s", o->wlr_output->name ? o->wlr_output->name : "?");
+	wlr_output_state_finish(&st);
+}
+
+void server_output_apply_scale(struct polaris_server *s) {
+	if (!s)
+		return;
+	double sc = s->config.output_scale;
+	if (sc < 0.5)
+		sc = 0.5;
+	if (sc > 4.0)
+		sc = 4.0;
+	struct polaris_output *o;
+	wl_list_for_each(o, &s->outputs, link) {
+		struct wlr_output_state st;
+		wlr_output_state_init(&st);
+		wlr_output_state_set_scale(&st, (float)sc);
+		if (!wlr_output_commit_state(o->wlr_output, &st))
+			LOG_WARN("failed to set scale on %s", o->wlr_output->name ? o->wlr_output->name : "?");
+		wlr_output_state_finish(&st);
+		if (s->cursor_mgr)
+			wlr_xcursor_manager_load(s->cursor_mgr, (float)sc);
+	}
+	wm_update_bar(s);
+	wm_arrange(s);
+	server_update_bg(s);
+}
+
+static void output_frame(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_output *o = wl_container_of(listener, o, frame);
+	if (!o->scene_output || !o->server->running)
+		return;
+	if (!wlr_scene_output_commit(o->scene_output, NULL))
+		return;
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	wlr_scene_output_send_frame_done(o->scene_output, &now);
+}
+
+static void output_request_state(struct wl_listener *listener, void *data) {
+	struct polaris_output *o = wl_container_of(listener, o, request_state);
+	struct wlr_output_event_request_state *ev = data;
+	if (!ev || !ev->state)
+		return;
+	bool enabled = ev->state->enabled;
+	wlr_output_commit_state(o->wlr_output, ev->state);
+	/* Backends (headless) may ask to disable an output; keep at least one alive. */
+	if (!enabled && wl_list_length(&o->server->outputs) <= 1) {
+		struct wlr_output_state st;
+		wlr_output_state_init(&st);
+		wlr_output_state_set_enabled(&st, true);
+		wlr_output_commit_state(o->wlr_output, &st);
+		wlr_output_state_finish(&st);
+	}
+}
+
+static void output_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_output *o = wl_container_of(listener, o, destroy);
+	struct polaris_server *s = o->server;
+	wl_list_remove(&o->frame.link);
+	wl_list_remove(&o->request_state.link);
+	wl_list_remove(&o->destroy.link);
+	wl_list_remove(&o->link);
+	free(o);
+	if (s->terminating)
+		return;
+	server_update_bg(s);
+	wm_update_bar(s);
+	wm_arrange(s);
+	server_notify_changed(s);
+}
+
+void server_handle_new_output(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, new_output);
+	struct wlr_output *wo = data;
+	if (!s || !wo)
+		return;
+	if (!wlr_output_init_render(wo, s->allocator, s->renderer)) {
+		LOG_ERR("failed to initialize renderer on output");
+		return;
+	}
+	struct polaris_output *o = xcalloc(1, sizeof(*o));
+	o->server = s;
+	o->wlr_output = wo;
+
+	server_output_configure(o);
+
+	o->layout_output = wlr_output_layout_add_auto(s->output_layout, wo);
+	o->scene_output = wlr_scene_output_create(s->scene, wo);
+	if (o->scene_output && o->layout_output) {
+		wlr_scene_output_layout_add_output(s->scene_output_layout, o->layout_output, o->scene_output);
+	} else {
+		LOG_WARN("output %s: scene output setup incomplete", wo->name ? wo->name : "?");
+	}
+
+	wl_list_insert(s->outputs.prev, &o->link);
+	o->frame.notify = output_frame;
+	wl_signal_add(&wo->events.frame, &o->frame);
+	o->request_state.notify = output_request_state;
+	wl_signal_add(&wo->events.request_state, &o->request_state);
+	o->destroy.notify = output_destroy;
+	wl_signal_add(&wo->events.destroy, &o->destroy);
+
+	if (s->cursor_mgr)
+		wlr_xcursor_manager_load(s->cursor_mgr, wo->scale);
+
+	/* Put the pointer in the middle of the first output. */
+	if (s->cursor && wl_list_length(&s->outputs) == 1) {
+		wlr_cursor_warp_closest(s->cursor, NULL, wo->width / 2.0, wo->height / 2.0);
+		server_cursor_update(s);
+	}
+
+	server_update_bg(s);
+	wm_update_bar(s);
+	wm_arrange(s);
+	if (s->bg_rect) {
+		struct wlr_box lb = {0};
+		wlr_output_layout_get_box(s->output_layout, NULL, &lb);
+		wlr_scene_rect_set_size(s->bg_rect, lb.width > 0 ? lb.width : 1280,
+			lb.height > 0 ? lb.height : 800);
+		wlr_scene_node_set_position(&s->bg_rect->node, lb.x, lb.y);
+	}
+	LOG_INFO("output %s: %dx%d scale %.2f", wo->name ? wo->name : "?", wo->width, wo->height,
+		(double)wo->scale);
+	server_notify_changed(s);
+}

@@ -1,21 +1,43 @@
 # Polaris progress
 
-## Checkpoint — start of build
+## Checkpoint — M1 complete
 
 - Goal: build Polaris (C99/Wayland WM + bar + launcher + settings + services) per `PLAN.md`.
-- Workspace: `/home/artix/Projects/atlas-wm` (empty SHA-256 repo on `main`, no remote yet).
+- Workspace: `/home/artix/Projects/atlas-wm`, branch `main` (SHA-256), origin
+  `git@github.com:Aariz-Kurotsuki/Polaris.git`.
 - Decisions:
-  - wlr-protocols XMLs absent; use installed xdg-shell XML + reserved app_ids for our own
-    clients; own IPC for windows/screenshot; layer-shell/xdg-decoration/data-device globals
-    come from wlroots C API.
+  - wlr-protocols XMLs absent; use local `wlr-layer-shell-unstable-v1.xml` (copied from
+    atlas-bg, MIT header kept) + installed xdg-shell XML; own IPC for windows/screenshot;
+    layer-shell/xdg-decoration/data-device globals come from wlroots C API.
   - Own clients (bar/launcher/settings) are xdg-shell clients using cairo + pango + wl_shm.
-- Next steps: M0 scaffold, unit tests, first commit + push; then compositor core (M1).
+  - wlroots 0.20 timing rule: all xdg toplevel setters and the decoration `set_mode` are
+    deferred until `surface->initialized` (helpers in `wm.c`, staged answer in `xdg.c`).
+  - Ctrl+Alt+F1..F12 VT switching: owned by kernel/Xwayland (wlroots session); documented.
 
 ## Status
 
 | Area | State | Notes |
 | --- | --- | --- |
 | Recon | done | wlroots 0.20.3, wayland 1.26, cairo 1.18.6, pango 1.59, xkbcommon 1.13.3, foot 1.29, Xwayland, grim |
-| M0 | in progress | |
-| PLAN.md | done | plan + approved additions |
-| MORNING.md | done | |
+| M0 | done | scaffold, common lib, unit tests (`make test`), commit c1ee484 pushed |
+| M1 | done | headless compositor, xdg-shell toplevels, tiling master/stack, titlebar, IPC, state.json, appearance.json, polaris-ctl |
+| M2 | next | actions via polaris-ctl: snap, maximize, fullscreen, minimize, restore, float, tiling, workspace, movetoworkspace, subscribe |
+| M3 | pending | input: keybinds, Alt+Tab, pointer move/resize, borders |
+| M4 | pending | config file + inotify reload + set-config |
+| M5 | pending | bar client |
+| M6 | pending | launcher client |
+| M7 | pending | bar status (workspace/window/title/clock) |
+| M8 | pending | lazy XWayland |
+| M9 | pending | docs, final state, README |
+| Settings | pending | `polaris-settings` client |
+| Services | pending | notifications, screenshot, clipboard history (memory-only), autostart, power menu, idle, lid |
+| Clock app | pending | after M9: `polaris-clock` with 05:00 alarm; fallback timer stays until then |
+
+## Verification log
+
+- M0: `make test` ALL TESTS PASSED; `make asan` clean for common lib unit tests.
+- M1: `/tmp/polaris/test-m1.sh` (headless, isolated HOME/XDG, `--no-bar`): version/status/
+  windows/status --json/screenshot/state.json/appearance.json/quit all pass; foot maps tiled
+  at 1268x708+6+6; compositor rc=0 on quit; log clean.
+- M1 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
+  pointer interactions, multi-output, XWayland.

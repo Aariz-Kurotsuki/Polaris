@@ -1,0 +1,670 @@
+#include "server.h"
+#include "util.h"
+#include "log.h"
+
+#include <linux/input-event-codes.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-names.h>
+
+/* ------------------------------------------------------------------ modifier helpers */
+
+bool server_mod_active(struct polaris_server *s, struct wlr_keyboard *kb) {
+	if (!s || !kb || !kb->xkb_state)
+		return false;
+	const char *name = s->use_alt ? XKB_MOD_NAME_ALT : XKB_MOD_NAME_LOGO;
+	return xkb_state_mod_name_is_active(kb->xkb_state, name, XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+bool server_shift_active(struct wlr_keyboard *kb) {
+	if (!kb || !kb->xkb_state)
+		return false;
+	return xkb_state_mod_name_is_active(kb->xkb_state, XKB_MOD_NAME_SHIFT,
+		XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+static bool ctrl_active(struct wlr_keyboard *kb) {
+	if (!kb || !kb->xkb_state)
+		return false;
+	return xkb_state_mod_name_is_active(kb->xkb_state, XKB_MOD_NAME_CTRL,
+		XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+static bool alt_active(struct wlr_keyboard *kb) {
+	if (!kb || !kb->xkb_state)
+		return false;
+	return xkb_state_mod_name_is_active(kb->xkb_state, XKB_MOD_NAME_ALT,
+		XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+/* ------------------------------------------------------------------ consumed keys */
+
+static bool consumed_remove(struct polaris_server *s, uint32_t keycode) {
+	for (int i = 0; i < s->consumed_count; i++) {
+		if (s->consumed_keys[i] == keycode) {
+			s->consumed_keys[i] = s->consumed_keys[--s->consumed_count];
+			return true;
+		}
+	}
+	return false;
+}
+
+static void consumed_add(struct polaris_server *s, uint32_t keycode) {
+	if (s->consumed_count >= (int)(sizeof(s->consumed_keys) / sizeof(s->consumed_keys[0])))
+		return;
+	s->consumed_keys[s->consumed_count++] = keycode;
+}
+
+/* ------------------------------------------------------------------ cursor image */
+
+void server_cursor_update(struct polaris_server *s) {
+	static char current[32] = "";
+	if (!s || !s->cursor || !s->cursor_mgr)
+		return;
+	const char *name = "left_ptr";
+	if (s->cursor_mode == CUR_MOVE) {
+		name = "grabbing";
+	} else if (s->cursor_mode == CUR_RESIZE) {
+		uint32_t e = s->grab_edges;
+		if ((e & WLR_EDGE_LEFT) && (e & WLR_EDGE_TOP))
+			name = "top_left_corner";
+		else if ((e & WLR_EDGE_RIGHT) && (e & WLR_EDGE_TOP))
+			name = "top_right_corner";
+		else if ((e & WLR_EDGE_LEFT) && (e & WLR_EDGE_BOTTOM))
+			name = "bottom_left_corner";
+		else if ((e & WLR_EDGE_RIGHT) && (e & WLR_EDGE_BOTTOM))
+			name = "bottom_right_corner";
+		else if (e & WLR_EDGE_LEFT)
+			name = "left_side";
+		else if (e & WLR_EDGE_RIGHT)
+			name = "right_side";
+		else if (e & WLR_EDGE_TOP)
+			name = "top_side";
+		else if (e & WLR_EDGE_BOTTOM)
+			name = "bottom_side";
+	} else if (s->cursor) {
+		double lx = s->cursor->x, ly = s->cursor->y;
+		struct wlr_surface *surface = NULL;
+		double sx = 0, sy = 0;
+		struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
+		if (t && !t->is_bar && !t->is_launcher && t->floating && !t->maximized && !t->fullscreen) {
+			double fx = t->frame_tree->node.x, fy = t->frame_tree->node.y;
+			int b = POLARIS_BORDER_GRAB;
+			bool left = lx < fx + b;
+			bool right = lx >= fx + t->last_pw + t->title_offset - b;
+			bool top = ly < fy + (t->title_offset > 0 ? 0 : b);
+			bool bottom = ly >= fy + t->title_offset + t->last_ph - b;
+			if (left && top) name = "top_left_corner";
+			else if (right && top) name = "top_right_corner";
+			else if (left && bottom) name = "bottom_left_corner";
+			else if (right && bottom) name = "bottom_right_corner";
+			else if (left) name = "left_side";
+			else if (right) name = "right_side";
+			else if (bottom) name = "bottom_side";
+			else if (ly < fy + t->title_offset) name = "default";
+			else name = "left_ptr";
+		}
+	}
+	if (strcmp(current, name) != 0) {
+		snprintf(current, sizeof(current), "%s", name);
+		wlr_cursor_set_xcursor(s->cursor, s->cursor_mgr, name);
+	}
+}
+
+/* ------------------------------------------------------------------ pointer motion */
+
+static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
+	if (!s || !s->cursor || !s->seat)
+		return;
+	if (s->cursor_mode == CUR_MOVE && s->grabbed) {
+		struct polaris_toplevel *t = s->grabbed;
+		int nx = (int)lround(s->cursor->x - s->grab_x);
+		int ny = (int)lround(s->cursor->y - s->grab_y);
+		wm_toplevel_move_to(t, nx, ny);
+		return;
+	}
+	if (s->cursor_mode == CUR_RESIZE && s->grabbed) {
+		struct polaris_toplevel *t = s->grabbed;
+		double dx = s->cursor->x - s->grab_x;
+		double dy = s->cursor->y - s->grab_y;
+		int x = s->grab_geobox.x;
+		int y = s->grab_geobox.y;
+		int w = s->grab_geobox.width;
+		int h = s->grab_geobox.height;
+		if (s->grab_edges & WLR_EDGE_RIGHT)
+			w = (int)lround(s->grab_geobox.width + dx);
+		if (s->grab_edges & WLR_EDGE_BOTTOM)
+			h = (int)lround(s->grab_geobox.height + dy);
+		if (s->grab_edges & WLR_EDGE_LEFT) {
+			int nx = (int)lround(s->grab_geobox.x + dx);
+			w = s->grab_geobox.width - (nx - s->grab_geobox.x);
+			x = nx;
+		}
+		if (s->grab_edges & WLR_EDGE_TOP) {
+			int ny = (int)lround(s->grab_geobox.y + dy);
+			h = s->grab_geobox.height - (ny - s->grab_geobox.y);
+			y = ny;
+		}
+		int minw = 120, minh = 80;
+		if (w < minw) {
+			if (s->grab_edges & WLR_EDGE_LEFT)
+				x -= minw - w;
+			w = minw;
+		}
+		if (h < minh) {
+			if (s->grab_edges & WLR_EDGE_TOP)
+				y -= minh - h;
+			h = minh;
+		}
+		wm_toplevel_move_to(t, x, y);
+		wm_toplevel_resize_to(t, w, h);
+		return;
+	}
+	double lx = s->cursor->x;
+	double ly = s->cursor->y;
+	struct wlr_surface *surface = NULL;
+	double sx = 0, sy = 0;
+	struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
+	if (!t || !surface) {
+		wlr_seat_pointer_notify_clear_focus(s->seat);
+		server_cursor_update(s);
+		return;
+	}
+	wlr_seat_pointer_notify_enter(s->seat, surface, sx, sy);
+	wlr_seat_pointer_notify_motion(s->seat, time, sx, sy);
+	server_cursor_update(s);
+}
+
+static void cursor_motion(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, cursor_motion);
+	struct wlr_pointer_motion_event *ev = data;
+	if (!ev)
+		return;
+	wlr_cursor_move(s->cursor, &ev->pointer->base, ev->delta_x, ev->delta_y);
+	process_cursor_motion(s, ev->time_msec);
+}
+
+static void cursor_motion_absolute(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, cursor_motion_absolute);
+	struct wlr_pointer_motion_absolute_event *ev = data;
+	if (!ev)
+		return;
+	wlr_cursor_warp_absolute(s->cursor, &ev->pointer->base, ev->x, ev->y);
+	process_cursor_motion(s, ev->time_msec);
+}
+
+static void cursor_axis(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, cursor_axis);
+	struct wlr_pointer_axis_event *ev = data;
+	if (!ev || !s->seat)
+		return;
+	/* Scroll events are always forwarded to the focused client. */
+	double delta = ev->delta;
+	if (s->config.mouse_natural_scroll)
+		delta = -delta;
+	wlr_seat_pointer_notify_axis(s->seat, ev->time_msec, ev->orientation, delta,
+		ev->delta_discrete, ev->source, ev->relative_direction);
+}
+
+static void cursor_frame(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_server *s = wl_container_of(listener, s, cursor_frame);
+	if (s->seat)
+		wlr_seat_pointer_notify_frame(s->seat);
+}
+
+/* ------------------------------------------------------------------ pointer buttons */
+
+static bool titlebar_click(struct polaris_toplevel *t, double lx, double ly) {
+	if (!t || t->title_offset <= 0 || !t->frame_tree)
+		return false;
+	double fx = t->frame_tree->node.x;
+	double fy = t->frame_tree->node.y;
+	int th = t->title_offset;
+	int tw = t->last_pw + t->title_offset;
+	if (ly < fy || ly >= fy + th || lx < fx || lx >= fx + tw)
+		return false;
+	double bx = lx - fx;
+	if (bx >= tw - th) {
+		wm_toplevel_close(t);
+		return true;
+	}
+	if (bx >= tw - 2 * th) {
+		wm_toplevel_set_maximized(t, !t->maximized);
+		return true;
+	}
+	if (bx >= tw - 3 * th) {
+		wm_toplevel_minimize(t, true);
+		return true;
+	}
+	wm_begin_interactive(t, CUR_MOVE, 0);
+	return true;
+}
+
+static void cursor_button(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, cursor_button);
+	struct wlr_pointer_button_event *ev = data;
+	if (!ev || !s->seat || !s->cursor)
+		return;
+	wlr_seat_pointer_notify_button(s->seat, ev->time_msec, ev->button, ev->state);
+	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		if (s->cursor_mode != CUR_NORMAL && ev->button == BTN_LEFT)
+			wm_end_interactive(s);
+		return;
+	}
+	double lx = s->cursor->x;
+	double ly = s->cursor->y;
+	struct wlr_surface *surface = NULL;
+	double sx = 0, sy = 0;
+	struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
+	/* Clicking outside the launcher dismisses it. */
+	if (s->launcher_open && (!t || !t->is_launcher)) {
+		server_close_launcher(s);
+	}
+	if (!t)
+		return;
+	if (t->is_bar)
+		return; /* bar handles its own clicks */
+	if (t->is_launcher) {
+		wm_focus(s, t);
+		return;
+	}
+	wm_focus(s, t);
+	if (ev->button != BTN_LEFT)
+		return;
+	if (t->floating && !t->maximized && !t->fullscreen) {
+		double fx = t->frame_tree->node.x;
+		double fy = t->frame_tree->node.y;
+		int tw = t->last_pw;
+		int th = t->last_ph;
+		int b = POLARIS_BORDER_GRAB;
+		if (t->title_offset > 0 && ly >= fy && ly < fy + t->title_offset &&
+			lx >= fx && lx < fx + tw + t->title_offset) {
+			if (titlebar_click(t, lx, ly))
+				return;
+		}
+		if (lx >= fx && lx < fx + tw && ly >= fy + t->title_offset && ly < fy + t->title_offset + th) {
+			bool left = lx < fx + b;
+			bool right = lx >= fx + tw - b;
+			bool top = ly < fy + t->title_offset + b;
+			bool bottom = ly >= fy + t->title_offset + th - b;
+			uint32_t edges = 0;
+			if (left) edges |= WLR_EDGE_LEFT;
+			if (right) edges |= WLR_EDGE_RIGHT;
+			if (top) edges |= WLR_EDGE_TOP;
+			if (bottom) edges |= WLR_EDGE_BOTTOM;
+			if (edges && !t->snap_zone) {
+				wm_begin_interactive(t, CUR_RESIZE, edges);
+				server_cursor_update(s);
+				return;
+			}
+		}
+	}
+	server_cursor_update(s);
+}
+
+/* ------------------------------------------------------------------ seat requests */
+
+static void seat_request_set_cursor(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, seat_request_set_cursor);
+	struct wlr_seat_pointer_request_set_cursor_event *ev = data;
+	if (!ev || !s->seat)
+		return;
+	if (ev->seat_client == s->seat->pointer_state.focused_client) {
+		wlr_cursor_set_surface(s->cursor, ev->surface, ev->hotspot_x, ev->hotspot_y);
+	}
+}
+
+static void seat_request_set_selection(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, seat_request_set_selection);
+	struct wlr_seat_request_set_selection_event *ev = data;
+	if (ev && s->seat)
+		wlr_seat_set_selection(s->seat, ev->source, ev->serial);
+}
+
+static void seat_request_set_primary_selection(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, seat_request_set_primary_selection);
+	struct wlr_seat_request_set_primary_selection_event *ev = data;
+	if (ev && s->seat)
+		wlr_seat_set_primary_selection(s->seat, ev->source, ev->serial);
+}
+
+/* ------------------------------------------------------------------ keyboard */
+
+static void keyboard_modifiers(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_keyboard *pk = wl_container_of(listener, pk, modifiers);
+	struct polaris_server *s = pk->server;
+	if (!s->seat || !pk->wlr_keyboard)
+		return;
+	wlr_seat_set_keyboard(s->seat, pk->wlr_keyboard);
+	wlr_seat_keyboard_notify_modifiers(s->seat, &pk->wlr_keyboard->modifiers);
+}
+
+static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xkb_keysym_t sym) {
+	bool shift = server_shift_active(kb);
+	struct polaris_toplevel *f = s->focused;
+	if (f && f->is_launcher && sym != XKB_KEY_Escape) {
+		/* While the launcher is open only window-independent bindings run. */
+		if (sym == XKB_KEY_d || sym == XKB_KEY_q || sym == XKB_KEY_e || sym == XKB_KEY_r) {
+			/* fallthrough for launcher-specific handling below */
+		}
+	}
+	switch (sym) {
+	case XKB_KEY_Return:
+	case XKB_KEY_KP_Enter: {
+		if (shift)
+			return false;
+		char *term = server_default_terminal(s);
+		if (term && *term)
+			server_spawn_line(s, term, NULL);
+		free(term);
+		return true;
+	}
+	case XKB_KEY_q:
+		if (shift)
+			return false;
+		if (f)
+			wm_toplevel_close(f);
+		return true;
+	case XKB_KEY_d:
+		if (shift)
+			return false;
+		server_toggle_launcher(s, false);
+		return true;
+	case XKB_KEY_t:
+		if (shift)
+			return false;
+		wm_toggle_tiling(s);
+		return true;
+	case XKB_KEY_f:
+		if (shift)
+			return false;
+		if (f)
+			wm_toplevel_set_fullscreen(f, !f->fullscreen);
+		return true;
+	case XKB_KEY_e:
+		if (!shift)
+			return false;
+		server_request_quit(s);
+		return true;
+	case XKB_KEY_r:
+		if (!shift)
+			return false;
+		server_reload(s);
+		return true;
+	case XKB_KEY_Tab:
+		wm_focus_next(s, shift);
+		return true;
+	case XKB_KEY_Left:
+		if (shift)
+			return false;
+		if (f)
+			wm_toplevel_snap(f, SNAP_LEFT);
+		return true;
+	case XKB_KEY_Right:
+		if (shift)
+			return false;
+		if (f)
+			wm_toplevel_snap(f, SNAP_RIGHT);
+		return true;
+	case XKB_KEY_Up:
+		if (shift)
+			return false;
+		if (f) {
+			if (f->maximized)
+				wm_toplevel_set_maximized(f, false);
+			else
+				wm_toplevel_set_maximized(f, true);
+		}
+		return true;
+	case XKB_KEY_Down:
+		if (shift)
+			return false;
+		if (f) {
+			if (f->maximized || f->snap_zone)
+				wm_toplevel_restore(f);
+			else
+				wm_toplevel_minimize(f, true);
+		}
+		return true;
+	default:
+		break;
+	}
+	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+		int ws = (int)(sym - XKB_KEY_1);
+		if (shift) {
+			if (f)
+				wm_toplevel_move_to_workspace(f, ws);
+		} else {
+			wm_workspace_switch(s, ws);
+		}
+		return true;
+	}
+	if (sym >= XKB_KEY_KP_1 && sym <= XKB_KEY_KP_9) {
+		int ws = (int)(sym - XKB_KEY_KP_1);
+		if (shift) {
+			if (f)
+				wm_toplevel_move_to_workspace(f, ws);
+		} else {
+			wm_workspace_switch(s, ws);
+		}
+		return true;
+	}
+	return false;
+}
+
+static void keyboard_key(struct wl_listener *listener, void *data) {
+	struct polaris_keyboard *pk = wl_container_of(listener, pk, key);
+	struct polaris_server *s = pk->server;
+	struct wlr_keyboard_key_event *ev = data;
+	struct wlr_keyboard *kb = pk->wlr_keyboard;
+	if (!ev || !kb || !kb->xkb_state || !s->seat)
+		return;
+	wlr_seat_set_keyboard(s->seat, kb);
+	xkb_keycode_t kc = ev->keycode + 8;
+	const xkb_keysym_t *syms = NULL;
+	int nsyms = xkb_state_key_get_syms(kb->xkb_state, kc, &syms);
+	xkb_keysym_t sym = (nsyms > 0 && syms) ? syms[0] : XKB_KEY_NoSymbol;
+	bool pressed = ev->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+
+	if (!pressed) {
+		if (consumed_remove(s, ev->keycode))
+			return;
+	}
+
+	bool is_mod = false;
+	if (!s->use_alt)
+		is_mod = (sym == XKB_KEY_Super_L || sym == XKB_KEY_Super_R);
+	else
+		is_mod = (sym == XKB_KEY_Alt_L || sym == XKB_KEY_Alt_R);
+	if (is_mod) {
+		if (pressed) {
+			s->super_pressed = true;
+			s->super_used = false;
+			s->super_combo = false;
+			s->super_time = ev->time_msec;
+		} else if (s->super_pressed) {
+			s->super_pressed = false;
+			if (!s->super_used && !s->super_combo)
+				server_toggle_launcher(s, true);
+			s->super_used = false;
+			s->super_combo = false;
+		}
+		return;
+	}
+
+	if (pressed) {
+		bool handled = false;
+		if (ctrl_active(kb)) {
+			handled = false;
+		} else if (s->use_alt) {
+			if (server_mod_active(s, kb))
+				handled = handle_binding(s, kb, sym);
+		} else {
+			if (server_mod_active(s, kb)) {
+				s->super_combo = true;
+				handled = handle_binding(s, kb, sym);
+			} else if (sym == XKB_KEY_Tab && alt_active(kb)) {
+				wm_focus_next(s, server_shift_active(kb));
+				handled = true;
+			}
+		}
+		if (!handled && sym == XKB_KEY_Escape && s->focused && s->focused->is_launcher) {
+			server_close_launcher(s);
+			handled = true;
+		}
+		if (handled) {
+			s->super_used = true;
+			consumed_add(s, ev->keycode);
+			return;
+		}
+	}
+	wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
+}
+
+static void keyboard_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_keyboard *pk = wl_container_of(listener, pk, destroy);
+	struct polaris_server *s = pk->server;
+	bool was_active = s->seat && wlr_seat_get_keyboard(s->seat) == pk->wlr_keyboard;
+	wl_list_remove(&pk->modifiers.link);
+	wl_list_remove(&pk->key.link);
+	wl_list_remove(&pk->destroy.link);
+	wl_list_remove(&pk->link);
+	if (s->seat && was_active) {
+		struct wlr_keyboard *next = NULL;
+		if (!wl_list_empty(&s->keyboards)) {
+			struct polaris_keyboard *first = wl_container_of(s->keyboards.next, first, link);
+			next = first->wlr_keyboard;
+		}
+		wlr_seat_set_keyboard(s->seat, next);
+	}
+	free(pk);
+}
+
+static void setup_keymap(struct polaris_server *s, struct wlr_keyboard *kb) {
+	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	if (!ctx) {
+		LOG_ERR("failed to create xkb context");
+		return;
+	}
+	const char *layout = s->config.keyboard_layout[0] ? s->config.keyboard_layout : "us";
+	struct xkb_keymap *km = xkb_keymap_new_from_names(ctx, &(struct xkb_rule_names){
+		.rules = NULL, .model = NULL, .layout = layout, .variant = NULL, .options = NULL,
+	}, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (!km) {
+		LOG_WARN("keyboard layout '%s' invalid, using 'us'", layout);
+		km = xkb_keymap_new_from_names(ctx, &(struct xkb_rule_names){
+			.rules = NULL, .model = NULL, .layout = "us", .variant = NULL, .options = NULL,
+		}, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	}
+	if (km)
+		wlr_keyboard_set_keymap(kb, km);
+	if (km)
+		xkb_keymap_unref(km);
+	xkb_context_unref(ctx);
+	int rate = s->config.keyboard_repeat_rate;
+	int delay = s->config.keyboard_repeat_delay;
+	if (rate < 1)
+		rate = 25;
+	if (delay < 100)
+		delay = 600;
+	wlr_keyboard_set_repeat_info(kb, rate, delay);
+}
+
+void server_apply_keyboard_config(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_keyboard *pk;
+	wl_list_for_each(pk, &s->keyboards, link) {
+		if (!pk->wlr_keyboard)
+			continue;
+		setup_keymap(s, pk->wlr_keyboard);
+	}
+}
+
+static void handle_new_input(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, new_input);
+	struct wlr_input_device *dev = data;
+	if (!s || !dev)
+		return;
+	switch (dev->type) {
+	case WLR_INPUT_DEVICE_KEYBOARD: {
+		struct wlr_keyboard *kb = wlr_keyboard_from_input_device(dev);
+		if (!kb)
+			return;
+		struct polaris_keyboard *pk = xcalloc(1, sizeof(*pk));
+		pk->server = s;
+		pk->wlr_keyboard = kb;
+		setup_keymap(s, kb);
+		pk->modifiers.notify = keyboard_modifiers;
+		wl_signal_add(&kb->events.modifiers, &pk->modifiers);
+		pk->key.notify = keyboard_key;
+		wl_signal_add(&kb->events.key, &pk->key);
+		pk->destroy.notify = keyboard_destroy;
+		wl_signal_add(&dev->events.destroy, &pk->destroy);
+		wl_list_insert(&s->keyboards, &pk->link);
+		if (s->seat)
+			wlr_seat_set_keyboard(s->seat, kb);
+		break;
+	}
+	case WLR_INPUT_DEVICE_POINTER: {
+		struct wlr_pointer *ptr = wlr_pointer_from_input_device(dev);
+		if (ptr && s->cursor)
+			wlr_cursor_attach_input_device(s->cursor, dev);
+		break;
+	}
+	default:
+		break;
+	}
+	if (s->seat && (dev->type == WLR_INPUT_DEVICE_KEYBOARD || dev->type == WLR_INPUT_DEVICE_POINTER)) {
+		uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+		if (!wl_list_empty(&s->keyboards))
+			caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+		wlr_seat_set_capabilities(s->seat, caps);
+	}
+}
+
+void server_input_init(struct polaris_server *s) {
+	if (!s)
+		return;
+	s->seat = wlr_seat_create(s->display, "seat0");
+	if (!s->seat) {
+		LOG_ERR("failed to create seat");
+		return;
+	}
+	wlr_seat_set_capabilities(s->seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+
+	s->cursor = wlr_cursor_create();
+	if (s->cursor) {
+		wlr_cursor_attach_output_layout(s->cursor, s->output_layout);
+		s->cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+		if (s->cursor_mgr) {
+			wlr_xcursor_manager_load(s->cursor_mgr, 1);
+			wlr_cursor_set_xcursor(s->cursor, s->cursor_mgr, "left_ptr");
+		}
+		s->cursor_motion.notify = cursor_motion;
+		wl_signal_add(&s->cursor->events.motion, &s->cursor_motion);
+		s->cursor_motion_absolute.notify = cursor_motion_absolute;
+		wl_signal_add(&s->cursor->events.motion_absolute, &s->cursor_motion_absolute);
+		s->cursor_button.notify = cursor_button;
+		wl_signal_add(&s->cursor->events.button, &s->cursor_button);
+		s->cursor_axis.notify = cursor_axis;
+		wl_signal_add(&s->cursor->events.axis, &s->cursor_axis);
+		s->cursor_frame.notify = cursor_frame;
+		wl_signal_add(&s->cursor->events.frame, &s->cursor_frame);
+	}
+
+	s->new_input.notify = handle_new_input;
+	wl_signal_add(&s->backend->events.new_input, &s->new_input);
+
+	s->seat_request_set_cursor.notify = seat_request_set_cursor;
+	wl_signal_add(&s->seat->events.request_set_cursor, &s->seat_request_set_cursor);
+	s->seat_request_set_selection.notify = seat_request_set_selection;
+	wl_signal_add(&s->seat->events.request_set_selection, &s->seat_request_set_selection);
+	s->seat_request_set_primary_selection.notify = seat_request_set_primary_selection;
+	wl_signal_add(&s->seat->events.request_set_primary_selection, &s->seat_request_set_primary_selection);
+}
