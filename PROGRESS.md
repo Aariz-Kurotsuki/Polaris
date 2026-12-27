@@ -31,7 +31,7 @@
 | M9 | done | cached state readable while stopped: `polaris --status [--json]`, `polaris-ctl --status`, README Integration |
 | Settings | pending | `polaris-settings` client |
 | Services | pending | notifications, screenshot, clipboard history (memory-only), autostart, power menu, idle, lid |
-| Clock app | pending | after M9: `polaris-clock` with 05:00 alarm; fallback timer stays until then |
+| Clock app | done | `polaris-clock`: big clock + date, alarm (default 05:00), synthesized loud WAV, UI + no-window daemon, clock.json; launched live for 05:00 |
 
 ## Verification log
 
@@ -109,3 +109,14 @@
   X11 focus-follows-request on the live session (headless, no pointer injection tool).
 - M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
   pointer interactions, titlebar button clicks, multi-output.
+
+- Clock app: /tmp/polaris/test-clock.sh (normal + ASan/UBSan) passes: version; no-window
+  runs until SIGTERM (rc=0) and publishes default alarm 05:00:00 in clock.json; alarm set
+  2s ahead fires at the right second, invokes the audio player with a synthesized 4s alarm
+  WAV under XDG_CACHE_HOME/polaris/alarm.wav, clock.json ringing true, SIGTERM clears
+  ringing and stops the player; --ring-now rings immediately; UI maps as Polaris Clock with
+  app_id polaris-clock, screenshot OCR reads Polaris Clock / time / date / Alarm 05:00 - ON;
+  compositor rc=0, no sanitizer reports. Live instance started under the current Wayland
+  session with XDG cache/state/config under /tmp/polaris/clock-live for the 05:00 alarm;
+  fallback systemd timer left in place as backup. Clock ticks/keys (Space toggle, arrows
+  adjust, click dismiss) verified by code review only — no injection tool.
