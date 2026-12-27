@@ -21,42 +21,40 @@ static bool toplevel_ready(struct polaris_toplevel *t) {
 
 static void toplevel_set_size_g(struct polaris_toplevel *t, int w, int h) {
 	if (toplevel_ready(t))
-		toplevel_set_size_g(t, w, h);
+		wlr_xdg_toplevel_set_size(t->xdg, w, h);
 }
 static void toplevel_set_tiled_g(struct polaris_toplevel *t, uint32_t edges) {
 	if (toplevel_ready(t))
-		toplevel_set_tiled_g(t, edges);
+		wlr_xdg_toplevel_set_tiled(t->xdg, edges);
 }
 static void toplevel_set_maximized_g(struct polaris_toplevel *t, bool on) {
 	if (toplevel_ready(t))
-		toplevel_set_maximized_g(t, on);
+		wlr_xdg_toplevel_set_maximized(t->xdg, on);
 }
 static void toplevel_set_fullscreen_g(struct polaris_toplevel *t, bool on) {
 	if (toplevel_ready(t))
-		toplevel_set_fullscreen_g(t, on);
+		wlr_xdg_toplevel_set_fullscreen(t->xdg, on);
 }
 static void toplevel_set_activated_g(struct polaris_toplevel *t, bool on) {
 	if (toplevel_ready(t))
-		toplevel_set_activated_g(t, on);
+		wlr_xdg_toplevel_set_activated(t->xdg, on);
 }
 static void toplevel_set_suspended_g(struct polaris_toplevel *t, bool on) {
 	if (toplevel_ready(t))
-		toplevel_set_suspended_g(t, on);
+		wlr_xdg_toplevel_set_suspended(t->xdg, on);
 }
 static void toplevel_set_resizing_g(struct polaris_toplevel *t, bool on) {
 	if (toplevel_ready(t))
-		toplevel_set_resizing_g(t, on);
+		wlr_xdg_toplevel_set_resizing(t->xdg, on);
 }
 static void toplevel_set_parent_g(struct polaris_toplevel *t, struct wlr_xdg_toplevel *parent) {
 	if (toplevel_ready(t))
-		toplevel_set_parent_g(t, parent);
+		wlr_xdg_toplevel_set_parent(t->xdg, parent);
 }
 static void toplevel_schedule_configure(struct polaris_toplevel *t) {
 	if (toplevel_ready(t))
-		toplevel_schedule_configure(t);
+		wlr_xdg_surface_schedule_configure(t->xdg->base);
 }
-
-
 
 static struct polaris_output *toplevel_output(struct polaris_toplevel *t) {
 	struct polaris_server *s = t->server;

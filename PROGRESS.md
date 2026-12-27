@@ -21,8 +21,8 @@
 | Recon | done | wlroots 0.20.3, wayland 1.26, cairo 1.18.6, pango 1.59, xkbcommon 1.13.3, foot 1.29, Xwayland, grim |
 | M0 | done | scaffold, common lib, unit tests (`make test`), commit c1ee484 pushed |
 | M1 | done | headless compositor, xdg-shell toplevels, tiling master/stack, titlebar, IPC, state.json, appearance.json, polaris-ctl |
-| M2 | next | actions via polaris-ctl: snap, maximize, fullscreen, minimize, restore, float, tiling, workspace, movetoworkspace, subscribe |
-| M3 | pending | input: keybinds, Alt+Tab, pointer move/resize, borders |
+| M2 | done | float/move/resize, snap 8 zones, maximize/restore, fullscreen, minimize/restore, tile, tiling toggle, workspaces, subscribe, errors — tested via polaris-ctl |
+| M3 | next | input: keybinds, Alt+Tab, pointer move/resize, borders |
 | M4 | pending | config file + inotify reload + set-config |
 | M5 | pending | bar client |
 | M6 | pending | launcher client |
@@ -39,5 +39,7 @@
 - M1: `/tmp/polaris/test-m1.sh` (headless, isolated HOME/XDG, `--no-bar`): version/status/
   windows/status --json/screenshot/state.json/appearance.json/quit all pass; foot maps tiled
   at 1268x708+6+6; compositor rc=0 on quit; log clean.
-- M1 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
-  pointer interactions, multi-output, XWayland.
+- M2: `/tmp/polaris/test-m2.sh` normal + ASan/UBSan builds both pass; compositor rc=0, no
+  sanitizer reports. Fixed infinite self-recursion in xdg configure helper wrappers.
+- M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
+  pointer interactions, titlebar button clicks, multi-output, XWayland.
