@@ -359,6 +359,7 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (!t)
 		return;
 	struct polaris_server *s = t->server;
+	foreign_toplevel_unmap(t);
 	if (s->grabbed == t) {
 		s->cursor_mode = CUR_NORMAL;
 		s->grabbed = NULL;
@@ -440,6 +441,7 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	t->configure_sent = false;
 	t->last_pw = t->last_ph = 0;
 	t->last_tiled_edges = 0;
+	foreign_toplevel_unmap(t);
 	if (s->grabbed == t)
 		wm_end_interactive(s);
 	if (t->is_bar) {
@@ -595,6 +597,7 @@ static void handle_set_title(struct wl_listener *listener, void *data) {
 	t->title_dirty = true;
 	if (t->mapped && t->title_offset > 0)
 		titlebar_update(t, t->title_w, t->title_offset);
+	foreign_toplevel_sync(t);
 	server_notify_changed(t->server);
 }
 
@@ -607,6 +610,7 @@ static void handle_set_app_id(struct wl_listener *listener, void *data) {
 		if (!t->is_bar && strcmp(app_id, "polaris-bar") == 0)
 			LOG_DEBUG("toplevel %d became bar after map", t->id);
 	}
+	foreign_toplevel_sync(t);
 	server_notify_changed(t->server);
 }
 
@@ -859,6 +863,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	wm_arrange(s);
 	wm_apply_geometry(t);
 	wm_focus(s, t);
+	foreign_toplevel_map(t);
 	server_notify_changed(s);
 }
 
@@ -963,6 +968,7 @@ void wm_apply_activation(struct polaris_server *s) {
 			t->last_activated = active;
 			toplevel_set_activated_g(t, active);
 		}
+		foreign_toplevel_sync(t);
 		if (t->title_offset > 0) {
 			if (t->title_hash != 0)
 				t->title_dirty = true;
@@ -1064,6 +1070,7 @@ void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize) {
 		wm_toplevel_set_maximized(t, false);
 	t->minimized = minimize;
 	toplevel_set_suspended_g(t, minimize);
+	foreign_toplevel_sync(t);
 	if (minimize && s->focused == t) {
 		struct polaris_toplevel *best = NULL;
 		struct polaris_toplevel *it;
@@ -1117,6 +1124,7 @@ void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize) {
 	}
 	wm_arrange(s);
 	wm_apply_geometry(t);
+	foreign_toplevel_sync(t);
 	server_notify_changed(s);
 }
 
@@ -1155,6 +1163,7 @@ void wm_toplevel_set_fullscreen(struct polaris_toplevel *t, bool fullscreen) {
 		}
 	}
 	wm_apply_geometry(t);
+	foreign_toplevel_sync(t);
 	server_notify_changed(s);
 }
 
@@ -1228,6 +1237,7 @@ void wm_toplevel_snap(struct polaris_toplevel *t, int zone) {
 	t->geom = b;
 	wm_arrange(s);
 	wm_apply_geometry(t);
+	foreign_toplevel_sync(t);
 	server_notify_changed(s);
 }
 
@@ -1400,6 +1410,7 @@ void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws) {
 		wm_arrange(s);
 	if (ws == s->current_workspace && t->workspace == s->current_workspace)
 		wm_apply_geometry(t);
+	foreign_toplevel_sync(t);
 	server_notify_changed(s);
 }
 
@@ -1647,6 +1658,7 @@ static void x11_sync_title(struct polaris_toplevel *t) {
 	t->title_dirty = true;
 	if (t->mapped && t->title_offset > 0)
 		titlebar_update(t, t->title_w, t->title_offset);
+	foreign_toplevel_sync(t);
 }
 
 static void handle_x11_associate(struct wl_listener *listener, void *data) {
@@ -1714,6 +1726,7 @@ static void handle_x11_set_title(struct wl_listener *listener, void *data) {
 static void handle_x11_set_class(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_toplevel *t = wl_container_of(listener, t, x11_set_class);
+	foreign_toplevel_sync(t);
 	server_notify_changed(t->server);
 }
 

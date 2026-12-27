@@ -1,7 +1,11 @@
 # Dependencies
 
-Polaris uses only libraries already present in the distribution; nothing is vendored except
-the `xdg-shell` protocol XML from `wayland-protocols` (MIT, copyright header kept).
+Polaris uses only libraries already present in the distribution. Vendored protocol XMLs
+under `protocols/` (copyright headers kept): `xdg-shell.xml` from wayland-protocols
+(MIT) and `wlr-foreign-toplevel-management-unstable-v1.xml`,
+`wlr-screencopy-unstable-v1.xml`, `wlr-layer-shell-unstable-v1.xml` from installed
+`wlr-protocols` 1.0. They are only protocol descriptions and are compiled with
+`wayland-scanner` at build time; no new runtime library is required.
 
 | Library | Used by | Purpose |
 | --- | --- | --- |
@@ -13,6 +17,12 @@ the `xdg-shell` protocol XML from `wayland-protocols` (MIT, copyright header kep
 | cairo, pango, pangocairo | bar, launcher, settings, title bars, screenshot | 2D drawing and text |
 | libinput, libdrm | `polaris` (wlroots) | input and DRM backends |
 | wayland-scanner | build only | generates xdg-shell client glue |
+
+Build-time tools: `wayland-scanner` generates client glue for xdg-shell, foreign-toplevel
+and screencopy, and the layer-shell server glue.
+
+Round 2 policy: every new library must be justified here before use; prefer existing
+dependencies and plain POSIX/libc. Missing packages are listed in `MORNING.md`.
 
 Runtime helpers (optional, detected): `foot` (default terminal), `Xwayland` (X11 apps),
 an audio tool (`wpctl`, `pamixer`, `amixer` or `pactl`) for the volume widget,

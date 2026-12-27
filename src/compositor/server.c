@@ -416,8 +416,12 @@ void server_start_bar(struct polaris_server *s) {
 		return;
 	}
 	char *argv[] = { s->bar_path, NULL };
-	if (server_spawn_argv(s, argv, &s->bar_pid))
+	if (server_spawn_argv(s, argv, &s->bar_pid)) {
 		LOG_INFO("started bar (pid %d)", (int)s->bar_pid);
+	} else if (s->bar_retry_timer) {
+		s->bar_pid = 0;
+		wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
+	}
 	wm_update_bar(s);
 }
 

@@ -231,3 +231,27 @@
   flake: Super+Q check waited only 0.8 s for foot to close under ASan; now polls up to 3 s),
   probe-power-ui FAIL=0. MORNING.md rewritten with final status, unverified items, nested
   commands and questions. Fixed stray guillemets in README/docs/architecture.
+
+## Round 2
+
+- **Phase A — Foundation (verified)**: vendored wlr-protocols 1.0 XMLs
+  (`wlr-foreign-toplevel-management-unstable-v1`, `wlr-screencopy-unstable-v1`,
+  `wlr-layer-shell-unstable-v1`) into `protocols/` with headers kept and added
+  wayland-scanner client glue rules. Compositor now creates
+  `wlr_foreign_toplevel_manager_v1` (`src/compositor/foreign.c`) and publishes normal
+  xdg-shell/XWayland windows (not bar/launcher/override-redirect) with synced title,
+  app_id, output enter, maximized/minimized/activated/fullscreen state and honours
+  activate (switches workspace/unminimizes), minimize, maximize, fullscreen and close
+  requests. `wlr_screencopy_manager_v1` confirmed working with a real client capture.
+  Bar crash recovery keeps the 5-restarts-per-minute cap and now arms a retry timer
+  (60 s default, `POLARIS_TEST_BAR_RETRY_MS` on headless test builds) instead of giving
+  up permanently; failed spawns also arm the retry timer. Bad config/theme fallback
+  re-verified with garbage config (huge line, unknown keys, bad values) and a broken
+  theme file.
+  Verified with /tmp/polaris/test-foundation.sh (globals, toplevel events app_id/title/
+  output/activated, foreign activate + close, 1280x720 screencopy frame with content)
+  and test-foundation-recovery.sh (bad config start, broken theme reload, 6-kill restart
+  limit, cooldown retry, bar mapped again, compositor alive) — FAIL=0.
+  Measurements (normal build, headless pixman): first bar frame 96 ms, launcher median
+  72 ms, total PSS 20.5 MB with launcher, idle CPU 0.033%, after 500 open/close
+  compositor 7.7 MB + bar 6.0 MB, no crash/sanitizer lines. Unit tests pass.

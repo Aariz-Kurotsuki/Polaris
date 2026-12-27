@@ -234,4 +234,9 @@ void server_xdg_init(struct polaris_server *s) {
 
 	s->xdg_output_mgr = wlr_xdg_output_manager_v1_create(s->display, s->output_layout);
 	s->screencopy_mgr = wlr_screencopy_manager_v1_create(s->display);
+	if (!s->screencopy_mgr)
+		LOG_WARN("failed to create wlr-screencopy manager");
+	s->foreign_mgr = wlr_foreign_toplevel_manager_v1_create(s->display);
+	if (!s->foreign_mgr)
+		LOG_WARN("failed to create wlr-foreign-toplevel manager");
 }

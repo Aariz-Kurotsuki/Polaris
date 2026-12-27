@@ -41,20 +41,69 @@ lightweight services for the ATLAS constellation. It is built to the project sta
 
 - Required: xdg-shell, xdg-decoration, layer-shell, foreign-toplevel-management,
   data-device + primary selection, xdg-output, screencopy.
-- `wlr-protocols` XMLs are not installed on this machine (checked `/usr/share` and
-  `/usr/include`; only Qt's `wlr-data-control` XML exists). No downloads are allowed, so:
-  - Protocol XMLs present on this machine are used with their licence headers kept
-    (`protocols/xdg-shell.xml` from `wayland-protocols`).
-  - wlroots provides the server-side globals for layer-shell, xdg-decoration, data-device,
-    primary selection and xdg-output through its C API; no XML is needed to advertise them.
-  - Polaris' own bar, launcher and settings are xdg-shell clients with reserved app_ids
-    (`polaris-bar`, `polaris-launcher`, `polaris-settings`) that the compositor places in
-    the appropriate scene layer. The bar reserves the top edge; the launcher is centred over
-    windows; settings is a normal window.
-  - foreign-toplevel-management and screencopy clients are not available as XML. Polaris
-    exposes its own IPC (window list, focus, spawn, screenshot) instead and documents this
-    in `MORNING.md`; `polaris-ctl screenshot` asks the compositor to render the scene.
-- Details are tracked in `docs/architecture.md` and `MORNING.md`.
+- **Round 2 update:** `wlr-protocols` 1.0 is now installed at `/usr/share/wlr-protocols`
+  with the foreign-toplevel-management, layer-shell and screencopy XMLs. They are vendored
+  into `protocols/` with their copyright headers kept (no downloads) and the compositor
+  exposes real wlr-foreign-toplevel-management and wlr-screencopy globals through wlroots
+  (plus layer-shell, xdg-decoration, data-device/primary selection and xdg-output).
+  Polaris' own IPC remains for window list/focus/spawn/screenshot control.
+- Polaris' own clients use reserved app_ids (`polaris-bar`, `polaris-launcher`,
+  `polaris-settings`, `polaris-desktop`, `polaris-clock`, ...); the compositor places them
+  in the right scene layer using wlroots/layer-shell roles. The taskbar reserves the bottom
+  edge by default (configurable), the launcher is centred over windows, settings is a
+  normal window.
+- Details are tracked in `docs/architecture.md`, `README.md` and `MORNING.md`.
+
+## 11. Round 2 — Windows 11 / Plasma quality (overrides earlier sections on conflict)
+
+Goal: Windows 11 / Plasma-class features and polish while staying fast, light, safe, stable
+and reliable. Inspiration only, no copied code or assets. Do not break what works. Each new
+library must be justified in `docs/dependencies.md`; missing packages are listed in
+`MORNING.md` (no sudo, no installs).
+
+Work order (each step verified headless/nested with temporary HOME/XDG, measured for
+startup, idle CPU and memory, committed and pushed; untested things marked UNVERIFIED):
+
+- **A. Foundation** — use wlr-protocols for foreign-toplevel-management and screencopy (now
+  installed); crash recovery and restart limits for own shell clients; bad-config fallback.
+- **B. Taskbar and desktop** — taskbar at the bottom by default, about 32 px: start button,
+  pinned and running apps, centred or left, previews/hover labels, drag reorder, tray, quick
+  settings, calendar, show desktop. Start menu: search, pinned, all apps, power with
+  confirmation. `~/Desktop` icons: multi-select, drag, grid snap, open, rename, copy, paste,
+  new, Trash; never permanently delete without confirmation. Right-click menus everywhere:
+  desktop, icons, taskbar, apps, title bars.
+- **C. Own services, started only when needed** — notifications via standard D-Bus
+  (`org.freedesktop.Notifications`) with popups, history, do-not-disturb; volume and
+  brightness with media keys and on-screen popup (brightness without root via logind);
+  network, Bluetooth, battery and power profiles where the system supports them; screenshot
+  with area select, clipboard history window, night light, autostart, default apps, password
+  prompt agent, idle, lid, lock screen (only if safely testable), a login session entry file
+  (not installed); snap assist, Alt+Tab previews, drag and drop, multi-monitor, keyboard
+  layout switching, emoji picker.
+- **D. Settings rebuild** — sidebar and search, a page for every service above, and
+  COSMIC-style Desktop Layout cards with live previews: Windows, Plasma, macOS-like,
+  Hyprland tiling, and Custom (panel position, size, alignment, items, gaps, layout).
+  Display changes: Apply, "Keep these changes?" prompt, revert after 15 seconds or on Esc.
+- **E. Look** — dark, light and custom themes, glass, rounded corners, shadows, optional
+  short animations. Glass uses blur prepared once from the wallpaper.
+- **F. Wallpaper** — always show one; own built-in default image, image picker and fit
+  modes. Support Mira (`atlas-bg`): read its interface, do not edit its repo, fall back to
+  the built-in one if Mira is missing. Pause live scenes when covered or on battery.
+- **G. Clock** — rebuild with clock, alarms, timer and stopwatch. Alarms off by default, and
+  tests create no system timers or alarms.
+- **H. Constellation mesh and sync** — status mesh across ATLAS apps and sync with them.
+- **User docs** — proper user documentation (`docs/user-guide.md` and updated README):
+  getting started, running Polaris, desktop/taskbar/start menu/context menus, keybindings,
+  settings pages, services, themes/wallpaper/glass, clock, configuration reference,
+  integration with other ATLAS apps, troubleshooting.
+
+Round 2 safety rules (in addition to section 2): NEVER run real suspend, reboot, poweroff
+or logout; never change real brightness, volume, network or Bluetooth in tests (use fakes
+and test-only hooks); create no system timers or alarms; at most 2 subagents with disjoint
+files; inspect screenshots and fix spacing/clipping; measure startup, idle CPU and memory
+after each step against section 7 targets (or fix before moving on); `MORNING.md` and
+`NEXT_PLAN.md` kept current; write `NEXT_PLAN.md`, then keep improving until the user says
+stop.
 
 ## 4. Milestones
 
@@ -127,7 +176,8 @@ lightweight services for the ATLAS constellation. It is built to the project sta
 
 ## 9. Approved additions
 
-- Compact UI by default: bar about 28 px, font about 10 pt.
+- Compact UI by default: taskbar at the bottom about 32 px (Round 2 supersedes the earlier
+  28 px top bar; panel position/size/alignment/items are configurable), font about 10 pt.
 - One global `ui_scale` (0.75 to 2.0) for bar, launcher, menus, title bars and settings,
   applied live. Display scale is separate.
 - `polaris-settings` app: scale, theme, font, wallpaper, keybinds, mouse, touchpad,

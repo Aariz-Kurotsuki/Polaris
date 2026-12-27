@@ -27,6 +27,7 @@
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/util/box.h>
@@ -172,6 +173,15 @@ struct polaris_toplevel {
 	uint32_t last_tiled_edges;
 	bool last_activated;
 	char title[256];
+
+	/* wlr-foreign-toplevel-management handle (normal windows only). */
+	struct wlr_foreign_toplevel_handle_v1 *foreign;
+	struct wl_listener foreign_request_maximize;
+	struct wl_listener foreign_request_minimize;
+	struct wl_listener foreign_request_activate;
+	struct wl_listener foreign_request_fullscreen;
+	struct wl_listener foreign_request_close;
+	struct wl_listener foreign_destroy;
 };
 
 struct polaris_keyboard {
@@ -239,6 +249,7 @@ struct polaris_server {
 	struct wlr_primary_selection_v1_device_manager *primary_selection_mgr;
 	struct wlr_xdg_output_manager_v1 *xdg_output_mgr;
 	struct wlr_screencopy_manager_v1 *screencopy_mgr;
+	struct wlr_foreign_toplevel_manager_v1 *foreign_mgr;
 
 	struct wlr_seat *seat;
 	struct wlr_cursor *cursor;
@@ -290,6 +301,8 @@ struct polaris_server {
 	char *socket_name;
 	char *exe_dir;
 	struct wl_event_source *sigchld_source;
+	struct wl_event_source *bar_retry_timer;
+	int bar_retry_ms;
 	pid_t bar_pid;
 	time_t bar_restart_window;
 	int bar_restarts;
@@ -399,6 +412,11 @@ void server_apply_pointer_config(struct polaris_server *s);
 /* xdg.c */
 void server_xdg_init(struct polaris_server *s);
 void server_decoration_handle(struct wl_listener *listener, void *data);
+
+/* foreign.c */
+void foreign_toplevel_map(struct polaris_toplevel *t);
+void foreign_toplevel_unmap(struct polaris_toplevel *t);
+void foreign_toplevel_sync(struct polaris_toplevel *t);
 
 /* titlebar.c */
 void titlebar_update(struct polaris_toplevel *t, int w, int h);

@@ -14,6 +14,18 @@
 #include <wlr/util/log.h>
 #include <wlr/backend/wayland.h>
 
+static int bar_retry_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->running || s->terminating)
+		return 0;
+	LOG_INFO("bar crash-limit window elapsed; retrying");
+	s->bar_restarts = 0;
+	s->bar_restart_window = time(NULL);
+	if (!s->no_bar && s->bar_pid <= 0)
+		server_start_bar(s);
+	return 0;
+}
+
 static int sigchld_handler(int signal, void *data) {
 	(void)signal;
 	struct polaris_server *s = data;
@@ -38,7 +50,9 @@ static int sigchld_handler(int signal, void *data) {
 				char *argv[] = { s->bar_path, NULL };
 				server_spawn_argv(s, argv, &s->bar_pid);
 			} else if (s->bar_restarts >= 5) {
-				LOG_ERR("bar crashed too often; not restarting");
+				LOG_ERR("bar crashed too often; retrying in %d ms", s->bar_retry_ms);
+				if (s->bar_retry_timer)
+					wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
 			}
 			wm_update_bar(s);
 			server_notify_changed(s);
@@ -140,6 +154,15 @@ int main(int argc, char **argv) {
 	if (getenv("POLARIS_NESTED"))
 		nested = true;
 	s->nested = nested;
+	s->bar_retry_ms = 60000;
+	if (headless) {
+		const char *retry = getenv("POLARIS_TEST_BAR_RETRY_MS");
+		if (retry) {
+			int v = atoi(retry);
+			if (v >= 100 && v <= 60000)
+				s->bar_retry_ms = v;
+		}
+	}
 
 	/* Determine our own executable directory for sibling helpers. */
 	char exe[4096];
@@ -298,6 +321,7 @@ int main(int argc, char **argv) {
 	services_init(s);
 
 	/* Signals via the event loop. */
+	s->bar_retry_timer = wl_event_loop_add_timer(s->loop, bar_retry_cb, s);
 	wl_event_loop_add_signal(s->loop, SIGCHLD, sigchld_handler, s);
 	wl_event_loop_add_signal(s->loop, SIGTERM, sigterm_handler, s);
 	wl_event_loop_add_signal(s->loop, SIGINT, sigterm_handler, s);
@@ -321,6 +345,10 @@ int main(int argc, char **argv) {
 	wl_display_run(s->display);
 	LOG_INFO("Polaris exiting");
 	server_stop_bar(s);
+	if (s->bar_retry_timer) {
+		wl_event_source_remove(s->bar_retry_timer);
+		s->bar_retry_timer = NULL;
+	}
 	server_xwayland_fini(s);
 	services_fini(s);
 	ipc_server_stop(s);

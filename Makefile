@@ -43,7 +43,24 @@ $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.c: protocols/wlr-layer-s
 	@mkdir -p $(dir $@)
 	$(WAYLAND_SCANNER) private-code $< $@
 
+$(BUILD)/generated/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h: protocols/wlr-foreign-toplevel-management-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) client-header $< $@
+
+$(BUILD)/generated/wlr-foreign-toplevel-management-unstable-v1-protocol.c: protocols/wlr-foreign-toplevel-management-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) private-code $< $@
+
+$(BUILD)/generated/wlr-screencopy-unstable-v1-client-protocol.h: protocols/wlr-screencopy-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) client-header $< $@
+
+$(BUILD)/generated/wlr-screencopy-unstable-v1-protocol.c: protocols/wlr-screencopy-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) private-code $< $@
+
 GEN_OBJS := $(BUILD)/obj/generated/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/obj/generated/xdg-shell-protocol.o
+PROTO_GEN := $(BUILD)/generated/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h 	$(BUILD)/generated/wlr-foreign-toplevel-management-unstable-v1-protocol.c 	$(BUILD)/generated/wlr-screencopy-unstable-v1-client-protocol.h 	$(BUILD)/generated/wlr-screencopy-unstable-v1-protocol.c
 
 $(BUILD)/obj/generated/%.o: $(BUILD)/generated/%.c
 	@mkdir -p $(dir $@)
@@ -100,9 +117,9 @@ $(BUILD)/libpolaris-common.a: $(COMMON_OBJS)
 # ---------------------------------------------------------------- binaries
 BINS := polaris polaris-bar polaris-launcher polaris-settings polaris-ctl polaris-clock
 
-all: $(addprefix $(BUILD)/,$(BINS))
+all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
-COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c services.c
+COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c services.c foreign.c
 COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
 
 $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h

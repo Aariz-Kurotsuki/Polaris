@@ -33,3 +33,19 @@ socket round trips (roughly 1 ms).
 Result: all targets met with a wide margin on the headless test session. The 500 open/close
 stress spawned a short-lived xdg-shell client in a loop (33 s total); compositor and bar
 stayed alive with stable memory and no sanitizer reports.
+
+### Round 2 Phase A (foundation)
+
+Re-measured 2026-12-28 after adding wlr-foreign-toplevel-management and crash/retry
+handling (same normal build, headless pixman 1280x720, `/tmp/polaris/bench.py`):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 96 ms |
+| Launcher visible | under 100 ms | median 72 ms (72, 72, 72, 73, 76 ms) |
+| Idle CPU (30 s) | about 0% | 0.033% total (compositor 0.000%, bar 0.033%) |
+| Total PSS with launcher | under 200 MB | 20.5 MB (compositor 8.2, bar 5.6, launcher 6.7) |
+| Memory after 500 open/close | near start | compositor 7.7 MB, bar 6.0 MB |
+| Unit tests | all pass | ALL TESTS PASSED |
+
+All targets still met; no new runtime library was added.

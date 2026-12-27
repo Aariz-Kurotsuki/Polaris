@@ -15,10 +15,24 @@
 `background`, `bottom`, `windows`, `top` (bar), `fullscreen`, `overlay` (launcher and
 screenshot flash). Each is a `wlr_scene_tree` child of the scene root.
 
-## Own clients without wlr-protocols XML
+## Protocols
 
-`wlr-protocols` XML files are not installed on this machine, so the bar, launcher and
-settings are regular xdg-shell clients using reserved app_ids:
+The `wlr-protocols` 1.0 XMLs are vendored under `protocols/` with their copyright
+headers kept: `wlr-foreign-toplevel-management-unstable-v1.xml`,
+`wlr-screencopy-unstable-v1.xml` and `wlr-layer-shell-unstable-v1.xml` (plus
+`xdg-shell.xml` from wayland-protocols). The compositor advertises the wlroots
+globals for layer-shell (v4), foreign-toplevel-management, screencopy, xdg-output,
+xdg-decoration, data-device and primary selection. Normal windows (xdg-shell and
+XWayland, excluding the bar, launcher and override-redirect surfaces) get a
+`wlr_foreign_toplevel_handle_v1` whose title, app_id, output, maximized/minimized/
+activated/fullscreen state stay in sync; taskbars can request activate, minimize,
+maximize, fullscreen and close. Polaris' own IPC remains for window list, focus,
+spawn and screenshot control.
+
+## Own clients
+
+The bar, launcher, settings and other Polaris helper windows are regular xdg-shell
+clients using reserved app_ids:
 
 - `polaris-bar`: placed by the compositor at the top of every output, full width, with
   height `bar_height * ui_scale`. Its area is excluded from the tiling work area.
@@ -31,8 +45,8 @@ settings are regular xdg-shell clients using reserved app_ids:
   `~/.config/polaris/themes/` plus the built-in `polestar`.
 
 Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output clients
-work at the wlroots global level only where no XML is required to create them. Polaris'
-own IPC provides window list, focus and screenshot functionality.
+can use the standard protocols directly. Polaris' own IPC still provides window list,
+focus and screenshot functionality for its own clients.
 
 ## Launcher
 
@@ -133,6 +147,25 @@ block the event loop.
 - **Screenshot default path**: without an explicit path, `screenshot` picks the first
   existing directory of `$XDG_PICTURES_DIR`, `$HOME/Pictures`, `$HOME` and writes
   `polaris-YYYYMMDD-HHMMSS.png`.
+
+## Crash recovery and bad input
+
+- **Bar restart limit**: if `polaris-bar` exits unexpectedly while Polaris is running,
+  it is restarted at most 5 times in a rolling 60 s window. If it crashes again after the
+  limit, the compositor waits 60 s (`bar_retry_ms`; headless tests may override it with
+  `POLARIS_TEST_BAR_RETRY_MS`) before resetting the counter and retrying, so a broken
+  bar cannot spin the CPU and a fixed bar recovers without restarting the session. A
+  failed fork/exec also arms the retry timer.
+- **Launcher/settings**: if the launcher dies or is killed while open, its toplevel unmap
+  clears `launcher_open` and focus returns to the workspace's top window; it is started
+  again on demand. Settings is started on demand and its pid is reaped safely.
+- **Bad config fallback**: on startup and every reload, config is reset to built-in
+  defaults before parsing, so an unreadable/missing/oversized/garbage file can never leave
+  half-applied state. Invalid values keep the default (and log a warning); lines longer
+  than 1 KiB and unknown keys are ignored. A missing or broken theme (bad name or bad
+  colours) falls back to the built-in `polestar` defaults.
+- **Client crashes**: unmapped/destroyed clients have their listeners, workspace links,
+  foreign-toplevel handles and scene nodes torn down; SIGCHLD reaps children.
 
 ## Files
 
