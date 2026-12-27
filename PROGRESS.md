@@ -192,8 +192,13 @@
   XWayland: spawn xmessage under the lazy XWayland server; it spawns floating, titlebar drag
   with the virtual pointer moves it by the exact cursor delta (+100,+100), click inside it,
   then Super+Q closes it (previously XWayland pointer was UNVERIFIED).
+  Launcher and settings pointer paths: clicking the first launcher result row launches its
+  .desktop entry (test entry Exec=foot -a clicktest opens a clicktest window); in
+  polaris-settings, clicking the sidebar switches to Input, clicking the middle third of
+  the Mouse natural scroll row toggles mouse_natural_scroll to on, clicking the right
+  third of Appearance's UI scale row sets ui_scale = 1.05 and persists it to config, and
+  Super+Q closes the settings window (verified in test-input.sh, normal + ASan).
   Re-ran after the changes: make test ALL TESTS PASSED, make asan clean, test-input.sh normal
   + ASan, test-settings.sh, test-services.sh and test-nested.sh all FAIL=0. Still NOT
-  verified with real hardware: physical keyboard/pointer, touchpad gestures, settings/launcher
-  item clicks beyond the launcher open/dismiss path (no setting changed by pointer), lid
-  switch, XWayland resize via pointer.
+  verified with real hardware: physical keyboard/pointer, touchpad gestures, lid switch,
+  XWayland resize via pointer, power actions (would touch the machine).

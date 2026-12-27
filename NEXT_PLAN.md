@@ -10,8 +10,8 @@ value divided by risk; each item is small, tested headless with isolated HOME/XD
 2. **Input verification tooling** — done: `POLARIS_VIRTUAL_INPUT=1` exposes wlroots virtual
    keyboard/pointer managers for headless tests; test-input.sh verifies keybinds, titlebar
    buttons/drag/resize, bar-start click and launcher toggle; found and fixed Shift keybinds
-   and titlebar hit zones. XWayland pointer drag/click/close is now verified with xmessage
-   too. Follow-ups: settings/launcher item clicks with the virtual pointer.
+   and titlebar hit zones. XWayland pointer drag/click/close, launcher row click and
+   settings sidebar/row clicks are now verified with the virtual pointer too.
 3. **Power menu UI** — a small menu (bar/launcher or a System row in Settings) that calls
    `polaris-ctl power <action> --yes` only after an explicit on-screen confirmation; the
    screenshot configurable action and Settings rows for idle/lid are already done. Low risk.
