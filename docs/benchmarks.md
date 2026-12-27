@@ -11,6 +11,21 @@ Targets:
 | Memory after 500 open/close | near starting value | PSS before/after stress |
 | Unit tests | all pass | `make test` |
 
+The benchmark harness is kept in the repository so later milestones can be compared
+against the same measurements:
+
+```
+make -j2
+python3 scripts/bench.py --out /tmp/bench-run.txt
+```
+
+It uses its own isolated HOME/XDG under `/tmp/polaris-bench` (override with `BENCH_DIR`,
+`BIN` to point at another build such as `build-asan`), starts Polaris with `--headless`,
+and prints first-bar-frame time, launcher latency, PSS, 30 s idle CPU, 500 open/close
+cycles and crash/sanitizer lines. The short-lived Wayland test client source is
+`scripts/wltest.c`. Nothing in the script touches the live session; do not run it
+against the real Mango session.
+
 Measurements are recorded below as milestones complete. Headless (pixman) numbers may differ
 from real hardware.
 
