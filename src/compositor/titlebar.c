@@ -140,7 +140,7 @@ void titlebar_update(struct polaris_toplevel *t, int w, int h) {
 		cairo_fill(cr);
 
 		/* Title text. */
-		const char *label = t->title[0] ? t->title : (t->xdg && t->xdg->app_id ? t->xdg->app_id : "Window");
+		const char *label = t->title[0] ? t->title : wm_toplevel_app_id(t);
 		if (!label || !*label)
 			label = "Window";
 		char family[128];

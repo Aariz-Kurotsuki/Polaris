@@ -115,15 +115,7 @@ static void client_err(struct ipc_client *c, const char *msg) {
 /* ------------------------------------------------------------------ state JSON / text */
 
 static const char *toplevel_app_id(struct polaris_toplevel *t) {
-	if (!t)
-		return "";
-	if (t->is_bar)
-		return "polaris-bar";
-	if (t->is_launcher)
-		return "polaris-launcher";
-	if (t->is_settings)
-		return "polaris-settings";
-	return (t->xdg && t->xdg->app_id) ? t->xdg->app_id : "";
+	return wm_toplevel_app_id(t);
 }
 
 static const char *toplevel_state_word(struct polaris_toplevel *t) {
@@ -335,8 +327,12 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 		snprintf(err, errcap, "bad buffer");
 		return false;
 	}
+	/* Opaque XRGB buffers carry an unused alpha byte that may be zero;
+	 * decode those as RGB24 so the PNG is not interpreted as transparent. */
+	cairo_format_t cfmt = (format == DRM_FORMAT_XRGB8888)
+		? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32;
 	cairo_surface_t *surface = cairo_image_surface_create_for_data((unsigned char *)data,
-		CAIRO_FORMAT_ARGB32, bw, bh, (int)stride);
+		cfmt, bw, bh, (int)stride);
 	bool ok = false;
 	if (surface && cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
 		cairo_surface_mark_dirty(surface);

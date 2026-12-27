@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/util/edges.h>
+#include <wlr/xwayland.h>
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -19,6 +20,41 @@ static bool toplevel_ready(struct polaris_toplevel *t) {
 	return t && t->xdg && t->xdg->base && t->xdg->base->initialized;
 }
 
+static bool toplevel_x11(struct polaris_toplevel *t) {
+	return t && t->is_x11 && t->xsurface;
+}
+
+static struct wlr_surface *toplevel_surface(struct polaris_toplevel *t) {
+	if (!t)
+		return NULL;
+	if (t->is_x11)
+		return (t->xsurface && t->xsurface->surface) ? t->xsurface->surface : NULL;
+	if (t->xdg && t->xdg->base)
+		return t->xdg->base->surface;
+	return NULL;
+}
+
+const char *wm_toplevel_app_id(struct polaris_toplevel *t) {
+	if (!t)
+		return "";
+	if (t->is_bar)
+		return "polaris-bar";
+	if (t->is_launcher)
+		return "polaris-launcher";
+	if (t->is_settings)
+		return "polaris-settings";
+	if (t->xdg)
+		return t->xdg->app_id ? t->xdg->app_id : "";
+	if (t->xsurface) {
+		if (t->xsurface->class && t->xsurface->class[0])
+			return t->xsurface->class;
+		if (t->xsurface->instance && t->xsurface->instance[0])
+			return t->xsurface->instance;
+		return "xwayland";
+	}
+	return "";
+}
+
 static void toplevel_set_size_g(struct polaris_toplevel *t, int w, int h) {
 	if (toplevel_ready(t))
 		wlr_xdg_toplevel_set_size(t->xdg, w, h);
@@ -28,18 +64,35 @@ static void toplevel_set_tiled_g(struct polaris_toplevel *t, uint32_t edges) {
 		wlr_xdg_toplevel_set_tiled(t->xdg, edges);
 }
 static void toplevel_set_maximized_g(struct polaris_toplevel *t, bool on) {
+	if (toplevel_x11(t)) {
+		wlr_xwayland_surface_set_maximized(t->xsurface, on, on);
+		return;
+	}
 	if (toplevel_ready(t))
 		wlr_xdg_toplevel_set_maximized(t->xdg, on);
 }
 static void toplevel_set_fullscreen_g(struct polaris_toplevel *t, bool on) {
+	if (toplevel_x11(t)) {
+		wlr_xwayland_surface_set_fullscreen(t->xsurface, on);
+		return;
+	}
 	if (toplevel_ready(t))
 		wlr_xdg_toplevel_set_fullscreen(t->xdg, on);
 }
 static void toplevel_set_activated_g(struct polaris_toplevel *t, bool on) {
+	if (toplevel_x11(t)) {
+		if (t->xsurface->surface)
+			wlr_xwayland_surface_activate(t->xsurface, on);
+		return;
+	}
 	if (toplevel_ready(t))
 		wlr_xdg_toplevel_set_activated(t->xdg, on);
 }
 static void toplevel_set_suspended_g(struct polaris_toplevel *t, bool on) {
+	if (toplevel_x11(t)) {
+		wlr_xwayland_surface_set_minimized(t->xsurface, on);
+		return;
+	}
 	if (toplevel_ready(t))
 		wlr_xdg_toplevel_set_suspended(t->xdg, on);
 }
@@ -165,11 +218,24 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 }
 
 void wm_apply_geometry(struct polaris_toplevel *t) {
-	if (!t || !t->xdg)
+	if (!t || (!t->xdg && !t->is_x11))
 		return;
 	if (!t->mapped && !(t->is_bar || t->is_launcher))
 		return;
 	struct polaris_server *s = t->server;
+
+	if (t->override_redirect) {
+		/* Unmanaged X11 popup/menu: the client positions itself. */
+		if (!t->xsurface)
+			return;
+		wlr_scene_node_set_position(&t->frame_tree->node, t->xsurface->x, t->xsurface->y);
+		if (t->scene_tree)
+			wlr_scene_node_set_position(&t->scene_tree->node, 0, 0);
+		wlr_scene_node_set_enabled(&t->titlebar->node, false);
+		t->title_offset = 0;
+		t->title_w = t->title_h = 0;
+		return;
+	}
 
 	if (t->is_bar) {
 		struct polaris_output *po = server_primary_output(s);
@@ -248,7 +314,29 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 	int ch = box.height - th;
 	if (ch < 1)
 		ch = 1;
-	if (cw != t->last_pw || ch != t->last_ph) {
+	if (toplevel_x11(t)) {
+		if (cw != t->last_pw || ch != t->last_ph || box.x != t->cfg_x || box.y != t->cfg_y) {
+			t->last_pw = cw;
+			t->last_ph = ch;
+			t->cfg_x = box.x;
+			t->cfg_y = box.y;
+			int cx = box.x, cy = box.y + th;
+			if (cx < -32000)
+				cx = -32000;
+			if (cx > 32000)
+				cx = 32000;
+			if (cy < -32000)
+				cy = -32000;
+			if (cy > 32000)
+				cy = 32000;
+			if (cw > 32767)
+				cw = 32767;
+			if (ch > 32767)
+				ch = 32767;
+			wlr_xwayland_surface_configure(t->xsurface, (int16_t)cx, (int16_t)cy,
+				(uint16_t)cw, (uint16_t)ch);
+		}
+	} else if (cw != t->last_pw || ch != t->last_ph) {
 		t->last_pw = cw;
 		t->last_ph = ch;
 		toplevel_set_size_g(t, cw, ch);
@@ -271,30 +359,70 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (!t)
 		return;
 	struct polaris_server *s = t->server;
-	if (s->grabbed == t)
-		wm_end_interactive(s);
-	if (s->focused == t)
-		s->focused = NULL;
-	if (t->xdg && t->xdg->base)
-		t->xdg->base->data = NULL;
-	wl_list_remove(&t->map.link);
-	wl_list_remove(&t->unmap.link);
-	wl_list_remove(&t->commit.link);
-	wl_list_remove(&t->destroy.link);
-	wl_list_remove(&t->request_move.link);
-	wl_list_remove(&t->request_resize.link);
-	wl_list_remove(&t->request_maximize.link);
-	wl_list_remove(&t->request_fullscreen.link);
-	wl_list_remove(&t->request_minimize.link);
-	wl_list_remove(&t->set_title.link);
-	wl_list_remove(&t->set_app_id.link);
-	wl_list_remove(&t->set_parent.link);
-	wl_list_remove(&t->new_popup.link);
+	if (s->grabbed == t) {
+		s->cursor_mode = CUR_NORMAL;
+		s->grabbed = NULL;
+		s->grab_edges = 0;
+	}
+	bool was_focused = (s->focused == t);
+	bool was_normal_mapped = t->mapped && !t->is_bar && !t->is_launcher &&
+		!t->override_redirect;
+	if (t->is_x11) {
+		if (t->x11_meta_listeners && t->xsurface) {
+			wl_list_remove(&t->x11_associate.link);
+			wl_list_remove(&t->x11_dissociate.link);
+			wl_list_remove(&t->x11_destroy.link);
+			wl_list_remove(&t->x11_set_title.link);
+			wl_list_remove(&t->x11_set_class.link);
+			wl_list_remove(&t->x11_request_configure.link);
+			wl_list_remove(&t->x11_request_move.link);
+			wl_list_remove(&t->x11_request_resize.link);
+			wl_list_remove(&t->x11_request_maximize.link);
+			wl_list_remove(&t->x11_request_fullscreen.link);
+			wl_list_remove(&t->x11_request_minimize.link);
+			wl_list_remove(&t->x11_request_close.link);
+		}
+		if (t->x11_surface_attached) {
+			wl_list_remove(&t->map.link);
+			wl_list_remove(&t->unmap.link);
+		}
+		if (t->xsurface && t->xsurface->data == t)
+			t->xsurface->data = NULL;
+		t->xsurface = NULL;
+		t->scene_surface = NULL;
+	} else {
+		if (t->xdg && t->xdg->base)
+			t->xdg->base->data = NULL;
+		wl_list_remove(&t->map.link);
+		wl_list_remove(&t->unmap.link);
+		wl_list_remove(&t->commit.link);
+		wl_list_remove(&t->destroy.link);
+		wl_list_remove(&t->request_move.link);
+		wl_list_remove(&t->request_resize.link);
+		wl_list_remove(&t->request_maximize.link);
+		wl_list_remove(&t->request_fullscreen.link);
+		wl_list_remove(&t->request_minimize.link);
+		wl_list_remove(&t->set_title.link);
+		wl_list_remove(&t->set_app_id.link);
+		wl_list_remove(&t->set_parent.link);
+		wl_list_remove(&t->new_popup.link);
+	}
+	t->mapped = false;
 	if (t->in_ws_list) {
 		wl_list_remove(&t->ws_link);
 		t->in_ws_list = false;
 	}
 	wl_list_remove(&t->link);
+	if (was_focused) {
+		s->focused = NULL;
+		if (was_normal_mapped && !s->launcher_open) {
+			struct polaris_toplevel *best = topmost_in_workspace(s, s->current_workspace, NULL);
+			if (best)
+				wm_focus(s, best);
+		}
+		if (!was_normal_mapped || s->focused == NULL)
+			server_notify_changed(s);
+	}
 	if (t->frame_tree)
 		wlr_scene_node_destroy(&t->frame_tree->node);
 	if (s->bar_toplevel == t)
@@ -617,21 +745,47 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		return;
 	struct polaris_server *s = t->server;
 	t->mapped = true;
-	const char *app_id = t->xdg && t->xdg->app_id ? t->xdg->app_id : "";
-	if (strcmp(app_id, "polaris-bar") == 0)
-		t->is_bar = true;
-	else if (strcmp(app_id, "polaris-launcher") == 0)
-		t->is_launcher = true;
-	else if (strcmp(app_id, "polaris-settings") == 0)
-		t->is_settings = true;
-	if (t->xdg && t->xdg->title) {
-		snprintf(t->title, sizeof(t->title), "%s", t->xdg->title);
-		t->title_dirty = true;
-	}
-	struct wlr_box g = t->xdg->base->geometry;
-	if (g.width > 0 && g.height > 0) {
-		t->geom.width = g.width;
-		t->geom.height = g.height;
+	struct wlr_box g = {0};
+	if (t->xdg) {
+		const char *app_id = t->xdg->app_id ? t->xdg->app_id : "";
+		if (strcmp(app_id, "polaris-bar") == 0)
+			t->is_bar = true;
+		else if (strcmp(app_id, "polaris-launcher") == 0)
+			t->is_launcher = true;
+		else if (strcmp(app_id, "polaris-settings") == 0)
+			t->is_settings = true;
+		if (t->xdg->title) {
+			snprintf(t->title, sizeof(t->title), "%s", t->xdg->title);
+			t->title_dirty = true;
+		}
+		g = t->xdg->base->geometry;
+		if (g.width > 0 && g.height > 0) {
+			t->geom.width = g.width;
+			t->geom.height = g.height;
+		}
+	} else if (t->is_x11 && t->xsurface) {
+		const char *title = t->xsurface->title;
+		if (title) {
+			snprintf(t->title, sizeof(t->title), "%s", title);
+			t->title_dirty = true;
+		}
+		if (t->xsurface->width >= 100 && t->xsurface->height >= 80) {
+			t->geom.width = t->xsurface->width;
+			t->geom.height = t->xsurface->height;
+		}
+		if (t->override_redirect) {
+			t->workspace = -1;
+			t->floating = true;
+			t->tiled = false;
+			t->visible = true;
+			wlr_scene_node_set_enabled(&t->frame_tree->node, true);
+			t->last_pw = t->last_ph = 0;
+			wm_apply_geometry(t);
+			if (wlr_xwayland_surface_override_redirect_wants_focus(t->xsurface))
+				wm_focus(s, t);
+			server_notify_changed(s);
+			return;
+		}
 	}
 
 	if (t->is_bar) {
@@ -664,7 +818,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	/* Normal window (or settings). */
 	t->workspace = s->current_workspace;
 	struct polaris_workspace *ws = &s->workspaces[t->workspace];
-	bool transient = t->xdg && t->xdg->parent != NULL;
+	bool transient = t->xdg ? (t->xdg->parent != NULL)
+		: (t->xsurface && t->xsurface->parent != NULL);
 	if (t->is_settings || transient || !ws->tiling) {
 		t->floating = true;
 		t->tiled = false;
@@ -801,7 +956,7 @@ void wm_apply_activation(struct polaris_server *s) {
 		return;
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link) {
-		if (!t->mapped || !t->xdg || t->is_bar || t->is_launcher)
+		if (!t->mapped || t->is_bar || t->is_launcher)
 			continue;
 		bool active = (t == s->focused);
 		if (active != t->last_activated) {
@@ -832,18 +987,18 @@ void wm_focus(struct polaris_server *s, struct polaris_toplevel *t) {
 		wl_list_insert(s->workspaces[t->workspace].windows.prev, &t->ws_link);
 		if (t->frame_tree)
 			wlr_scene_node_raise_to_top(&t->frame_tree->node);
-	} else if (t && t->is_launcher && t->frame_tree) {
+	} else if (t && (t->is_launcher || t->override_redirect) && t->frame_tree) {
 		wlr_scene_node_raise_to_top(&t->frame_tree->node);
 	}
 	if (s->seat) {
 		struct wlr_keyboard *kb = wlr_seat_get_keyboard(s->seat);
-		if (t && t->xdg && t->xdg->base && t->xdg->base->surface) {
+		struct wlr_surface *fs = toplevel_surface(t);
+		if (t && fs) {
 			if (kb)
-				wlr_seat_keyboard_notify_enter(s->seat, t->xdg->base->surface,
+				wlr_seat_keyboard_notify_enter(s->seat, fs,
 					kb->keycodes, kb->num_keycodes, &kb->modifiers);
 			else
-				wlr_seat_keyboard_notify_enter(s->seat, t->xdg->base->surface,
-					NULL, 0, NULL);
+				wlr_seat_keyboard_notify_enter(s->seat, fs, NULL, 0, NULL);
 		} else {
 			wlr_seat_keyboard_notify_clear_focus(s->seat);
 		}
@@ -887,7 +1042,14 @@ void wm_focus_next(struct polaris_server *s, bool reverse) {
 /* ------------------------------------------------------------------ window actions */
 
 void wm_toplevel_close(struct polaris_toplevel *t) {
-	if (!t || !t->xdg)
+	if (!t)
+		return;
+	if (t->is_x11) {
+		if (t->xsurface)
+			wlr_xwayland_surface_close(t->xsurface);
+		return;
+	}
+	if (!t->xdg)
 		return;
 	wlr_xdg_toplevel_send_close(t->xdg);
 }
@@ -901,8 +1063,7 @@ void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize) {
 	if (minimize && t->maximized)
 		wm_toplevel_set_maximized(t, false);
 	t->minimized = minimize;
-	if (t->xdg)
-		toplevel_set_suspended_g(t, minimize);
+	toplevel_set_suspended_g(t, minimize);
 	if (minimize && s->focused == t) {
 		struct polaris_toplevel *best = NULL;
 		struct polaris_toplevel *it;
@@ -919,7 +1080,7 @@ void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize) {
 }
 
 void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize) {
-	if (!t || !t->xdg || t->is_bar || t->is_launcher)
+	if (!t || (!t->xdg && !t->is_x11) || t->is_bar || t->is_launcher)
 		return;
 	struct polaris_server *s = t->server;
 	if (maximize) {
@@ -929,6 +1090,8 @@ void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize) {
 			if (!t->snap_zone)
 				t->saved_geom = t->geom;
 			t->has_saved = true;
+			t->saved_floating = t->floating;
+			t->saved_tiled = t->tiled;
 			t->snap_zone = SNAP_NONE;
 		}
 		t->maximized = true;
@@ -946,6 +1109,11 @@ void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize) {
 			t->geom = t->saved_geom;
 			t->has_saved = false;
 		}
+		bool want_tiled = t->saved_tiled && t->workspace >= 0 &&
+			t->workspace < POLARIS_WORKSPACES &&
+			s->workspaces[t->workspace].tiling;
+		t->tiled = want_tiled;
+		t->floating = !want_tiled;
 	}
 	wm_arrange(s);
 	wm_apply_geometry(t);
@@ -953,7 +1121,7 @@ void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize) {
 }
 
 void wm_toplevel_set_fullscreen(struct polaris_toplevel *t, bool fullscreen) {
-	if (!t || !t->xdg || t->is_bar || t->is_launcher)
+	if (!t || (!t->xdg && !t->is_x11) || t->is_bar || t->is_launcher)
 		return;
 	struct polaris_server *s = t->server;
 	if (fullscreen) {
@@ -1102,6 +1270,17 @@ void wm_toplevel_move_to(struct polaris_toplevel *t, int x, int y) {
 	if (!t->floating || t->maximized || t->fullscreen || (t->tiled && !t->floating))
 		return;
 	wlr_scene_node_set_position(&t->frame_tree->node, t->geom.x, t->geom.y);
+	if (toplevel_x11(t)) {
+		int th = t->title_offset;
+		int cw = t->geom.width > 1 ? t->geom.width : 1;
+		int ch = t->geom.height - th > 1 ? t->geom.height - th : 1;
+		t->cfg_x = t->geom.x;
+		t->cfg_y = t->geom.y;
+		t->last_pw = cw;
+		t->last_ph = ch;
+		wlr_xwayland_surface_configure(t->xsurface, (int16_t)t->geom.x,
+			(int16_t)(t->geom.y + th), (uint16_t)cw, (uint16_t)ch);
+	}
 }
 
 void wm_toplevel_resize_to(struct polaris_toplevel *t, int w, int h) {
@@ -1435,6 +1614,8 @@ void wm_end_interactive(struct polaris_server *s) {
 	s->grab_edges = 0;
 	if (t && t->xdg && t->mapped)
 		toplevel_set_resizing_g(t, false);
+	if (t && toplevel_x11(t) && t->mapped)
+		wm_apply_geometry(t);
 }
 
 /* ------------------------------------------------------------------ theme */
@@ -1456,4 +1637,263 @@ void wm_apply_theme(struct polaris_server *s) {
 		if (t->title_w > 0 && t->title_offset > 0)
 			titlebar_update(t, t->title_w, t->title_offset);
 	}
+}
+
+/* ------------------------------------------------------------------ XWayland */
+
+static void x11_sync_title(struct polaris_toplevel *t) {
+	const char *title = (t && t->xsurface && t->xsurface->title) ? t->xsurface->title : "";
+	snprintf(t->title, sizeof(t->title), "%s", title);
+	t->title_dirty = true;
+	if (t->mapped && t->title_offset > 0)
+		titlebar_update(t, t->title_w, t->title_offset);
+}
+
+static void handle_x11_associate(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_associate);
+	struct wlr_xwayland_surface *xs = t->xsurface;
+	if (!xs || !xs->surface)
+		return;
+	if (t->scene_tree) {
+		wlr_scene_node_destroy(&t->scene_tree->node);
+		t->scene_tree = NULL;
+		t->scene_surface = NULL;
+	}
+	t->scene_tree = wlr_scene_tree_create(t->frame_tree);
+	if (!t->scene_tree)
+		return;
+	t->scene_surface = wlr_scene_surface_create(t->scene_tree, xs->surface);
+	if (!t->scene_surface) {
+		wlr_scene_node_destroy(&t->scene_tree->node);
+		t->scene_tree = NULL;
+		return;
+	}
+	if (t->titlebar)
+		wlr_scene_node_raise_to_top(&t->titlebar->node);
+	t->map.notify = handle_map;
+	wl_signal_add(&xs->surface->events.map, &t->map);
+	t->unmap.notify = handle_unmap;
+	wl_signal_add(&xs->surface->events.unmap, &t->unmap);
+	t->x11_surface_attached = true;
+	x11_sync_title(t);
+	if (xs->surface->mapped)
+		wm_toplevel_map(t);
+}
+
+static void handle_x11_dissociate(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_dissociate);
+	if (t->x11_surface_attached) {
+		wl_list_remove(&t->map.link);
+		wl_list_remove(&t->unmap.link);
+		t->x11_surface_attached = false;
+	}
+	if (t->mapped)
+		wm_toplevel_unmap(t);
+	if (t->scene_tree) {
+		wlr_scene_node_destroy(&t->scene_tree->node);
+		t->scene_tree = NULL;
+	}
+	t->scene_surface = NULL;
+}
+
+static void handle_x11_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_destroy);
+	wm_toplevel_destroy(t);
+}
+
+static void handle_x11_set_title(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_set_title);
+	x11_sync_title(t);
+	server_notify_changed(t->server);
+}
+
+static void handle_x11_set_class(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_set_class);
+	server_notify_changed(t->server);
+}
+
+static void handle_x11_request_configure(struct wl_listener *listener, void *data) {
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_configure);
+	struct wlr_xwayland_surface_configure_event *ev = data;
+	struct wlr_xwayland_surface *xs = t->xsurface;
+	if (!xs || !ev)
+		return;
+	if (t->override_redirect) {
+		int x = xs->x, y = xs->y;
+		int w = xs->width > 1 ? xs->width : 1;
+		int h = xs->height > 1 ? xs->height : 1;
+		if (ev->mask & XCB_CONFIG_WINDOW_X)
+			x = ev->x;
+		if (ev->mask & XCB_CONFIG_WINDOW_Y)
+			y = ev->y;
+		if (ev->mask & XCB_CONFIG_WINDOW_WIDTH)
+			w = ev->width;
+		if (ev->mask & XCB_CONFIG_WINDOW_HEIGHT)
+			h = ev->height;
+		if (w < 1)
+			w = 1;
+		if (h < 1)
+			h = 1;
+		if (w > 32767)
+			w = 32767;
+		if (h > 32767)
+			h = 32767;
+		wlr_xwayland_surface_configure(xs, (int16_t)x, (int16_t)y, (uint16_t)w, (uint16_t)h);
+		t->geom = (struct wlr_box){ x, y, w, h };
+		wm_apply_geometry(t);
+		return;
+	}
+	if (t->mapped) {
+		/* Answer with our geometry even if it has not changed. */
+		t->last_pw = 0;
+		t->last_ph = 0;
+		wm_apply_geometry(t);
+	}
+}
+
+static void handle_x11_request_move(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_move);
+	if (!t->xsurface || !t->floating || t->maximized || t->fullscreen || t->override_redirect)
+		return;
+	wm_begin_interactive(t, CUR_MOVE, 0);
+}
+
+static void handle_x11_request_resize(struct wl_listener *listener, void *data) {
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_resize);
+	struct wlr_xwayland_resize_event *ev = data;
+	if (!t->xsurface || !t->floating || t->maximized || t->fullscreen || t->override_redirect)
+		return;
+	wm_begin_interactive(t, CUR_RESIZE, ev ? ev->edges : 0);
+}
+
+static void handle_x11_request_maximize(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_maximize);
+	if (t->override_redirect)
+		return;
+	wm_toplevel_set_maximized(t, true);
+}
+
+static void handle_x11_request_fullscreen(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_fullscreen);
+	if (t->override_redirect)
+		return;
+	wm_toplevel_set_fullscreen(t, true);
+}
+
+static void handle_x11_request_minimize(struct wl_listener *listener, void *data) {
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_minimize);
+	struct wlr_xwayland_minimize_event *ev = data;
+	if (t->override_redirect)
+		return;
+	wm_toplevel_minimize(t, ev ? ev->minimize : true);
+}
+
+static void handle_x11_request_close(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_close);
+	wm_toplevel_close(t);
+}
+
+static void wm_x11_toplevel_create(struct polaris_server *s, struct wlr_xwayland_surface *xs) {
+	if (!s || !xs)
+		return;
+	struct polaris_toplevel *t = xcalloc(1, sizeof(*t));
+	t->server = s;
+	t->xsurface = xs;
+	t->is_x11 = true;
+	t->override_redirect = xs->override_redirect;
+	t->id = s->next_id++;
+	t->workspace = s->current_workspace;
+	t->floating = true;
+	t->tiled = false;
+	t->geom = (struct wlr_box){ 0, 0, 800, 560 };
+	if (xs->width > 0 && xs->height > 0) {
+		t->geom.width = xs->width;
+		t->geom.height = xs->height;
+	}
+	t->title_dirty = true;
+	xs->data = t;
+	t->frame_tree = wlr_scene_tree_create(t->override_redirect ? s->layer_overlay : s->layer_windows);
+	if (!t->frame_tree) {
+		xs->data = NULL;
+		free(t);
+		return;
+	}
+	t->frame_tree->node.data = t;
+	t->titlebar = wlr_scene_buffer_create(t->frame_tree, NULL);
+	if (t->titlebar) {
+		wlr_scene_node_set_enabled(&t->titlebar->node, false);
+		wlr_scene_node_raise_to_top(&t->titlebar->node);
+	}
+	wlr_scene_node_set_enabled(&t->frame_tree->node, false);
+	wl_list_insert(s->toplevels.prev, &t->link);
+	wl_list_init(&t->ws_link);
+
+	t->x11_associate.notify = handle_x11_associate;
+	wl_signal_add(&xs->events.associate, &t->x11_associate);
+	t->x11_dissociate.notify = handle_x11_dissociate;
+	wl_signal_add(&xs->events.dissociate, &t->x11_dissociate);
+	t->x11_destroy.notify = handle_x11_destroy;
+	wl_signal_add(&xs->events.destroy, &t->x11_destroy);
+	t->x11_set_title.notify = handle_x11_set_title;
+	wl_signal_add(&xs->events.set_title, &t->x11_set_title);
+	t->x11_set_class.notify = handle_x11_set_class;
+	wl_signal_add(&xs->events.set_class, &t->x11_set_class);
+	t->x11_request_configure.notify = handle_x11_request_configure;
+	wl_signal_add(&xs->events.request_configure, &t->x11_request_configure);
+	t->x11_request_move.notify = handle_x11_request_move;
+	wl_signal_add(&xs->events.request_move, &t->x11_request_move);
+	t->x11_request_resize.notify = handle_x11_request_resize;
+	wl_signal_add(&xs->events.request_resize, &t->x11_request_resize);
+	t->x11_request_maximize.notify = handle_x11_request_maximize;
+	wl_signal_add(&xs->events.request_maximize, &t->x11_request_maximize);
+	t->x11_request_fullscreen.notify = handle_x11_request_fullscreen;
+	wl_signal_add(&xs->events.request_fullscreen, &t->x11_request_fullscreen);
+	t->x11_request_minimize.notify = handle_x11_request_minimize;
+	wl_signal_add(&xs->events.request_minimize, &t->x11_request_minimize);
+	t->x11_request_close.notify = handle_x11_request_close;
+	wl_signal_add(&xs->events.request_close, &t->x11_request_close);
+	t->x11_meta_listeners = true;
+	if (xs->title)
+		snprintf(t->title, sizeof(t->title), "%s", xs->title);
+	LOG_DEBUG("new x11 toplevel id=%d override=%d", t->id, xs->override_redirect ? 1 : 0);
+}
+
+static void handle_xwayland_new_surface(struct wl_listener *listener, void *data) {
+	struct polaris_server *s = wl_container_of(listener, s, xwayland_new_surface);
+	struct wlr_xwayland_surface *xs = data;
+	wm_x11_toplevel_create(s, xs);
+}
+
+void server_xwayland_init(struct polaris_server *s) {
+	if (!s || strcmp(s->config.xwayland, "auto") != 0)
+		return;
+	struct wlr_xwayland *x = wlr_xwayland_create(s->display, s->compositor, true);
+	if (!x) {
+		LOG_WARN("XWayland unavailable; continuing without X11 support");
+		return;
+	}
+	s->xwayland = x;
+	if (s->seat)
+		wlr_xwayland_set_seat(x, s->seat);
+	s->xwayland_new_surface.notify = handle_xwayland_new_surface;
+	wl_signal_add(&x->events.new_surface, &s->xwayland_new_surface);
+	LOG_INFO("XWayland ready (lazy, DISPLAY=%s)",
+		x->display_name ? x->display_name : "(pending)");
+}
+
+void server_xwayland_fini(struct polaris_server *s) {
+	if (!s || !s->xwayland)
+		return;
+	wl_list_remove(&s->xwayland_new_surface.link);
+	wlr_xwayland_destroy(s->xwayland);
+	s->xwayland = NULL;
 }

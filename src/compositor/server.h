@@ -64,6 +64,9 @@ struct polaris_workspace {
 	bool tiling;
 };
 
+struct wlr_xwayland;
+struct wlr_xwayland_surface;
+
 struct polaris_output {
 	struct wl_list link;
 	struct polaris_server *server;
@@ -82,6 +85,15 @@ struct polaris_toplevel {
 
 	struct polaris_server *server;
 	struct wlr_xdg_toplevel *xdg;
+
+	/* X11 (XWayland) window, only set for is_x11 toplevels. */
+	struct wlr_xwayland_surface *xsurface;
+	struct wlr_scene_surface *scene_surface;
+	bool is_x11;
+	bool override_redirect;
+	bool x11_meta_listeners;
+	bool x11_surface_attached;
+	int cfg_x, cfg_y;
 
 	/* frame_tree holds the title bar buffer and the xdg scene tree (content). */
 	struct wlr_scene_tree *frame_tree;
@@ -109,6 +121,20 @@ struct polaris_toplevel {
 	struct wl_listener set_parent;
 	struct wl_listener new_popup;
 
+	/* XWayland surface listeners (used only when is_x11). */
+	struct wl_listener x11_associate;
+	struct wl_listener x11_dissociate;
+	struct wl_listener x11_destroy;
+	struct wl_listener x11_set_title;
+	struct wl_listener x11_set_class;
+	struct wl_listener x11_request_configure;
+	struct wl_listener x11_request_move;
+	struct wl_listener x11_request_resize;
+	struct wl_listener x11_request_maximize;
+	struct wl_listener x11_request_fullscreen;
+	struct wl_listener x11_request_minimize;
+	struct wl_listener x11_request_close;
+
 	int id;
 	int workspace;
 	bool mapped;
@@ -126,6 +152,8 @@ struct polaris_toplevel {
 	struct wlr_box tile_geom;  /* computed tiling geometry */
 	struct wlr_box saved_geom; /* restore geometry for maximize/fullscreen/snap */
 	bool has_saved;
+	bool saved_floating;
+	bool saved_tiled;
 	bool configure_sent;
 	int last_pw, last_ph;      /* last size we configured */
 	uint32_t last_tiled_edges;
@@ -176,6 +204,10 @@ struct polaris_server {
 
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
+
+	/* Lazy XWayland (only when config xwayland = auto). */
+	struct wlr_xwayland *xwayland;
+	struct wl_listener xwayland_new_surface;
 
 	struct wlr_layer_shell_v1 *layer_shell;
 	struct wl_listener new_layer_surface;
@@ -316,6 +348,9 @@ void titlebar_handle_click(struct polaris_toplevel *t, double lx, double ly);
 
 /* wm.c */
 struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr_xdg_toplevel *xdg);
+const char *wm_toplevel_app_id(struct polaris_toplevel *t);
+void server_xwayland_init(struct polaris_server *s);
+void server_xwayland_fini(struct polaris_server *s);
 void wm_toplevel_destroy(struct polaris_toplevel *t);
 void wm_toplevel_map(struct polaris_toplevel *t);
 void wm_toplevel_unmap(struct polaris_toplevel *t);

@@ -1,6 +1,6 @@
 # Polaris progress
 
-## Checkpoint — M7 complete
+## Checkpoint — M8 complete
 
 - Goal: build Polaris (C99/Wayland WM + bar + launcher + settings + services) per `PLAN.md`.
 - Workspace: `/home/artix/Projects/atlas-wm`, branch `main` (SHA-256), origin
@@ -27,8 +27,8 @@
 | M5 | done | bar client (polaris-bar): Start button, pinned apps, window tokens, status, clock; pin/unpin/pinned IPC |
 | M6 | done | launcher client (polaris-launcher): apps search + menu with pinned chips; compositor-owned geometry scales with ui_scale; Esc/Enter/click launch via spawn-desktop |
 | M7 | done | bar status: volume (wpctl/pactl fallback), network (sysfs wifi/eth/down), battery (sysfs, charging +), clock; 5s refresh, items hide when sources missing |
-| M8 | next | lazy XWayland |
-| M9 | pending | docs, final state, README |
+| M8 | done | lazy XWayland (auto|off), X11 toplevel management, override-redirect overlay, DISPLAY propagation |
+| M9 | next | docs, final state, README |
 | Settings | pending | `polaris-settings` client |
 | Services | pending | notifications, screenshot, clipboard history (memory-only), autostart, power menu, idle, lid |
 | Clock app | pending | after M9: `polaris-clock` with 05:00 alarm; fallback timer stays until then |
@@ -93,5 +93,19 @@
 - M7 NOT verified yet: status refresh timing on a real battery/network change on the live
   session (headless verified with fake sysfs); touchpad/wifi quality values (wireless
   interface on the test box was down).
+- M8: /tmp/polaris/test-m8.sh (normal + ASan/UBSan) passes: lazy XWayland (no process until
+  first X11 client, log shows XWayland ready lazy DISPLAY=:1), children inherit DISPLAY, xterm
+  maps tiled and OCR reads POLARIS-X11 (screenshot fix: opaque XRGB output buffers decoded as
+  RGB24 instead of transparent ARGB), maximize/restore returns to tiled with correct geometry,
+  float/move/resize 520x320+100+120, snap left, re-tile, close via WM_DELETE exits xterm,
+  SIGKILL removes window and compositor stays alive, xmessage managed/closed, Xwayland exits
+  with compositor, xwayland = off unsets DISPLAY and never starts Xwayland, 5 rapid
+  open/close cycles clean. Compositor rc=0, no sanitizer reports. Regression suites M1-M7
+  re-run and pass.
+  Fixed/added during M8: X11 initial size threshold (ignore <100x80 initial surface size so
+  maximize/restore does not save 1x1 geometry); maximize now remembers floating/tiled state
+  and restores tiling when the window was tiled; screenshot format selection.
+- M8 NOT verified yet: pointer-driven X11 move/resize, override-redirect popups/menus and
+  X11 focus-follows-request on the live session (headless, no pointer injection tool).
 - M1/M2 NOT verified yet: nested (windowed) run on the live session, keyboard keybind actions,
-  pointer interactions, titlebar button clicks, multi-output, XWayland.
+  pointer interactions, titlebar button clicks, multi-output.

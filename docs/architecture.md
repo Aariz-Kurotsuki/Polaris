@@ -106,3 +106,19 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 - `~/.local/state/polaris/pinned` — one desktop id per line, written atomically.
 - `~/.local/state/polaris/appearance.json` — published appearance for ATLAS apps.
 - `~/.cache/polaris/state.json` — versioned state, written only when it changes.
+
+## XWayland (lazy)
+
+X11 support is lazy: xwayland = auto (default) creates the wlroots XWayland server at
+startup without launching the Xwayland process until the first X11 client connects;
+xwayland = off disables it entirely. Children spawned through Polaris get DISPLAY
+pointing at Polaris' own XWayland (or DISPLAY unset when XWayland is off), never an outer
+session's display.
+
+X11 toplevels are managed like native windows (tile, float, move, resize, snap, maximize,
+fullscreen, minimize, close, workspaces). Override-redirect windows (menus, tooltips) are
+unmanaged on the overlay layer and position themselves. At shutdown XWayland is destroyed
+before clients are torn down.
+
+Screenshots render through the output's scene buffer; opaque XRGB output buffers are decoded
+as RGB24 so the unused alpha byte is ignored when writing PNG.

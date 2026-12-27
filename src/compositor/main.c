@@ -218,6 +218,7 @@ int main(int argc, char **argv) {
 		LOG_WARN("wlr_subcompositor_create failed");
 	server_xdg_init(s);
 	server_input_init(s);
+	server_xwayland_init(s);
 
 	s->decoration_mgr = wlr_xdg_decoration_manager_v1_create(s->display);
 	if (s->decoration_mgr) {
@@ -285,6 +286,7 @@ int main(int argc, char **argv) {
 	wl_display_run(s->display);
 	LOG_INFO("Polaris exiting");
 	server_stop_bar(s);
+	server_xwayland_fini(s);
 	ipc_server_stop(s);
 	if (s->config_watch) {
 		wl_event_source_remove(s->config_watch);

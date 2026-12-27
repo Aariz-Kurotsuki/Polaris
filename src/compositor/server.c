@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <wlr/xwayland.h>
 
 /* ------------------------------------------------------------------ config and reload */
 
@@ -173,7 +174,6 @@ static void close_extra_fds(void) {
 }
 
 bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out) {
-	(void)s;
 	if (!argv || !argv[0] || !argv[0][0])
 		return false;
 	pid_t pid = fork();
@@ -187,6 +187,11 @@ bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_
 		signal(SIGCHLD, SIG_DFL);
 		signal(SIGTERM, SIG_DFL);
 		signal(SIGINT, SIG_DFL);
+		/* Children talk to our XWayland only; never leak an outer DISPLAY. */
+		if (s && s->xwayland && s->xwayland->display_name && s->xwayland->display_name[0])
+			setenv("DISPLAY", s->xwayland->display_name, 1);
+		else
+			unsetenv("DISPLAY");
 		execvp(argv[0], argv);
 		_exit(127);
 	}
