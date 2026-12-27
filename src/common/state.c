@@ -132,3 +132,281 @@ bool wallpaper_valid(const char *path) {
 	struct stat st;
 	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
+
+/* ------------------------------------------------------------------ cached state view */
+
+char *polaris_state_path(void) {
+	char *dir = polaris_cache_dir();
+	char *p = path_join(dir, "state.json");
+	free(dir);
+	return p;
+}
+
+char *polaris_state_read(size_t *len_out) {
+	char *path = polaris_state_path();
+	if (!path)
+		return NULL;
+	size_t len = 0;
+	char *data = read_file(path, 1024 * 1024, &len);
+	free(path);
+	if (data && len_out)
+		*len_out = len;
+	return data;
+}
+
+static const char *j_skip_ws(const char *p, const char *end) {
+	while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
+		p++;
+	return p;
+}
+
+static const char *j_string_end(const char *p, const char *end) {
+	if (p >= end || *p != '"')
+		return NULL;
+	p++;
+	while (p < end) {
+		if (*p == '\\') {
+			if (p + 1 >= end)
+				return NULL;
+			p += 2;
+			continue;
+		}
+		if (*p == '"')
+			return p + 1;
+		p++;
+	}
+	return NULL;
+}
+
+static const char *j_value_end(const char *p, const char *end) {
+	p = j_skip_ws(p, end);
+	if (p >= end)
+		return NULL;
+	if (*p == '"')
+		return j_string_end(p, end);
+	if (*p == '{' || *p == '[') {
+		char stack[32];
+		int sp = 0;
+		while (p < end) {
+			if (*p == '"') {
+				const char *e = j_string_end(p, end);
+				if (!e)
+					return NULL;
+				p = e;
+				continue;
+			}
+			if (*p == '{' || *p == '[') {
+				if (sp >= (int)sizeof(stack))
+					return NULL;
+				stack[sp++] = (*p == '{') ? '}' : ']';
+				p++;
+				continue;
+			}
+			if (*p == '}' || *p == ']') {
+				if (sp == 0 || stack[sp - 1] != *p)
+					return NULL;
+				sp--;
+				p++;
+				if (sp == 0)
+					return p;
+				continue;
+			}
+			p++;
+		}
+		return NULL;
+	}
+	while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+		*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r')
+		p++;
+	return p;
+}
+
+/* Finds a key in a JSON object whose opening brace is at obj. */
+static const char *j_object_get(const char *obj, const char *end, const char *key) {
+	if (!obj || obj >= end || *obj != '{' || !key)
+		return NULL;
+	size_t klen = strlen(key);
+	const char *p = j_skip_ws(obj + 1, end);
+	while (p < end && *p != '}') {
+		const char *ke = j_string_end(p, end);
+		if (!ke)
+			return NULL;
+		bool match = (size_t)(ke - p - 2) == klen && memcmp(p + 1, key, klen) == 0;
+		p = j_skip_ws(ke, end);
+		if (p >= end || *p != ':')
+			return NULL;
+		p = j_skip_ws(p + 1, end);
+		const char *ve = j_value_end(p, end);
+		if (!ve)
+			return NULL;
+		if (match)
+			return p;
+		p = j_skip_ws(ve, end);
+		if (p < end && *p == ',')
+			p = j_skip_ws(p + 1, end);
+	}
+	return NULL;
+}
+
+static bool j_get_int(const char *obj, const char *end, const char *key, long *out) {
+	const char *v = j_object_get(obj, end, key);
+	if (!v)
+		return false;
+	char *e = NULL;
+	long n = strtol(v, &e, 10);
+	if (e == v)
+		return false;
+	if (out)
+		*out = n;
+	return true;
+}
+
+static bool j_get_bool(const char *obj, const char *end, const char *key, bool *out) {
+	const char *v = j_object_get(obj, end, key);
+	if (!v)
+		return false;
+	if (strncmp(v, "true", 4) == 0) {
+		if (out) *out = true;
+		return true;
+	}
+	if (strncmp(v, "false", 5) == 0) {
+		if (out) *out = false;
+		return true;
+	}
+	return false;
+}
+
+static bool j_get_string(const char *obj, const char *end, const char *key, char *out, size_t cap) {
+	const char *v = j_object_get(obj, end, key);
+	if (!v || *v != '"' || cap == 0)
+		return false;
+	const char *p = v + 1;
+	size_t i = 0;
+	while (p < end && *p != '"') {
+		unsigned char c = (unsigned char)*p;
+		if (c == '\\' && p + 1 < end) {
+			p++;
+			char e = *p;
+			if (e == 'n') c = '\n';
+			else if (e == 'r') c = '\r';
+			else if (e == 't') c = '\t';
+			else if (e == 'b') c = '\b';
+			else if (e == 'f') c = '\f';
+			else if (e == 'u' && p + 4 < end) {
+				p += 4;
+				c = '?';
+			} else c = (unsigned char)e;
+		}
+		if (c < 0x20)
+			c = ' ';
+		if (i + 1 < cap)
+			out[i++] = (char)c;
+		p++;
+	}
+	out[i] = 0;
+	return true;
+}
+
+char *polaris_state_json_to_text(const char *json) {
+	if (!json)
+		return NULL;
+	const char *end = json + strlen(json);
+	const char *root = j_skip_ws(json, end);
+	if (root >= end || *root != '{')
+		return NULL;
+	const char *root_end = j_value_end(root, end);
+	if (!root_end || root_end <= root || root_end[-1] != '}')
+		return NULL;
+
+	struct strbuf sb;
+	strbuf_init(&sb);
+	long ws = 0, wsc = 0, focused = -1;
+	bool tiling = false;
+	if (!j_get_int(root, root_end, "workspace", &ws) ||
+			!j_get_int(root, root_end, "workspace_count", &wsc))
+		goto bad;
+	j_get_bool(root, root_end, "tiling", &tiling);
+	j_get_int(root, root_end, "focused", &focused);
+	strbuf_append(&sb, "cached state (compositor not running)\n");
+	strbuf_appendf(&sb, "workspace %ld/%ld tiling %s\n", ws, wsc, tiling ? "on" : "off");
+	strbuf_appendf(&sb, "focused %ld\n", focused);
+
+	const char *outs = j_object_get(root, root_end, "outputs");
+	if (outs && *outs == '[') {
+		const char *oe = j_value_end(outs, root_end);
+		const char *p = j_skip_ws(outs + 1, oe);
+		while (p < oe && *p == '{') {
+			const char *pe = j_value_end(p, oe);
+			if (!pe)
+				break;
+			char name[128] = "?";
+			long x = 0, y = 0, w = 0, h = 0;
+			j_get_string(p, pe, "name", name, sizeof(name));
+			j_get_int(p, pe, "width", &w);
+			j_get_int(p, pe, "height", &h);
+			j_get_int(p, pe, "x", &x);
+			j_get_int(p, pe, "y", &y);
+			(void)x;
+			(void)y;
+			strbuf_appendf(&sb, "output %s %ldx%ld\n", name, w, h);
+			p = j_skip_ws(pe, oe);
+			if (p < oe && *p == ',')
+				p = j_skip_ws(p + 1, oe);
+		}
+	}
+
+	const char *bar = j_object_get(root, root_end, "bar");
+	if (bar && *bar == '{') {
+		const char *be = j_value_end(bar, root_end);
+		bool mapped = false;
+		long bh = 0, bpid = 0;
+		j_get_bool(bar, be, "mapped", &mapped);
+		j_get_int(bar, be, "height", &bh);
+		j_get_int(bar, be, "pid", &bpid);
+		strbuf_appendf(&sb, "bar %s height %ld pid %ld\n", mapped ? "mapped" : "down", bh, bpid);
+	}
+	bool launcher_open = false;
+	j_get_bool(root, root_end, "launcher_open", &launcher_open);
+	strbuf_appendf(&sb, "launcher %s\n", launcher_open ? "open" : "closed");
+
+	const char *wins = j_object_get(root, root_end, "windows");
+	if (wins && *wins == '[') {
+		const char *we = j_value_end(wins, root_end);
+		const char *p = j_skip_ws(wins + 1, we);
+		int count = 0;
+		while (p < we && *p == '{') {
+			const char *pe = j_value_end(p, we);
+			if (!pe)
+				break;
+			long id = 0, w = 0, h = 0, x = 0, y = 0, wsn = 0;
+			bool active = false;
+			char app[128] = "", title[256] = "", state[32] = "";
+			j_get_int(p, pe, "id", &id);
+			j_get_int(p, pe, "workspace", &wsn);
+			j_get_int(p, pe, "x", &x);
+			j_get_int(p, pe, "y", &y);
+			j_get_int(p, pe, "width", &w);
+			j_get_int(p, pe, "height", &h);
+			j_get_bool(p, pe, "active", &active);
+			j_get_string(p, pe, "app_id", app, sizeof(app));
+			j_get_string(p, pe, "title", title, sizeof(title));
+			j_get_string(p, pe, "state", state, sizeof(state));
+			if (!state[0])
+				snprintf(state, sizeof(state), "tiled");
+			strbuf_appendf(&sb, "%ld %ld %s %s %ldx%ld+%ld+%ld %s%s\n",
+				id, wsn, state, app, w, h, x, y, title, active ? " [active]" : "");
+			count++;
+			p = j_skip_ws(pe, we);
+			if (p < we && *p == ',')
+				p = j_skip_ws(p + 1, we);
+		}
+		if (count == 0)
+			strbuf_append(&sb, "none\n");
+	} else {
+		strbuf_append(&sb, "none\n");
+	}
+	return sb.data;
+bad:
+	strbuf_free(&sb);
+	return NULL;
+}

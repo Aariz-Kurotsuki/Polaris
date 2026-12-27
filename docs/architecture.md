@@ -122,3 +122,10 @@ before clients are torn down.
 
 Screenshots render through the output's scene buffer; opaque XRGB output buffers are decoded
 as RGB24 so the unused alpha byte is ignored when writing PNG.
+
+## State while stopped
+
+`ipc_state_json()` writes `~/.cache/polaris/state.json` atomically, only when its content
+changes. `polaris --status [--json]` reads that cached file directly; `polaris-ctl status`
+falls back to it when the IPC socket is not reachable. The reader caps the file at 1 MiB and
+rejects malformed or truncated JSON without touching live state.

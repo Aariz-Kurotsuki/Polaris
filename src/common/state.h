@@ -2,6 +2,7 @@
 #define POLARIS_STATE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 struct pinned_list {
 	char **ids;
@@ -21,5 +22,12 @@ char *pinned_path(void);
 
 /* Wallpaper/background path (validated to exist and be a regular file). */
 bool wallpaper_valid(const char *path);
+
+/* Cached compositor state (~/.cache/polaris/state.json). Readable while stopped. */
+char *polaris_state_path(void);
+/* Returns the file contents (NUL-terminated, max 1 MiB), or NULL. */
+char *polaris_state_read(size_t *len_out);
+/* Formats cached state JSON as human-readable status lines (heap), or NULL. */
+char *polaris_state_json_to_text(const char *json);
 
 #endif

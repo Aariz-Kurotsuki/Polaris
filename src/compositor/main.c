@@ -1,6 +1,7 @@
 #include "server.h"
 #include "util.h"
 #include "log.h"
+#include "state.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -62,6 +63,8 @@ static void usage(void) {
 		"  --headless      run with the headless backend (for tests)\n"
 		"  --nested        run as a Wayland client inside another compositor (Alt modifier)\n"
 		"  --no-bar        do not start polaris-bar\n"
+		"  --status        print cached state from ~/.cache/polaris/state.json and exit\n"
+		"  --json          with --status, print the cached state as JSON\n"
 		"  --version       print version\n"
 		"  --help          show this help\n");
 }
@@ -73,8 +76,14 @@ int main(int argc, char **argv) {
 
 	bool headless = false;
 	bool nested = false;
+	bool want_status = false;
+	bool want_json = false;
 	for (int i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--help") == 0) {
+		if (strcmp(argv[i], "--status") == 0) {
+			want_status = true;
+		} else if (strcmp(argv[i], "--json") == 0) {
+			want_json = true;
+		} else if (strcmp(argv[i], "--help") == 0) {
 			usage();
 			free(s);
 			return 0;
@@ -94,6 +103,30 @@ int main(int argc, char **argv) {
 			free(s);
 			return 2;
 		}
+	}
+	if (want_status || want_json) {
+		char *st = polaris_state_read(NULL);
+		if (!st) {
+			fprintf(stderr, "polaris: no cached state (is Polaris running?)\n");
+			free(s);
+			return 1;
+		}
+		int rc = 0;
+		if (want_json) {
+			printf("%s\n", st);
+		} else {
+			char *text = polaris_state_json_to_text(st);
+			if (text) {
+				fputs(text, stdout);
+				free(text);
+			} else {
+				fprintf(stderr, "polaris: cached state is invalid\n");
+				rc = 1;
+			}
+		}
+		free(st);
+		free(s);
+		return rc;
 	}
 	if (getenv("POLARIS_NO_BAR"))
 		s->no_bar = true;

@@ -1,6 +1,7 @@
 #include "ipc.h"
 #include "util.h"
 #include "log.h"
+#include "state.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@ static void usage(FILE *f) {
 	fprintf(f,
 		"Usage: polaris-ctl [--json] <command> [args...]\n"
 		"  --json        request JSON output (status) and print only the JSON line\n"
+		"  --status      print status (live, or cached state when Polaris is stopped)\n"
 		"  --version     print version\n"
 		"Commands: version, status, windows, focus, close, spawn, spawn-desktop, snap,\n"
 		"  maximize, fullscreen, minimize, restore, float, tile, move, resize,\n"
@@ -23,10 +25,13 @@ int main(int argc, char **argv) {
 	plog_set_prog("polaris-ctl");
 	plog_set_level_from_env();
 	bool json = false;
+	bool status_alias = false;
 	int argi = 1;
 	for (; argi < argc; argi++) {
 		if (strcmp(argv[argi], "--json") == 0 || strcmp(argv[argi], "-j") == 0) {
 			json = true;
+		} else if (strcmp(argv[argi], "--status") == 0) {
+			status_alias = true;
 		} else if (strcmp(argv[argi], "--help") == 0 || strcmp(argv[argi], "-h") == 0) {
 			usage(stdout);
 			return 0;
@@ -40,20 +45,25 @@ int main(int argc, char **argv) {
 			break;
 		}
 	}
-	if (argi >= argc) {
+	if (argi >= argc && !status_alias) {
 		usage(stderr);
 		return 2;
 	}
+	const char *cmdname = (argi < argc) ? argv[argi] : "status";
 	struct strbuf sb;
 	strbuf_init(&sb);
-	for (int i = argi; i < argc; i++) {
-		if (i > argi)
-			strbuf_append_ch(&sb, ' ');
-		strbuf_append(&sb, argv[i]);
+	if (argi >= argc) {
+		strbuf_append(&sb, "status");
+	} else {
+		for (int i = argi; i < argc; i++) {
+			if (i > argi)
+				strbuf_append_ch(&sb, ' ');
+			strbuf_append(&sb, argv[i]);
+		}
 	}
 	if (json) {
 		/* Insert --json after the command word for status. */
-		if (strcmp(argv[argi], "status") == 0) {
+		if (strcmp(cmdname, "status") == 0) {
 			struct strbuf j;
 			strbuf_init(&j);
 			strbuf_append(&j, "status --json");
@@ -71,7 +81,32 @@ int main(int argc, char **argv) {
 	}
 	int fd = ipc_connect();
 	if (fd < 0) {
-		fprintf(stderr, "polaris-ctl: cannot connect to Polaris (%s)\n", strerror(errno));
+		int saved_errno = errno;
+		if (strcmp(cmdname, "status") == 0) {
+			char *st = polaris_state_read(NULL);
+			if (st) {
+				bool want_json = json ||
+					(argi + 1 < argc && strcmp(argv[argi + 1], "--json") == 0);
+				int rc = 0;
+				if (want_json) {
+					printf("%s\n", st);
+				} else {
+					char *text = polaris_state_json_to_text(st);
+					if (text) {
+						fputs(text, stdout);
+						free(text);
+					} else {
+						fprintf(stderr, "polaris-ctl: cached state is invalid\n");
+						rc = 1;
+					}
+				}
+				free(st);
+				strbuf_free(&sb);
+				return rc;
+			}
+		}
+		fprintf(stderr, "polaris-ctl: cannot connect to Polaris (%s)\n",
+			strerror(saved_errno));
 		strbuf_free(&sb);
 		return 1;
 	}
@@ -85,7 +120,7 @@ int main(int argc, char **argv) {
 
 	struct ipc_reader r;
 	ipc_reader_init(&r, fd);
-	bool subscribe = strcmp(argv[argi], "subscribe") == 0;
+	bool subscribe = strcmp(cmdname, "subscribe") == 0;
 	bool ok = false, got_err = false;
 	char line[IPC_MAX_LINE + 2];
 	for (;;) {

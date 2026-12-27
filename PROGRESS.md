@@ -1,6 +1,6 @@
 # Polaris progress
 
-## Checkpoint — M8 complete
+## Checkpoint — M9 complete
 
 - Goal: build Polaris (C99/Wayland WM + bar + launcher + settings + services) per `PLAN.md`.
 - Workspace: `/home/artix/Projects/atlas-wm`, branch `main` (SHA-256), origin
@@ -28,7 +28,7 @@
 | M6 | done | launcher client (polaris-launcher): apps search + menu with pinned chips; compositor-owned geometry scales with ui_scale; Esc/Enter/click launch via spawn-desktop |
 | M7 | done | bar status: volume (wpctl/pactl fallback), network (sysfs wifi/eth/down), battery (sysfs, charging +), clock; 5s refresh, items hide when sources missing |
 | M8 | done | lazy XWayland (auto|off), X11 toplevel management, override-redirect overlay, DISPLAY propagation |
-| M9 | next | docs, final state, README |
+| M9 | done | cached state readable while stopped: `polaris --status [--json]`, `polaris-ctl --status`, README Integration |
 | Settings | pending | `polaris-settings` client |
 | Services | pending | notifications, screenshot, clipboard history (memory-only), autostart, power menu, idle, lid |
 | Clock app | pending | after M9: `polaris-clock` with 05:00 alarm; fallback timer stays until then |

@@ -59,7 +59,8 @@ Polaris publishes its state for the other ATLAS projects:
   (`polaris-ctl status --json` is the easy hook; `polaris-ctl subscribe` gives live events).
 
 One-line hook for other nodes: `polaris-ctl --json status` prints the same live state that
-`~/.cache/polaris/state.json` holds.
+`~/.cache/polaris/state.json` holds. When Polaris is not running, `polaris --status [--json]`
+and `polaris-ctl --status [--json]` print the cached state from `state.json` instead.
 
 ## Licence
 
