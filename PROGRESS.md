@@ -189,7 +189,11 @@
     rightmost 3*th).
   - Titlebar buttons were ignored on maximized windows; clicks now reach titlebar_click
     while maximized or floating (resize/move still require floating).
-  Re-ran after the changes: make test ALL TESTS PASSED, make asan clean, test-settings.sh,
-  test-services.sh and test-nested.sh all FAIL=0. Still NOT verified with real hardware:
-  physical keyboard/pointer, touchpad gestures, XWayland pointer clicks, settings/launcher
-  clicks beyond the launcher open/dismiss path (no setting changed by pointer), lid switch.
+  XWayland: spawn xmessage under the lazy XWayland server; it spawns floating, titlebar drag
+  with the virtual pointer moves it by the exact cursor delta (+100,+100), click inside it,
+  then Super+Q closes it (previously XWayland pointer was UNVERIFIED).
+  Re-ran after the changes: make test ALL TESTS PASSED, make asan clean, test-input.sh normal
+  + ASan, test-settings.sh, test-services.sh and test-nested.sh all FAIL=0. Still NOT
+  verified with real hardware: physical keyboard/pointer, touchpad gestures, settings/launcher
+  item clicks beyond the launcher open/dismiss path (no setting changed by pointer), lid
+  switch, XWayland resize via pointer.
