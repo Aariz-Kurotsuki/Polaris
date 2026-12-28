@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
@@ -23,6 +24,8 @@
 #define L_MAX_PINS 32
 #define L_ID_LEN 256
 #define L_QUERY_LEN 128
+#define L_SETTINGS_ID "polaris-settings.desktop"
+#define L_SETTINGS_NAME "Settings"
 
 struct pin_hit {
 	double x, y, w, h;
@@ -66,7 +69,56 @@ struct launcher_state {
 	int vis_rows;
 
 	char message[160];
+
+	/* Config file path plus the stat signature of the last load, so the
+	 * configure handler only re-reads config/theme when the file changed. */
+	char *cfgpath;
+	bool cfg_stat_valid;
+	dev_t cfg_dev;
+	ino_t cfg_ino;
+	off_t cfg_size;
+	struct timespec cfg_mtime;
+
+	/* Synthetic "Settings" entry added when no desktop file provides one. */
+	bool settings_synthetic;
+	char settings_exec[512];
 };
+
+static bool cfg_stat(const char *path, struct stat *st) {
+	return path && path[0] && stat(path, st) == 0 && S_ISREG(st->st_mode);
+}
+
+static bool cfg_same(const struct launcher_state *st, const struct stat *now) {
+	return st->cfg_stat_valid && st->cfg_dev == now->st_dev && st->cfg_ino == now->st_ino &&
+		st->cfg_size == now->st_size && st->cfg_mtime.tv_sec == now->st_mtim.tv_sec &&
+		st->cfg_mtime.tv_nsec == now->st_mtim.tv_nsec;
+}
+
+/* Loads config and derived theme. With only_if_changed the disk is only touched
+ * when the config file appeared, vanished or changed since the last load. */
+static void reload_config(struct launcher_state *st, bool only_if_changed) {
+	struct stat sb;
+	bool have = cfg_stat(st->cfgpath, &sb);
+	if (only_if_changed) {
+		if (have && cfg_same(st, &sb))
+			return;
+		if (!have && !st->cfg_stat_valid)
+			return;
+	}
+	pconfig_defaults(&st->config);
+	if (st->cfgpath)
+		pconfig_load(&st->config, st->cfgpath);
+	ptheme_load_config(&st->theme, &st->config);
+	if (have) {
+		st->cfg_dev = sb.st_dev;
+		st->cfg_ino = sb.st_ino;
+		st->cfg_size = sb.st_size;
+		st->cfg_mtime = sb.st_mtim;
+		st->cfg_stat_valid = true;
+	} else {
+		st->cfg_stat_valid = false;
+	}
+}
 
 static double ui_scale(const struct launcher_state *st) {
 	double sc = st->config.ui_scale;
@@ -183,7 +235,14 @@ static void launch_desktop(struct launcher_state *st, const char *id) {
 		return;
 	}
 	bool ok = false;
-	if (ipc_send_line(fd, "spawn-desktop %s", id)) {
+	/* The synthetic Settings entry has no .desktop file for the compositor to
+	 * resolve, so start its executable directly; everything else keeps using
+	 * the regular desktop-entry path. */
+	bool synthetic = st->settings_synthetic && st->settings_exec[0] &&
+		strcmp(id, L_SETTINGS_ID) == 0;
+	bool sent = synthetic ? ipc_send_line(fd, "spawn %s", st->settings_exec)
+		: ipc_send_line(fd, "spawn-desktop %s", id);
+	if (sent) {
 		struct pollfd pfd = { .fd = fd, .events = POLLIN };
 		int pr = poll(&pfd, 1, 800);
 		if (pr > 0) {
@@ -285,8 +344,14 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	double pad = 14.0 * sc;
 	double radius = 10.0 * sc;
 
-	pui_glass_sync(&st->glass, "polaris-launcher", false);
-	bool glass_on = st->config.glass && st->glass.have_rect;
+	/* Until the compositor reports our layout rect there is no point reading or
+	 * painting the blurred backdrop; the main loop polls for the rect and asks
+	 * for a redraw as soon as it is available. */
+	bool glass_on = false;
+	if (st->config.glass && st->glass.have_rect) {
+		pui_glass_sync(&st->glass, "polaris-launcher", false);
+		glass_on = st->glass.g.ok;
+	}
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, width, height, radius);
 	cairo_clip(cr);
@@ -837,19 +902,13 @@ static void closed_cb(struct pui_app *app, void *user) {
 }
 
 /* Reload appearance on configure so a live ui_scale reload resizes the layout
- * together with the window. */
+ * together with the window. Only hits the disk when the config file actually
+ * changed, so the first configure paints immediately. */
 static void configure_cb(struct pui_app *app, int width, int height, void *user) {
 	(void)width;
 	(void)height;
 	struct launcher_state *st = user;
-	char *dir = polaris_config_dir();
-	char *cfgpath = dir ? path_join(dir, "config") : NULL;
-	pconfig_defaults(&st->config);
-	if (cfgpath)
-		pconfig_load(&st->config, cfgpath);
-	free(cfgpath);
-	free(dir);
-	ptheme_load_config(&st->theme, &st->config);
+	reload_config(st, true);
 	pui_app_request_redraw(app);
 }
 
@@ -862,6 +921,74 @@ static const struct pui_callbacks launcher_callbacks = {
 	.configure = configure_cb,
 	.closed = closed_cb,
 };
+
+/* ------------------------------------------------------------------ settings fallback */
+
+static bool entry_is_settings(const struct desktop_entry *e) {
+	if (!e)
+		return false;
+	if (e->id && (strcasecmp(e->id, L_SETTINGS_ID) == 0 ||
+			strcasecmp(e->id, "polaris-settings") == 0))
+		return true;
+	if (e->name && (strcasecmp(e->name, L_SETTINGS_NAME) == 0 ||
+			strcasecmp(e->name, "Polaris Settings") == 0))
+		return true;
+	if (e->exec && strstr(e->exec, "polaris-settings"))
+		return true;
+	return false;
+}
+
+static bool path_is_executable(const char *path) {
+	struct stat sb;
+	return path && path[0] && stat(path, &sb) == 0 && S_ISREG(sb.st_mode) &&
+		access(path, X_OK) == 0;
+}
+
+/* Resolves polaris-settings next to this binary first (works for in-tree builds
+ * and installed copies), then /usr/local/bin, then PATH. */
+static bool find_settings_exec(char *out, size_t cap) {
+	char exe[4096];
+	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	if (n > 0 && (size_t)n < sizeof(exe)) {
+		exe[n] = 0;
+		char *slash = strrchr(exe, '/');
+		if (slash) {
+			*slash = 0;
+			char *sibling = path_join(exe, "polaris-settings");
+			if (sibling && path_is_executable(sibling)) {
+				snprintf(out, cap, "%s", sibling);
+				free(sibling);
+				return true;
+			}
+			free(sibling);
+		}
+	}
+	if (path_is_executable("/usr/local/bin/polaris-settings")) {
+		snprintf(out, cap, "%s", "/usr/local/bin/polaris-settings");
+		return true;
+	}
+	if (desktop_default_resolver("polaris-settings", NULL)) {
+		snprintf(out, cap, "%s", "polaris-settings");
+		return true;
+	}
+	return false;
+}
+
+/* Adds a last-resort Settings entry when no installed desktop file provides one,
+ * so it always appears in the launcher and start menu. */
+static void add_synthetic_settings(struct launcher_state *st) {
+	for (int i = 0; i < st->desktops.count; i++)
+		if (entry_is_settings(&st->desktops.items[i]))
+			return;
+	char exec[512];
+	if (!find_settings_exec(exec, sizeof(exec)))
+		return;
+	if (!desktop_list_add(&st->desktops, L_SETTINGS_ID, L_SETTINGS_NAME, exec,
+			"preferences-system", "Settings;System;"))
+		return;
+	snprintf(st->settings_exec, sizeof(st->settings_exec), "%s", exec);
+	st->settings_synthetic = true;
+}
 
 /* ------------------------------------------------------------------ main */
 
@@ -889,14 +1016,11 @@ int main(int argc, char **argv) {
 	st->armed_power = -1;
 	st->armed_ms = 0;
 	char *dir = polaris_config_dir();
-	char *cfgpath = dir ? path_join(dir, "config") : NULL;
-	pconfig_defaults(&st->config);
-	if (cfgpath)
-		pconfig_load(&st->config, cfgpath);
-	free(cfgpath);
+	st->cfgpath = dir ? path_join(dir, "config") : NULL;
 	free(dir);
-	ptheme_load_config(&st->theme, &st->config);
+	reload_config(st, false);
 	desktop_list_load(&st->desktops);
+	add_synthetic_settings(st);
 	fetch_pins(st);
 	refresh_results(st, true);
 
@@ -912,6 +1036,7 @@ int main(int argc, char **argv) {
 	if (!st->app) {
 		LOG_ERR("polaris-launcher: cannot create Wayland window");
 		desktop_list_free(&st->desktops);
+		free(st->cfgpath);
 		free(st);
 		return 1;
 	}
@@ -929,11 +1054,17 @@ int main(int argc, char **argv) {
 					timeout = 250;
 			}
 		}
-		if (st->config.glass && !st->glass.have_rect) {
-			if (pui_glass_sync(&st->glass, "polaris-launcher", false))
+		/* While the glass backdrop is still missing, poll until the compositor
+		 * reports our rect (forced, short interval) and the blur cache is loaded,
+		 * then let the draw callback take over. */
+		if (st->config.glass && (!st->glass.have_rect || !st->glass.g.ok)) {
+			bool changed = pui_glass_sync(&st->glass, "polaris-launcher",
+				!st->glass.have_rect);
+			if (changed && st->glass.have_rect)
 				pui_app_request_redraw(st->app);
-			if (timeout < 0 || timeout > 80)
-				timeout = 80;
+			int wait_ms = st->glass.have_rect ? 200 : 16;
+			if (timeout < 0 || timeout > wait_ms)
+				timeout = wait_ms;
 		}
 		if (pui_app_iterate(st->app, timeout) < 0)
 			break;
@@ -941,6 +1072,7 @@ int main(int argc, char **argv) {
 	pui_app_destroy(st->app);
 	pui_glass_free(&st->glass);
 	desktop_list_free(&st->desktops);
+	free(st->cfgpath);
 	free(st);
 	return 0;
 }

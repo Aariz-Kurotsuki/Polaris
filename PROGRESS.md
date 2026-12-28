@@ -1243,3 +1243,21 @@
   with a standalone client (`/tmp/opencode/popup`): popup created, compositor stayed
   alive, clean exit rc 0. Rebuilt `make -j1` clean. **UNVERIFIED:** the real user
   session until the new binary is installed (command in MORNING.md).
+
+- **Launcher filtering and open smoothness (2026-12-29, verified headless)**:
+  - `src/common/desktop.{c,h}` now parses `Type`, `NoDisplay`, `Hidden`, `OnlyShowIn`,
+    `NotShowIn` and `TryExec`, and `desktop_list_load()` applies the freedesktop
+    visibility rules against `XDG_CURRENT_DESKTOP` (colon-separated, case-insensitive)
+    and PATH, with higher-priority directories shadowing lower ones by id even when
+    hidden. Added `desktop_list_add()`, `desktop_default_resolver()`,
+    `desktop_entry_should_show()` and a tokenize-once `desktop_search()`.
+  - Launcher only re-reads config/theme on configure when the file's stat signature
+    changed, skips glass work until the layer rect exists (16 ms then 200 ms poll),
+    and adds a synthetic "Settings" entry (sibling binary -> `/usr/local/bin` -> PATH)
+    when no desktop file provides one.
+  - `tests/test_desktop.c` expanded; `make -j1 test` ALL TESTS PASSED (unit test
+    expectation corrected: with `XDG_CURRENT_DESKTOP` unset `only-polaris` hides and
+    `not-polaris` appears, so the fixture total stays 10; `mango:XFCE` is 9).
+  - Headless launcher timings after change (`/tmp/opencode/tstart.py`): first open
+    339 ms (cold preload), steady open median ~74 ms (73.6/75.1). Desktop list/icon
+    filtering is UNVERIFIED against a full real `/usr/share/applications` session.

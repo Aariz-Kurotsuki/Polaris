@@ -10,8 +10,10 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define DESKTOP_MAX_ENTRIES 4096
+#define DESKTOP_MAX_SEEN (DESKTOP_MAX_ENTRIES * 2)
 #define DESKTOP_MAX_FILE (64 * 1024)
 
 void desktop_entry_free(struct desktop_entry *e) {
@@ -23,6 +25,9 @@ void desktop_entry_free(struct desktop_entry *e) {
 	free(e->exec);
 	free(e->icon);
 	free(e->categories);
+	free(e->try_exec);
+	free(e->only_show_in);
+	free(e->not_show_in);
 	memset(e, 0, sizeof(*e));
 }
 
@@ -113,6 +118,16 @@ bool desktop_parse_file(const char *path, const char *id, struct desktop_entry *
 					out->no_display = parse_bool(v, false);
 				} else if (strcmp(k, "Hidden") == 0) {
 					out->hidden = parse_bool(v, false);
+				} else if (strcmp(k, "TryExec") == 0 && !out->try_exec) {
+					out->try_exec = unescape_desktop_string(v);
+					char *t = trim_inplace(out->try_exec);
+					if (t != out->try_exec) {
+						memmove(out->try_exec, t, strlen(t) + 1);
+					}
+				} else if (strcmp(k, "OnlyShowIn") == 0 && !out->only_show_in) {
+					out->only_show_in = unescape_desktop_string(v);
+				} else if (strcmp(k, "NotShowIn") == 0 && !out->not_show_in) {
+					out->not_show_in = unescape_desktop_string(v);
 				}
 			}
 		}
@@ -128,6 +143,7 @@ bool desktop_parse_file(const char *path, const char *id, struct desktop_entry *
 		desktop_entry_free(out);
 		return false;
 	}
+	out->application = true;
 	return true;
 }
 
@@ -139,15 +155,144 @@ static int entry_cmp(const void *a, const void *b) {
 	return strcasecmp(ea->id, eb->id);
 }
 
-static bool list_has_id(const struct desktop_list *l, const char *id) {
-	for (int i = 0; i < l->count; i++)
-		if (strcmp(l->items[i].id, id) == 0)
-			return true;
+static bool is_executable_file(const char *path) {
+	struct stat st;
+	return path && *path && stat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+		access(path, X_OK) == 0;
+}
+
+bool desktop_default_resolver(const char *name, void *user) {
+	(void)user;
+	if (!name || !*name)
+		return false;
+	if (strchr(name, '/'))
+		return is_executable_file(name);
+	const char *path = getenv("PATH");
+	if (!path || !*path)
+		path = "/usr/bin:/bin";
+	size_t nlen = strlen(name);
+	const char *p = path;
+	while (*p) {
+		const char *colon = strchr(p, ':');
+		size_t dlen = colon ? (size_t)(colon - p) : strlen(p);
+		if (dlen > 0 && dlen + 1 + nlen < 4096) {
+			char buf[4096];
+			memcpy(buf, p, dlen);
+			buf[dlen] = '/';
+			memcpy(buf + dlen + 1, name, nlen + 1);
+			if (is_executable_file(buf))
+				return true;
+		}
+		if (!colon)
+			break;
+		p = colon + 1;
+	}
 	return false;
 }
 
-static void scan_dir(struct desktop_list *out, const char *base, const char *rel, int depth) {
-	if (depth > 4 || out->count >= DESKTOP_MAX_ENTRIES)
+/* True when token (length tlen) equals one of the ';'-separated items in list,
+ * compared case-insensitively and ignoring surrounding blanks. */
+static bool desktop_list_has(const char *list, const char *token, size_t tlen) {
+	if (!list || !*list || tlen == 0)
+		return false;
+	const char *p = list;
+	while (*p) {
+		const char *semi = strchr(p, ';');
+		size_t len = semi ? (size_t)(semi - p) : strlen(p);
+		const char *s = p;
+		while (len > 0 && (*s == ' ' || *s == '\t')) {
+			s++;
+			len--;
+		}
+		while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t'))
+			len--;
+		if (len == tlen && strncasecmp(s, token, len) == 0)
+			return true;
+		if (!semi)
+			break;
+		p = semi + 1;
+	}
+	return false;
+}
+
+/* True when any ':'-separated component of current matches a ';'-separated item. */
+static bool desktop_is_current(const char *list, const char *current) {
+	if (!current || !*current)
+		return false;
+	const char *p = current;
+	while (*p) {
+		const char *colon = strchr(p, ':');
+		size_t len = colon ? (size_t)(colon - p) : strlen(p);
+		const char *s = p;
+		while (len > 0 && (*s == ' ' || *s == '\t')) {
+			s++;
+			len--;
+		}
+		while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t'))
+			len--;
+		if (len > 0 && desktop_list_has(list, s, len))
+			return true;
+		if (!colon)
+			break;
+		p = colon + 1;
+	}
+	return false;
+}
+
+bool desktop_entry_should_show(const struct desktop_entry *e, const char *current_desktop,
+		desktop_exec_resolver_fn resolver, void *resolver_user) {
+	if (!e || !e->application || e->no_display || e->hidden)
+		return false;
+	if (e->only_show_in && *e->only_show_in &&
+			!desktop_is_current(e->only_show_in, current_desktop))
+		return false;
+	if (e->not_show_in && *e->not_show_in &&
+			desktop_is_current(e->not_show_in, current_desktop))
+		return false;
+	if (e->try_exec && *e->try_exec) {
+		if (!resolver)
+			resolver = desktop_default_resolver;
+		if (!resolver(e->try_exec, resolver_user))
+			return false;
+	}
+	return true;
+}
+
+static bool list_append(struct desktop_list *out, struct desktop_entry *e) {
+	if (out->count >= DESKTOP_MAX_ENTRIES)
+		return false;
+	struct desktop_entry *ni = realloc(out->items,
+		(size_t)(out->count + 1) * sizeof(*ni));
+	if (!ni)
+		return false;
+	out->items = ni;
+	out->items[out->count++] = *e;
+	return true;
+}
+
+struct scan_state {
+	struct desktop_list *out;
+	char **seen;
+	int nseen;
+	const char *current_desktop;
+};
+
+/* Returns true when id has not been seen yet (and records it). Higher-priority
+ * directories are scanned first, so every later file with the same id is
+ * shadowed regardless of whether the first one ends up displayed. */
+static bool scan_mark_seen(struct scan_state *st, const char *id) {
+	for (int i = 0; i < st->nseen; i++)
+		if (strcmp(st->seen[i], id) == 0)
+			return false;
+	if (st->nseen >= DESKTOP_MAX_SEEN)
+		return false;
+	st->seen[st->nseen++] = xstrdup(id);
+	return true;
+}
+
+static void scan_dir(struct scan_state *st, const char *base, const char *rel, int depth) {
+	if (depth > 4 || st->out->count >= DESKTOP_MAX_ENTRIES ||
+			st->nseen >= DESKTOP_MAX_SEEN)
 		return;
 	char *dirpath = rel && *rel ? path_join(base, rel) : xstrdup(base);
 	DIR *d = opendir(dirpath);
@@ -157,35 +302,30 @@ static void scan_dir(struct desktop_list *out, const char *base, const char *rel
 	}
 	struct dirent *de;
 	while ((de = readdir(d)) != NULL) {
-		if (out->count >= DESKTOP_MAX_ENTRIES)
+		if (st->out->count >= DESKTOP_MAX_ENTRIES || st->nseen >= DESKTOP_MAX_SEEN)
 			break;
 		if (de->d_name[0] == '.')
 			continue;
 		char *child_rel = rel && *rel ? path_join(rel, de->d_name) : xstrdup(de->d_name);
 		char *full = path_join(dirpath, de->d_name);
-		struct stat st;
-		if (lstat(full, &st) == 0) {
-			if (S_ISDIR(st.st_mode)) {
-				scan_dir(out, base, child_rel, depth + 1);
-			} else if (S_ISREG(st.st_mode)) {
+		struct stat sb;
+		if (lstat(full, &sb) == 0) {
+			if (S_ISDIR(sb.st_mode)) {
+				scan_dir(st, base, child_rel, depth + 1);
+			} else if (S_ISREG(sb.st_mode)) {
 				size_t n = strlen(de->d_name);
 				if (n > 8 && strcmp(de->d_name + n - 8, ".desktop") == 0) {
 					char *id = xstrdup(child_rel);
 					for (char *q = id; *q; q++)
 						if (*q == '/')
 							*q = '-';
-					if (!list_has_id(out, id)) {
+					if (scan_mark_seen(st, id)) {
 						struct desktop_entry e;
 						if (desktop_parse_file(full, id, &e)) {
-							if (!e.no_display && !e.hidden) {
-								struct desktop_entry *ni = realloc(out->items,
-									(size_t)(out->count + 1) * sizeof(*ni));
-								if (ni) {
-									out->items = ni;
-									out->items[out->count++] = e;
-								} else {
+							if (desktop_entry_should_show(&e,
+									st->current_desktop, NULL, NULL)) {
+								if (!list_append(st->out, &e))
 									desktop_entry_free(&e);
-								}
 							} else {
 								desktop_entry_free(&e);
 							}
@@ -206,6 +346,13 @@ int desktop_list_load(struct desktop_list *out) {
 	if (!out)
 		return 0;
 	memset(out, 0, sizeof(*out));
+	struct scan_state st;
+	memset(&st, 0, sizeof(st));
+	st.out = out;
+	st.current_desktop = getenv("XDG_CURRENT_DESKTOP");
+	st.seen = calloc(DESKTOP_MAX_SEEN, sizeof(*st.seen));
+	if (!st.seen)
+		return 0;
 	const char *home = getenv("HOME");
 	const char *data_home = getenv("XDG_DATA_HOME");
 	char *dh = NULL;
@@ -216,7 +363,7 @@ int desktop_list_load(struct desktop_list *out) {
 		dh = path_join(h, "applications");
 		free(h);
 	}
-	scan_dir(out, dh, "", 0);
+	scan_dir(&st, dh, "", 0);
 	free(dh);
 	const char *data_dirs = getenv("XDG_DATA_DIRS");
 	if (!data_dirs || !*data_dirs)
@@ -227,10 +374,13 @@ int desktop_list_load(struct desktop_list *out) {
 		if (!*tok)
 			continue;
 		char *appdir = path_join(tok, "applications");
-		scan_dir(out, appdir, "", 0);
+		scan_dir(&st, appdir, "", 0);
 		free(appdir);
 	}
 	free(copy);
+	for (int i = 0; i < st.nseen; i++)
+		free(st.seen[i]);
+	free(st.seen);
 	if (out->count > 1)
 		qsort(out->items, (size_t)out->count, sizeof(out->items[0]), entry_cmp);
 	return out->count;
@@ -243,6 +393,30 @@ struct desktop_entry *desktop_list_find(struct desktop_list *l, const char *id) 
 		if (strcmp(l->items[i].id, id) == 0)
 			return &l->items[i];
 	return NULL;
+}
+
+bool desktop_list_add(struct desktop_list *l, const char *id, const char *name,
+		const char *exec, const char *icon, const char *categories) {
+	if (!l || !id || !*id || !name || !*name || !exec || !*exec)
+		return false;
+	if (l->count >= DESKTOP_MAX_ENTRIES || desktop_list_find(l, id))
+		return false;
+	struct desktop_entry e;
+	memset(&e, 0, sizeof(e));
+	e.id = xstrdup(id);
+	e.path = xstrdup("");
+	e.name = xstrdup(name);
+	e.exec = xstrdup(exec);
+	e.icon = icon && *icon ? xstrdup(icon) : NULL;
+	e.categories = categories && *categories ? xstrdup(categories) : NULL;
+	e.application = true;
+	if (!list_append(l, &e)) {
+		desktop_entry_free(&e);
+		return false;
+	}
+	if (l->count > 1)
+		qsort(l->items, (size_t)l->count, sizeof(l->items[0]), entry_cmp);
+	return true;
 }
 
 static bool is_field_code(const char *tok, size_t len) {
@@ -373,13 +547,12 @@ static int fuzzy_score(const char *hay, const char *needle) {
 	return ni == nl ? score : 0;
 }
 
-static int score_entry(const struct desktop_entry *e, const char *query) {
-	char *copy = xstrdup(query);
-	char *save = NULL;
+/* Scores one entry against pre-tokenized query words (avoids per-entry
+ * tokenization during interactive typing). */
+static int score_entry(const struct desktop_entry *e, char *const *tokens, int ntokens) {
 	int total = 0;
-	int tokens = 0;
-	for (char *tok = strtok_r(copy, " \t", &save); tok; tok = strtok_r(NULL, " \t", &save)) {
-		tokens++;
+	for (int i = 0; i < ntokens; i++) {
+		const char *tok = tokens[i];
 		int s = fuzzy_score(e->name, tok);
 		int si = fuzzy_score(e->id, tok);
 		if (si > s)
@@ -387,16 +560,11 @@ static int score_entry(const struct desktop_entry *e, const char *query) {
 		int sc = fuzzy_score(e->categories, tok);
 		if (sc > s)
 			s = sc;
-		if (s == 0) {
-			total = 0;
-			break;
-		}
+		if (s == 0)
+			return 0;
 		total += s;
 	}
-	free(copy);
-	if (tokens == 0)
-		return 1;
-	return total;
+	return ntokens == 0 ? 1 : total;
 }
 
 struct search_hit {
@@ -420,16 +588,27 @@ int desktop_search(const struct desktop_list *l, const char *query, int *out_idx
 			out_idx[i] = i;
 		return n;
 	}
+	/* Tokenize once (at most one token per two query bytes plus one) and reuse
+	 * the word array for every entry. */
+	size_t qlen = strlen(query);
+	char *copy = xstrdup(query);
+	char **tokens = xmalloc((qlen / 2 + 2) * sizeof(*tokens));
+	int ntokens = 0;
+	char *save = NULL;
+	for (char *tok = strtok_r(copy, " \t", &save); tok; tok = strtok_r(NULL, " \t", &save))
+		tokens[ntokens++] = tok;
 	struct search_hit *hits = xcalloc((size_t)(l->count > 0 ? l->count : 1), sizeof(*hits));
 	int nh = 0;
 	for (int i = 0; i < l->count && nh < l->count; i++) {
-		int s = score_entry(&l->items[i], query);
+		int s = score_entry(&l->items[i], tokens, ntokens);
 		if (s > 0) {
 			hits[nh].idx = i;
 			hits[nh].score = s;
 			nh++;
 		}
 	}
+	free(tokens);
+	free(copy);
 	qsort(hits, (size_t)nh, sizeof(*hits), hit_cmp);
 	int n = nh < max_out ? nh : max_out;
 	for (int i = 0; i < n; i++)
