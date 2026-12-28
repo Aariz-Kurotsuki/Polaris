@@ -175,6 +175,7 @@ void server_notify_changed(struct polaris_server *s) {
 		}
 		free(j);
 	}
+	mesh_publish(s);
 	ipc_broadcast_snapshot(s);
 }
 

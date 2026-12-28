@@ -405,6 +405,35 @@ char *polaris_state_json_to_text(const char *json) {
 	} else {
 		strbuf_append(&sb, "none\n");
 	}
+
+	const char *mesh = j_object_get(root, root_end, "mesh");
+	if (mesh && *mesh == '[') {
+		const char *me = j_value_end(mesh, root_end);
+		const char *p = j_skip_ws(mesh + 1, me);
+		struct strbuf labels;
+		strbuf_init(&labels);
+		int mcount = 0;
+		while (p < me && *p == '{') {
+			const char *pe = j_value_end(p, me);
+			if (!pe)
+				break;
+			char label[64] = "";
+			j_get_string(p, pe, "label", label, sizeof(label));
+			if (label[0]) {
+				if (labels.len)
+					strbuf_append(&labels, ", ");
+				strbuf_append(&labels, label);
+				mcount++;
+			}
+			p = j_skip_ws(pe, me);
+			if (p < me && *p == ',')
+				p = j_skip_ws(p + 1, me);
+		}
+		strbuf_appendf(&sb, "mesh %d %s\n", mcount, labels.len ? labels.data : "none");
+		strbuf_free(&labels);
+	} else {
+		strbuf_append(&sb, "mesh 0 none\n");
+	}
 	return sb.data;
 bad:
 	strbuf_free(&sb);

@@ -69,6 +69,7 @@ enum {
 	HIT_CLOCK,
 	HIT_TRAY,
 	HIT_NOTIF,
+	HIT_MESH,
 	HIT_SHOWDESK,
 };
 
@@ -118,6 +119,10 @@ struct bar_state {
 	int pend_notif_count;
 	char notif_title[128];
 	char pend_notif_title[128];
+	int mesh_count;
+	int pend_mesh_count;
+	char mesh_labels[192];
+	char pend_mesh_labels[192];
 
 	int ipc_fd;
 	char ipc_buf[BAR_IPC_BUF];
@@ -346,6 +351,8 @@ static void snapshot_commit(struct bar_state *st) {
 	st->active_id = st->pend_active;
 	st->notif_count = st->pend_notif_count;
 	snprintf(st->notif_title, sizeof(st->notif_title), "%s", st->pend_notif_title);
+	st->mesh_count = st->pend_mesh_count;
+	snprintf(st->mesh_labels, sizeof(st->mesh_labels), "%s", st->pend_mesh_labels);
 	st->have_snapshot = true;
 	desktops_check(st);
 	if (st->app)
@@ -372,6 +379,8 @@ static void snapshot_line(struct bar_state *st, char *line) {
 		st->pend_tiling = st->tiling;
 		st->pend_notif_count = 0;
 		st->pend_notif_title[0] = 0;
+		st->pend_mesh_count = 0;
+		st->pend_mesh_labels[0] = 0;
 		for (int i = 1; i < argc && st->npend_pins < BAR_MAX_PINS; i++) {
 			if (!argv[i][0] || strlen(argv[i]) >= BAR_ID_LEN)
 				continue;
@@ -409,7 +418,15 @@ static void snapshot_line(struct bar_state *st, char *line) {
 			st->pend_notif_count = 0;
 		const char *title = ipc_tail(orig, 2);
 		sanitize_line_field(st->pend_notif_title, sizeof(st->pend_notif_title), title ? title : "");
-
+	} else if (strcmp(argv[0], "mesh") == 0 && argc >= 2) {
+		st->pend_mesh_count = atoi(argv[1]);
+		if (st->pend_mesh_count < 0)
+			st->pend_mesh_count = 0;
+		const char *labels = ipc_tail(orig, 2);
+		if (st->pend_mesh_count <= 0 || !labels || strcmp(labels, "none") == 0)
+			st->pend_mesh_labels[0] = 0;
+		else
+			sanitize_line_field(st->pend_mesh_labels, sizeof(st->pend_mesh_labels), labels);
 	} else if (strcmp(argv[0], "end") == 0) {
 		snapshot_commit(st);
 	}
@@ -1004,6 +1021,29 @@ static void first_badge_char(const char *s, char *out, size_t cap) {
 
 /* Bounded copies that never trigger -Wrestrict when source and destination are
  * both members of the same bar_state object. */
+static const char *mesh_tip_text(const struct bar_state *st, char *buf, size_t cap) {
+	if (!buf || cap == 0)
+		return "";
+	if (!st || st->mesh_count <= 0) {
+		snprintf(buf, cap, "Constellation: no peers");
+		return buf;
+	}
+	size_t pos = 0;
+	const char *prefix = "Constellation: ";
+	for (size_t i = 0; prefix[i] && pos + 1 < cap; i++)
+		buf[pos++] = prefix[i];
+	for (const char *p = st->mesh_labels; p && *p && pos + 3 < cap; p++) {
+		if (*p == ' ') {
+			buf[pos++] = ',';
+			buf[pos++] = ' ';
+		} else {
+			buf[pos++] = *p;
+		}
+	}
+	buf[pos] = 0;
+	return buf;
+}
+
 static void copy_label(char *dst, size_t cap, const char *src) {
 	if (!dst || cap == 0)
 		return;
@@ -1291,6 +1331,28 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 		right_edge = ix - 2.0 * sc;
 	}
 
+	/* Constellation mesh indicator (opens the tray menu). */
+	if (right_edge > width * 0.42) {
+		char mlabel[32];
+		snprintf(mlabel, sizeof(mlabel), "mesh %d", st->mesh_count);
+		double tw = pui_text_width(cr, font, sc, mlabel);
+		double iw = tw + 16.0 * sc;
+		double ix = right_edge - iw;
+		if (ix > width * 0.38) {
+			bool hov = st->hover_type == HIT_MESH;
+			if (hov) {
+				double mh = bar_h - 10.0 * sc;
+				pui_rgba(cr, st->theme.bg_alt);
+				pui_rrect(cr, ix, cy - mh / 2.0, iw, mh, mh * 0.5);
+				cairo_fill(cr);
+			}
+			pui_draw_text(cr, font, sc, mlabel, ix + 8.0 * sc, strip_top, tw, bar_h,
+				hov || st->mesh_count > 0 ? st->theme.fg : st->theme.fg_dim, 0, false);
+			add_hit(st, ix, strip_top, iw, bar_h, HIT_MESH, 0);
+			right_edge = ix - 2.0 * sc;
+		}
+	}
+
 	/* Notification counter / latest title (opens quick settings). */
 	if (st->notif_count > 0 && right_edge > width * 0.45) {
 		char label[192];
@@ -1511,7 +1573,8 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 		else
 			h = find_hit(st, st->hover_type, 0);
 		const char *text = NULL;
-		char tbuf[48];
+		char tbuf[128];
+		char meshbuf[192];
 		if (h) {
 			switch (h->type) {
 			case HIT_START: text = "Start"; break;
@@ -1522,6 +1585,7 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 			case HIT_CLOCK: text = "Calendar"; break;
 			case HIT_TRAY: text = "Quick settings"; break;
 			case HIT_NOTIF: text = "Notifications"; break;
+			case HIT_MESH: text = mesh_tip_text(st, meshbuf, sizeof(meshbuf)); break;
 			case HIT_SHOWDESK: text = "Show desktop"; break;
 			default: break;
 			}
@@ -2038,6 +2102,39 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 		right_edge = gx - 1.0 * sc;
 	}
 
+	/* Constellation mesh glyph: three linked dots (opens the tray menu). */
+	{
+		double gx = right_edge - tray_w;
+		if (gx >= px + pw * 0.32) {
+			double ma = hover_alpha(st, HIT_MESH, 0, now);
+			paint_hover_pill(cr, st->theme.fg, gx, btn_y, tray_w, btn_h, pill_r, ma);
+			uint32_t mcol = mix_color(st->theme.fg_dim, st->theme.fg, ma);
+			if (st->mesh_count > 0)
+				mcol = mix_color(mcol, st->theme.accent, 0.65);
+			set_rgba_alpha(cr, mcol, st->mesh_count > 0 ? 1.0 : 0.8);
+			double mcx = gx + tray_w / 2.0;
+			double dx = gs * 0.34, dy = gs * 0.28;
+			double x1 = mcx - dx, y1 = cy + dy * 0.5;
+			double x2 = mcx + dx, y2 = cy + dy * 0.5;
+			double x3 = mcx, y3 = cy - dy;
+			double dot = fmax(1.2 * sc, gs * 0.11);
+			cairo_set_line_width(cr, fmax(1.0, gs * 0.075));
+			cairo_move_to(cr, x1, y1);
+			cairo_line_to(cr, x2, y2);
+			cairo_line_to(cr, x3, y3);
+			cairo_close_path(cr);
+			cairo_stroke(cr);
+			double dots[3][2] = { { x1, y1 }, { x2, y2 }, { x3, y3 } };
+			for (int d = 0; d < 3; d++) {
+				cairo_new_sub_path(cr);
+				cairo_arc(cr, dots[d][0], dots[d][1], dot, 0.0, 2.0 * BAR_PI);
+				cairo_fill(cr);
+			}
+			add_hit(st, gx, strip_top, tray_w, bar_h, HIT_MESH, 0);
+			right_edge = gx - 1.0 * sc;
+		}
+	}
+
 	/* Notification counter / latest title (opens quick settings). */
 	if (st->notif_count > 0 && right_edge > px + pw * 0.42) {
 		char label[192];
@@ -2253,7 +2350,8 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 		else
 			h = find_hit(st, st->hover_type, 0);
 		const char *text = NULL;
-		char tbuf[48];
+		char tbuf[128];
+		char meshbuf[192];
 		if (h) {
 			switch (h->type) {
 			case HIT_START: text = "Start"; break;
@@ -2269,6 +2367,7 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 					text = "Quick settings";
 				break;
 			case HIT_NOTIF: text = "Notifications"; break;
+			case HIT_MESH: text = mesh_tip_text(st, meshbuf, sizeof(meshbuf)); break;
 			case HIT_SHOWDESK: text = "Show desktop"; break;
 			default: break;
 			}
@@ -2482,7 +2581,8 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 		switch (h->type) {
 		case HIT_CLOCK: bar_ipc_cmd("menu-clock"); break;
 		case HIT_TRAY:
-		case HIT_NOTIF: bar_ipc_cmd("menu-tray"); break;
+		case HIT_NOTIF:
+		case HIT_MESH: bar_ipc_cmd("menu-tray"); break;
 		default: bar_ipc_cmd("menu-taskbar"); break;
 		}
 		return;
@@ -2494,6 +2594,7 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 	case HIT_CLOCK: bar_ipc_cmd("panel calendar"); break;
 	case HIT_TRAY:
 	case HIT_NOTIF: bar_ipc_cmd("panel quicksettings"); break;
+	case HIT_MESH: bar_ipc_cmd("menu-tray"); break;
 	case HIT_SHOWDESK: bar_ipc_cmd("showdesktop"); break;
 	default: break;
 	}

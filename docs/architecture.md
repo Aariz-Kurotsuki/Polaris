@@ -552,6 +552,24 @@ immediately.
 - `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells
   (`col<TAB>row<TAB>name`, atomic write, rebuilt with defaults when missing/corrupt).
 - `~/.cache/polaris/state.json` — versioned state, written only when it changes.
+- `~/.cache/polaris/status.json` — Polaris' constellation mesh node status (contract 1);
+  rewritten atomically only when the published body changes, removed on clean exit if
+  the file still carries this process' pid.
+
+## Constellation mesh (Phase H)
+
+`src/common/atlas_mesh.{c,h}` scans the fixed node order's
+`<cache>/<node>/status.json` files on demand (`$ATLAS_CACHE_DIR`, else
+`$XDG_CACHE_HOME`, else `~/.cache`; atlas-bg honours `MIRA_CACHE_DIR`). A status file is
+accepted only as a JSON object with a known `node`, `contract: 1`, `present: true`, and an
+optional `pid` that must be alive (not a zombie); each peer's inode/size/mtime identity is
+cached so unchanged files are not reparsed, but pid liveness is rechecked on every scan.
+`src/compositor/mesh.{c,h}` embeds the list in the server, refreshes it in
+`ipc_state_json()`, `mesh` IPC and snapshot/status replies, appends the peer array to
+`state.json`, and publishes Polaris' own `status.json` from `server_notify_changed()`.
+There is no timer or polling: files appear in the next reply/menu open. The bar receives
+`mesh <count> <labels>` in its snapshot, shows the modern glyph or classic `mesh N`, and
+routes clicks on it to `menu-tray`, which renders the Constellation section.
 
 ## XWayland (lazy)
 

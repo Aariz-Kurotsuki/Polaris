@@ -739,6 +739,7 @@ polaris-ctl notify "Title" ["Body"] | notifications [--json] | notifications-cle
 polaris-ctl clipboard [--json] | clipboard-view | clipboard-set <index> | clipboard-clear
 polaris-ctl keyboard-layout [next | set <index|name>]
 polaris-ctl night-light [on|off|auto | temp <1500-6500>]
+polaris-ctl mesh [--json]                # detected ATLAS constellation peers
 polaris-ctl screenshot [path] | screenshot-area [path]
 polaris-ctl set-config <key> <value> | reload   (empty value clears default_* keys)
 polaris-ctl power logout|suspend|reboot|poweroff --yes
@@ -820,10 +821,23 @@ Polaris exposes:
   gives change events.
 - `~/.cache/polaris/clock.json` — clock, alarms, timer and stopwatch state (version 2;
   `~/.local/state/polaris/clock.state` holds saved settings).
+- `~/.cache/polaris/status.json` — Polaris' constellation mesh node status (`node`,
+  `contract: 1`, `version`, `present`, `pid`, workspace/window/theme/wallpaper/bar/
+  notification fields, `updated`). Written atomically when state changes, removed on
+  clean exit; readers treat a missing file, `present: false`, wrong contract or dead
+  pid as absent.
+- `mesh` in `state.json` / `status --json`, `polaris-ctl mesh [--json]` and a `mesh N`
+  status line: the live ATLAS peers Polaris detected from `<cache>/<node>/status.json`
+  (atlas-terminal → Terminal, atfind → AT-Find, atlas-bg → Mira, atlas-sigil → Sigil,
+  atlas-edit → Lyra, atlas-disk → Quasar, atlas-monitor → Orion, atex → ATEX).
+- Bar indicator: modern style shows a three-dot connected glyph before the tray, classic
+  style shows `mesh N`; hovering shows the peer labels, clicking opens the tray menu
+  whose **Constellation** section lists up to six peers with a one-line summary.
 - `$XDG_RUNTIME_DIR/polaris/ipc.sock` — control socket for scripts.
 
-Polaris consumes `XDG_*`, `~/Desktop`, standard `.desktop` entries and `/sys/class/
-backlight`; it also reads Mira (`atlas-bg`) state, config and wallpaper library on a
+Polaris consumes `XDG_*`, `~/Desktop`, standard `.desktop` entries, `/sys/class/
+backlight`, and the sibling nodes' `<cache>/<node>/status.json` files (read on demand,
+never polled). It also reads Mira (`atlas-bg`) state, config and wallpaper library on a
 read-only basis. It does not depend on another ATLAS tool and falls back if they are
 absent.
 

@@ -527,6 +527,31 @@ void wm_menu_open_tray(struct polaris_server *s, bool clock) {
 		menu_add(s, "Clear Notifications", ACT_CLEAR_NOTIF, s->notification_count > 0, false);
 		menu_add_sep(s);
 		menu_add(s, "Settings", ACT_SETTINGS, true, false);
+		/* Constellation peer list (read-only, refreshed when the menu opens). */
+		mesh_refresh(s);
+		menu_add_sep(s);
+		menu_add_header(s, "Constellation");
+		int npeers = s->mesh.list.count;
+		if (npeers <= 0) {
+			menu_add(s, "No peers detected", ACT_NONE, false, false);
+		} else {
+			int shown = npeers < 6 ? npeers : 6;
+			for (int i = 0; i < shown; i++) {
+				const struct atlas_mesh_peer *p = &s->mesh.list.peers[i];
+				char label[160];
+				if (p->summary[0])
+					snprintf(label, sizeof(label), "%s \xe2\x80\x94 %s",
+						p->label, p->summary);
+				else
+					snprintf(label, sizeof(label), "%s", p->label);
+				menu_add(s, label, ACT_NONE, true, false);
+			}
+			if (npeers > shown) {
+				char more[48];
+				snprintf(more, sizeof(more), "+%d more", npeers - shown);
+				menu_add(s, more, ACT_NONE, false, false);
+			}
+		}
 	}
 	menu_show(s);
 }

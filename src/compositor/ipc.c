@@ -154,6 +154,7 @@ static void json_append_toplevel(struct strbuf *sb, struct polaris_toplevel *t, 
 char *ipc_state_json(struct polaris_server *s) {
 	if (!s)
 		return NULL;
+	mesh_refresh(s);
 	struct strbuf sb;
 	strbuf_init(&sb);
 	strbuf_append(&sb, "{\"version\":1,\"compositor\":\"polaris\",\"version_str\":\"");
@@ -228,6 +229,7 @@ char *ipc_state_json(struct polaris_server *s) {
 	strbuf_appendf(&sb, ",\"wallpaper_live\":%s", s->look.live_hidden ? "true" : "false");
 	services_append_state_json(s, &sb);
 	osd_append_state_json(s, &sb);
+	mesh_append_state_json(s, &sb);
 	strbuf_appendf(&sb, ",\"timestamp\":%lld}", (long long)time(NULL));
 	return sb.data;
 }
@@ -293,6 +295,7 @@ static char *ipc_snapshot_text(struct polaris_server *s) {
 	} else {
 		strbuf_append(&sb, "notif 0\n");
 	}
+	mesh_append_snapshot_line(s, &sb);
 	strbuf_append(&sb, "end\n");
 	return sb.data;
 }
@@ -543,6 +546,11 @@ static void handle_command(struct ipc_client *c, char *line) {
 				client_reply(c, "brightness %d%%\n", s->osd.brightness_pct);
 			client_reply(c, "osd %s\n", s->osd.visible
 				? (s->osd.kind == 0 ? "volume" : "brightness") : "hidden");
+			char *ml = mesh_status_line(s);
+			if (ml) {
+				client_write_raw(c, ml, strlen(ml));
+				free(ml);
+			}
 			if (wins) {
 				client_write_raw(c, wins, strlen(wins));
 				free(wins);
@@ -550,6 +558,24 @@ static void handle_command(struct ipc_client *c, char *line) {
 			free(j);
 			client_ok(c);
 		}
+	} else if (strcmp(cmd, "mesh") == 0) {
+		mesh_refresh(s);
+		bool json = (argc > 1 && strcmp(argv[1], "--json") == 0) || getenv("POLARIS_IPC_JSON");
+		if (json) {
+			char *j = mesh_peers_json(s);
+			if (j) {
+				client_write_raw(c, j, strlen(j));
+				client_write_raw(c, "\n", 1);
+				free(j);
+			}
+		} else {
+			char *t = mesh_text(s);
+			if (t) {
+				client_write_raw(c, t, strlen(t));
+				free(t);
+			}
+		}
+		client_ok(c);
 	} else if (strcmp(cmd, "rect") == 0) {
 		/* Layout rectangle of the mapped surface with this app_id (helpers query
 		 * their own position to align the glass backdrop with the wallpaper). */

@@ -274,6 +274,20 @@ Polaris publishes its state for the other ATLAS projects:
 
 - `~/.cache/polaris/clock.json` — `polaris-clock` version 2 state: time, alarms, ringing kind, timer and stopwatch. Optional.
 - `~/.local/state/polaris/clock.state` — saved clock tab, alarm list and timer duration (0600). Optional.
+- `~/.cache/polaris/status.json` — Polaris' node status for the constellation mesh
+  (`node: "polaris"`, `contract: 1`, `version`, `present: true`, `pid`, `workspace`,
+  `windows`, `active_app`, `active_title`, `theme`, `palette`, `wallpaper`, `bar`,
+  `notifications_dnd`, `unread`, `updated`). Written atomically, removed on clean exit;
+  absent or stale-pid files are ignored by readers.
+
+Polaris also reads the other constellation nodes (atlas-terminal, atfind, atlas-bg,
+atlas-sigil, atlas-edit, atlas-disk, atlas-monitor, atex) from their
+`<cache>/<node>/status.json` files on demand — no polling, no daemon. Live peers appear as
+`"mesh": [...]` in `state.json`/`status --json`, from `polaris-ctl mesh [--json]` and
+`polaris-ctl status`, and in the bar (a three-dot glyph in modern style, `mesh N` in
+classic style); clicking the indicator or the tray menu's **Constellation** section lists
+`Label — summary` for up to six peers. Missing, corrupt, `present: false`, wrong-contract
+or dead-pid status files are simply treated as absent.
 
 One-line hook for other nodes: `polaris-ctl --json status` prints the same live state that
 `~/.cache/polaris/state.json` holds. When Polaris is not running, `polaris --status [--json]`

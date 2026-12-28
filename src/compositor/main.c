@@ -445,6 +445,7 @@ int main(int argc, char **argv) {
 	}
 	services_init(s);
 	osd_init(s);
+	mesh_init(s);
 
 	/* Signals via the event loop. */
 	s->bar_retry_timer = wl_event_loop_add_timer(s->loop, bar_retry_cb, s);
@@ -484,6 +485,7 @@ int main(int argc, char **argv) {
 	wm_menu_fini(s);
 	screenshot_area_fini(s);
 	osd_fini(s);
+	mesh_fini(s);
 	if (s->startup_timer) {
 		wl_event_source_remove(s->startup_timer);
 		s->startup_timer = NULL;

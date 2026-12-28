@@ -38,6 +38,7 @@
 #include "state.h"
 #include "ipc.h"
 #include "glass.h"
+#include "mesh.h"
 
 #define POLARIS_WORKSPACES 9
 #define POLARIS_TITLE_BASE_H 24
@@ -519,6 +520,10 @@ struct polaris_server {
 
 	/* Volume/brightness media-key actions and on-screen display. */
 	struct osd_state osd;
+
+	/* ATLAS constellation mesh: scanned sibling status files and our own
+	 * published <cache>/polaris/status.json. */
+	struct polaris_mesh_state mesh;
 
 	/* Night light: warm overlay rect above the whole scene, optional timer. */
 	struct wlr_scene_rect *night_rect;

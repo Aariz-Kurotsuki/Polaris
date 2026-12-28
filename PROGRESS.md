@@ -1345,3 +1345,37 @@
   - Docs updated (user guide notifications section/Settings table/config table, keybinds).
   - **UNVERIFIED:** real D-Bus urgency values from desktop apps, multi-monitor corner
     placement, bottom-left/right slide feel by hand.
+- **Constellation mesh (Phase H, 2026-12-29, verified headless)**:
+  - `src/common/atlas_mesh.{c,h}`: on-demand scan of the eight sibling nodes'
+    `<cache>/<node>/status.json` (atlas-terminal/Terminal, atfind/AT-Find,
+    atlas-bg/Mira, atlas-sigil/Sigil, atlas-edit/Lyra, atlas-disk/Quasar,
+    atlas-monitor/Orion, atex/ATEX) in fixed order; strict JSON status parser (known node,
+    `contract: 1`, `present: true`, optional live pid checked via kill+/proc state), inode/
+    size/mtime caching of parsed entries with pid liveness rechecked every scan, JSON/text
+    peer output and summaries; cache root honours `ATLAS_CACHE_DIR` / `XDG_CACHE_HOME`,
+    Mira honours `MIRA_CACHE_DIR`. `tests/test_mesh.c` covers labels, cache roots, parser
+    rejection cases, nested/escaped JSON, all eight fake peers, stat-identity reuse and
+    stale/dead-pid removal; `make -j1 test` ALL TESTS PASSED.
+  - `src/compositor/mesh.{c,h}`, `server.{c,h}`, `main.c`, `ipc.c`, `menu.c`: publishes
+    Polaris' own `<cache>/polaris/status.json` atomically (contract 1, pid, workspace,
+    windows, active app/title, theme, palette, wallpaper, bar, DND, unread, updated),
+    skipped when the body is unchanged and unlinked on clean exit only if the pid matches;
+    appends `"mesh":[...]` to `state.json` / `status --json`, adds the `mesh [--json]` IPC
+    command, `mesh <count> <labels>` snapshot line, `mesh N Label, ...` status text, cached
+    `state.json` text line (`src/common/state.c`) and a tray-menu Constellation section
+    (up to six peers + `+N more`, or `No peers detected`).
+  - `src/bar/main.c`: `HIT_MESH` hit target; modern style draws a three-dot connected
+    glyph left of the tray (accent-mixed when peers exist, hover pill), classic style draws
+    `mesh N`; tooltip lists peer labels; left/right click opens `menu-tray`.
+  - Headless `/tmp/opencode/mesh.sh` with temporary HOME/XDG: own status.json created with
+    pid/contract 1 and removed on quit; four live fake peers detected (atfind/sigil without
+    pid), dead pid/corrupt/`present:false`/contract 2 ignored; `mesh`, `mesh --json`,
+    status and snapshot lines correct; `state.json` carries `"mesh"` (4 peers); after
+    killing the shared alive pid the next `mesh` scan drops to the two pid-less peers;
+    cached `--status` includes the mesh line. Screenshots inspected: modern glyph, classic
+    `mesh 4`, tray menu with peer list.
+  - Docs updated (README Integration, user guide CLI + integration, architecture Phase H).
+  - **UNVERIFIED:** real running neighbour nodes, bar hover/tooltip feel and menu
+    interaction by hand, real-session multi-monitor display, and the 6+ overflow
+    `+N more` path with real peers (code path reviewed only).
+
