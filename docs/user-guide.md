@@ -212,10 +212,12 @@ when that file is writable. Brightness is clamped to `1..max_brightness`, so rep
 "down" presses never turn the panel completely dark; `set 0` reports 0% while writing the
 safe minimum 1.
 
-Every change shows an on-screen display card at the bottom centre of the work area for
-1.5 seconds: rounded dark card, volume/brightness icon, `Volume` or `Brightness`, the
-percentage (or `Muted`), and a progress bar (accent when active, dimmed when muted). It
-follows `ui_scale` and re-renders live if settings change while visible. No audio or
+Every change shows a small on-screen display card at the bottom centre of the work area
+for 1.5 seconds: a compact rounded dark card (208×48 × `ui_scale`) with only the
+volume/brightness icon, a percent number and a progress bar. The volume icon's wave arcs
+and the brightness sun's rays lengthen with the percentage; mute shows an X, `0%` and an
+empty bar (the stored level is kept for unmuting). It follows `ui_scale` and re-renders
+live if settings change while visible. No audio or
 backlight command runs at startup or while idle; `run_capture` helpers are short-lived
 child processes with a 400 ms timeout.
 

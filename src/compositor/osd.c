@@ -32,8 +32,8 @@
 #define OSD_VOLUME_STEP 5
 #define OSD_BRIGHTNESS_STEP 5
 #define OSD_TIMEOUT_MS 1500
-#define OSD_WIDTH 340.0
-#define OSD_HEIGHT 80.0
+#define OSD_WIDTH 208.0
+#define OSD_HEIGHT 48.0
 #define OSD_PI 3.14159265358979323846
 #define OSD_PI_2 1.57079632679489661923
 
@@ -609,43 +609,56 @@ static void draw_text_line(cairo_t *cr, const char *family, double fsize, PangoW
 	g_object_unref(layout);
 }
 
-static void draw_volume_icon(cairo_t *cr, double cx, double cy, double sc, uint32_t color,
-		bool muted) {
+static void draw_volume_icon(cairo_t *cr, double cx, double cy, double sc, int pct,
+		uint32_t color, bool muted) {
 	set_source_hex(cr, color, 1.0);
-	cairo_move_to(cr, cx - 10.0 * sc, cy - 3.4 * sc);
-	cairo_line_to(cr, cx - 5.0 * sc, cy - 3.4 * sc);
-	cairo_line_to(cr, cx + 0.8 * sc, cy - 9.0 * sc);
-	cairo_line_to(cr, cx + 0.8 * sc, cy + 9.0 * sc);
-	cairo_line_to(cr, cx - 5.0 * sc, cy + 3.4 * sc);
-	cairo_line_to(cr, cx - 10.0 * sc, cy + 3.4 * sc);
+	/* Speaker body (stays compact so the card can be small). */
+	cairo_move_to(cr, cx - 10.5 * sc, cy - 3.2 * sc);
+	cairo_line_to(cr, cx - 5.6 * sc, cy - 3.2 * sc);
+	cairo_line_to(cr, cx - 0.4 * sc, cy - 8.2 * sc);
+	cairo_line_to(cr, cx - 0.4 * sc, cy + 8.2 * sc);
+	cairo_line_to(cr, cx - 5.6 * sc, cy + 3.2 * sc);
+	cairo_line_to(cr, cx - 10.5 * sc, cy + 3.2 * sc);
 	cairo_close_path(cr);
 	cairo_fill(cr);
-	cairo_set_line_width(cr, 1.9 * sc);
+	cairo_set_line_width(cr, 1.7 * sc);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	if (muted) {
-		cairo_move_to(cr, cx + 4.2 * sc, cy - 4.0 * sc);
-		cairo_line_to(cr, cx + 11.0 * sc, cy + 4.0 * sc);
-		cairo_move_to(cr, cx + 11.0 * sc, cy - 4.0 * sc);
-		cairo_line_to(cr, cx + 4.2 * sc, cy + 4.0 * sc);
+		cairo_move_to(cr, cx + 3.2 * sc, cy - 3.4 * sc);
+		cairo_line_to(cr, cx + 9.6 * sc, cy + 3.4 * sc);
+		cairo_move_to(cr, cx + 9.6 * sc, cy - 3.4 * sc);
+		cairo_line_to(cr, cx + 3.2 * sc, cy + 3.4 * sc);
 		cairo_stroke(cr);
-	} else {
-		cairo_arc(cr, cx + 2.0 * sc, cy, 4.8 * sc, -0.85, 0.85);
-		cairo_stroke(cr);
-		cairo_arc(cr, cx + 2.0 * sc, cy, 8.7 * sc, -0.85, 0.85);
+		return;
+	}
+	/* Wave count follows the volume level: none at 0%, then 1/2/3 arcs. */
+	int p = clamp_int(pct, 0, 100);
+	int waves = p <= 0 ? 0 : (p <= 40 ? 1 : (p <= 75 ? 2 : 3));
+	for (int i = 0; i < waves; i++) {
+		double r = (4.0 + (double)i * 3.1) * sc;
+		double span = 0.78 + (double)i * 0.06;
+		cairo_arc(cr, cx + 1.2 * sc, cy, r, -span, span);
 		cairo_stroke(cr);
 	}
 }
 
-static void draw_brightness_icon(cairo_t *cr, double cx, double cy, double sc, uint32_t color) {
+static void draw_brightness_icon(cairo_t *cr, double cx, double cy, double sc, int pct,
+		uint32_t color) {
+	int p = clamp_int(pct, 0, 100);
+	double frac = (double)p / 100.0;
 	set_source_hex(cr, color, 1.0);
-	cairo_arc(cr, cx, cy, 4.1 * sc, 0, 2.0 * OSD_PI);
+	double core = (3.1 + 1.0 * frac) * sc;
+	cairo_arc(cr, cx, cy, core, 0, 2.0 * OSD_PI);
 	cairo_fill(cr);
-	cairo_set_line_width(cr, 1.9 * sc);
+	cairo_set_line_width(cr, 1.7 * sc);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	/* Rays lengthen with the brightness level so the icon itself changes. */
+	double r_in = (5.4 + 0.5 * frac) * sc;
+	double r_out = (7.0 + 3.3 * frac) * sc;
 	for (int k = 0; k < 8; k++) {
 		double a = (double)k * OSD_PI / 4.0;
-		cairo_move_to(cr, cx + cos(a) * 6.4 * sc, cy + sin(a) * 6.4 * sc);
-		cairo_line_to(cr, cx + cos(a) * 9.4 * sc, cy + sin(a) * 9.4 * sc);
+		cairo_move_to(cr, cx + cos(a) * r_in, cy + sin(a) * r_in);
+		cairo_line_to(cr, cx + cos(a) * r_out, cy + sin(a) * r_out);
 	}
 	cairo_stroke(cr);
 }
@@ -679,11 +692,11 @@ static void osd_render(struct polaris_server *s) {
 		cairo_set_source_rgba(cr, 0, 0, 0, 0);
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-		double rad = 13.0 * sc;
-		for (int k = 3; k >= 1; k--) {
-			rounded_rect(cr, 3.0 * sc, 3.0 * sc + k * 0.9 * sc,
+		double rad = 14.0 * sc;
+		for (int k = 2; k >= 1; k--) {
+			rounded_rect(cr, 3.0 * sc, 3.0 * sc + k * 0.8 * sc,
 				buf_w - 6.0 * sc, buf_h - 6.0 * sc, rad);
-			cairo_set_source_rgba(cr, 0, 0, 0, 0.10);
+			cairo_set_source_rgba(cr, 0, 0, 0, 0.12);
 			cairo_fill(cr);
 		}
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
@@ -695,16 +708,17 @@ static void osd_render(struct polaris_server *s) {
 
 		bool is_volume = o->kind == 0;
 		bool muted = is_volume && o->muted;
+		int shown = muted ? 0 : clamp_int(o->value, 0, 100);
 		uint32_t accent = muted ? s->theme.fg_dim : s->theme.accent;
 
-		/* Icon on the left, vertically aligned with the label row. */
-		double icon_cx = 28.0 * sc;
-		double icon_cy = 23.0 * sc;
+		double icon_cx = 24.0 * sc;
+		double icon_cy = 21.0 * sc;
 		if (is_volume)
-			draw_volume_icon(cr, icon_cx, icon_cy, sc, muted ? s->theme.fg_dim : s->theme.fg,
-				muted);
+			draw_volume_icon(cr, icon_cx, icon_cy, sc, shown,
+				muted ? s->theme.fg_dim : s->theme.fg, muted);
 		else
-			draw_brightness_icon(cr, icon_cx, icon_cy, sc, accent);
+			draw_brightness_icon(cr, icon_cx, icon_cy, sc, shown,
+				shown <= 0 ? s->theme.fg_dim : s->theme.fg);
 
 		char family[128];
 		double fsize = 10.0;
@@ -712,37 +726,27 @@ static void osd_render(struct polaris_server *s) {
 			sizeof(family), &fsize);
 		if (fsize < 4)
 			fsize = 10;
-		double title_x = 50.0 * sc;
-		double row_y = 10.0 * sc;
-		double row_h = 26.0 * sc;
-		double pad = 16.0 * sc;
-		double right_w = 120.0 * sc;
-		double title_w = (double)buf_w - title_x - right_w - pad;
-		if (title_w < 40.0 * sc)
-			title_w = 40.0 * sc;
-		draw_text_line(cr, family, fsize * sc, PANGO_WEIGHT_SEMIBOLD, s->theme.fg, 1.0,
-			title_x, row_y, title_w, row_h, 0, is_volume ? "Volume" : "Brightness");
 		char right[32];
-		if (muted)
-			snprintf(right, sizeof(right), "Muted");
-		else
-			snprintf(right, sizeof(right), "%d%%", o->value);
+		snprintf(right, sizeof(right), "%d%%", shown);
+		double pad = 13.0 * sc;
+		double right_w = 72.0 * sc;
+		double row_y = 5.0 * sc;
+		double row_h = 27.0 * sc;
 		draw_text_line(cr, family, fsize * sc, PANGO_WEIGHT_SEMIBOLD,
 			muted ? s->theme.fg_dim : s->theme.fg, 1.0,
 			(double)buf_w - pad - right_w, row_y, right_w, row_h, 2, right);
 
-		double bar_x = title_x;
-		double bar_y = 52.0 * sc;
-		double bar_w = (double)buf_w - bar_x - pad;
-		double bar_h = 8.0 * sc;
+		double bar_x = pad;
+		double bar_y = 34.0 * sc;
+		double bar_w = (double)buf_w - 2.0 * pad;
+		double bar_h = 5.0 * sc;
 		if (bar_w < 8.0 * sc)
 			bar_w = 8.0 * sc;
 		rounded_rect(cr, bar_x, bar_y, bar_w, bar_h, bar_h / 2.0);
 		set_source_hex(cr, s->theme.selection, 1.0);
 		cairo_fill(cr);
-		int fill_pct = muted ? 0 : clamp_int(o->value, 0, 100);
-		if (fill_pct > 0) {
-			double fw = bar_w * (double)fill_pct / 100.0;
+		if (shown > 0) {
+			double fw = bar_w * (double)shown / 100.0;
 			if (fw < bar_h)
 				fw = bar_h;
 			if (fw > bar_w)
@@ -762,7 +766,7 @@ static void osd_render(struct polaris_server *s) {
 		return;
 	}
 	double x = wa.x + (wa.width - buf_w) / 2.0;
-	double y = wa.y + wa.height - buf_h - 44.0 * sc;
+	double y = wa.y + wa.height - buf_h - 34.0 * sc;
 	if (x < wa.x + 4.0)
 		x = wa.x + 4.0;
 	if (y < wa.y + 4.0)

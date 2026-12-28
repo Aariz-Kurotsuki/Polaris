@@ -143,9 +143,10 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   `wpctl` (PipeWire) with `pactl` fallback, `XF86AudioMute` toggles mute, and
   `XF86MonBrightnessUp`/`Down` step 5% using `/sys/class/backlight` and write via
   logind's `Session.SetBrightness` without root (falling back to a writable sysfs file).
-  Each change shows a compact bottom-centre on-screen display card (volume/brightness
-  icon, label, percent or `Muted`, progress bar, auto-hides after 1.5 s, follows
-  `ui_scale`). The same actions are available over IPC:
+  Each change shows a small bottom-centre on-screen display card (208×48 × `ui_scale`):
+  only the volume/brightness icon, a `%` number and a progress bar. The volume icon's
+  wave count and the brightness sun's ray length follow the percentage (muted shows an X
+  and `0%` with an empty bar). It auto-hides after 1.5 s and follows `ui_scale`. The same actions are available over IPC:
   `polaris-ctl volume up|down|mute|set <0-100>` and
   `polaris-ctl brightness up|down|set <0-100>`. Missing tools, missing backlight, a
   read-only file or a corrupt `max_brightness` are reported as a clean error and never

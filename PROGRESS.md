@@ -516,3 +516,14 @@
   system bus in tests; host backlight checked unchanged), real audio sink control via
   `wpctl`/`pactl` (fake scripts in tests), OSD on output scale != 1/multi-output, and
   nested run inside the live mango session after the new headless/nested D-Bus gate.
+
+- **UI feedback pass 1 — compact OSD (verified)**: per user review, the OSD card is now
+  small (208×48 × `ui_scale`, bottom-centre 34 px above the work area) and contains only
+  the volume/brightness icon, a percent number and a progress bar — no `Volume` /
+  `Brightness` label or `Muted` word. The volume icon changes with the level (0 wave arcs
+  at 0%, 1 at 1–40%, 2 at 41–75%, 3 at 76–100%; muted draws an X with `0%` and an empty
+  bar), and the brightness sun core/rays lengthen with the percentage. Updated
+  `/tmp/polaris/test-c3.sh` expectations (bbox 208×30 detected, 414×94 at 2x; OCR reads
+  45%/55%/0%/50% with no label text); normal run PASS rc=0, screenshots
+  `/tmp/polaris-test-c3/vol45.png`, `vol_muted.png`, `bri55.png`, `osd_2x.png` inspected:
+  compact card, readable number and level-dependent icons render cleanly.

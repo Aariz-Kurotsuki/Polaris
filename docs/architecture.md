@@ -406,11 +406,13 @@ dispatch and marks both press and release as consumed so apps never see them twi
   tests put fake `wpctl`/`pactl` scripts first in `PATH`.
 - **OSD overlay**: `osd_show_volume()`/`osd_show_brightness()` update `struct osd_state`
   (`visible`, `kind`, `value`, `muted`, last known volume/brightness) and call
-  `osd_render()`. The card is a 340x80 * `ui_scale` cairo ARGB `soft_buffer` on
-  `layer_overlay`, positioned bottom-centre of `server_work_area()` minus 44 px, raised
-  above other overlay children, with rounded background, border, volume/brightness icon,
-  label, percent or `Muted`, and a 100%-width progress bar (filled portion uses
-  `theme.accent`, dim when muted). The buffer is stored on `osd.buffer` (allocated on first
+  `osd_render()`. The card is a compact 208x48 * `ui_scale` cairo ARGB `soft_buffer` on
+  `layer_overlay`, positioned bottom-centre of `server_work_area()` minus 34 px, raised
+  above other overlay children, with a rounded background, border, volume/brightness icon,
+  a percent number and a bottom progress bar (filled portion uses `theme.accent`, dim when
+  muted). The volume icon draws 0/1/2/3 wave arcs for 0%, 1-40%, 41-75% and 76-100% (X
+  when muted); the brightness sun's core and ray length scale with the percentage. Muted
+  displays 0% with an empty bar while the stored volume level is kept for unmuting. The buffer is stored on `osd.buffer` (allocated on first
   use, hidden with `wlr_scene_buffer_set_buffer(NULL)`) and a 1500 ms Wayland event-loop
   timer hides it. `osd_apply_config()` re-renders on reload if visible. `osd_fini()`
   removes the timer and scene node before display teardown.

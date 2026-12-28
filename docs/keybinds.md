@@ -36,9 +36,10 @@ consumes them so applications do not react twice:
 | `XF86AudioMute` | toggle mute |
 | `XF86MonBrightnessUp` / `XF86MonBrightnessDown` | backlight ±5% via logind `Session.SetBrightness` (or writable sysfs fallback) |
 
-Every change shows a bottom-centre OSD card (icon, `Volume`/`Brightness`, percent or
-`Muted`, progress bar) for 1.5 s; it follows `ui_scale` and is re-rendered live when the
-config reloads. Brightness never goes below 1 raw step so the panel cannot be driven fully
+Every change shows a small bottom-centre OSD card (208×48 × `ui_scale`) with only the
+volume/brightness icon (volume wave count and brightness ray length follow the level;
+muted shows an X), a percent number and a progress bar. It stays for 1.5 s, follows
+`ui_scale` and is re-rendered live when the config reloads. Brightness never goes below 1 raw step so the panel cannot be driven fully
 dark by repeated key presses. Volume up while muted also unmutes.
 
 The same actions are available without a keyboard:
