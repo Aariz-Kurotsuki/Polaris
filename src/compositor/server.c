@@ -2,6 +2,7 @@
 #include "util.h"
 #include "log.h"
 #include "desktop.h"
+#include "apps.h"
 #include "state.h"
 
 #include <errno.h>
@@ -330,6 +331,65 @@ bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
 	return ok;
 }
 
+/* True when prog is an executable path or found on PATH. */
+static bool program_available(const char *prog) {
+	if (!prog || !*prog)
+		return false;
+	if (strchr(prog, '/'))
+		return access(prog, X_OK) == 0;
+	const char *path = getenv("PATH");
+	if (!path || !*path)
+		path = "/usr/bin:/bin";
+	char *copy = xstrdup(path);
+	bool ok = false;
+	char *save = NULL;
+	for (char *dir = strtok_r(copy, ":", &save); dir && !ok; dir = strtok_r(NULL, ":", &save)) {
+		if (!*dir)
+			continue;
+		char *full = path_join(dir, prog);
+		if (access(full, X_OK) == 0)
+			ok = true;
+		free(full);
+	}
+	free(copy);
+	return ok;
+}
+
+/* Runs the configured command line with the path appended as its own argv
+ * element (never through a shell). Returns false only when the program cannot
+ * be found or cannot be spawned, so the caller can fall back to xdg-open. */
+static bool server_spawn_default_app(struct polaris_server *s, const char *cmdline,
+		const char *path, int kind) {
+	int argc = 0;
+	char **argv = split_command_line(cmdline, &argc);
+	if (!argv || argc == 0) {
+		for (int i = 0; i < argc; i++)
+			free(argv[i]);
+		free(argv);
+		LOG_WARN("open-path: empty %s command; falling back to xdg-open", papps_kind_name(kind));
+		return false;
+	}
+	bool ok = false;
+	if (!program_available(argv[0])) {
+		LOG_WARN("open-path: %s app '%s' not found; falling back to xdg-open",
+			papps_kind_name(kind), argv[0]);
+	} else {
+		char **full = xcalloc((size_t)argc + 2, sizeof(char *));
+		for (int i = 0; i < argc; i++)
+			full[i] = argv[i];
+		full[argc] = (char *)path;
+		full[argc + 1] = NULL;
+		ok = server_spawn_argv(s, full, NULL);
+		if (ok)
+			LOG_INFO("open-path: opened %s with %s", papps_kind_name(kind), argv[0]);
+		free(full);
+	}
+	for (int i = 0; i < argc; i++)
+		free(argv[i]);
+	free(argv);
+	return ok;
+}
+
 bool server_open_path(struct polaris_server *s, const char *path) {
 	if (!s || !path || !*path)
 		return false;
@@ -379,6 +439,16 @@ bool server_open_path(struct polaris_server *s, const char *path) {
 				return true;
 		}
 	}
+	int kind = papps_kind_for_path(clean);
+	const char *app = NULL;
+	if (kind == PAPPS_KIND_DIRECTORY)
+		app = s->config.default_file_manager;
+	else if (kind == PAPPS_KIND_BROWSER)
+		app = s->config.default_browser;
+	else if (kind == PAPPS_KIND_EDITOR)
+		app = s->config.default_editor;
+	if (app && app[0] && server_spawn_default_app(s, app, clean, kind))
+		return true;
 	char *argv[] = { (char *)"xdg-open", clean, NULL };
 	if (server_spawn_argv(s, argv, NULL))
 		return true;

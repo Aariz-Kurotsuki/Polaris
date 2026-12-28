@@ -75,6 +75,7 @@ COMMON_SRCS := \
 	src/common/log.c \
 	src/common/util.c \
 	src/common/config.c \
+	src/common/apps.c \
 	src/common/ipc.c \
 	src/common/desktop.c \
 	src/common/theme.c \
@@ -172,7 +173,7 @@ $(BUILD)/polaris-ctl: $(BUILD)/obj/ctl/main.o $(BUILD)/libpolaris-common.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(COMMON_LIBS)
 
 # ---------------------------------------------------------------- tests
-TESTS := test_util test_config test_ipc test_desktop test_state
+TESTS := test_util test_config test_apps test_ipc test_desktop test_state
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
 
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libpolaris-common.a

@@ -100,7 +100,8 @@ Polaris is intended to be safe beside your normal window manager:
 `~/Desktop` (respecting `XDG_DESKTOP_DIR` if set) in a 96×104 grid.
 
 - **Open:** double-click or `Return` on the selected icon. `.desktop` entries run their
-  `Exec` line; folders and other files go through `xdg-open`.
+  `Exec` line; other items use the configured default apps (see
+  [Default apps](#default-apps)) or fall back to `xdg-open`.
 - **Move:** drag an icon; it snaps to the nearest free grid cell. Positions are saved in
   `$XDG_STATE_HOME/polaris/desktop-icons.tsv`.
 - **Select:** click selects; drag on empty space draws a rubberband; `Shift`/`Ctrl`
@@ -301,6 +302,34 @@ keymap for all keyboards. Over IPC: `polaris-ctl keyboard-layout` prints
 (1-based), `keyboard_layout_count` and `keyboard_layouts`. Reloading the config keeps the
 active layout if it is still in the list, else clamps to the last entry.
 
+### Default apps
+
+`open-path` (desktop icons, context menus and `polaris-ctl open-path`) can route
+documents to your own commands instead of `xdg-open`:
+
+- `default_browser` — opened for web documents (`.html`, `.htm`, `.xhtml`, `.xht`).
+- `default_file_manager` — opened for directories.
+- `default_editor` — opened for text files: common text, source, config and document
+  extensions (`.txt`, `.md`, `.c`, `.json`, `.toml`, `.sh`, …), well-known names such
+  as `README`, `LICENSE` or `Makefile`, and — for unknown extensions and empty files —
+  a bounded 512-byte sniff that accepts text-like content without NUL/control bytes.
+  Known images, audio/video, archives, PDFs and office files are never sniffed.
+
+Each value is a command line with optional arguments, for example
+`default_browser = firefox --new-window` or `default_editor = "code" --wait`. It is
+split without a shell (quotes and backslash escapes work) and the opened path is
+appended as one separate argument, so spaces, quotes or `$(...)` in file names are
+harmless. Defaults are empty, meaning `xdg-open` is used exactly as before. If the
+configured program is missing from `PATH`, Polaris logs a warning and falls back to
+`xdg-open` for that file.
+
+Set them in the config file, or with
+`polaris-ctl set-config default_browser "firefox --new-window"`. Set an empty value
+(`polaris-ctl set-config default_editor ""`) to clear one. Commands must be a single
+line under 256 characters; invalid values are rejected and leave the old value in place.
+`.desktop` files keep running their `Exec` line (and `Terminal=true` keeps using the
+`terminal` key).
+
 ### Night light
 
 - `night_light = off|on|auto` (default `off`): `on` always draws the warm layer,
@@ -356,6 +385,9 @@ active layout if it is still in the list, else clamps to the last entry.
 - `.desktop` files are discovered using the standard XDG data directories
   (`$XDG_DATA_HOME/applications`, `$XDG_DATA_DIRS/applications`); `.desktop` entries with
   `Exec` lines are launched without a shell.
+- Default applications for `open-path`: `default_browser`, `default_file_manager` and
+  `default_editor` (see [Default apps](#default-apps)); unset or missing commands fall
+  back to `xdg-open`.
 
 ## Configuration reference
 
@@ -369,7 +401,10 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | Key | Default | Notes |
 | --- | --- | --- |
 | `modifier` | `super` (nested `alt`) | modifier for keybinds |
-| `terminal` | `foot` | command for `Super+Enter` |
+| `terminal` | `foot` | command for `Super+Enter` and `Terminal=true` desktop entries |
+| `default_browser` | empty | command for HTML files opened via `open-path` (`xdg-open` when empty) |
+| `default_file_manager` | empty | command for folders opened via `open-path` |
+| `default_editor` | empty | command for text files opened via `open-path` |
 | `bar_height` / `bar_position` / `bar_alignment` | `32` / `bottom` / `center` | bar size, edge and content alignment |
 | `ui_scale` | `1.0` | UI scale 0.75–2.0; affects bar, launcher, panel, desktop, OSD, settings |
 | `gaps` | `6` | tiling gap in logical pixels |
@@ -415,7 +450,7 @@ polaris-ctl clipboard [--json] | clipboard-view | clipboard-set <index> | clipbo
 polaris-ctl keyboard-layout [next | set <index|name>]
 polaris-ctl night-light [on|off|auto | temp <1500-6500>]
 polaris-ctl screenshot [path] | screenshot-area [path]
-polaris-ctl set-config <key> <value> | reload
+polaris-ctl set-config <key> <value> | reload   (empty value clears default_* keys)
 polaris-ctl power logout|suspend|reboot|poweroff --yes
 polaris-ctl subscribe                # live event stream
 polaris-ctl quit                     # same as power logout --yes

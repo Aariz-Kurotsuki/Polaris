@@ -61,6 +61,11 @@ another cairo + pango + wl_shm xdg-shell helper client drawn from `src/ui`, and 
 compositor-owned selection source uses only wlroots/wayland-server already linked into
 `polaris`.
 
+Default applications (Phase C8) add no dependency: `src/common/apps.c` is pure C
+(extension/name tables, a bounded `fread` sniff and `stat`), and spawning reuses the
+existing `fork`/`execvp` command-line splitter in the compositor. No MIME database
+library or `xdg-mime` call is required; `xdg-open` stays the fallback.
+
 Night light (Phase C7) adds no dependency and no runtime helper: it is a
 `wlr_scene_rect` in the existing scene graph, uses the already linked `libm` for its
 blackbody fit and a wlroots event-loop timer for the `auto` schedule. No external tool,

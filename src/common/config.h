@@ -12,6 +12,11 @@
 struct pconfig {
 	char modifier[16];          /* auto | super | alt */
 	char terminal[256];
+	/* Default applications: command lines (argv is split without a shell).
+	 * Empty means unset, so open-path falls back to xdg-open. */
+	char default_browser[256];
+	char default_file_manager[256];
+	char default_editor[256];
 	int bar_height;
 	char bar_position[8];       /* bottom | top */
 	char bar_alignment[8];      /* center | left | right */

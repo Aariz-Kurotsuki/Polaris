@@ -1,6 +1,6 @@
 # Polaris next plan
 
-Updated after Round 2 Phase C7 (night light overlay with auto schedule; C1–C6 done).
+Updated after Round 2 Phase C8 (default apps routing; C1–C7 done).
 Ranked by value divided by risk; each item is small, tested headless with isolated
 HOME/XDG under /tmp, then committed and pushed.
 
@@ -22,7 +22,11 @@ HOME/XDG under /tmp, then committed and pushed.
    `night_light_temp = 1500..6500`, `night_light_from`/`night_light_to = HH:MM`, top
    scene overlay with blackbody tint, single event-loop timer for the next auto boundary,
    `polaris-ctl night-light [on|off|auto|temp <K>]`, state fields, tint hidden from
-   screenshots). Remaining: default apps; password prompt agent; idle/lock only if safely
+   screenshots); C8 default apps (`default_browser`, `default_file_manager`,
+   `default_editor` command lines routed by `open-path` via directory/browser/text
+   classification in `src/common/apps.c` with a bounded text sniff for unknown names,
+   no-shell argv split, `xdg-open` fallback, warning on missing program, empty value
+   clears via `set-config`). Remaining: password prompt agent; idle/lock only if safely
    testable; login session entry (not installed); snap assist, Alt+Tab previews,
    drag-and-drop, multi-monitor, emoji picker. (Autostart exists from M4; extend if
    needed.)

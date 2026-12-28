@@ -18,6 +18,24 @@ static void copy_str(char *dst, size_t cap, const char *src) {
 	snprintf(dst, cap, "%s", src);
 }
 
+/* Copies a command line if it is short enough and has no control characters.
+ * An empty value is valid and means "unset". The destination is untouched on
+ * failure. */
+static bool single_line_command(const char *value, char *dst, size_t cap) {
+	if (!value || !dst || cap == 0)
+		return false;
+	size_t len = strlen(value);
+	if (len >= cap)
+		return false;
+	for (size_t i = 0; i < len; i++) {
+		unsigned char ch = (unsigned char)value[i];
+		if (ch < 0x20 || ch == 0x7f)
+			return false;
+	}
+	memcpy(dst, value, len + 1);
+	return true;
+}
+
 void pconfig_defaults(struct pconfig *c) {
 	memset(c, 0, sizeof(*c));
 	copy_str(c->modifier, sizeof(c->modifier), "auto");
@@ -223,6 +241,16 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	} else if (strcmp(key, "terminal") == 0) {
 		if (*value)
 			copy_str(c->terminal, sizeof(c->terminal), value);
+	} else if (strcmp(key, "default_browser") == 0 ||
+	           strcmp(key, "default_file_manager") == 0 ||
+	           strcmp(key, "default_editor") == 0) {
+		char *dst = strcmp(key, "default_browser") == 0 ? c->default_browser :
+		            strcmp(key, "default_file_manager") == 0 ? c->default_file_manager :
+		            c->default_editor;
+		if (!single_line_command(value, dst, 256)) {
+			LOG_WARN("config: invalid %s (single-line command under 256 chars)", key);
+			return false;
+		}
 	} else if (strcmp(key, "bar_height") == 0) {
 		c->bar_height = parse_int(value, c->bar_height, 16, 96);
 	} else if (strcmp(key, "bar_position") == 0) {
@@ -370,6 +398,9 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 		return false;
 	if (strcmp(key, "modifier") == 0) copy_str(out, cap, c->modifier);
 	else if (strcmp(key, "terminal") == 0) copy_str(out, cap, c->terminal);
+	else if (strcmp(key, "default_browser") == 0) copy_str(out, cap, c->default_browser);
+	else if (strcmp(key, "default_file_manager") == 0) copy_str(out, cap, c->default_file_manager);
+	else if (strcmp(key, "default_editor") == 0) copy_str(out, cap, c->default_editor);
 	else if (strcmp(key, "bar_height") == 0) snprintf(out, cap, "%d", c->bar_height);
 	else if (strcmp(key, "bar_position") == 0) copy_str(out, cap, c->bar_position);
 	else if (strcmp(key, "bar_alignment") == 0) copy_str(out, cap, c->bar_alignment);

@@ -94,7 +94,10 @@ and `clipboard-view` previews are not written to disk; `state.json` keeps only
 | --- | --- | --- |
 | `keybinds` | defaults | override action keys: `action=key;...` (see below) |
 | `modifier` | `super` (nested: `alt`) | modifier for key bindings |
-| `terminal` | `foot` | terminal command for `Super+Enter` |
+| `terminal` | `foot` | terminal command for `Super+Enter` and `Terminal=true` desktop entries |
+| `default_browser` | empty | command line for HTML documents opened with `open-path`; empty = `xdg-open` |
+| `default_file_manager` | empty | command line for directories opened with `open-path`; empty = `xdg-open` |
+| `default_editor` | empty | command line for text files opened with `open-path`; empty = `xdg-open` |
 | `bar_height` | `32` | bar height in logical pixels before `ui_scale` |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |
@@ -120,6 +123,11 @@ and `clipboard-view` previews are not written to disk; `state.json` keeps only
 | `night_light_temp` | `3500` | colour temperature in Kelvin, clamped to 1500–6500 (lower is warmer; 6500 is neutral) |
 | `night_light_from` | `19:00` | start of the `auto` window, `HH:MM` local time (normalized to two-digit hour) |
 | `night_light_to` | `07:00` | end of the `auto` window; may be earlier than `from` to wrap midnight; equal to `from` disables |
+
+Default-app commands are single-line strings under 256 characters; arguments are split
+like a shell (quotes and backslash escapes) and the opened path is appended as its own
+argument, never interpreted by a shell. `polaris-ctl set-config <key> ""` clears one
+back to the `xdg-open` fallback; invalid values are rejected without changing anything.
 
 
 ## Configurable actions

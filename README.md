@@ -84,8 +84,9 @@ Polaris is designed to be a quiet neighbour in a multi-WM machine:
 `polaris-desktop` is started automatically by the compositor and covers the work area below
 windows. It shows the files and folders of `~/Desktop` in a grid:
 
-- Double-click or Return opens an item (`.desktop` entries run their `Exec` line; folders and
-  other files go through `xdg-open`).
+- Double-click or Return opens an item (`.desktop` entries run their `Exec` line; other
+  items use the configured `default_file_manager` / `default_browser` / `default_editor`
+  when set, otherwise `xdg-open`).
 - Drag an icon to move it; icons snap to the nearest free grid cell and their positions are
   saved in `$XDG_STATE_HOME/polaris/desktop-icons.tsv`. New items fill the first free cell
   without reshuffling existing icons.
@@ -187,6 +188,15 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   tint so pictures keep natural colours (`POLARIS_SCREENSHOT_TINT=1` keeps it for
   tests). The overlay lifts blacks slightly at the warmest settings; a true display
   colour transform can replace it in the look pass.
+- **Default apps** — `default_browser`, `default_file_manager` and `default_editor`
+  (command lines with optional arguments, empty by default) pick what `open-path`
+  launches for web documents (`.html`, `.htm`, `.xhtml`, `.xht`), directories, and text
+  files (common source/config/document extensions, well-known names such as `README` or
+  `Makefile`, and a bounded 512-byte text sniff for unknown extensions and empty files).
+  The path is appended as one argv element after splitting the command without a shell.
+  Known media/binary types, missing files and anything unclassified still go to
+  `xdg-open`; a configured program that is not on `PATH` logs a warning and falls back
+  to `xdg-open` too. `set-config default_browser ""` clears a default.
 - **Idle** — `idle_timeout = seconds` (0 = off). After that many seconds without input
   the compositor sets `"idle": true` in `state.json` (and `false` again on activity or
   when disabled with `idle_timeout = 0`).

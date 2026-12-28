@@ -109,7 +109,7 @@ err <message>
 
 Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cmd...>`,
 `panel [quicksettings|calendar|close]`, `showdesktop [on|off|toggle]`,
-`open-path <path>`, `terminal`,
+`open-path <path>` (default-app routing, see Desktop), `terminal`,
 `menu-pin <desktop-id>`, `menu-window <id>`, `menu-taskbar`, `menu-tray`, `menu-clock`,
 `menu-close`,
 `pin-order <desktop-id>...`,
@@ -223,8 +223,14 @@ keys or invalid values with `unknown config key or invalid value`.
   nearest free grid cell; rubberband, Shift/Ctrl click selection; type-ahead; Ctrl+A/C/X/V,
   F2, Delete, Shift+Delete, Return, Esc. Copy/paste duplicates files and folders recursively
   with ` (copy)` names. Opening sends `open-path <path>` to the compositor: `.desktop` files
-  are parsed and run via fork/exec (Terminal=true wraps the configured terminal with `-e`),
-  everything else runs `xdg-open`. Trash implements the freedesktop Trash specification
+  are parsed and run via fork/exec (Terminal=true wraps the configured terminal with `-e`).
+  Other items are classified by `src/common/apps.c` — directory, browser document,
+  editor text (extension/name tables plus a bounded 512-byte text sniff for unknown
+  names, never for known media/binary extensions) or other — and routed to
+  `default_file_manager`, `default_browser`, `default_editor` when configured; a command
+  line is split without a shell and the path appended as its own argv element. Unset or
+  unavailable programs fall back to `xdg-open` (with a warning for a missing program).
+  Trash implements the freedesktop Trash specification
   (`.trashinfo` with `Path`/`DeletionDate`, collision-safe names, cross-filesystem move);
   delete and permanent delete open an in-surface confirmation dialog; results show in a
   toast. The desktop right-click menu is drawn in the desktop surface.

@@ -817,7 +817,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 		else
 			client_err(c, err[0] ? err : "screenshot area failed");
 	} else if (strcmp(cmd, "set-config") == 0) {
-		if (argc < 3) {
+		if (argc < 2) {
 			client_err(c, "usage: set-config <key> <value>");
 		} else {
 			const char *tail = ipc_tail(orig, 2);

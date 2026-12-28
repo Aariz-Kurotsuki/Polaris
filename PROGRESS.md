@@ -720,3 +720,51 @@
   follows the layout box like the background rect), `ui_scale` > 1, nested session,
   hardware-cursor tinting (not tinted by design with an overlay), and ASan/UBSan (skipped
   to keep disk/CPU load low per user request).
+
+- **Round 2 Phase C8 — default apps (verified)**: new config keys `default_browser`,
+  `default_file_manager` and `default_editor` (command lines, empty by default = unset,
+  single line under 256 chars, control characters rejected; invalid values leave the old
+  value untouched; empty clears). New pure module `src/common/apps.h` / `apps.c` (added to
+  `COMMON_SRCS` and unit-tested in new `tests/test_apps.c`): name-based classification
+  (directory; browser for html/htm/xhtml/xht; editor for common text/source/config
+  extensions and well-known names like Makefile/README/LICENSE; known media/binary/office
+  types are never sniffed), bounded 512-byte text sniff for unknown extensions and empty
+  files (NUL, control bytes, ESC, DEL, `%PDF-`, `%!PS` → other), `stat()` handling for
+  non-regular files, and stable kind names. `server_open_path()` now routes directories →
+  `default_file_manager`, browser documents → `default_browser`, text → `default_editor`
+  (desktop icons/context menus and IPC `open-path` both go through it); `.desktop` entries
+  keep running their Exec line (Terminal=true still wraps `terminal -e`). A configured
+  command is split without a shell with the existing quote/escape splitter and the path is
+  appended as one argv element (spaces/quotes/`$(...)` safe); if the program is not on
+  `PATH` or spawning fails, a warning is logged and `xdg-open` is used as fallback. Unset
+  apps behave exactly as before (`xdg-open`). IPC `set-config` now accepts a missing value
+  (`argc >= 2`) so `set-config default_editor ""` clears a default (keys that reject empty
+  values still error). No new library, daemon, tool or `xdg-mime` call.
+  Docs updated: README, `docs/keybinds.md` (config table + clearing/validation notes),
+  `docs/user-guide.md` (new Default apps section, desktop Open, autostart/defaults,
+  config table, CLI), `docs/architecture.md` (open-path routing, IPC list),
+  `docs/dependencies.md` (no new dependency), `NEXT_PLAN.md`.
+  Verified: incremental `make -j1` clean `-Werror`; `make -j1 test` ALL TESTS PASSED (new
+  `test_apps`: name table incl. case-insensitivity, dot-files, well-known names,
+  binary/media types, sniffing text/empty/NUL/control/ESC/PDF/PS, path classification
+  against temp files/dir/missing; new `test_config` checks: defaults empty, commands with
+  args/quotes, format_value, overlong/control rejection leaving value intact, 255-char
+  boundary, empty clears). New sandboxed headless `/tmp/polaris/test-openapps.sh`
+  PASS=65 FAIL=0 with fake logging apps in PATH: unset defaults → xdg-open for
+  html/txt/folder, `.desktop` Terminal=true → `terminal -e ...` and plain Exec unchanged,
+  missing path error; `set-config` sets browser with args (`--profile work --new-window`),
+  file manager and editor and persists them to the config file; routing verified per class
+  (html → browser exact argv, weird path with spaces/quotes/`$(x)` passed as one exact
+  argument, txt/README/empty/text `.xyzzy` → editor, binary `.xyzzy` and png → xdg-open,
+  folder → file manager, Terminal=true unaffected); missing configured program logs
+  "not found; falling back to xdg-open" and xdg-open receives the path; empty value clears
+  only that default (others unchanged) and writes `default_editor = ` to config; overlong
+  and unknown keys rejected with error and config unchanged; config-file reload applied
+  new values (and cleared file manager fell back), overlong config line logged
+  "invalid default_editor" and fell back safely while the browser remained; no
+  sanitizer/assert/segfault log lines; exit 0. Light bench
+  `/tmp/polaris/bench-light.py` clean: idle CPU 0.000% polaris/desktop, 0.083% bar (one
+  tick in 12 s), compositor PSS ~9.8 MB, total PSS ~22.4 MB after 60 cycles, 0
+  crash/sanitizer lines, rc 0. NOT verified: real browser/file-manager/editor binaries
+  (tests use fake commands), nested session, real DRM/multi-monitor, ASan/UBSan (skipped
+  for HDD), and a dedicated Settings UI for default apps (planned for Phase D).

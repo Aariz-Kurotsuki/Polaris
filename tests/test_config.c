@@ -197,6 +197,47 @@ int main(void) {
 	CHECK(pconfig_night_next_change(1140, 420, 420, 30) == (1140 - 420) * 60 - 30);
 	CHECK(pconfig_night_next_change(600, 600, 100, 0) == -1);
 
+	/* Default applications: command lines are optional, validated, and can be
+	 * cleared with an empty value. */
+	pconfig_defaults(&c);
+	CHECK_STR(c.default_browser, "");
+	CHECK_STR(c.default_file_manager, "");
+	CHECK_STR(c.default_editor, "");
+	CHECK(pconfig_apply_kv(&c, "default_browser", "firefox --new-window") == true);
+	CHECK_STR(c.default_browser, "firefox --new-window");
+	CHECK(pconfig_apply_kv(&c, "default_file_manager", "thunar") == true);
+	CHECK_STR(c.default_file_manager, "thunar");
+	CHECK(pconfig_apply_kv(&c, "default_editor", "'my editor' --wait") == true);
+	CHECK_STR(c.default_editor, "'my editor' --wait");
+	CHECK(pconfig_format_value(&c, "default_browser", val, sizeof(val)) && strcmp(val, "firefox --new-window") == 0);
+	CHECK(pconfig_format_value(&c, "default_file_manager", val, sizeof(val)) && strcmp(val, "thunar") == 0);
+	CHECK(pconfig_format_value(&c, "default_editor", val, sizeof(val)) && strcmp(val, "'my editor' --wait") == 0);
+	/* Invalid values leave the previous value untouched. */
+	char toolong[300];
+	memset(toolong, 'x', sizeof(toolong) - 1);
+	toolong[sizeof(toolong) - 1] = 0;
+	CHECK(pconfig_apply_kv(&c, "default_browser", toolong) == false);
+	CHECK_STR(c.default_browser, "firefox --new-window");
+	CHECK(pconfig_apply_kv(&c, "default_browser", "fire\tfox") == false);
+	CHECK(pconfig_apply_kv(&c, "default_browser", "fire\nfox") == false);
+	CHECK_STR(c.default_browser, "firefox --new-window");
+	CHECK(pconfig_apply_kv(&c, "default_editor", "wrap\001ped") == false);
+	CHECK_STR(c.default_editor, "'my editor' --wait");
+	/* A 255-character value fits; 256 does not. */
+	memset(toolong, 'a', 255);
+	toolong[255] = 0;
+	CHECK(pconfig_apply_kv(&c, "default_browser", toolong) == true);
+	CHECK(strlen(c.default_browser) == 255);
+	memset(toolong, 'a', 256);
+	toolong[256] = 0;
+	CHECK(pconfig_apply_kv(&c, "default_browser", toolong) == false);
+	/* Empty clears back to "unset" (xdg-open fallback). */
+	CHECK(pconfig_apply_kv(&c, "default_browser", "") == true);
+	CHECK_STR(c.default_browser, "");
+	CHECK(pconfig_apply_kv(&c, "default_file_manager", "") == true);
+	CHECK_STR(c.default_file_manager, "");
+	CHECK(pconfig_format_value(&c, "default_file_manager", val, sizeof(val)) && strcmp(val, "") == 0);
+
 	unlink(path);
 	rmdir(dir);
 	TEST_MAIN_END();
