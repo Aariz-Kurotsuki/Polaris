@@ -110,6 +110,83 @@ static struct wlr_scene_tree *layer_tree_for(struct polaris_server *s, uint32_t 
 	}
 }
 
+struct popup_constrain_ctx {
+	struct wlr_box box;
+	struct wlr_xdg_popup *popup;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	struct wl_listener new_popup;
+	bool commit_attached;
+	bool done;
+};
+
+static void popup_constrain_destroy(struct wl_listener *listener, void *data);
+static void popup_constrain_new_popup(struct wl_listener *listener, void *data);
+
+static void popup_constrain_detach(struct popup_constrain_ctx *ctx) {
+	if (ctx->commit_attached) {
+		wl_list_remove(&ctx->commit.link);
+		ctx->commit_attached = false;
+	}
+}
+
+static void popup_constrain_apply(struct popup_constrain_ctx *ctx) {
+	if (!ctx || ctx->done || !ctx->popup || !ctx->popup->base)
+		return;
+	if (!ctx->popup->base->initialized)
+		return;
+	ctx->done = true;
+	popup_constrain_detach(ctx);
+	if (ctx->box.width > 0 && ctx->box.height > 0)
+		wlr_xdg_popup_unconstrain_from_box(ctx->popup, &ctx->box);
+}
+
+static void popup_constrain_commit(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct popup_constrain_ctx *ctx = wl_container_of(listener, ctx, commit);
+	popup_constrain_apply(ctx);
+}
+
+static void popup_constrain_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct popup_constrain_ctx *ctx = wl_container_of(listener, ctx, destroy);
+	popup_constrain_detach(ctx);
+	wl_list_remove(&ctx->new_popup.link);
+	wl_list_remove(&ctx->destroy.link);
+	free(ctx);
+}
+
+static void popup_constrain_new_popup(struct wl_listener *listener, void *data) {
+	struct popup_constrain_ctx *ctx = wl_container_of(listener, ctx, new_popup);
+	struct wlr_xdg_popup *child = data;
+	if (!ctx || !child)
+		return;
+	server_popup_new(child, &ctx->box);
+}
+
+void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_box) {
+	if (!popup || !popup->base || !popup->base->surface || !root_box)
+		return;
+	if (root_box->width <= 0 || root_box->height <= 0)
+		return;
+	struct popup_constrain_ctx *ctx = xcalloc(1, sizeof(*ctx));
+	if (!ctx)
+		return;
+	ctx->popup = popup;
+	ctx->box = *root_box;
+	ctx->destroy.notify = popup_constrain_destroy;
+	wl_signal_add(&popup->base->events.destroy, &ctx->destroy);
+	ctx->new_popup.notify = popup_constrain_new_popup;
+	wl_signal_add(&popup->base->events.new_popup, &ctx->new_popup);
+	if (popup->base->initialized) {
+		popup_constrain_apply(ctx);
+		return;
+	}
+	ctx->commit.notify = popup_constrain_commit;
+	wl_signal_add(&popup->base->surface->events.commit, &ctx->commit);
+	ctx->commit_attached = true;
+}
+
 static void layer_popup_new(struct wl_listener *listener, void *data) {
 	struct layer_ctx *ctx = wl_container_of(listener, ctx, new_popup);
 	struct wlr_xdg_popup *popup = data;
@@ -123,11 +200,13 @@ static void layer_popup_new(struct wl_listener *listener, void *data) {
 	if (!wo)
 		return;
 	struct wlr_box ob = server_output_box(ctx->server, wo);
+	int lx = 0, ly = 0;
+	if (ctx->scene && ctx->scene->tree)
+		wlr_scene_node_coords(&ctx->scene->tree->node, &lx, &ly);
 	struct wlr_box box = {
-		.x = 0, .y = 0, .width = ob.width, .height = ob.height,
+		.x = ob.x - lx, .y = ob.y - ly, .width = ob.width, .height = ob.height,
 	};
-	if (box.width > 0 && box.height > 0)
-		wlr_xdg_popup_unconstrain_from_box(popup, &box);
+	server_popup_new(popup, &box);
 }
 
 static void layer_configure(struct layer_ctx *ctx) {

@@ -1231,3 +1231,15 @@
   refreshed with `sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions`
   and the headless login-session smoke test re-run (PASS=19 FAIL=0). Rebuilt bar binary
   installed; docs (benchmarks + this checkpoint) updated; no dependency added.
+
+- **Popup crash fix (2026-12-29)**: diagnosed the SIGABRT from coredump 3459600 as a
+  Polaris bug rather than a hardware fault: `handle_new_popup()` in `wm.c` called
+  `wlr_xdg_popup_unconstrain_from_box()` immediately, but wlroots 0.20 asserts when the
+  popup's xdg surface is not yet initialized (same deferred-configure rule already
+  handled for toplevels and decorations). Added `server_popup_new()` in `xdg.c` which
+  defers unconstraining until the popup surface's first commit, recurses into child
+  popups and cleans up its listeners on destroy; `wm.c` and layer-shell popups use it,
+  and the layer-shell constraint box is now offset by the layer scene position. Verified
+  with a standalone client (`/tmp/opencode/popup`): popup created, compositor stayed
+  alive, clean exit rc 0. Rebuilt `make -j1` clean. **UNVERIFIED:** the real user
+  session until the new binary is installed (command in MORNING.md).

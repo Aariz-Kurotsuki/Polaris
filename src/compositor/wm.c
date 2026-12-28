@@ -850,8 +850,7 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
 		.width = ob.width,
 		.height = ob.height,
 	};
-	if (box.width > 0 && box.height > 0)
-		wlr_xdg_popup_unconstrain_from_box(popup, &box);
+	server_popup_new(popup, &box);
 }
 
 struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr_xdg_toplevel *xdg) {
