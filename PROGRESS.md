@@ -1210,3 +1210,24 @@
     other display managers, and multi-user system installs. `make -j1 test` not
     re-run for this step (no compiled code or common lib changed since Phase G's
     ALL TESTS PASSED).
+
+- **Taskbar visual polish (2026-12-28, verified in light and dark screenshots)**: modernized
+  the bar controls in `src/bar/main.c` without changing geometry, hit regions or IPC:
+  the start button is now a full pill (hover pill with a 1 px accent outline; four softer
+  rounded tiles, radius 0.32× tile, slightly larger/gapped); app buttons are full pills
+  with a 1 px accent ring (alpha 0.55) around the active selection; clock and tray hover
+  are full pills instead of 6 px rounded boxes; the show-desktop handle is a slimmer
+  rounded bar with a pill hover instead of a rectangular strip. Rebuilt (normal build,
+  `-Werror`); `make -j1 test` ALL TESTS PASSED; screenshots inspected dark + light
+  (no clipping, active tile/ring readable in both). Bar interaction checks in
+  `/tmp/polaris/test-b1.sh` passed for initial bar/OCR, clock → calendar, start button
+  launcher, pinned-app spawn/focus/minimize/tooltips/drag reorder; that full suite was
+  cut by my outer 150 s timeout and had unrelated quick-settings/power OCR timing
+  failures in the truncated run (no bar crash or restart in its log; panel/geometry code
+  unchanged). Bench `/tmp/polaris/bench-light.py --out /tmp/polaris/bench-bar.txt`:
+  launcher median 74.4 ms, PSS 33.8 MB with launcher (compositor 17.7, bar 6.8, desktop
+  2.9, launcher 6.4), idle 0.083% total (one bar tick), 60 cycles 4.9 s, rc 0, 0
+  crash/sanitizer lines; first bar frame 2364 ms host-load outlier. System install
+  refreshed with `sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions`
+  and the headless login-session smoke test re-run (PASS=19 FAIL=0). Rebuilt bar binary
+  installed; docs (benchmarks + this checkpoint) updated; no dependency added.

@@ -911,12 +911,13 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 	double sd_x = width - sd_w;
 	bool hov_sd = st->hover_type == HIT_SHOWDESK;
 	if (hov_sd) {
+		double ph = bar_h - 8.0 * sc;
 		pui_rgba(cr, st->theme.bg_alt);
-		cairo_rectangle(cr, sd_x, strip_top + border, sd_w, bar_h - 2.0 * border);
+		pui_rrect(cr, sd_x + 1.0 * sc, cy - ph / 2.0, sd_w - 2.0 * sc, ph, ph * 0.5);
 		cairo_fill(cr);
 	}
 	pui_rgba(cr, hov_sd ? st->theme.accent : st->theme.border);
-	double hw = 2.0 * sc, hh = fmin(14.0 * sc, bar_h * 0.45);
+	double hw = 2.5 * sc, hh = fmin(15.0 * sc, bar_h * 0.44);
 	pui_rrect(cr, sd_x + (sd_w - hw) / 2.0, cy - hh / 2.0, hw, hh, hw / 2.0);
 	cairo_fill(cr);
 	add_hit(st, sd_x, strip_top, sd_w, bar_h, HIT_SHOWDESK, 0);
@@ -931,8 +932,9 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 	double clock_x = right_edge - clock_w;
 	if (clock_x > width * 0.35) {
 		if (st->hover_type == HIT_CLOCK) {
+			double ch = bar_h - 8.0 * sc;
 			pui_rgba(cr, st->theme.bg_alt);
-			pui_rrect(cr, clock_x, strip_top + 4.0 * sc, clock_w, bar_h - 8.0 * sc, 6.0 * sc);
+			pui_rrect(cr, clock_x, cy - ch / 2.0, clock_w, ch, ch * 0.5);
 			cairo_fill(cr);
 		}
 		pui_draw_text(cr, font, sc, clock_txt, clock_x, strip_top, clock_w, bar_h,
@@ -960,8 +962,9 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 			break;
 		bool hov = st->hover_type == HIT_TRAY && st->hover_index == i;
 		if (hov) {
+			double th2 = bar_h - 8.0 * sc;
 			pui_rgba(cr, st->theme.bg_alt);
-			pui_rrect(cr, ix, strip_top + 4.0 * sc, iw, bar_h - 8.0 * sc, 6.0 * sc);
+			pui_rrect(cr, ix, cy - th2 / 2.0, iw, th2, th2 * 0.5);
 			cairo_fill(cr);
 		}
 		pui_draw_text(cr, font, sc, tray_items[i], ix + 8.0 * sc, strip_top, tw, bar_h,
@@ -1029,23 +1032,28 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 	if (cluster_x + cluster_w > cluster_limit)
 		cluster_x = pad;
 
-	/* Start button: four rounded tiles in the accent colour. */
+	/* Start button: a rounded pill with four soft tiles in the accent colour. */
+	double pill_r = btn_h * 0.5;
 	double sx = cluster_x;
 	bool hov_start = st->hover_type == HIT_START;
 	if (hov_start) {
 		pui_rgba(cr, st->theme.bg_alt);
-		pui_rrect(cr, sx, btn_y, start_w, btn_h, 6.0 * sc);
+		pui_rrect(cr, sx, btn_y, start_w, btn_h, pill_r);
 		cairo_fill(cr);
+		pui_rgba(cr, st->theme.accent);
+		cairo_set_line_width(cr, 1.0 * sc);
+		pui_rrect(cr, sx + 0.5 * sc, btn_y + 0.5 * sc, start_w - sc, btn_h - sc, pill_r - 0.5 * sc);
+		cairo_stroke(cr);
 	}
-	double sq = btn_h * 0.34;
-	double ig = fmax(1.5 * sc, sq * 0.20);
+	double sq = btn_h * 0.35;
+	double ig = fmax(1.5 * sc, sq * 0.22);
 	double total = 2.0 * sq + ig;
 	double ox = sx + (start_w - total) / 2.0;
 	double oy = cy - total / 2.0;
 	pui_rgba(cr, st->theme.accent);
 	for (int r = 0; r < 2; r++) {
 		for (int c = 0; c < 2; c++) {
-			pui_rrect(cr, ox + c * (sq + ig), oy + r * (sq + ig), sq, sq, sq * 0.24);
+			pui_rrect(cr, ox + c * (sq + ig), oy + r * (sq + ig), sq, sq, sq * 0.32);
 			cairo_fill(cr);
 		}
 	}
@@ -1069,8 +1077,16 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 		}
 		if (it->active || hov) {
 			pui_rgba(cr, it->active ? st->theme.selection : st->theme.bg_alt);
-			pui_rrect(cr, bx, by, bw, bh, 6.0 * sc);
+			pui_rrect(cr, bx, by, bw, bh, pill_r);
 			cairo_fill(cr);
+			if (it->active) {
+				double ar, ag, ab, aa;
+				ptheme_rgba(st->theme.accent, &ar, &ag, &ab, &aa);
+				cairo_set_source_rgba(cr, ar, ag, ab, aa * 0.55);
+				cairo_set_line_width(cr, 1.0 * sc);
+				pui_rrect(cr, bx + 0.5 * sc, by + 0.5 * sc, bw - sc, bh - sc, pill_r - 0.5 * sc);
+				cairo_stroke(cr);
+			}
 		}
 		double dim = (it->minimized || it->other_ws) ? 0.55 : (dragging ? 0.4 : 1.0);
 		/* Real app icon from the icon theme when one is available, cached per

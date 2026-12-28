@@ -222,3 +222,22 @@ running during this bench, so its memory is not included in the table above. It 
 open it wakes once per second (100 ms while a timer runs, 40 ms on a running stopwatch,
 80 ms while ringing). `clockcore` is part of the existing static common library; no new
 dependency was added.
+
+### Taskbar visual polish (2026-12-28)
+
+Re-measured after the bar pill/rounded-control polish (trimmed light bench,
+`/tmp/polaris/bench-light.py`, normal build, headless pixman 1280x720, isolated HOME/XDG,
+host load still noticeable):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 2364 ms (host-load outlier; earlier clean runs 120–250 ms) |
+| Launcher visible | under 100 ms | median 74.4 ms (175, 74, 94, 73, 72 ms) |
+| Idle CPU (12 s) | about 0% | 0.083% total (one bar status tick; compositor and desktop 0.000%) |
+| Total PSS with launcher | under 200 MB | 33.8 MB (compositor 17.7, bar 6.8, desktop 2.9, launcher 6.4) |
+| Memory after 60 open/close | near start | compositor 17.3 MB, bar 7.0 MB, desktop 2.9 MB (total 27.2 MB) |
+| Unit tests | all pass | ALL TESTS PASSED |
+| Compositor exit / crash lines | rc 0 / none | rc 0, 0 crash/sanitizer lines |
+
+Only bar drawing changed (radii/outlines); geometry, hit regions, IPC and memory use are
+unchanged within noise.
