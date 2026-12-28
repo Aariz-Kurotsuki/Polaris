@@ -82,6 +82,24 @@ clients using reserved app_ids:
   rects for hit testing; keyboard Up/Down/Left/Right still reaches the Theme and Palette
   rows in the table.
 
+  Display keys (`output_scale`, `xwayland`, `modifier`) use a staged model instead of
+  immediate `set-config`: `apply_value` writes into a local copy of the config and the
+  banner (`draw_display_banner`, height 60 at the top of the page, rows shifted below
+  it) shows pending state; struct fields `display_backup`, `display_dirty`,
+  `display_armed`, `display_deadline_ms`, `display_remaining` and cached button rects
+  drive it. The first edit captures `display_backup = config`. Pending **Apply** (or
+  Enter) pushes the differing keys through the old immediate path and arms a 15 s
+  deadline (`CLOCK_MONOTONIC`); while armed the banner asks "Keep these changes?" and
+  counts down (`display_remaining`). **Keep** (Apply while !dirty && armed) clears
+  armed/deadline and sets the backup to the current config; **Revert** (or Esc)
+  pushes only keys differing from the backup when armed, or just discards local edits
+  when only dirty, so a pure discard never writes the config. Editing while armed keeps
+  the backup and countdown and leaves new values staged. The main loop passes the
+  milliseconds to the next deadline (capped at 1000 ms) to `pui_app_iterate`, refreshes
+  `display_remaining` and auto-reverts at zero. `.closed` (xdg close), SIGTERM/SIGINT/
+  SIGHUP and cleanup after the loop all call `display_revert` when armed. Other pages
+  keep immediate `set-config`.
+
 Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output clients
 can use the standard protocols directly. Polaris' own IPC still provides window list,
 focus and screenshot functionality for its own clients.

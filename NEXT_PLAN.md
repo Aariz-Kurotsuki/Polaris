@@ -42,8 +42,11 @@ HOME/XDG under /tmp, then committed and pushed.
    five built-in palettes as "pellets" in Settings (Default/Cobalt/Bloom/Ember/Moss, 3
    overlapping dots per tile, inspired by the Freecode desktop palette UI, own colours),
    user theme files discovered as extra pellets, `theme`+`palette` config keys with
-   validation, unit + headless tests and full Themes docs. Still to come in D: display
-   changes with Apply / "Keep these changes?" 15 s revert.
+   validation, unit + headless tests and full Themes docs. Display page DONE: edits
+   stage locally, Apply pushes `output_scale`/`xwayland`/`modifier` and arms a 15 s
+   "Keep these changes?" countdown; Keep/Revert buttons or Enter/Esc; timeout, window
+   close and SIGTERM/SIGINT/SIGHUP revert the last kept values; pure discard writes
+   nothing; headless test passes.
 4. **Phase E — look** — glass from a prepared wallpaper blur, rounded corners, shadows,
    optional short animations; theme bases and palettes are done (D), extend if needed.
 5. **Phase F — wallpaper** — always show one; own built-in default, image picker and fit

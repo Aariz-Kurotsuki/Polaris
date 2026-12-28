@@ -886,3 +886,50 @@
   over 12 s, compositor PSS ~9.9 MB, total PSS ~22.3 MB after 60 client cycles (4.9 s),
   0 crash/sanitizer lines, compositor rc 0, first bar frame 1199.7 ms, launcher visible
   median 92.3 ms.
+
+## Checkpoint — Phase D complete: Display Apply / Keep / Revert
+
+- Goal: finish Phase D by making risky Display settings safe — staged edits, explicit
+  Apply, a 15-second "Keep these changes?" confirmation and safe rollback on any exit.
+- Workspace: `/home/artix/Projects/atlas-wm` (SHA-256, branch `main`, origin
+  `git@github.com:Aariz-Kurotsuki/Polaris.git`).
+- Decisions:
+  - Only the Display page stages; `apply_value` writes into `st->config` without IPC or
+    config write when `page == PG_DISPLAY`. First pending edit snapshots
+    `display_backup`; a no-op adjustment is ignored.
+  - `display_apply` pushes all three keys only when dirty (Apply); when armed and not
+    dirty it is Keep (clears deadline, backup = current config). Editing while armed
+    keeps both the backup and countdown and leaves the new values staged.
+  - `display_revert` pushes only differing keys when armed; when merely dirty it
+    discards locally and never touches the config file/compositor.
+  - Main loop uses the nearest deadline for its iterate timeout, refreshes the
+    remaining seconds and auto-reverts at zero. `closed_cb` (xdg close), cleanup after
+    the loop and SIGTERM/SIGINT/SIGHUP (`g_quit_signal`) revert when armed.
+  - Banner at the top of the Display page (60 px) with primary/secondary buttons and
+    cached hit rects; footer hint changes with state; while pending/armed Enter =
+    Apply/Keep and Esc = Revert (Esc no longer closes the window).
+- Files changed: `src/settings/main.c`; docs `docs/user-guide.md`, `docs/architecture.md`,
+  `NEXT_PLAN.md`, `PROGRESS.md`.
+- Verification: `make -j1` clean (`-Werror`), `make -j1 test` ALL TESTS PASSED. New
+  headless `/tmp/polaris/test-display.sh` PASS=96 FAIL=0 (the 3 OCR misses in the first
+  run were tesseract dropping the "g" in "Display changes pending"; banner screenshot
+  inspected and regex relaxed to `display changes pend` with saved OCR re-checked):
+  defaults 1.00/auto/auto; staging Output scale + XWayland writes no config and leaves
+  compositor at scale 1.00/super; Revert button and Esc discard without closing or
+  writing config; staging XWayland off + Modifier alt, Apply click -> config/compositor
+  alt, armed banner + countdown 14 -> 10 s, Keep keeps config; Apply then wait 16.5 s
+  auto-reverts to last kept values; Esc while armed reverts not closes; Enter applies
+  then Enter keeps; `polaris-ctl close` while armed reverts; SIGTERM while armed reverts
+  on exit; no crash lines in compositor or settings logs. Screenshots d1 (pending) and
+  d5 (armed, 14 s) inspected for spacing/clipping — clean.
+- NOT verified: real hardware, portal/session-bus paths, ASan/UBSan skipped for disk
+  health.
+- Bench: light bench `/tmp/polaris/bench-light.py --out /tmp/polaris/bench-display2.txt`
+  clean: idle CPU 0.000% (compositor) / 0.083% total over 12 s, compositor PSS ~10.3 MB,
+  total PSS ~25.8 MB after 60 client cycles (5.0 s), 0 crash/sanitizer lines,
+  compositor rc 0, first bar frame 141.6 ms, launcher visible median 141.5 ms. (An
+  earlier run under high host load, load average 7-10, showed 3648.9 ms / 9000 ms
+  timeouts; idle CPU, PSS and crash counts were unchanged.)
+- Next: Phase E look (glass blur, rounded corners, shadows, optional animations),
+  Phase F wallpaper, Phase G clock rebuild, Phase H mesh; modernize square taskbar and
+  notifications appearance.

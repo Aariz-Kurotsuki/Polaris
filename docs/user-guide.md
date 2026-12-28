@@ -213,7 +213,7 @@ sidebar switches between nine pages and the search box at the top filters every 
 | --- | --- |
 | Desktop | layout cards + `bar_position`, `bar_alignment`, `bar_height`, `gaps`, `tiling` |
 | Appearance | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` |
-| Display | `output_scale`, `xwayland`, `modifier` |
+| Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |
 | Input | natural scroll, tap-to-click, `keyboard_layout`, key repeat rate/delay |
 | Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
 | Apps | `pinned`, `autostart`, `terminal`, `default_browser`, `default_file_manager`, `default_editor` |
@@ -230,6 +230,24 @@ sidebar switches between nine pages and the search box at the top filters every 
   and action rows activate with `Enter`/`Space` or a click in the middle; text rows open
   an inline editor (`Enter` saves, `Esc` cancels, `Backspace` deletes); keybinding rows
   capture the next key press (`Esc` cancels).
+- **Display changes (Apply / Keep / Revert)** — editing `output_scale`, `xwayland`
+  or `modifier` on the Display page only *stages* the value: nothing is sent to the
+  compositor and no config file is written yet. A banner appears ("Display changes
+  pending") with **Apply** and **Revert** buttons; `Revert` (or `Esc`) discards the
+  staged edits without closing the window. Pressing **Apply** (or `Enter`) pushes all
+  staged values through `set-config` and starts a 15-second **"Keep these changes?"**
+  countdown; the banner shows the remaining seconds and the primary button becomes
+  **Keep changes**. Press **Keep changes** (or `Enter`) to confirm, or **Revert** (or
+  `Esc`) to roll the display keys back to the last kept values immediately. If the
+  countdown reaches zero the changes are reverted automatically. Closing the window
+  (`Esc` is captured as Revert while pending, the title-bar close button, or
+  `polaris-ctl close`) and SIGTERM/SIGINT/SIGHUP while the changes are still unconfirmed
+  also revert them. Editing another display row while the countdown is running keeps
+  the countdown and the pre-Apply backup; the new edits stay staged until the next
+  Apply. Everything else on the other pages still saves immediately.
+- **Keyboard shortcuts on Display** — while edits are pending or waiting for Keep:
+  `Enter` applies or keeps, `Esc` discards or reverts; the footer shows the active
+  hint.
 - **Search** — press `/` (or click the search box), type one or more words (`night temp`,
   `default browser`); every word must match the page, label or key. `Up`/`Down` choose a
   result, `Enter` jumps to the row on its page, `Esc`/`Backspace` clear the search.
@@ -247,15 +265,19 @@ sidebar switches between nine pages and the search box at the top filters every 
 - **System power rows** — Log out, Suspend, Reboot and Power off arm on the first
   `Enter`/click and run only on a second one; any other key or click disarms them. The
   footer shows "Press Enter again to confirm: ...".
-- **Saving** — edits are sent to the running compositor via `set-config` and written to
-  the config file; if no compositor is running the settings app writes the file
-  directly. Offline edits apply the next time Polaris starts.
+- **Saving** — edits other than Display are sent to the running compositor via
+  `set-config` and written to the config file; if no compositor is running the settings
+  app writes the file directly. Offline edits apply the next time Polaris starts.
+  Display keys are staged and written only when you press Apply (Keep merely confirms
+  the already-applied values; Revert, timeout or closing while unconfirmed restores the
+  last kept values).
 - `polaris-settings --print` prints every current setting and keybinding.
 - `polaris-settings --section Keybinds` opens the window on that section (page names are
   case-insensitive; `Notifications` is accepted for Services).
 
-`Esc` closes the window when you are not editing or searching; the title bar close
-button works too.
+`Esc` closes the window when you are not editing, searching or holding unconfirmed
+Display changes (then it discards or reverts them instead); the title bar close button
+works too.
 
 ## Media keys, OSD and services
 

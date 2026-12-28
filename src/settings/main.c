@@ -11,11 +11,13 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
@@ -238,6 +240,20 @@ struct settings_state {
 
 	/* Live night-light status line, refreshed on page entry and after changes */
 	char night_status[160];
+
+	/* Display apply / "Keep these changes?" session. Edits are staged in
+	 * st->config; display_backup is the last kept config used by Revert. */
+	struct pconfig display_backup;
+	bool display_dirty;
+	bool display_armed;
+	int64_t display_deadline_ms;
+	int display_remaining;
+	double disp_banner_y, disp_banner_h;
+	double disp_btn_primary_x, disp_btn_primary_y;
+	double disp_btn_primary_w, disp_btn_primary_h;
+	double disp_btn_revert_x, disp_btn_revert_y;
+	double disp_btn_revert_w, disp_btn_revert_h;
+	int hover_disp_btn; /* 0 none, 1 Apply/Keep, 2 Revert */
 
 	/* Layout from the last draw, used for pointer hit testing */
 	double side_w;
@@ -478,10 +494,24 @@ static void refresh_night_status(struct settings_state *st) {
 	}
 }
 
+static int64_t mono_ms(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0;
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Keys on the Display page need Apply / Keep confirmation before they are
+ * pushed to the compositor. */
+static bool is_display_key(const char *key) {
+	return key && (strcmp(key, "output_scale") == 0 ||
+		strcmp(key, "xwayland") == 0 || strcmp(key, "modifier") == 0);
+}
+
 /* Applies key=value to the local config, then pushes it to a running compositor
  * (which writes the config file and reloads live). If no compositor is reachable,
  * writes the config file directly. */
-static bool apply_value(struct settings_state *st, const char *key, const char *value) {
+static bool apply_value_now(struct settings_state *st, const char *key, const char *value) {
 	struct pconfig next = st->config;
 	if (!pconfig_apply_kv(&next, key, value)) {
 		set_message(st, "urgent", "Invalid value for %s", key);
@@ -516,6 +546,103 @@ static bool apply_value(struct settings_state *st, const char *key, const char *
 	}
 	pui_app_request_redraw(st->app);
 	return true;
+}
+
+/* Applies a value immediately, except Display keys on the Display page: those
+ * are staged in st->config only and pushed together by the Apply button. */
+static bool apply_value(struct settings_state *st, const char *key, const char *value) {
+	if (!(is_display_key(key) && st->page == PG_DISPLAY))
+		return apply_value_now(st, key, value);
+	struct pconfig next = st->config;
+	if (!pconfig_apply_kv(&next, key, value)) {
+		set_message(st, "urgent", "Invalid value for %s", key);
+		pui_app_request_redraw(st->app);
+		return false;
+	}
+	char formatted[1024];
+	if (!pconfig_format_value(&next, key, formatted, sizeof(formatted))) {
+		set_message(st, "urgent", "Cannot store %s", key);
+		pui_app_request_redraw(st->app);
+		return false;
+	}
+	char cur[1024] = "";
+	pconfig_format_value(&st->config, key, cur, sizeof(cur));
+	if (strcmp(cur, formatted) == 0) {
+		/* No-op adjustment: do not start or disturb a pending session. */
+		pui_app_request_redraw(st->app);
+		return true;
+	}
+	/* Capture the last kept config once, at the start of a pending session.
+	 * Editing again while an applied change is waiting for Keep keeps both the
+	 * backup (pre-Apply state) and the running countdown; the new values stay
+	 * staged until Apply pushes them. */
+	if (!st->display_dirty && !st->display_armed) {
+		st->display_backup = st->config;
+		st->display_remaining = 0;
+	}
+	st->display_dirty = true;
+	st->config = next;
+	set_message(st, "ok", "%s = %s - Apply or press Enter to try it", key, formatted);
+	pui_app_request_redraw(st->app);
+	return true;
+}
+
+/* Pushes the staged Display keys to the compositor, then starts the 15 s Keep
+ * countdown. Pressing Apply/Keep again while armed (Enter) confirms the change. */
+static bool display_apply(struct settings_state *st) {
+	if (!st->display_dirty) {
+		if (!st->display_armed)
+			return false;
+		/* Keep: confirm the applied change and make it the new backup. */
+		st->display_armed = false;
+		st->display_remaining = 0;
+		st->display_deadline_ms = 0;
+		st->display_backup = st->config;
+		set_message(st, "ok", "Display changes kept");
+		pui_app_request_redraw(st->app);
+		return true;
+	}
+	static const char *const keys[] = { "output_scale", "xwayland", "modifier" };
+	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		char val[1024];
+		if (pconfig_format_value(&st->config, keys[i], val, sizeof(val)))
+			apply_value_now(st, keys[i], val);
+	}
+	st->display_dirty = false;
+	st->display_armed = true;
+	st->display_deadline_ms = mono_ms() + 15000;
+	st->display_remaining = 15;
+	set_message(st, "ok", "Display changes applied - keep them?");
+	pui_app_request_redraw(st->app);
+	return true;
+}
+
+/* Restores the last kept Display keys (discards staged edits or reverts an
+ * applied change waiting for Keep) and clears the pending session. */
+static void display_revert(struct settings_state *st) {
+	struct pconfig restore = st->display_backup;
+	bool was_armed = st->display_armed;
+	/* Only touch the compositor/config file when an applied change actually
+	 * needs to be rolled back; otherwise this merely discards local edits. */
+	if (was_armed) {
+		static const char *const keys[] = { "output_scale", "xwayland", "modifier" };
+		for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+			char cur[1024] = "", want[1024] = "";
+			pconfig_format_value(&st->config, keys[i], cur, sizeof(cur));
+			if (!pconfig_format_value(&restore, keys[i], want, sizeof(want)))
+				continue;
+			if (strcmp(cur, want) != 0)
+				apply_value_now(st, keys[i], want);
+		}
+	}
+	st->config = restore;
+	st->display_dirty = false;
+	st->display_armed = false;
+	st->display_remaining = 0;
+	st->display_deadline_ms = 0;
+	set_message(st, "ok", was_armed ? "Display changes reverted" : "Display edits discarded");
+	if (st->app)
+		pui_app_request_redraw(st->app);
 }
 
 static void apply_keybinds(struct settings_state *st) {
@@ -571,6 +698,7 @@ static void goto_page(struct settings_state *st, int page) {
 	st->hover_result = -1;
 	st->hover_tcard = -1;
 	st->hover_pellet = -1;
+	st->hover_disp_btn = 0;
 	st->editing_key[0] = 0;
 	st->capturing_action[0] = 0;
 	st->confirm_action[0] = 0;
@@ -1307,6 +1435,10 @@ static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int h
 		const char *hint;
 		if (st->search_focus || st->search[0])
 			hint = "Type to filter   Up/Down choose   Enter open   Esc clear";
+		else if (st->page == PG_DISPLAY && st->display_dirty)
+			hint = "Enter apply   Esc revert   click Apply or Revert";
+		else if (st->page == PG_DISPLAY && st->display_armed)
+			hint = "Enter keep   Esc revert   click Keep or Revert";
 		else if (st->page == PG_DESKTOP)
 			hint = "Up/Down select   Left/Right change   Enter edit   click a layout card";
 		else if (st->page == PG_APPEARANCE)
@@ -1316,6 +1448,74 @@ static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int h
 		pui_draw_text(cr, st->config.font, sc * 0.82, hint, px, fy, mw,
 			footer_h, st->theme.fg_dim, 0, true);
 	}
+}
+
+/* Display page banner for staged or applied-but-unconfirmed changes. Caches the
+ * button rects for pointer hit testing and returns the banner bottom y. */
+static double draw_display_banner(cairo_t *cr, struct settings_state *st, double x,
+		double y, double w, double sc) {
+	double h = 60.0 * sc;
+	st->disp_banner_y = y;
+	st->disp_banner_h = h;
+	bool armed = st->display_armed;
+	pui_rgba(cr, st->theme.bg_alt);
+	pui_rrect(cr, x, y, w, h, 9.0 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, armed ? st->theme.accent : st->theme.border);
+	cairo_set_line_width(cr, 1.2 * sc);
+	pui_rrect(cr, x + 0.6 * sc, y + 0.6 * sc, w - 1.2 * sc, h - 1.2 * sc, 9.0 * sc);
+	cairo_stroke(cr);
+
+	char title[96], sub[128];
+	bool dirty = st->display_dirty;
+	if (armed) {
+		int rem = st->display_remaining > 0 ? st->display_remaining : 0;
+		snprintf(title, sizeof(title), "Keep these changes?");
+		if (dirty)
+			snprintf(sub, sizeof(sub), "Reverting in %d s - new edits pending", rem);
+		else
+			snprintf(sub, sizeof(sub), "Reverting in %d s unless you keep them", rem);
+	} else {
+		snprintf(title, sizeof(title), "Display changes pending");
+		snprintf(sub, sizeof(sub), "Nothing has changed yet - Apply to try them");
+	}
+	double bw_rev = 84.0 * sc, bw_pri = 116.0 * sc, bh = 28.0 * sc, gap = 8.0 * sc;
+	double bx2 = x + w - 12.0 * sc - bw_rev;
+	double bx1 = bx2 - gap - bw_pri;
+	double by = y + (h - bh) / 2.0;
+	st->disp_btn_primary_x = bx1;
+	st->disp_btn_primary_y = by;
+	st->disp_btn_primary_w = bw_pri;
+	st->disp_btn_primary_h = bh;
+	st->disp_btn_revert_x = bx2;
+	st->disp_btn_revert_y = by;
+	st->disp_btn_revert_w = bw_rev;
+	st->disp_btn_revert_h = bh;
+	double txw = bx1 - (x + 14.0 * sc) - 8.0 * sc;
+	if (txw < 20.0 * sc) txw = 20.0 * sc;
+	pui_draw_text(cr, st->config.font, sc, title, x + 14.0 * sc, y + 8.0 * sc,
+		txw, 22.0 * sc, st->theme.fg, 0, true);
+	pui_draw_text(cr, st->config.font, sc * 0.84, sub, x + 14.0 * sc, y + 31.0 * sc,
+		txw, 20.0 * sc, armed ? st->theme.accent : st->theme.fg_dim, 0, true);
+
+	bool hov_pri = st->hover_disp_btn == 1;
+	pui_rgba(cr, hov_pri ? st->theme.fg : st->theme.accent);
+	pui_rrect(cr, bx1, by, bw_pri, bh, 7.0 * sc);
+	cairo_fill(cr);
+	pui_draw_text(cr, st->config.font, sc * 0.9, dirty ? "Apply" : "Keep changes",
+		bx1, by, bw_pri, bh, st->theme.bg, 1, true);
+
+	bool hov_rev = st->hover_disp_btn == 2;
+	pui_rgba(cr, hov_rev ? st->theme.selection : st->theme.bg);
+	pui_rrect(cr, bx2, by, bw_rev, bh, 7.0 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, st->theme.border);
+	cairo_set_line_width(cr, 1.0 * sc);
+	pui_rrect(cr, bx2 + 0.5 * sc, by + 0.5 * sc, bw_rev - 1.0 * sc, bh - 1.0 * sc, 7.0 * sc);
+	cairo_stroke(cr);
+	pui_draw_text(cr, st->config.font, sc * 0.9, "Revert", bx2, by, bw_rev, bh,
+		st->theme.fg, 1, true);
+	return y + h;
 }
 
 static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
@@ -1497,6 +1697,17 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 		double cards_bottom = draw_theme_cards(cr, st, cx, cw, sc);
 		double pellets_bottom = draw_pellets(cr, st, cx, cw, sc, cards_bottom + 10.0 * sc);
 		ry0 = pellets_bottom + 10.0 * sc;
+	} else if (st->page == PG_DISPLAY) {
+		ry0 = 74.0 * sc;
+		if (st->display_dirty || st->display_armed) {
+			double bottom = draw_display_banner(cr, st, cx, ry0, cw, sc);
+			ry0 = bottom + 10.0 * sc;
+		} else {
+			st->disp_banner_y = 0;
+			st->disp_banner_h = 0;
+			st->disp_btn_primary_w = st->disp_btn_primary_h = 0;
+			st->disp_btn_revert_w = st->disp_btn_revert_h = 0;
+		}
 	} else {
 		ry0 = 74.0 * sc;
 	}
@@ -1712,6 +1923,21 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 		return;
 	}
 
+	/* Display Apply / Keep / Revert keys. On the Display page with a pending
+	 * change, Enter applies (or keeps while armed) and Esc reverts instead of
+	 * closing the window. */
+	if (st->page == PG_DISPLAY && !st->search[0] &&
+	    (st->display_dirty || st->display_armed)) {
+		if (sym == XKB_KEY_Escape) {
+			display_revert(st);
+			return;
+		}
+		if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			display_apply(st);
+			return;
+		}
+	}
+
 	/* Any key other than Enter/space disarms a pending power confirmation. */
 	if (st->confirm_action[0] && sym != XKB_KEY_Return &&
 	    sym != XKB_KEY_KP_Enter && sym != XKB_KEY_space) {
@@ -1875,6 +2101,31 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		}
 		return;
 	}
+	/* Display banner buttons (Apply/Keep, Revert) sit above the settings rows. */
+	if (st->page == PG_DISPLAY && !st->search[0] &&
+	    (st->display_dirty || st->display_armed)) {
+		if (x >= st->disp_btn_primary_x &&
+		    x <= st->disp_btn_primary_x + st->disp_btn_primary_w &&
+		    y >= st->disp_btn_primary_y &&
+		    y <= st->disp_btn_primary_y + st->disp_btn_primary_h) {
+			st->search_focus = false;
+			st->confirm_action[0] = 0;
+			display_apply(st);
+			return;
+		}
+		if (x >= st->disp_btn_revert_x &&
+		    x <= st->disp_btn_revert_x + st->disp_btn_revert_w &&
+		    y >= st->disp_btn_revert_y &&
+		    y <= st->disp_btn_revert_y + st->disp_btn_revert_h) {
+			st->search_focus = false;
+			st->confirm_action[0] = 0;
+			display_revert(st);
+			return;
+		}
+		if (st->disp_banner_h > 0 && y >= st->disp_banner_y &&
+		    y < st->disp_banner_y + st->disp_banner_h)
+			return;
+	}
 	/* Appearance theme cards and palette pellets sit above the settings rows. */
 	if (st->page == PG_APPEARANCE && !st->search[0]) {
 		if (y >= st->tcard_y && y < st->tcard_y + st->tcard_h) {
@@ -1969,9 +2220,22 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 static void pointer_motion_cb(struct pui_app *app, double x, double y, void *user) {
 	struct settings_state *st = user;
 	int hov = -1, hov_page = -1, hov_card = -1, hov_res = -1;
-	int hov_tcard = -1, hov_pellet = -1;
+	int hov_tcard = -1, hov_pellet = -1, hov_disp = 0;
 	bool hov_search = x >= st->search_x && x <= st->search_x + st->search_w &&
 		y >= st->search_y && y <= st->search_y + st->search_h;
+	if (st->page == PG_DISPLAY && !st->search[0] &&
+	    (st->display_dirty || st->display_armed)) {
+		if (x >= st->disp_btn_primary_x &&
+		    x <= st->disp_btn_primary_x + st->disp_btn_primary_w &&
+		    y >= st->disp_btn_primary_y &&
+		    y <= st->disp_btn_primary_y + st->disp_btn_primary_h)
+			hov_disp = 1;
+		else if (x >= st->disp_btn_revert_x &&
+		    x <= st->disp_btn_revert_x + st->disp_btn_revert_w &&
+		    y >= st->disp_btn_revert_y &&
+		    y <= st->disp_btn_revert_y + st->disp_btn_revert_h)
+			hov_disp = 2;
+	}
 	if (x < st->side_w) {
 		int idx = (int)((y - st->pages_y) / st->page_item_h);
 		if (idx >= 0 && idx < PG_COUNT)
@@ -2015,7 +2279,8 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 	}
 	if (hov != st->hover || hov_page != st->hover_page || hov_card != st->hover_card ||
 	    hov_res != st->hover_result || hov_search != st->hover_search ||
-	    hov_tcard != st->hover_tcard || hov_pellet != st->hover_pellet) {
+	    hov_tcard != st->hover_tcard || hov_pellet != st->hover_pellet ||
+	    hov_disp != st->hover_disp_btn) {
 		st->hover = hov;
 		st->hover_page = hov_page;
 		st->hover_card = hov_card;
@@ -2023,6 +2288,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 		st->hover_search = hov_search;
 		st->hover_tcard = hov_tcard;
 		st->hover_pellet = hov_pellet;
+		st->hover_disp_btn = hov_disp;
 		(void)app;
 		pui_app_request_redraw(app);
 	}
@@ -2041,12 +2307,28 @@ static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t ax
 	pui_app_request_redraw(app);
 }
 
+static volatile sig_atomic_t g_quit_signal = 0;
+
+static void quit_signal_cb(int sig) {
+	(void)sig;
+	g_quit_signal = 1;
+}
+
+static void closed_cb(struct pui_app *app, void *user) {
+	struct settings_state *st = user;
+	/* Closing the window without pressing Keep reverts applied display changes. */
+	if (st->display_armed)
+		display_revert(st);
+	pui_app_quit(app);
+}
+
 static const struct pui_callbacks settings_callbacks = {
 	.draw = draw_settings,
 	.key = key_cb,
 	.pointer_button = pointer_button_cb,
 	.pointer_motion = pointer_motion_cb,
 	.pointer_axis = pointer_axis_cb,
+	.closed = closed_cb,
 };
 
 /* ------------------------------------------------------------ main */
@@ -2099,6 +2381,7 @@ int main(int argc, char **argv) {
 	st->hover_result = -1;
 	st->hover_tcard = -1;
 	st->hover_pellet = -1;
+	st->hover_disp_btn = 0;
 	char *dir = polaris_config_dir();
 	char *cfgpath = dir ? path_join(dir, "config") : NULL;
 	pconfig_defaults(&st->config);
@@ -2158,11 +2441,52 @@ int main(int argc, char **argv) {
 		free(st);
 		return 1;
 	}
+	/* SIGTERM/SIGINT/SIGHUP (session end, kill) break the loop so an applied
+	 * but unconfirmed Display change is reverted before exiting. */
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = quit_signal_cb;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
+
 	pui_app_request_redraw(st->app);
-	while (!pui_app_should_quit(st->app)) {
-		if (pui_app_iterate(st->app, -1) < 0)
+	while (!pui_app_should_quit(st->app) && !g_quit_signal) {
+		int timeout = -1;
+		if (st->display_armed) {
+			int64_t left = st->display_deadline_ms - mono_ms();
+			if (left <= 0) {
+				display_revert(st);
+				continue;
+			}
+			/* Wake for the countdown (at least once a second) and at the deadline. */
+			int64_t next_tick = left % 1000;
+			if (next_tick == 0)
+				next_tick = 1000;
+			timeout = (int)(next_tick > 1000 ? 1000 : next_tick);
+		}
+		if (pui_app_iterate(st->app, timeout) < 0)
 			break;
+		if (g_quit_signal)
+			break;
+		if (st->display_armed) {
+			int64_t left = st->display_deadline_ms - mono_ms();
+			if (left <= 0) {
+				display_revert(st);
+			} else {
+				int rem = (int)((left + 999) / 1000);
+				if (rem != st->display_remaining) {
+					st->display_remaining = rem;
+					pui_app_request_redraw(st->app);
+				}
+			}
+		}
 	}
+	/* Exiting the app (Esc, window close, compositor shutdown) without Keep
+	 * reverts an applied display change. */
+	if (st->display_armed)
+		display_revert(st);
 	pui_app_destroy(st->app);
 	free(st);
 	return 0;
