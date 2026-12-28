@@ -1,12 +1,17 @@
+#define _XOPEN_SOURCE 700
 #include "ui.h"
 #include "util.h"
 #include "log.h"
 #include "config.h"
 #include "theme.h"
+#include "ipc.h"
+#include "clockcore.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,27 +24,86 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
-#define CLOCK_ALARM_MAX_SECONDS 600
+#define CLOCK_RING_MAX_SECONDS 600
+#define CLOCK_WINDOW_W 480.0
+#define CLOCK_WINDOW_H 470.0
+#define CLOCK_PI 3.14159265358979323846
+
+enum { TAB_CLOCK = 0, TAB_ALARMS, TAB_TIMER, TAB_STOPWATCH, TAB_COUNT };
+enum { RING_NONE = 0, RING_ALARM, RING_TIMER };
+enum {
+	HIT_TAB = 1,
+	HIT_ALARM_ROW,
+	HIT_ALARM_TOGGLE,
+	HIT_ALARM_DEL,
+	HIT_ALARM_ADD,
+	HIT_TIMER_PRESET,
+	HIT_TIMER_START,
+	HIT_TIMER_RESET,
+	HIT_TIMER_MINUS,
+	HIT_TIMER_PLUS,
+	HIT_SW_PRIMARY,
+	HIT_SW_LAP,
+	HIT_SW_RESET,
+};
+
+struct clk_hit {
+	double x, y, w, h;
+	int kind;
+	int arg;
+};
 
 struct clock_state {
 	struct pui_app *app;
 	struct pconfig config;
 	struct ptheme theme;
+	struct pui_glass glass;
 	bool no_window;
-	bool have_ui_time;
-	int last_sec;
-	int alarm_hour;
-	int alarm_min;
-	int alarm_sec;
-	bool alarm_on;
+	double sc;
+	int pref_w, pref_h;
+	char family[96];
+	double base_size;
+
+	int tab;
+	int hover_hit;
+
+	struct pclock_alarms alarms;
+	int alarm_sel;
+	int alarm_scroll;
+
+	/* Timer (monotonic clock; never uses system timers/alarms). */
+	int timer_duration_ms;
+	int timer_remaining_ms;
+	int64_t timer_end_ms;
+	bool timer_running;
+	bool timer_finished;
+
+	/* Stopwatch. */
+	int64_t sw_acc_ms;
+	int64_t sw_start_ms;
+	bool sw_running;
+	int64_t sw_lap_elapsed[PCLOCK_MAX_LAPS];
+	int64_t sw_lap_split[PCLOCK_MAX_LAPS];
+	int n_laps;
+	int sw_scroll;
+
+	/* Ringing sound. */
+	int ring_kind;
+	int ring_alarm;
 	bool ringing;
 	int64_t ring_start_ms;
 	int64_t last_sound_ms;
 	pid_t sound_pid;
 	char player[256];
 	char wav_path[512];
-	time_t last_fired_minute;
-	char last_published[320];
+	long long last_fired[PCLOCK_MAX_ALARMS];
+
+	int last_sec;
+	int last_check_secs;
+	char last_published[2048];
+
+	struct clk_hit hits[48];
+	int nhits;
 };
 
 static volatile sig_atomic_t g_stop;
@@ -59,9 +123,37 @@ static int64_t now_ms(void) {
 }
 
 static double clamp_scale(double sc) {
-	if (sc < 0.75) return 0.75;
-	if (sc > 2.0) return 2.0;
+	if (sc < 0.75)
+		return 0.75;
+	if (sc > 2.0)
+		return 2.0;
 	return sc;
+}
+
+static uint32_t blend_color(uint32_t c1, uint32_t c2, double t) {
+	double r1, g1, b1, a1, r2, g2, b2, a2;
+	ptheme_rgba(c1, &r1, &g1, &b1, &a1);
+	ptheme_rgba(c2, &r2, &g2, &b2, &a2);
+	(void)a1;
+	(void)a2;
+	if (t < 0)
+		t = 0;
+	if (t > 1)
+		t = 1;
+	unsigned r = (unsigned)((r1 + (r2 - r1) * t) * 255.0 + 0.5) & 0xffu;
+	unsigned g = (unsigned)((g1 + (g2 - g1) * t) * 255.0 + 0.5) & 0xffu;
+	unsigned b = (unsigned)((b1 + (b2 - b1) * t) * 255.0 + 0.5) & 0xffu;
+	return (r << 24) | (g << 16) | (b << 8) | 0xffu;
+}
+
+static const char *tab_name(int tab) {
+	switch (tab) {
+	case TAB_CLOCK: return "clock";
+	case TAB_ALARMS: return "alarms";
+	case TAB_TIMER: return "timer";
+	case TAB_STOPWATCH: return "stopwatch";
+	default: return "clock";
+	}
 }
 
 /* ------------------------------------------------------------ alarm sound */
@@ -77,7 +169,7 @@ static void wav_u32(unsigned char *p, uint32_t v) {
 	p[3] = (unsigned char)((v >> 24) & 0xff);
 }
 
-/* Synthesizes a loud 4 second alarm WAV if it is not already present. */
+/* Synthesizes a 4 second alarm WAV if it is not already present. */
 static bool alarm_wav_ensure(char *out, size_t cap) {
 	char *dir = polaris_cache_dir();
 	if (!dir)
@@ -133,8 +225,10 @@ static bool alarm_wav_ensure(char *out, size_t cap) {
 			v = 0.85 * (0.7 * sq + 0.3 * sq2);
 		}
 		int s = (int)lround(v * 32767.0);
-		if (s > 32767) s = 32767;
-		if (s < -32768) s = -32768;
+		if (s > 32767)
+			s = 32767;
+		if (s < -32768)
+			s = -32768;
 		buf[44 + i * 2] = (unsigned char)(s & 0xff);
 		buf[44 + i * 2 + 1] = (unsigned char)((s >> 8) & 0xff);
 	}
@@ -151,6 +245,8 @@ static bool find_player(char *out, size_t cap) {
 		path = "/usr/bin:/bin";
 	for (int i = 0; names[i]; i++) {
 		char *copy = xstrdup(path);
+		if (!copy)
+			break;
 		char *save = NULL;
 		for (char *d = strtok_r(copy, ":", &save); d; d = strtok_r(NULL, ":", &save)) {
 			char *full = path_join(d, names[i]);
@@ -217,31 +313,81 @@ static void start_sound(struct clock_state *st) {
 	LOG_INFO("clock: alarm sound pid %d via %s", (int)pid, st->player);
 }
 
-static void dismiss_alarm(struct clock_state *st) {
+/* Best-effort desktop notification through the compositor's notify IPC. Never
+ * blocks for long and silently does nothing when Polaris is not running. */
+static void notify_async(const char *title, const char *body) {
+	int fd = ipc_connect();
+	if (fd < 0)
+		return;
+	if (ipc_send_line(fd, "notify %s\t%s", title, body)) {
+		struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+		if (poll(&pfd, 1, 300) > 0) {
+			struct ipc_reader r;
+			ipc_reader_init(&r, fd);
+			char reply[128];
+			for (int i = 0; i < 16; i++) {
+				int n = ipc_reader_line(&r, reply, sizeof(reply));
+				if (n < 0)
+					break;
+				if (strcmp(reply, "ok") == 0 || strncmp(reply, "err", 3) == 0)
+					break;
+			}
+		}
+	}
+	close(fd);
+}
+
+static void dismiss_ring(struct clock_state *st) {
 	if (!st->ringing)
 		return;
 	stop_sound(st);
 	st->ringing = false;
+	st->ring_kind = RING_NONE;
+	st->ring_alarm = -1;
 	st->ring_start_ms = 0;
 	LOG_INFO("clock: alarm dismissed");
 }
 
-static void start_ringing(struct clock_state *st) {
+static void start_ring(struct clock_state *st, int kind, int alarm_idx) {
 	if (st->ringing)
 		return;
 	st->ringing = true;
+	st->ring_kind = kind;
+	st->ring_alarm = alarm_idx;
 	st->ring_start_ms = now_ms();
-	LOG_INFO("clock: ALARM %02d:%02d:%02d ringing", st->alarm_hour, st->alarm_min, st->alarm_sec);
+	if (kind == RING_ALARM) {
+		if (alarm_idx < 0 || alarm_idx >= st->alarms.count)
+			alarm_idx = st->alarms.count > 0 ? 0 : -1;
+		st->ring_alarm = alarm_idx;
+		if (alarm_idx >= 0) {
+			const struct pclock_alarm *a = &st->alarms.a[alarm_idx];
+			char t[16];
+			pclock_fmt_hms(a->h, a->m, a->s, t, sizeof(t));
+			LOG_INFO("clock: ALARM %s ringing", t);
+			char title[64];
+			if (a->s)
+				snprintf(title, sizeof(title), "Alarm · %.5s", t);
+			else
+				snprintf(title, sizeof(title), "Alarm · %02d:%02d", a->h, a->m);
+			notify_async(title, "Polaris Clock alarm — dismiss it in the clock window");
+		} else {
+			LOG_INFO("clock: ALARM (no alarm set) ringing");
+			notify_async("Alarm", "Polaris Clock alarm — dismiss it in the clock window");
+		}
+	} else {
+		LOG_INFO("clock: timer finished ringing");
+		notify_async("Timer finished", "Your Polaris Clock timer is done");
+	}
 }
 
-/* Keeps the alarm sound playing in a loop while ringing; auto-stops after 10 min. */
+/* Keeps the sound playing in a loop while ringing; auto-stops after 10 min. */
 static void ring_tick(struct clock_state *st) {
 	if (!st->ringing)
 		return;
 	int64_t now = now_ms();
-	if (st->ring_start_ms > 0 && now - st->ring_start_ms > CLOCK_ALARM_MAX_SECONDS * 1000) {
-		LOG_INFO("clock: alarm timed out after %d seconds", CLOCK_ALARM_MAX_SECONDS);
-		dismiss_alarm(st);
+	if (st->ring_start_ms > 0 && now - st->ring_start_ms > CLOCK_RING_MAX_SECONDS * 1000) {
+		LOG_INFO("clock: alarm timed out after %d seconds", CLOCK_RING_MAX_SECONDS);
+		dismiss_ring(st);
 		return;
 	}
 	if (st->sound_pid > 0) {
@@ -255,16 +401,215 @@ static void ring_tick(struct clock_state *st) {
 		start_sound(st);
 }
 
-/* ------------------------------------------------------------ state file */
+/* ------------------------------------------------------------ timer/stopwatch */
 
-static void publish_state(struct clock_state *st, const struct tm *tmv) {
-	char buf[320];
-	snprintf(buf, sizeof(buf),
-		"{\"version\":1,\"app\":\"polaris-clock\",\"time\":\"%02d:%02d:%02d\","
-		"\"alarm\":\"%02d:%02d:%02d\",\"alarm_enabled\":%s,\"ringing\":%s}\n",
-		tmv->tm_hour, tmv->tm_min, tmv->tm_sec,
-		st->alarm_hour, st->alarm_min, st->alarm_sec,
-		st->alarm_on ? "true" : "false", st->ringing ? "true" : "false");
+static int64_t sw_elapsed(const struct clock_state *st) {
+	int64_t e = st->sw_acc_ms;
+	if (st->sw_running)
+		e += now_ms() - st->sw_start_ms;
+	return e < 0 ? 0 : e;
+}
+
+static int64_t timer_remaining_ms(const struct clock_state *st) {
+	if (st->timer_running) {
+		int64_t r = st->timer_end_ms - now_ms();
+		return r > 0 ? r : 0;
+	}
+	return st->timer_remaining_ms;
+}
+
+static bool timer_paused(const struct clock_state *st) {
+	return !st->timer_running && !st->timer_finished &&
+		st->timer_remaining_ms > 0 && st->timer_remaining_ms < st->timer_duration_ms;
+}
+
+static void timer_start_pause(struct clock_state *st) {
+	if (st->timer_running) {
+		int64_t r = st->timer_end_ms - now_ms();
+		st->timer_remaining_ms = r > 0 ? (int)r : 0;
+		st->timer_running = false;
+		return;
+	}
+	if (st->timer_finished || st->timer_remaining_ms <= 0) {
+		st->timer_finished = false;
+		st->timer_remaining_ms = st->timer_duration_ms;
+	}
+	st->sw_scroll = 0;
+	st->timer_end_ms = now_ms() + st->timer_remaining_ms;
+	st->timer_running = true;
+}
+
+static void timer_reset(struct clock_state *st) {
+	st->timer_running = false;
+	st->timer_finished = false;
+	st->timer_remaining_ms = st->timer_duration_ms;
+}
+
+static void timer_set_duration_ms(struct clock_state *st, int64_t ms) {
+	if (ms < PCLOCK_TIMER_MIN_S * 1000)
+		ms = PCLOCK_TIMER_MIN_S * 1000;
+	if (ms > PCLOCK_TIMER_MAX_S * 1000)
+		ms = PCLOCK_TIMER_MAX_S * 1000;
+	st->timer_duration_ms = (int)ms;
+	if (!st->timer_running) {
+		st->timer_finished = false;
+		st->timer_remaining_ms = (int)ms;
+	}
+}
+
+static bool timer_update(struct clock_state *st) {
+	if (!st->timer_running)
+		return false;
+	if (now_ms() >= st->timer_end_ms) {
+		st->timer_running = false;
+		st->timer_remaining_ms = 0;
+		st->timer_finished = true;
+		start_ring(st, RING_TIMER, -1);
+		return true;
+	}
+	return false;
+}
+
+static void sw_toggle(struct clock_state *st) {
+	if (st->sw_running) {
+		st->sw_acc_ms = sw_elapsed(st);
+		st->sw_running = false;
+	} else {
+		st->sw_start_ms = now_ms();
+		st->sw_running = true;
+	}
+}
+
+static void sw_lap(struct clock_state *st) {
+	if (!st->sw_running || st->n_laps >= PCLOCK_MAX_LAPS)
+		return;
+	int64_t e = sw_elapsed(st);
+	int64_t prev = st->n_laps > 0 ? st->sw_lap_elapsed[st->n_laps - 1] : 0;
+	st->sw_lap_elapsed[st->n_laps] = e;
+	st->sw_lap_split[st->n_laps] = e - prev;
+	st->n_laps++;
+	st->sw_scroll = 0;
+}
+
+static void sw_reset(struct clock_state *st) {
+	st->sw_running = false;
+	st->sw_acc_ms = 0;
+	st->n_laps = 0;
+	st->sw_scroll = 0;
+}
+
+/* ------------------------------------------------------------ persistence */
+
+static char *clock_state_path(void) {
+	char *dir = polaris_state_dir();
+	if (!dir)
+		return NULL;
+	char *path = path_join(dir, "clock.state");
+	free(dir);
+	return path;
+}
+
+static void save_state(struct clock_state *st) {
+	int secs = (st->timer_duration_ms + 999) / 1000;
+	if (secs < PCLOCK_TIMER_MIN_S)
+		secs = PCLOCK_TIMER_MIN_S;
+	if (secs > PCLOCK_TIMER_MAX_S)
+		secs = PCLOCK_TIMER_MAX_S;
+	char buf[1024];
+	if (!pclock_state_serialize(&st->alarms, st->tab, secs, buf, sizeof(buf)))
+		return;
+	char *path = clock_state_path();
+	if (!path)
+		return;
+	if (!write_file_atomic_str(path, buf))
+		LOG_WARN("clock: cannot save %s", path);
+	free(path);
+}
+
+static void load_state(struct clock_state *st) {
+	pclock_alarms_default(&st->alarms);
+	st->timer_duration_ms = PCLOCK_TIMER_DEFAULT_S * 1000;
+	st->timer_remaining_ms = st->timer_duration_ms;
+	char *path = clock_state_path();
+	if (!path)
+		return;
+	char *text = read_file(path, 64 * 1024, NULL);
+	free(path);
+	if (!text)
+		return;
+	struct pclock_alarms al;
+	int tab = 0, timer = PCLOCK_TIMER_DEFAULT_S;
+	if (pclock_state_parse(text, &al, &tab, &timer)) {
+		st->alarms = al;
+		st->tab = tab;
+		st->timer_duration_ms = timer * 1000;
+		st->timer_remaining_ms = st->timer_duration_ms;
+	} else {
+		LOG_WARN("clock: ignoring invalid clock.state (using defaults)");
+	}
+	free(text);
+}
+
+/* ------------------------------------------------------------ state publish */
+
+static void publish_state(struct clock_state *st) {
+	time_t now = time(NULL);
+	struct tm tmv;
+	localtime_r(&now, &tmv);
+	char buf[2048];
+	size_t off = 0;
+	int n = snprintf(buf, sizeof(buf),
+		"{\"version\":2,\"app\":\"polaris-clock\",\"time\":\"%02d:%02d:%02d\"",
+		tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+	if (n < 0 || (size_t)n >= sizeof(buf))
+		return;
+	off = (size_t)n;
+
+	/* Backward-compatible primary alarm fields. */
+	int now_secs = tmv.tm_hour * 3600 + tmv.tm_min * 60 + tmv.tm_sec;
+	int next_i = pclock_alarms_next(&st->alarms, now_secs, NULL);
+	int prim = next_i >= 0 ? next_i : (st->alarms.count > 0 ? 0 : -1);
+	int ph = 0, pm = 0, ps = 0;
+	if (prim >= 0) {
+		ph = st->alarms.a[prim].h;
+		pm = st->alarms.a[prim].m;
+		ps = st->alarms.a[prim].s;
+	}
+	n = snprintf(buf + off, sizeof(buf) - off,
+		",\"alarm\":\"%02d:%02d:%02d\",\"alarm_enabled\":%s,\"alarm_count\":%d,\"alarms\":[",
+		ph, pm, ps, pclock_alarms_any_on(&st->alarms) ? "true" : "false",
+		st->alarms.count);
+	if (n < 0 || (size_t)n >= sizeof(buf) - off)
+		return;
+	off += (size_t)n;
+	for (int i = 0; i < st->alarms.count; i++) {
+		const struct pclock_alarm *a = &st->alarms.a[i];
+		n = snprintf(buf + off, sizeof(buf) - off,
+			"%s{\"time\":\"%02d:%02d:%02d\",\"enabled\":%s}",
+			i ? "," : "", a->h, a->m, a->s, a->on ? "true" : "false");
+		if (n < 0 || (size_t)n >= sizeof(buf) - off)
+			return;
+		off += (size_t)n;
+	}
+
+	const char *ring_kind = st->ring_kind == RING_ALARM ? "alarm"
+		: (st->ring_kind == RING_TIMER ? "timer" : "");
+	int64_t trem = timer_remaining_ms(st);
+	int trem_s = trem > 0 ? (int)((trem + 999) / 1000) : 0;
+	int64_t sw_ms = sw_elapsed(st);
+	n = snprintf(buf + off, sizeof(buf) - off,
+		"],\"ringing\":%s,\"ringing_kind\":\"%s\",\"tab\":\"%s\","
+		"\"timer\":{\"duration\":%d,\"remaining\":%d,\"running\":%s,\"finished\":%s},"
+		"\"stopwatch\":{\"elapsed_ms\":%lld,\"running\":%s,\"laps\":%d}}\n",
+		st->ringing ? "true" : "false", ring_kind, tab_name(st->tab),
+		st->timer_duration_ms / 1000, trem_s, st->timer_running ? "true" : "false",
+		st->timer_finished ? "true" : "false",
+		(long long)sw_ms, st->sw_running ? "true" : "false", st->n_laps);
+	if (n < 0 || (size_t)n >= sizeof(buf) - off)
+		return;
+	off += (size_t)n;
+	(void)off;
+
 	if (strcmp(buf, st->last_published) == 0)
 		return;
 	char *dir = polaris_cache_dir();
@@ -279,198 +624,991 @@ static void publish_state(struct clock_state *st, const struct tm *tmv) {
 	snprintf(st->last_published, sizeof(st->last_published), "%s", buf);
 }
 
-/* ------------------------------------------------------------ UI */
+/* ------------------------------------------------------------ UI helpers */
+
+static void add_hit(struct clock_state *st, int kind, int arg,
+		double x, double y, double w, double h) {
+	if (st->nhits >= (int)(sizeof(st->hits) / sizeof(st->hits[0])))
+		return;
+	struct clk_hit *hit = &st->hits[st->nhits++];
+	hit->kind = kind;
+	hit->arg = arg;
+	hit->x = x;
+	hit->y = y;
+	hit->w = w;
+	hit->h = h;
+}
+
+static const char *ui_font(const struct clock_state *st) {
+	return st->config.font[0] ? st->config.font : "Sans 10";
+}
+
+static void draw_button(struct clock_state *st, cairo_t *cr, int kind, int arg,
+		const char *label, double x, double y, double w, double h,
+		int primary, bool enabled) {
+	int idx = st->nhits;
+	add_hit(st, kind, arg, x, y, w, h);
+	bool hover = enabled && st->hover_hit == idx;
+	double sc = st->sc;
+	double rad = 9.0 * sc;
+	uint32_t bgc, fgc;
+	if (primary) {
+		bgc = enabled ? st->theme.accent : st->theme.bg_alt;
+		fgc = enabled ? st->theme.bg : st->theme.fg_dim;
+	} else {
+		bgc = hover ? st->theme.selection : st->theme.bg_alt;
+		fgc = enabled ? st->theme.fg : st->theme.fg_dim;
+	}
+	pui_rgba(cr, bgc);
+	pui_rrect(cr, x, y, w, h, rad);
+	cairo_fill(cr);
+	if (!primary) {
+		pui_rgba(cr, hover && enabled ? st->theme.accent : st->theme.border);
+		cairo_set_line_width(cr, 1.0 * sc);
+		pui_rrect(cr, x + 0.5 * sc, y + 0.5 * sc, w - sc, h - sc, rad);
+		cairo_stroke(cr);
+	}
+	pui_draw_text(cr, ui_font(st), sc * 0.86, label, x, y, w, h, fgc, 1, true);
+}
+
+static double chip_width(double total_w, int n, double gap) {
+	if (n <= 0)
+		return 0;
+	return (total_w - (n - 1) * gap) / n;
+}
+
+/* ------------------------------------------------------------ Clock tab */
+
+static void draw_clock_tab(struct clock_state *st, cairo_t *cr, double w,
+		double ct, double cb, double sc) {
+	const char *font = ui_font(st);
+	time_t now = time(NULL);
+	struct tm tmv;
+	localtime_r(&now, &tmv);
+	double avail = cb - ct;
+	double gap_date = 24.0 * sc;
+	double r = 62.0 * sc;
+	double block = 84.0 * sc + gap_date + 2.0 * r + 16.0 * sc + 20.0 * sc;
+	double top = ct + ((avail > block) ? (avail - block) / 2.0 : 0.0);
+
+	char timebuf[32];
+	strftime(timebuf, sizeof(timebuf), "%H:%M:%S", &tmv);
+	char datebuf[64];
+	strftime(datebuf, sizeof(datebuf), "%A %d %B %Y", &tmv);
+
+	char bigfont[160];
+	snprintf(bigfont, sizeof(bigfont), "%s Bold %d", st->family,
+		(int)lround(36.0 * sc));
+	pui_draw_text(cr, bigfont, 1.0, timebuf, 0, top, w, 64.0 * sc,
+		st->theme.fg, 1, true);
+	pui_draw_text(cr, font, sc * 0.95, datebuf, 0, top + 64.0 * sc, w, 20.0 * sc,
+		st->theme.fg, 1, true);
+
+	/* 24-hour day ring: progress, alarm markers, current-time knob. */
+	double cx = w / 2.0;
+	double ring_top = top + 84.0 * sc + gap_date;
+	double cy = ring_top + r;
+	int secs = tmv.tm_hour * 3600 + tmv.tm_min * 60 + tmv.tm_sec;
+	double frac = (double)secs / 86400.0;
+	double a0 = -CLOCK_PI / 2.0;
+
+	cairo_save(cr);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	pui_rgba(cr, st->theme.bg_alt);
+	cairo_set_line_width(cr, 7.0 * sc);
+	cairo_new_path(cr);
+	cairo_arc(cr, cx, cy, r, a0, a0 + 2.0 * CLOCK_PI);
+	cairo_stroke(cr);
+	if (frac > 0.0005) {
+		pui_rgba(cr, st->theme.accent);
+		cairo_set_line_width(cr, 7.0 * sc);
+		cairo_new_path(cr);
+		cairo_arc(cr, cx, cy, r, a0, a0 + 2.0 * CLOCK_PI * frac);
+		cairo_stroke(cr);
+	}
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	for (int i = 0; i < st->alarms.count; i++) {
+		const struct pclock_alarm *a = &st->alarms.a[i];
+		double af = (double)pclock_alarm_secs(a) / 86400.0;
+		double ang = a0 + 2.0 * CLOCK_PI * af;
+		double mx = cx + cos(ang) * r;
+		double my = cy + sin(ang) * r;
+		pui_rgba(cr, st->theme.bg_alt);
+		cairo_new_path(cr);
+		cairo_arc(cr, mx, my, 5.5 * sc, 0, 2.0 * CLOCK_PI);
+		cairo_fill(cr);
+		pui_rgba(cr, a->on ? st->theme.accent : st->theme.fg_dim);
+		cairo_new_path(cr);
+		cairo_arc(cr, mx, my, 3.2 * sc, 0, 2.0 * CLOCK_PI);
+		cairo_fill(cr);
+	}
+	{
+		double ang = a0 + 2.0 * CLOCK_PI * frac;
+		double kx = cx + cos(ang) * r;
+		double ky = cy + sin(ang) * r;
+		pui_rgba(cr, st->theme.bg);
+		cairo_new_path(cr);
+		cairo_arc(cr, kx, ky, 6.5 * sc, 0, 2.0 * CLOCK_PI);
+		cairo_fill(cr);
+		pui_rgba(cr, st->theme.accent);
+		cairo_new_path(cr);
+		cairo_arc(cr, kx, ky, 4.5 * sc, 0, 2.0 * CLOCK_PI);
+		cairo_fill(cr);
+	}
+	cairo_restore(cr);
+
+	char pct[16];
+	snprintf(pct, sizeof(pct), "%d%%", (int)(frac * 100.0 + 0.5));
+	pui_draw_text(cr, font, sc * 1.35, pct, cx - 44.0 * sc, cy - 19.0 * sc,
+		88.0 * sc, 24.0 * sc, st->theme.fg, 1, false);
+	pui_draw_text(cr, font, sc * 0.72, "of day", cx - 44.0 * sc, cy + 4.0 * sc,
+		88.0 * sc, 16.0 * sc, st->theme.fg_dim, 1, false);
+
+	int delta = 0;
+	int ni = pclock_alarms_next(&st->alarms, secs, &delta);
+	char nextbuf[128];
+	if (ni >= 0) {
+		const struct pclock_alarm *a = &st->alarms.a[ni];
+		char when[16];
+		if (a->s)
+			pclock_fmt_hms(a->h, a->m, a->s, when, sizeof(when));
+		else
+			snprintf(when, sizeof(when), "%02d:%02d", a->h, a->m);
+		int dh = delta / 3600, dm = (delta % 3600) / 60;
+		if (delta < 60)
+			snprintf(nextbuf, sizeof(nextbuf), "Next alarm %s · in under a minute", when);
+		else if (dh > 0)
+			snprintf(nextbuf, sizeof(nextbuf), "Next alarm %s · in %dh %02dm", when, dh, dm);
+		else
+			snprintf(nextbuf, sizeof(nextbuf), "Next alarm %s · in %d min", when, dm);
+	} else if (st->alarms.count == 0) {
+		snprintf(nextbuf, sizeof(nextbuf), "No alarms — add one on the Alarms tab");
+	} else if (pclock_alarms_any_on(&st->alarms)) {
+		snprintf(nextbuf, sizeof(nextbuf), "No alarms on");
+	} else {
+		snprintf(nextbuf, sizeof(nextbuf), "All alarms off");
+	}
+	pui_draw_text(cr, font, sc * 0.82, nextbuf, 0, ring_top + 2.0 * r + 16.0 * sc, w, 20.0 * sc,
+		ni >= 0 ? st->theme.accent : st->theme.fg_dim, 1, true);
+}
+
+/* ------------------------------------------------------------ Alarms tab */
+
+static void draw_alarms_tab(struct clock_state *st, cairo_t *cr, double w,
+		double ct, double cb, double sc, double pad) {
+	const char *font = ui_font(st);
+	double add_h = 34.0 * sc;
+	double add_y = cb - add_h;
+	double row_h = 44.0 * sc, gap = 6.0 * sc;
+	double list_top = ct;
+	double list_h = add_y - 8.0 * sc - list_top;
+	int visible = (int)((list_h + gap) / (row_h + gap));
+	if (visible < 1)
+		visible = 1;
+	if (visible > PCLOCK_MAX_ALARMS)
+		visible = PCLOCK_MAX_ALARMS;
+
+	if (st->alarm_sel >= st->alarms.count)
+		st->alarm_sel = st->alarms.count - 1;
+	if (st->alarm_sel < 0)
+		st->alarm_sel = 0;
+	int max_scroll = st->alarms.count > visible ? st->alarms.count - visible : 0;
+	if (st->alarm_scroll > max_scroll)
+		st->alarm_scroll = max_scroll;
+	if (st->alarm_scroll < 0)
+		st->alarm_scroll = 0;
+	if (st->alarm_sel < st->alarm_scroll)
+		st->alarm_scroll = st->alarm_sel;
+	if (st->alarm_sel >= st->alarm_scroll + visible)
+		st->alarm_scroll = st->alarm_sel - visible + 1;
+
+	if (st->alarms.count == 0) {
+		pui_draw_text(cr, font, sc * 1.25, "No alarms", pad, list_top + 26.0 * sc,
+			w - 2.0 * pad, 26.0 * sc, st->theme.fg, 1, true);
+		pui_draw_text(cr, font, sc * 0.85, "Press N or click Add alarm to create one",
+			pad, list_top + 58.0 * sc, w - 2.0 * pad, 20.0 * sc,
+			st->theme.fg_dim, 1, true);
+	}
+
+	for (int vi = 0; vi < visible; vi++) {
+		int i = st->alarm_scroll + vi;
+		if (i >= st->alarms.count)
+			break;
+		const struct pclock_alarm *a = &st->alarms.a[i];
+		double rx = pad, rw = w - 2.0 * pad;
+		double ry = list_top + (double)vi * (row_h + gap);
+		int row_idx = st->nhits;
+		add_hit(st, HIT_ALARM_ROW, i, rx, ry, rw, row_h);
+
+		double del_size = 24.0 * sc;
+		double del_x = rx + rw - 12.0 * sc - del_size;
+		double del_y = ry + (row_h - del_size) / 2.0;
+		int del_idx = st->nhits;
+		add_hit(st, HIT_ALARM_DEL, i, del_x - 2.0 * sc, ry + (row_h - 32.0 * sc) / 2.0,
+			del_size + 4.0 * sc, 32.0 * sc);
+		double tw = 48.0 * sc, th = 24.0 * sc;
+		double toggle_x = del_x - 8.0 * sc - tw;
+		double toggle_y = ry + (row_h - th) / 2.0;
+		int tog_idx = st->nhits;
+		add_hit(st, HIT_ALARM_TOGGLE, i, toggle_x - 2.0 * sc, toggle_y - 4.0 * sc,
+			tw + 4.0 * sc, th + 8.0 * sc);
+
+		bool sel = (i == st->alarm_sel);
+		bool hover_row = st->hover_hit == row_idx || st->hover_hit == tog_idx ||
+			st->hover_hit == del_idx;
+		double rad = 9.0 * sc;
+		pui_rgba(cr, sel ? st->theme.selection : st->theme.bg_alt);
+		pui_rrect(cr, rx, ry, rw, row_h, rad);
+		cairo_fill(cr);
+		pui_rgba(cr, sel || hover_row ? st->theme.accent : st->theme.border);
+		cairo_set_line_width(cr, (sel ? 1.5 : 1.0) * sc);
+		pui_rrect(cr, rx + 0.5 * sc, ry + 0.5 * sc, rw - sc, row_h - sc, rad);
+		cairo_stroke(cr);
+
+		char tbuf[16];
+		if (a->s)
+			pclock_fmt_hms(a->h, a->m, a->s, tbuf, sizeof(tbuf));
+		else
+			snprintf(tbuf, sizeof(tbuf), "%02d:%02d", a->h, a->m);
+		char timefont[160];
+		snprintf(timefont, sizeof(timefont), "%s Bold %d", st->family,
+			(int)lround(16.0 * sc));
+		pui_draw_text(cr, timefont, 1.0, tbuf, rx + 14.0 * sc, ry + 3.0 * sc,
+			160.0 * sc, 26.0 * sc, a->on ? st->theme.fg : st->theme.fg_dim, 0, false);
+		pui_draw_text(cr, font, sc * 0.68, "Daily", rx + 14.0 * sc, ry + 27.0 * sc,
+			160.0 * sc, 14.0 * sc, st->theme.fg_dim, 0, false);
+
+		/* ON/OFF pill. */
+		bool tog_hover = st->hover_hit == tog_idx;
+		pui_rgba(cr, a->on ? st->theme.accent : st->theme.bg);
+		pui_rrect(cr, toggle_x, toggle_y, tw, th, th / 2.0);
+		cairo_fill(cr);
+		if (!a->on) {
+			pui_rgba(cr, tog_hover ? st->theme.accent : st->theme.border);
+			cairo_set_line_width(cr, 1.0 * sc);
+			pui_rrect(cr, toggle_x + 0.5 * sc, toggle_y + 0.5 * sc, tw - sc,
+				th - sc, th / 2.0);
+			cairo_stroke(cr);
+		}
+		double knob_r = 8.0 * sc;
+		double knob_cx = a->on ? toggle_x + tw - th / 2.0 : toggle_x + th / 2.0;
+		pui_rgba(cr, a->on ? st->theme.bg : st->theme.fg_dim);
+		cairo_new_path(cr);
+		cairo_arc(cr, knob_cx, toggle_y + th / 2.0, knob_r, 0, 2.0 * CLOCK_PI);
+		cairo_fill(cr);
+		pui_draw_text(cr, font, sc * 0.62, a->on ? "ON" : "OFF",
+			a->on ? toggle_x + 5.0 * sc : toggle_x + th - 3.0 * sc,
+			toggle_y, a->on ? th : tw - th + 2.0 * sc, th,
+			a->on ? st->theme.bg : st->theme.fg_dim, 1, false);
+
+		/* Delete cross. */
+		pui_draw_text(cr, font, sc * 1.1, "\xc3\x97", del_x, del_y, del_size, del_size,
+			st->hover_hit == del_idx ? st->theme.urgent : st->theme.fg_dim, 1, false);
+	}
+
+	char addlabel[64];
+	if (st->alarms.count >= PCLOCK_MAX_ALARMS)
+		snprintf(addlabel, sizeof(addlabel), "Alarm limit reached (%d)", PCLOCK_MAX_ALARMS);
+	else if (st->alarms.count == 0)
+		snprintf(addlabel, sizeof(addlabel), "+ Add alarm");
+	else
+		snprintf(addlabel, sizeof(addlabel), "+ Add alarm  (%d/%d)",
+			st->alarms.count, PCLOCK_MAX_ALARMS);
+	draw_button(st, cr, HIT_ALARM_ADD, 0, addlabel, pad, add_y, w - 2.0 * pad,
+		add_h, 0, st->alarms.count < PCLOCK_MAX_ALARMS);
+}
+
+/* ------------------------------------------------------------ Timer tab */
+
+static void draw_timer_tab(struct clock_state *st, cairo_t *cr, double w,
+		double ct, double cb, double sc, double pad) {
+	static const int presets[] = { 60, 300, 600, 900, 1500, 1800 };
+	static const char *plabels[] = { "1m", "5m", "10m", "15m", "25m", "30m" };
+	const char *font = ui_font(st);
+	double avail = cb - ct;
+	double block = 214.0 * sc;
+	double top = ct + ((avail > block + 24.0 * sc) ? 16.0 * sc : 0.0);
+
+	int64_t rem = timer_remaining_ms(st);
+	char tbuf[32];
+	pclock_fmt_timer(rem, tbuf, sizeof(tbuf));
+	char bigfont[160];
+	snprintf(bigfont, sizeof(bigfont), "%s Bold %d", st->family,
+		(int)lround(38.0 * sc));
+	pui_draw_text(cr, bigfont, 1.0, tbuf, 0, top, w, 64.0 * sc,
+		st->timer_finished ? st->theme.urgent : st->theme.fg, 1, true);
+
+	/* Progress bar. */
+	double bar_x = pad + 34.0 * sc;
+	double bar_w = w - 2.0 * bar_x;
+	double bar_y = top + 78.0 * sc;
+	double bar_h = 8.0 * sc;
+	pui_rgba(cr, st->theme.bg_alt);
+	pui_rrect(cr, bar_x, bar_y, bar_w, bar_h, bar_h / 2.0);
+	cairo_fill(cr);
+	double frac = 0.0;
+	if (st->timer_duration_ms > 0) {
+		frac = 1.0 - (double)rem / (double)st->timer_duration_ms;
+		if (frac < 0)
+			frac = 0;
+		if (frac > 1)
+			frac = 1;
+	}
+	if (frac > 0.002) {
+		pui_rgba(cr, st->timer_finished ? st->theme.urgent : st->theme.accent);
+		pui_rrect(cr, bar_x, bar_y, bar_w * frac, bar_h, bar_h / 2.0);
+		cairo_fill(cr);
+	}
+
+	const char *status;
+	uint32_t scol;
+	if (st->timer_finished) {
+		status = "Time's up — dismiss the banner to stop the alarm";
+		scol = st->theme.urgent;
+	} else if (st->timer_running) {
+		status = "Running · Space to pause";
+		scol = st->theme.accent;
+	} else if (timer_paused(st)) {
+		status = "Paused · Space to resume";
+		scol = st->theme.fg;
+	} else {
+		status = "Ready · Space to start";
+		scol = st->theme.fg_dim;
+	}
+	pui_draw_text(cr, font, sc * 0.82, status, pad, top + 92.0 * sc,
+		w - 2.0 * pad, 20.0 * sc, scol, 1, true);
+
+	/* Preset chips. */
+	double gap = 6.0 * sc;
+	double inner_w = w - 2.0 * pad;
+	double cw = chip_width(inner_w, 6, gap);
+	double py = top + 122.0 * sc;
+	double ph = 30.0 * sc;
+	for (int i = 0; i < 6; i++) {
+		double x = pad + (double)i * (cw + gap);
+		bool active = st->timer_duration_ms == presets[i] * 1000;
+		draw_button(st, cr, HIT_TIMER_PRESET, presets[i], plabels[i], x, py, cw, ph,
+			active, !st->timer_running);
+	}
+
+	/* Action buttons. */
+	double by = top + 164.0 * sc;
+	double bh = 38.0 * sc;
+	double bgap = 8.0 * sc;
+	double bw = chip_width(inner_w, 4, bgap);
+	const char *primary_label;
+	if (st->timer_running)
+		primary_label = "Pause";
+	else if (st->timer_finished)
+		primary_label = "Restart";
+	else if (timer_paused(st))
+		primary_label = "Resume";
+	else
+		primary_label = "Start";
+	int64_t dur_ms = st->timer_duration_ms;
+	draw_button(st, cr, HIT_TIMER_START, 0, primary_label, pad, by, bw, bh, 1, true);
+	draw_button(st, cr, HIT_TIMER_RESET, 0, "Reset", pad + (bw + bgap), by, bw, bh, 0,
+		!st->timer_running && (st->timer_finished || rem != dur_ms));
+	draw_button(st, cr, HIT_TIMER_MINUS, -60, "− 1 min", pad + 2.0 * (bw + bgap), by,
+		bw, bh, 0, !st->timer_running);
+	draw_button(st, cr, HIT_TIMER_PLUS, 60, "+ 1 min", pad + 3.0 * (bw + bgap), by,
+		bw, bh, 0, !st->timer_running);
+}
+
+/* ------------------------------------------------------------ Stopwatch tab */
+
+static int sw_visible_for_height(double h, double sc) {
+	double ct = 82.0 * sc;
+	double cb = h - 36.0 * sc;
+	double list_top = ct + 136.0 * sc;
+	double lap_h = cb - list_top;
+	double row_h = 26.0 * sc, gap = 3.0 * sc;
+	int vis = (int)((lap_h + gap) / (row_h + gap));
+	if (vis < 1)
+		vis = 1;
+	if (vis > PCLOCK_MAX_LAPS)
+		vis = PCLOCK_MAX_LAPS;
+	return vis;
+}
+
+static void draw_stopwatch_tab(struct clock_state *st, cairo_t *cr, double w,
+		double ct, double cb, double sc, double pad) {
+	const char *font = ui_font(st);
+	int64_t elapsed = sw_elapsed(st);
+	char tbuf[32];
+	pclock_fmt_stopwatch(elapsed, tbuf, sizeof(tbuf));
+	char bigfont[160];
+	snprintf(bigfont, sizeof(bigfont), "%s Bold %d", st->family,
+		(int)lround(36.0 * sc));
+	pui_draw_text(cr, bigfont, 1.0, tbuf, 0, ct + 10.0 * sc, w, 62.0 * sc,
+		st->theme.fg, 1, true);
+
+	double inner_w = w - 2.0 * pad;
+	double bgap = 8.0 * sc;
+	double bw = chip_width(inner_w, 3, bgap);
+	double by = ct + 82.0 * sc;
+	double bh = 38.0 * sc;
+	bool has_run = elapsed > 0 || st->n_laps > 0;
+	draw_button(st, cr, HIT_SW_PRIMARY, 0, st->sw_running ? "Stop" : "Start",
+		pad, by, bw, bh, 1, true);
+	draw_button(st, cr, HIT_SW_LAP, 0, "Lap", pad + (bw + bgap), by, bw, bh, 0,
+		st->sw_running);
+	draw_button(st, cr, HIT_SW_RESET, 0, "Reset", pad + 2.0 * (bw + bgap), by, bw, bh,
+		0, has_run);
+
+	double list_top = ct + 136.0 * sc;
+	double list_h = cb - list_top;
+	double row_h = 26.0 * sc, gap = 3.0 * sc;
+	int visible = (int)((list_h + gap) / (row_h + gap));
+	if (visible < 1)
+		visible = 1;
+	if (visible > PCLOCK_MAX_LAPS)
+		visible = PCLOCK_MAX_LAPS;
+	int max_scroll = st->n_laps > visible ? st->n_laps - visible : 0;
+	if (st->sw_scroll > max_scroll)
+		st->sw_scroll = max_scroll;
+	if (st->sw_scroll < 0)
+		st->sw_scroll = 0;
+
+	if (st->n_laps == 0) {
+		pui_draw_text(cr, font, sc * 0.82,
+			"No laps yet — Lap records a split while running",
+			pad, list_top + 8.0 * sc, w - 2.0 * pad, 22.0 * sc,
+			st->theme.fg_dim, 1, true);
+		return;
+	}
+	int start = st->n_laps - visible - st->sw_scroll;
+	if (start < 0)
+		start = 0;
+	for (int vi = 0; vi < visible; vi++) {
+		int i = start + vi;
+		if (i >= st->n_laps)
+			break;
+		double ry = list_top + (double)vi * (row_h + gap);
+		double rx = pad, rw = w - 2.0 * pad;
+		pui_rgba(cr, st->theme.bg_alt);
+		pui_rrect(cr, rx, ry, rw, row_h, 6.0 * sc);
+		cairo_fill(cr);
+		char idx[16];
+		snprintf(idx, sizeof(idx), "#%02d", i + 1);
+		pui_draw_text(cr, font, sc * 0.82, idx, rx + 10.0 * sc, ry, 46.0 * sc,
+			row_h, st->theme.fg_dim, 0, false);
+		char lap[32];
+		pclock_fmt_stopwatch(st->sw_lap_elapsed[i], lap, sizeof(lap));
+		pui_draw_text(cr, font, sc * 0.86, lap, rx + 58.0 * sc, ry, 170.0 * sc,
+			row_h, st->theme.fg, 0, false);
+		char split[40];
+		char sfmt[32];
+		pclock_fmt_stopwatch(st->sw_lap_split[i], sfmt, sizeof(sfmt));
+		snprintf(split, sizeof(split), "+%s", sfmt);
+		pui_draw_text(cr, font, sc * 0.82, split, rx + rw - 10.0 * sc - 150.0 * sc,
+			ry, 150.0 * sc, row_h, st->theme.fg_dim, 2, false);
+	}
+}
+
+/* ------------------------------------------------------------ draw */
 
 static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
 	(void)app;
 	struct clock_state *st = user;
-	double sc = clamp_scale(st->config.ui_scale);
+	if (width <= 0 || height <= 0)
+		return;
+	st->nhits = 0;
+	double sc = st->sc;
 	double w = width, h = height;
-	char family[96] = "Sans";
-	double base_size = 10;
-	pconfig_parse_font(st->config.font, family, sizeof(family), &base_size);
-	double t = (double)(now_ms() % 1000) / 1000.0;
+	const char *font = ui_font(st);
+	double pad = 18.0 * sc;
 
-	uint32_t bg = st->theme.bg;
-	if (st->ringing) {
-		/* Pulse between bg and urgent while the alarm rings. */
-		double pulse = 0.45 + 0.35 * sin(t * 6.2831853 * 1.5);
-		if (pulse < 0) pulse = 0;
-		if (pulse > 1) pulse = 1;
-		double r1, g1, b1, a1, r2, g2, b2, a2;
-		ptheme_rgba(st->theme.bg, &r1, &g1, &b1, &a1);
-		ptheme_rgba(st->theme.urgent, &r2, &g2, &b2, &a2);
-		unsigned rr = (unsigned)((r1 + (r2 - r1) * pulse) * 255.0 + 0.5) & 0xff;
-		unsigned gg = (unsigned)((g1 + (g2 - g1) * pulse) * 255.0 + 0.5) & 0xff;
-		unsigned bb = (unsigned)((b1 + (b2 - b1) * pulse) * 255.0 + 0.5) & 0xff;
-		(void)a1; (void)a2;
-		bg = (rr << 24) | (gg << 16) | (bb << 8) | 0xff;
+	/* Glass card background, matching the picker/settings chrome. */
+	pui_glass_sync(&st->glass, "polaris-clock", false);
+	double radius = 12.0 * sc;
+	double pulse = 0.0;
+	if (st->ringing)
+		pulse = 0.5 + 0.5 * sin((double)(now_ms() % 1000) / 1000.0 * 2.0 * CLOCK_PI * 1.5);
+	cairo_save(cr);
+	pui_rrect(cr, 0, 0, w, h, radius);
+	cairo_clip(cr);
+	if (st->config.glass && st->glass.have_rect) {
+		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+			st->theme.bg, 0.74, st->glass.g.ok);
+	} else {
+		pui_rgba(cr, st->theme.bg);
+		cairo_paint(cr);
 	}
-	pui_rgba(cr, bg);
-	cairo_paint(cr);
-	pui_rgba(cr, st->theme.border);
-	cairo_set_line_width(cr, 1.0 * sc);
-	cairo_rectangle(cr, 0.5 * sc, 0.5 * sc, w - 1.0 * sc, h - 1.0 * sc);
+	cairo_restore(cr);
+	pui_rgba(cr, st->ringing ? blend_color(st->theme.border, st->theme.urgent, 0.4 + 0.6 * pulse)
+		: st->theme.border);
+	cairo_set_line_width(cr, (st->ringing ? 1.8 : 1.0) * sc);
+	pui_rrect(cr, 0.5 * sc, 0.5 * sc, w - sc, h - sc, radius);
 	cairo_stroke(cr);
 
-	double pad = 18.0 * sc;
-	char timebuf[32] = "--:--:--";
-	char datebuf[64] = "";
+	/* Tabs. */
+	static const char *tab_labels[TAB_COUNT] = { "Clock", "Alarms", "Timer", "Stopwatch" };
+	const char *header = (st->tab >= 0 && st->tab < TAB_COUNT) ? tab_labels[st->tab] : "Clock";
+
+	/* Header: title follows the active tab. */
+	pui_draw_text(cr, font, sc * 1.25, header, pad, 9.0 * sc,
+		w - 2.0 * pad, 26.0 * sc, st->theme.fg, 0, true);
+	double ty = 41.0 * sc, th = 28.0 * sc;
+	double tgap = 6.0 * sc;
+	double cw = chip_width(w - 2.0 * pad, TAB_COUNT, tgap);
+	for (int i = 0; i < TAB_COUNT; i++) {
+		double x = pad + (double)i * (cw + tgap);
+		int idx = st->nhits;
+		add_hit(st, HIT_TAB, i, x, ty, cw, th);
+		bool active = st->tab == i;
+		bool hover = st->hover_hit == idx;
+		double trad = th / 2.0;
+		if (active)
+			pui_rgba(cr, st->theme.accent);
+		else
+			pui_rgba(cr, hover ? st->theme.selection : st->theme.bg_alt);
+		pui_rrect(cr, x, ty, cw, th, trad);
+		cairo_fill(cr);
+		if (!active) {
+			pui_rgba(cr, hover ? st->theme.accent : st->theme.border);
+			cairo_set_line_width(cr, 1.0 * sc);
+			pui_rrect(cr, x + 0.5 * sc, ty + 0.5 * sc, cw - sc, th - sc, trad);
+			cairo_stroke(cr);
+		}
+		pui_draw_text(cr, font, sc * 0.82, tab_labels[i], x, ty, cw, th,
+			active ? st->theme.bg : (hover ? st->theme.fg : st->theme.fg_dim),
+			1, true);
+	}
+
+	double ct = 82.0 * sc;
+	double cb = h - 36.0 * sc;
+
+	/* Ringing banner (always on top, dismiss with Space/Enter/Esc/click). */
+	if (st->ringing) {
+		double bh = 30.0 * sc;
+		pui_rgba(cr, blend_color(st->theme.urgent, st->theme.bg, pulse * 0.3));
+		pui_rrect(cr, pad, ct, w - 2.0 * pad, bh, 8.0 * sc);
+		cairo_fill(cr);
+		char btxt[128];
+		if (st->ring_kind == RING_ALARM && st->ring_alarm >= 0 &&
+				st->ring_alarm < st->alarms.count) {
+			const struct pclock_alarm *a = &st->alarms.a[st->ring_alarm];
+			char t[16];
+			pclock_fmt_hms(a->h, a->m, a->s, t, sizeof(t));
+			if (a->s)
+				snprintf(btxt, sizeof(btxt), "ALARM %s — Space or click to dismiss", t);
+			else
+				snprintf(btxt, sizeof(btxt), "ALARM %02d:%02d — Space or click to dismiss",
+					a->h, a->m);
+		} else if (st->ring_kind == RING_TIMER) {
+			snprintf(btxt, sizeof(btxt), "TIMER FINISHED — Space or click to dismiss");
+		} else {
+			snprintf(btxt, sizeof(btxt), "ALARM — Space or click to dismiss");
+		}
+		pui_draw_text(cr, font, sc * 0.86, btxt, pad, ct, w - 2.0 * pad, bh,
+			st->theme.bg, 1, true);
+		ct += bh + 8.0 * sc;
+	}
+
+	switch (st->tab) {
+	case TAB_ALARMS:
+		draw_alarms_tab(st, cr, w, ct, cb, sc, pad);
+		break;
+	case TAB_TIMER:
+		draw_timer_tab(st, cr, w, ct, cb, sc, pad);
+		break;
+	case TAB_STOPWATCH:
+		draw_stopwatch_tab(st, cr, w, ct, cb, sc, pad);
+		break;
+	case TAB_CLOCK:
+	default:
+		draw_clock_tab(st, cr, w, ct, cb, sc);
+		break;
+	}
+
+	/* Footer hints. */
+	const char *hint;
+	switch (st->tab) {
+	case TAB_ALARMS:
+		hint = st->ringing ? "Space / Esc dismiss   Ctrl+Q close"
+			: "Space on/off   ←→ ±5 min (Shift ±1)   N add   Del remove   Esc close";
+		break;
+	case TAB_TIMER:
+		hint = st->ringing ? "Space / Esc dismiss   Ctrl+Q close"
+			: "Space start/pause   R reset   ←→ ±1 min   Tab tabs   Esc close";
+		break;
+	case TAB_STOPWATCH:
+		hint = st->ringing ? "Space / Esc dismiss   Ctrl+Q close"
+			: "Space start/stop   L lap   R reset   ↑↓ scroll laps   Tab tabs";
+		break;
+	case TAB_CLOCK:
+	default:
+		hint = st->ringing ? "Space / Esc dismiss   Ctrl+Q close"
+			: "1–4 or Tab switch tabs   Esc close   Ctrl+Q quit";
+		break;
+	}
+	pui_draw_text(cr, font, sc * 0.76, hint, pad, h - 32.0 * sc,
+		w - 2.0 * pad, 22.0 * sc, st->theme.fg_dim, 0, true);
+}
+
+/* ------------------------------------------------------------ actions */
+
+static int hit_at(const struct clock_state *st, double px, double py) {
+	for (int i = st->nhits - 1; i >= 0; i--) {
+		const struct clk_hit *h = &st->hits[i];
+		if (px >= h->x && px < h->x + h->w && py >= h->y && py < h->y + h->h)
+			return i;
+	}
+	return -1;
+}
+
+static void add_alarm_ui(struct clock_state *st) {
+	if (st->alarms.count >= PCLOCK_MAX_ALARMS)
+		return;
+	/* New alarm: next full hour, switched on so it is immediately useful. */
 	time_t now = time(NULL);
 	struct tm tmv;
 	localtime_r(&now, &tmv);
-	strftime(timebuf, sizeof(timebuf), "%H:%M:%S", &tmv);
-	strftime(datebuf, sizeof(datebuf), "%A %d %B %Y", &tmv);
+	int idx = pclock_alarms_add(&st->alarms, (tmv.tm_hour + 1) % 24, 0, 0, true);
+	if (idx < 0)
+		return;
+	st->alarm_sel = idx;
+	save_state(st);
+}
 
-	pui_draw_text(cr, st->config.font, sc * 1.15, "Polaris Clock", pad, pad * 0.6,
-		w - pad * 2.0, 26.0 * sc, st->theme.fg, 0, true);
+static void remove_alarm_ui(struct clock_state *st, int idx) {
+	if (!pclock_alarms_remove(&st->alarms, idx))
+		return;
+	if (st->alarm_sel >= st->alarms.count)
+		st->alarm_sel = st->alarms.count - 1;
+	if (st->alarm_sel < 0)
+		st->alarm_sel = 0;
+	save_state(st);
+}
 
-	/* Big time. */
-	char bigfont[160];
-	snprintf(bigfont, sizeof(bigfont), "%s Bold %d", family, (int)lround(56.0 * sc));
-	pui_draw_text(cr, bigfont, 1.0, timebuf, pad, h * 0.18, w - pad * 2.0, h * 0.34,
-		st->ringing ? st->theme.bg : st->theme.fg, 1, false);
+static void set_sel_alarm_adjusted(struct clock_state *st, int step_secs) {
+	if (st->alarm_sel < 0 || st->alarm_sel >= st->alarms.count)
+		return;
+	pclock_alarm_adjust(&st->alarms.a[st->alarm_sel], step_secs);
+	save_state(st);
+}
 
-	/* Date. */
-	pui_draw_text(cr, st->config.font, sc, datebuf, pad, h * 0.53, w - pad * 2.0, 24.0 * sc,
-		st->theme.fg, 1, true);
+static void set_tab(struct clock_state *st, int tab) {
+	if (tab < 0 || tab >= TAB_COUNT)
+		return;
+	if (st->tab == tab)
+		return;
+	st->tab = tab;
+	st->hover_hit = -1;
+	save_state(st);
+}
 
-	/* Alarm card. */
-	double card_y = h * 0.64;
-	double card_h = 54.0 * sc;
-	double card_x = pad;
-	double card_w = w - pad * 2.0;
-	pui_rgba(cr, st->ringing ? st->theme.urgent : st->theme.bg_alt);
-	pui_rrect(cr, card_x, card_y, card_w, card_h, 8.0 * sc);
-	cairo_fill(cr);
-	char alarm_text[128];
-	if (st->ringing)
-		snprintf(alarm_text, sizeof(alarm_text), "ALARM %02d:%02d — Space or click to dismiss",
-			st->alarm_hour, st->alarm_min);
-	else if (st->alarm_sec == 0)
-		snprintf(alarm_text, sizeof(alarm_text), "Alarm %02d:%02d · %s",
-			st->alarm_hour, st->alarm_min, st->alarm_on ? "ON" : "OFF");
-	else
-		snprintf(alarm_text, sizeof(alarm_text), "Alarm %02d:%02d:%02d · %s",
-			st->alarm_hour, st->alarm_min, st->alarm_sec, st->alarm_on ? "ON" : "OFF");
-	pui_draw_text(cr, st->config.font, sc, alarm_text, card_x + 12.0 * sc, card_y,
-		card_w - 24.0 * sc, card_h,
-		st->ringing ? st->theme.bg : (st->alarm_on ? st->theme.accent : st->theme.fg_dim),
-		1, true);
+static bool alarm_ring_check(struct clock_state *st, const struct tm *tmv) {
+	int now_secs = tmv->tm_hour * 3600 + tmv->tm_min * 60 + tmv->tm_sec;
+	/* Window of seconds since the previous tick, so an alarm still fires if a
+	 * loaded machine stalls across its exact second. Large gaps (clock jump,
+	 * resume) only consider the current second. */
+	int elapsed = 1;
+	if (st->ringing) {
+		st->last_check_secs = now_secs;
+		return false;
+	}
+	if (st->last_check_secs >= 0) {
+		elapsed = (now_secs - st->last_check_secs + 86400) % 86400;
+		if (elapsed == 0)
+			return false;
+		if (elapsed > 120)
+			elapsed = 1;
+	}
+	st->last_check_secs = now_secs;
+	time_t wall = time(NULL);
+	for (int i = 0; i < st->alarms.count; i++) {
+		const struct pclock_alarm *a = &st->alarms.a[i];
+		if (!a->on)
+			continue;
+		int d = (now_secs - pclock_alarm_secs(a) + 86400) % 86400;
+		if (d >= elapsed)
+			continue;
+		if (st->last_fired[i] > 0 && (long long)wall - st->last_fired[i] < 60)
+			continue;
+		st->last_fired[i] = (long long)wall;
+		start_ring(st, RING_ALARM, i);
+		return true;
+	}
+	return false;
+}
 
-	double foot_y = h - 34.0 * sc;
-	pui_draw_text(cr, st->config.font, sc * 0.82,
-		st->ringing ? "Space / Esc dismiss   Ctrl+Q close"
-		            : "Space on/off   ←→ ±5 min   ↑↓ ±1 min   Esc close",
-		pad, foot_y, w - pad * 2.0, 24.0 * sc, st->theme.fg_dim, 1, true);
+/* ------------------------------------------------------------ input */
+
+static void pointer_motion_cb(struct pui_app *app, double x, double y, void *user) {
+	struct clock_state *st = user;
+	int idx = hit_at(st, x, y);
+	if (idx != st->hover_hit) {
+		st->hover_hit = idx;
+		pui_app_request_redraw(app);
+	}
+}
+
+static void pointer_leave_cb(struct pui_app *app, void *user) {
+	struct clock_state *st = user;
+	if (st->hover_hit != -1) {
+		st->hover_hit = -1;
+		pui_app_request_redraw(app);
+	}
+}
+
+static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t button,
+		bool pressed, void *user) {
+	struct clock_state *st = user;
+	if (!pressed || button != BTN_LEFT)
+		return;
+	if (st->ringing) {
+		dismiss_ring(st);
+		publish_state(st);
+		pui_app_request_redraw(app);
+		return;
+	}
+	int idx = hit_at(st, x, y);
+	if (idx < 0)
+		return;
+	const struct clk_hit *h = &st->hits[idx];
+	switch (h->kind) {
+	case HIT_TAB:
+		set_tab(st, h->arg);
+		break;
+	case HIT_ALARM_ROW:
+		st->alarm_sel = h->arg;
+		break;
+	case HIT_ALARM_TOGGLE:
+		if (h->arg >= 0 && h->arg < st->alarms.count) {
+			st->alarm_sel = h->arg;
+			st->alarms.a[h->arg].on = !st->alarms.a[h->arg].on;
+			save_state(st);
+		}
+		break;
+	case HIT_ALARM_DEL:
+		remove_alarm_ui(st, h->arg);
+		break;
+	case HIT_ALARM_ADD:
+		add_alarm_ui(st);
+		break;
+	case HIT_TIMER_PRESET:
+		if (!st->timer_running) {
+			timer_set_duration_ms(st, (int64_t)h->arg * 1000);
+			save_state(st);
+		}
+		break;
+	case HIT_TIMER_START:
+		timer_start_pause(st);
+		break;
+	case HIT_TIMER_RESET:
+		timer_reset(st);
+		break;
+	case HIT_TIMER_MINUS:
+	case HIT_TIMER_PLUS:
+		if (!st->timer_running) {
+			timer_set_duration_ms(st, (int64_t)st->timer_duration_ms +
+				(h->kind == HIT_TIMER_PLUS ? 60000 : -60000));
+			save_state(st);
+		}
+		break;
+	case HIT_SW_PRIMARY:
+		sw_toggle(st);
+		break;
+	case HIT_SW_LAP:
+		sw_lap(st);
+		break;
+	case HIT_SW_RESET:
+		sw_reset(st);
+		break;
+	default:
+		break;
+	}
+	publish_state(st);
+	pui_app_request_redraw(app);
+}
+
+static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t axis,
+		double value, void *user) {
+	(void)x;
+	(void)y;
+	struct clock_state *st = user;
+	if (axis != 0 || value == 0.0 || st->ringing)
+		return;
+	if (st->tab == TAB_ALARMS) {
+		if (value > 0) {
+			if (st->alarm_sel > 0)
+				st->alarm_sel--;
+		} else if (st->alarm_sel + 1 < st->alarms.count) {
+			st->alarm_sel++;
+		}
+		pui_app_request_redraw(app);
+	} else if (st->tab == TAB_STOPWATCH) {
+		int vis = sw_visible_for_height((double)pui_app_height(app), st->sc);
+		int max_scroll = st->n_laps > vis ? st->n_laps - vis : 0;
+		if (value > 0) {
+			if (st->sw_scroll < max_scroll)
+				st->sw_scroll++;
+		} else if (st->sw_scroll > 0) {
+			st->sw_scroll--;
+		}
+		pui_app_request_redraw(app);
+	}
 }
 
 static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint32_t mods,
 		bool pressed, void *user) {
 	(void)text;
-	(void)mods;
 	struct clock_state *st = user;
 	if (!pressed)
 		return;
+	bool shift = (mods & 1u) != 0;              /* Shift is modifier index 0 */
+	bool ctrl = (mods & (1u << 2)) != 0;        /* Control is modifier index 2 */
+	bool alt = (mods & (1u << 3)) != 0;         /* Alt is modifier index 3 */
+	if (ctrl && (sym == XKB_KEY_q || sym == XKB_KEY_Q)) {
+		pui_app_quit(app);
+		return;
+	}
+	if (alt)
+		return;
 	if (st->ringing) {
-		if (sym == XKB_KEY_Escape || sym == XKB_KEY_space || sym == XKB_KEY_Return) {
-			dismiss_alarm(st);
+		if (sym == XKB_KEY_Escape || sym == XKB_KEY_space ||
+				sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			dismiss_ring(st);
+			publish_state(st);
 			pui_app_request_redraw(app);
 		}
 		return;
 	}
-	int step = 0;
-	switch (sym) {
-	case XKB_KEY_Escape:
+	if (sym == XKB_KEY_Escape) {
 		pui_app_quit(app);
 		return;
-	case XKB_KEY_space:
-		st->alarm_on = !st->alarm_on;
-		if (!st->alarm_on)
-			stop_sound(st);
-		break;
-	case XKB_KEY_Left:
-		step = -5;
-		break;
-	case XKB_KEY_Right:
-		step = 5;
-		break;
-	case XKB_KEY_Up:
-		step = 1;
-		break;
-	case XKB_KEY_Down:
-		step = -1;
-		break;
-	default:
+	}
+	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_4) {
+		set_tab(st, (int)(sym - XKB_KEY_1));
+		publish_state(st);
+		pui_app_request_redraw(app);
 		return;
 	}
-	if (step != 0) {
-		int total = st->alarm_hour * 3600 + st->alarm_min * 60 + st->alarm_sec + step * 60;
-		if (total < 0) total += 24 * 3600;
-		total %= 24 * 3600;
-		st->alarm_hour = total / 3600;
-		st->alarm_min = (total % 3600) / 60;
-		st->alarm_sec = total % 60;
+	if (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) {
+		int dir = (sym == XKB_KEY_ISO_Left_Tab || shift) ? -1 : 1;
+		set_tab(st, (st->tab + dir + TAB_COUNT) % TAB_COUNT);
+		publish_state(st);
+		pui_app_request_redraw(app);
+		return;
 	}
+
+	bool handled = true;
+	switch (st->tab) {
+	case TAB_ALARMS:
+		if (sym == XKB_KEY_Up) {
+			if (st->alarm_sel > 0)
+				st->alarm_sel--;
+		} else if (sym == XKB_KEY_Down) {
+			if (st->alarm_sel + 1 < st->alarms.count)
+				st->alarm_sel++;
+		} else if (sym == XKB_KEY_space || sym == XKB_KEY_Return ||
+				sym == XKB_KEY_KP_Enter) {
+			if (st->alarm_sel >= 0 && st->alarm_sel < st->alarms.count) {
+				st->alarms.a[st->alarm_sel].on = !st->alarms.a[st->alarm_sel].on;
+				save_state(st);
+			}
+		} else if (sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
+			int step = shift ? 60 : 300;
+			set_sel_alarm_adjusted(st, sym == XKB_KEY_Left ? -step : step);
+		} else if (sym == XKB_KEY_n || sym == XKB_KEY_N || sym == XKB_KEY_Insert) {
+			add_alarm_ui(st);
+		} else if (sym == XKB_KEY_Delete || sym == XKB_KEY_BackSpace) {
+			remove_alarm_ui(st, st->alarm_sel);
+		} else {
+			handled = false;
+		}
+		break;
+	case TAB_TIMER:
+		if (sym == XKB_KEY_space || sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			timer_start_pause(st);
+		} else if (sym == XKB_KEY_r || sym == XKB_KEY_R) {
+			timer_reset(st);
+		} else if (sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
+			if (!st->timer_running) {
+				int step = shift ? 10 : 60;
+				timer_set_duration_ms(st, (int64_t)st->timer_duration_ms +
+					(sym == XKB_KEY_Left ? -step : step) * 1000);
+				save_state(st);
+			}
+		} else {
+			handled = false;
+		}
+		break;
+	case TAB_STOPWATCH:
+		if (sym == XKB_KEY_space || sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			sw_toggle(st);
+		} else if (sym == XKB_KEY_l || sym == XKB_KEY_L) {
+			sw_lap(st);
+		} else if (sym == XKB_KEY_r || sym == XKB_KEY_R) {
+			sw_reset(st);
+		} else if (sym == XKB_KEY_Up || sym == XKB_KEY_Down) {
+			int vis = sw_visible_for_height((double)pui_app_height(app), st->sc);
+			int max_scroll = st->n_laps > vis ? st->n_laps - vis : 0;
+			if (sym == XKB_KEY_Up) {
+				if (st->sw_scroll < max_scroll)
+					st->sw_scroll++;
+			} else if (st->sw_scroll > 0) {
+				st->sw_scroll--;
+			}
+		} else {
+			handled = false;
+		}
+		break;
+	case TAB_CLOCK:
+	default:
+		handled = false;
+		break;
+	}
+	if (!handled)
+		return;
+	publish_state(st);
 	pui_app_request_redraw(app);
 }
 
-static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t button,
-		bool pressed, void *user) {
-	(void)x; (void)y; (void)button;
-	struct clock_state *st = user;
-	if (!pressed || !st->ringing)
-		return;
-	dismiss_alarm(st);
+static void configure_cb(struct pui_app *app, int width, int height, void *user) {
+	(void)width;
+	(void)height;
+	(void)user;
 	pui_app_request_redraw(app);
+}
+
+static void closed_cb(struct pui_app *app, void *user) {
+	(void)app;
+	(void)user;
 }
 
 static const struct pui_callbacks clock_callbacks = {
 	.draw = draw_clock,
 	.key = key_cb,
+	.pointer_motion = pointer_motion_cb,
 	.pointer_button = pointer_button_cb,
+	.pointer_axis = pointer_axis_cb,
+	.pointer_leave = pointer_leave_cb,
+	.configure = configure_cb,
+	.closed = closed_cb,
 };
 
-/* ------------------------------------------------------------ main loop */
+/* ------------------------------------------------------------ main */
 
-static void clock_tick(struct clock_state *st, struct tm *tmv_out, bool *sec_changed) {
-	time_t now = time(NULL);
-	struct tm tmv;
-	localtime_r(&now, &tmv);
-	if (tmv_out)
-		*tmv_out = tmv;
-	*sec_changed = tmv.tm_sec != st->last_sec;
-	st->last_sec = tmv.tm_sec;
-	int64_t minute_key = (int64_t)tmv.tm_mday * 1440 + tmv.tm_hour * 60 + tmv.tm_min;
-	if (st->alarm_on && !st->ringing &&
-			tmv.tm_hour == st->alarm_hour && tmv.tm_min == st->alarm_min &&
-			tmv.tm_sec == st->alarm_sec && st->last_fired_minute != minute_key) {
-		st->last_fired_minute = minute_key;
-		start_ringing(st);
-		*sec_changed = true;
-	}
-	ring_tick(st);
-	publish_state(st, &tmv);
-}
-
-static bool parse_alarm(const char *s, int *h, int *m, int *sec) {
-	if (!s)
-		return false;
-	int hh = -1, mm = -1, ss = 0;
-	int n = sscanf(s, "%d:%d:%d", &hh, &mm, &ss);
-	if (n < 2 || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59)
-		return false;
-	*h = hh; *m = mm; *sec = ss;
-	return true;
+static bool parse_alarm_arg(const char *s, int *h, int *m, int *sec) {
+	return pclock_parse_hms(s, h, m, sec);
 }
 
 static void usage(void) {
 	printf("Usage: polaris-clock [options]\n"
-		"  --alarm HH:MM[:SS]   alarm time (default 05:00)\n"
-		"  --no-window          run as an alarm-only daemon (no Wayland window)\n"
+		"  --alarm HH:MM[:SS]   add an enabled alarm at this time (not saved to disk)\n"
+		"  --timer SECONDS      set the timer duration (not saved to disk)\n"
+		"  --timer-run          start the timer immediately\n"
+		"  --no-window          run without a Wayland window (clock/alarm daemon)\n"
 		"  --ring-now           start ringing immediately (test / manual alarm)\n"
 		"  --version            print version\n"
-		"  --help               show this help\n");
+		"  --help               show this help\n"
+		"\n"
+		"Alarms are off by default. State is kept in\n"
+		"$XDG_STATE_HOME/polaris/clock.state and published to\n"
+		"$XDG_CACHE_HOME/polaris/clock.json. No system timers or alarms are created.\n");
 }
 
 int main(int argc, char **argv) {
@@ -485,15 +1623,18 @@ int main(int argc, char **argv) {
 		return 1;
 	st->sound_pid = -1;
 	st->last_sec = -1;
-	st->last_fired_minute = -1;
-	st->alarm_hour = 5;
-	st->alarm_min = 0;
-	st->alarm_sec = 0;
-	st->alarm_on = true;
+	st->last_check_secs = -1;
+	st->ring_alarm = -1;
+	for (int i = 0; i < PCLOCK_MAX_ALARMS; i++)
+		st->last_fired[i] = -1;
 	bool ring_now = false;
+	bool timer_run = false;
+	int cli_alarm_count = 0;
+	int cli_alarms[PCLOCK_MAX_ALARMS][3];
+	int cli_timer_secs = -1;
 
 	for (int i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--help") == 0) {
+		if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
 			usage();
 			free(st);
 			return 0;
@@ -505,12 +1646,35 @@ int main(int argc, char **argv) {
 			st->no_window = true;
 		} else if (strcmp(argv[i], "--ring-now") == 0) {
 			ring_now = true;
+		} else if (strcmp(argv[i], "--timer-run") == 0) {
+			timer_run = true;
 		} else if (strcmp(argv[i], "--alarm") == 0 && i + 1 < argc) {
-			if (!parse_alarm(argv[++i], &st->alarm_hour, &st->alarm_min, &st->alarm_sec)) {
+			int h = 0, m = 0, s = 0;
+			if (!parse_alarm_arg(argv[++i], &h, &m, &s)) {
 				fprintf(stderr, "polaris-clock: invalid alarm time (use HH:MM[:SS])\n");
 				free(st);
 				return 2;
 			}
+			if (cli_alarm_count >= PCLOCK_MAX_ALARMS) {
+				fprintf(stderr, "polaris-clock: too many --alarm options\n");
+				free(st);
+				return 2;
+			}
+			cli_alarms[cli_alarm_count][0] = h;
+			cli_alarms[cli_alarm_count][1] = m;
+			cli_alarms[cli_alarm_count][2] = s;
+			cli_alarm_count++;
+		} else if (strcmp(argv[i], "--timer") == 0 && i + 1 < argc) {
+			const char *arg = argv[++i];
+			char *end = NULL;
+			long v = strtol(arg, &end, 10);
+			if (!end || *end != 0 || v < 1 || v > PCLOCK_TIMER_MAX_S) {
+				fprintf(stderr, "polaris-clock: invalid timer duration (1..%d seconds)\n",
+					PCLOCK_TIMER_MAX_S);
+				free(st);
+				return 2;
+			}
+			cli_timer_secs = (int)v;
 		} else {
 			fprintf(stderr, "polaris-clock: unknown option '%s'\n", argv[i]);
 			usage();
@@ -527,6 +1691,20 @@ int main(int argc, char **argv) {
 	free(cfgpath);
 	free(cdir);
 	ptheme_load_config(&st->theme, &st->config);
+	st->sc = clamp_scale(st->config.ui_scale);
+	pconfig_parse_font(st->config.font, st->family, sizeof(st->family), &st->base_size);
+
+	load_state(st);
+	for (int i = 0; i < cli_alarm_count; i++) {
+		if (pclock_alarms_add(&st->alarms, cli_alarms[i][0], cli_alarms[i][1],
+				cli_alarms[i][2], true) < 0)
+			LOG_WARN("clock: alarm list full; ignoring --alarm");
+	}
+	if (cli_timer_secs > 0) {
+		st->timer_duration_ms = cli_timer_secs * 1000;
+		st->timer_remaining_ms = st->timer_duration_ms;
+		st->timer_finished = false;
+	}
 
 	find_player(st->player, sizeof(st->player));
 	if (!alarm_wav_ensure(st->wav_path, sizeof(st->wav_path)))
@@ -534,12 +1712,17 @@ int main(int argc, char **argv) {
 	if (!st->player[0])
 		LOG_WARN("clock: no audio player found (pw-play/paplay/aplay)");
 
+	if (timer_run) {
+		st->timer_end_ms = now_ms() + st->timer_remaining_ms;
+		st->timer_running = true;
+		st->timer_finished = false;
+	}
+
 	if (!st->no_window) {
-		double sc = clamp_scale(st->config.ui_scale);
-		int pref_w = (int)lround(460.0 * sc);
-		int pref_h = (int)lround(330.0 * sc);
-		st->app = pui_app_create("polaris-clock", "Polaris Clock", pref_w, pref_h,
-			&clock_callbacks, st);
+		st->pref_w = (int)lround(CLOCK_WINDOW_W * st->sc);
+		st->pref_h = (int)lround(CLOCK_WINDOW_H * st->sc);
+		st->app = pui_app_create("polaris-clock", "Polaris Clock", st->pref_w,
+			st->pref_h, &clock_callbacks, st);
 		if (!st->app) {
 			LOG_ERR("polaris-clock: cannot create Wayland window");
 			free(st);
@@ -547,33 +1730,86 @@ int main(int argc, char **argv) {
 		}
 		pui_app_request_redraw(st->app);
 	}
-	if (ring_now)
-		start_ringing(st);
+	if (ring_now) {
+		int idx = -1;
+		for (int i = 0; i < st->alarms.count; i++) {
+			if (st->alarms.a[i].on) {
+				idx = i;
+				break;
+			}
+		}
+		if (idx < 0 && st->alarms.count > 0)
+			idx = 0;
+		start_ring(st, RING_ALARM, idx);
+	}
+
+	publish_state(st);
 
 	int exit_code = 0;
-	struct tm tmv;
-	bool sec_changed = true;
-	clock_tick(st, &tmv, &sec_changed);
+	int64_t last_frame_ms = 0;
+	bool last_ringing = st->ringing;
 	while (!g_stop && (!st->app || !pui_app_should_quit(st->app))) {
+		int64_t nowm = now_ms();
+		time_t wall = time(NULL);
+		struct tm tmv;
+		localtime_r(&wall, &tmv);
+		bool sec_changed = false;
+		if (tmv.tm_sec != st->last_sec) {
+			st->last_sec = tmv.tm_sec;
+			sec_changed = true;
+		}
+		bool fired = alarm_ring_check(st, &tmv);
+		bool tfinished = timer_update(st);
+		bool was_ringing = st->ringing;
+		ring_tick(st);
+		if (sec_changed || fired || tfinished)
+			publish_state(st);
+		if (!st->ringing && was_ringing)
+			publish_state(st);
+
+		/* Decide whether this tick needs a repaint and how long we can sleep. */
+		bool redraw = sec_changed || fired || tfinished || (st->ringing != last_ringing);
+		if (st->tab == TAB_STOPWATCH && st->sw_running && st->app &&
+				nowm - last_frame_ms >= 40)
+			redraw = true;
+		if (st->ringing && nowm - last_frame_ms >= 80)
+			redraw = true;
+		if (redraw && st->app) {
+			pui_app_request_redraw(st->app);
+			last_frame_ms = nowm;
+		}
+		last_ringing = st->ringing;
+
+		int timeout = 1000;
+		if (st->ringing) {
+			timeout = 80;
+		} else if (st->timer_running) {
+			timeout = 100;
+		} else if (st->tab == TAB_STOPWATCH && st->sw_running && st->app) {
+			timeout = 40;
+		} else {
+			/* Sleep until just after the next wall-clock second. */
+			struct timespec ts;
+			clock_gettime(CLOCK_REALTIME, &ts);
+			int ms = (int)((1000 - ts.tv_nsec / 1000000) % 1000);
+			timeout = ms + 5;
+			if (timeout < 10)
+				timeout = 10;
+			if (timeout > 1000)
+				timeout = 1000;
+		}
 		if (st->app) {
-			if (pui_app_iterate(st->app, 100) < 0)
+			if (pui_app_iterate(st->app, timeout) < 0)
 				break;
 		} else {
-			sleep_ms(100);
+			sleep_ms(timeout > 200 ? 200 : timeout);
 		}
-		bool tick_changed = false;
-		clock_tick(st, &tmv, &sec_changed);
-		bool pulse = st->ringing && (now_ms() - st->last_sound_ms >= 0);
-		if (st->app && (sec_changed || tick_changed || pulse) && (sec_changed || pulse))
-			pui_app_request_redraw(st->app);
 	}
-	dismiss_alarm(st);
-	time_t endnow = time(NULL);
-	struct tm endtm;
-	localtime_r(&endnow, &endtm);
-	publish_state(st, &endtm);
+	dismiss_ring(st);
+	publish_state(st);
 	if (st->app)
 		pui_app_destroy(st->app);
+	pui_glass_free(&st->glass);
 	if (exit_code < 0)
 		exit_code = 1;
 	free(st);

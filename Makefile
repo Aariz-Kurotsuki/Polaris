@@ -85,7 +85,8 @@ COMMON_SRCS := \
 	src/common/theme.c \
 	src/common/state.c \
 	src/common/glass.c \
-	src/common/wallpaper.c
+	src/common/wallpaper.c \
+	src/common/clockcore.c
 
 COMMON_OBJS := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(COMMON_SRCS))
 WALLPAPER_PIX_OBJ := $(BUILD)/obj/common/wallpaper_pix.o
@@ -190,7 +191,7 @@ $(BUILD)/polaris-ctl: $(BUILD)/obj/ctl/main.o $(BUILD)/libpolaris-common.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(COMMON_LIBS)
 
 # ---------------------------------------------------------------- tests
-TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state test_wallpaper
+TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state test_wallpaper test_clock
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
 
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libpolaris-common.a

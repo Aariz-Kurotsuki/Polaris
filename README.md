@@ -11,22 +11,23 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
 - `polaris-settings` — settings window for appearance, display, input, keybinds, apps and system (live edits; `--print`, `--section NAME`).
 - `polaris-wallpaper` — wallpaper picker opened from Settings → Appearance → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
-- `polaris-clock` — clock and alarm app (default 05:00, loud alarm, `--alarm HH:MM[:SS]`, `--ring-now`, `--no-window`).
+- `polaris-clock` — clock, alarms, timer and stopwatch app (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client (windows, workspaces, config,
   notifications, clipboard, volume, brightness, screenshots, power).
 
 ## Status
 
-Milestones M0–M9, settings, services, clock and Round 2 Phases A–E are implemented and
+Milestones M0–M9, settings, services, clock and Round 2 Phases A–G are implemented and
 tested: taskbar, quick settings/calendar panel, start menu, desktop icons and context
 menus (A–B); area screenshot, D-Bus notifications with popups/DND, volume/brightness
 media keys with OSD, clipboard, keyboard layouts, panel toggles, night light and default
 apps (C); settings rebuild with themes/palettes and Display Apply/Keep/Revert (D);
 blurred-wallpaper glass cards, rounded surfaces, shadows and short animations (E);
 always-on wallpaper with a procedural built-in night sky, fit modes, a picker window and
-read-only Mira (`atlas-bg`) library/live-state support (F).
-Process/D-Bus isolation and the user guide (`docs/user-guide.md`) are included; Phases
-G–H are tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
+read-only Mira (`atlas-bg`) library/live-state support (F); rebuilt clock with alarms
+off by default, timer, stopwatch, saved state and desktop notifications (G).
+Process/D-Bus isolation and the user guide (`docs/user-guide.md`) are included; Phase
+H is tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
 the verified feature list, `docs/benchmarks.md` for measurements and `MORNING.md` for open
 notes and unverified hardware items.
 
@@ -267,7 +268,8 @@ Polaris publishes its state for the other ATLAS projects:
 - `$XDG_RUNTIME_DIR/polaris/ipc.sock` — line-oriented control and event socket
   (`polaris-ctl status --json` is the easy hook; `polaris-ctl subscribe` gives live events).
 
-- `~/.cache/polaris/clock.json` — `polaris-clock` time, alarm time, alarm_enabled and ringing. Optional.
+- `~/.cache/polaris/clock.json` — `polaris-clock` version 2 state: time, alarms, ringing kind, timer and stopwatch. Optional.
+- `~/.local/state/polaris/clock.state` — saved clock tab, alarm list and timer duration (0600). Optional.
 
 One-line hook for other nodes: `polaris-ctl --json status` prints the same live state that
 `~/.cache/polaris/state.json` holds. When Polaris is not running, `polaris --status [--json]`

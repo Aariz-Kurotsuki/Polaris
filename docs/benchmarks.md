@@ -201,3 +201,24 @@ sky directly at layout size dropped the compositor to 18.7 MB (gdk-pixbuf is lin
 configured/Mira images, but its image loaders are not loaded for the built-in). The
 picker is an on-demand client process (about 8 MB while open) and exits on apply/Esc.
 
+
+### Round 2 Phase G (clock rebuild)
+
+Re-measured 2026-12-28 with the trimmed light bench (`/tmp/polaris/bench-light.py`,
+normal build, headless pixman 1280x720, isolated HOME/XDG, host load average high,
+HDD constraint so 60 client cycles instead of 500):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 3154 ms (host-load outlier; earlier clean runs 120–250 ms) |
+| Launcher visible | under 100 ms | median 120.4 ms (298, 258, 120, 109, 93 ms; first samples noisy) |
+| Idle CPU (12 s) | about 0% | 0.000% total |
+| Total PSS with launcher | under 200 MB | 37.3 MB (compositor 18.7, bar 8.2, desktop 3.1, launcher 7.3) |
+| Memory after 60 open/close | near start | compositor 18.3 MB, bar 8.8 MB, desktop 3.1 MB (total 30.3 MB) |
+| Unit tests | all pass | ALL TESTS PASSED (including new `test_clock`) |
+
+The clock is an on-demand client process (about 12 MB while open) that exits on Esc or
+Ctrl+Q. It adds no compositor work at idle: when not visible it does not run, and when
+open it wakes once per second (100 ms while a timer runs, 40 ms on a running stopwatch,
+80 ms while ringing). `clockcore` is part of the existing static common library; no new
+dependency was added.

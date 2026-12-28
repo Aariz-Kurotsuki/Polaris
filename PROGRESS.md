@@ -31,7 +31,7 @@
 | M9 | done | cached state readable while stopped: `polaris --status [--json]`, `polaris-ctl --status`, README Integration |
 | Settings | done | `polaris-settings` UI: sections Appearance/Display/Input/Keybinds/Apps/System, live set-config edits, key capture, theme discovery, `--print`/`--section` |
 | Services | done | notifications + bar indicator, clipboard history (memory-only, never on disk), idle flag, lid switch, power with --yes confirmation, screenshot default path under XDG_PICTURES_DIR; autostart from M4 |
-| Clock app | done | `polaris-clock`: big clock + date, alarm (default 05:00), synthesized loud WAV, UI + no-window daemon, clock.json; launched live for 05:00 |
+| Clock app | upgraded (Phase G) | `polaris-clock`: glass card with Clock/Alarms/Timer/Stopwatch tabs; alarms off by default (one 05:00 alarm pre-filled off, up to 8), day ring, timer, stopwatch + laps, ringing banner + sound + notification, `clock.state`/`clock.json` v2, no system timers |
 
 ## Verification log
 
@@ -1079,3 +1079,91 @@
   lines, compositor rc 0. Fix during the phase: direct built-in rendering cut
   compositor PSS from 29.7 MB (startup PNG generate+decode) to 18.7 MB.
 
+
+## Checkpoint — Phase G complete: Clock rebuild (alarms, timer, stopwatch)
+
+- Goal: rebuild `polaris-clock` with clock, alarms (off by default), timer and stopwatch,
+  no system timers or alarms created by the app or tests; fast, light, safe, tested
+  headless and committed.
+- Workspace: `/home/artix/Projects/atlas-wm` (SHA-256, branch `main`, origin
+  `git@github.com:Aariz-Kurotsuki/Polaris.git`), started from clean `cb9c595`.
+- Decisions:
+  - New pure module `src/common/clockcore.h/.c` (in the static common lib): 8 daily
+    alarms `HH:MM[:SS]` on/off, strict parse, wrap-around adjust, `pclock_alarms_next`
+    (delta 0..86399, ties lowest index), default one 05:00:00 alarm **off**, versioned
+    `clock.state` text (`version=1`, `tab`, `timer`, `alarms`, `alarm=` lines; zero
+    alarms valid; corrupt/mismatch rejected untouched; unknown keys and out-of-range
+    tab/timer ignored), timer (ceiling) and stopwatch (floor centiseconds) formatting.
+  - `src/clock/main.c` rewritten (~1800 lines): app_id `polaris-clock`, title "Polaris
+    Clock", preferred 480×470 × `ui_scale`, glass card (`pglass_fill`, alpha 0.74,
+    radius 12), header follows the active tab, 4 tabs Clock/Alarms/Timer/Stopwatch
+    (keys 1–4, Tab/Shift+Tab, click chips). Clock tab: big HH:MM:SS, date, 24 h day
+    ring (progress arc, alarm dots on/off, knob, percent, next-alarm line), vertically
+    centred block. Alarms tab: rows with time/Daily/ON-OFF pill/×, selection + scroll
+    follow, add = next full hour ON, limit 8, keys Up/Down, Space/Return, Left/Right
+    (±5 min, Shift ±1 min), N/Insert, Delete/Backspace, wheel. Timer tab: 5 s–24 h,
+    presets 60/300/600/900/1500/1800 s, start/pause/reset, ±1 min / Shift ±10 s,
+    progress bar and status text. Stopwatch tab: centiseconds, start/stop, lap, reset,
+    up to 64 laps with splits, scroll. Ringing: pulsing urgent border + banner, sound
+    loop `pw-play`/`paplay`/`aplay` on synthesized 4 s `alarm.wav` (auto-stop 600 s),
+    best-effort `notify` IPC (`Alarm · HH:MM` / `Timer finished`), dismiss by any
+    click or Space/Return/Esc, Ctrl+Q quits, Esc closes, SIGTERM clears ring + player
+    and exits 0.
+  - Fixes found during visual verification: cairo arcs are now preceded by
+    `cairo_new_path` (pango text left a current point, drawing a stray diagonal stroke
+    from the date into the day ring and potentially into the ON/OFF knob); Clock-tab
+    block re-spaced, ring radius 62 and the block centred vertically; header text now
+    follows the active tab instead of always "Clock".
+  - Robust alarm check: window of seconds since the previous tick (capped at 120 s
+    after a clock jump, first tick = current second) with a 60 s per-alarm duplicate
+    guard, so a loaded host skipping the exact second still fires; replaces exact
+    HH:MM:SS equality.
+  - Persistence: `$XDG_STATE_HOME/polaris/clock.state` (0600, atomic) saved on tab
+    switch, alarm edits and timer duration changes; timer running/stopwatch/laps/ring
+    remain in memory. Corrupt state logs `clock: ignoring invalid clock.state (using
+    defaults)` and uses defaults. `clock.json` version 2: `time`, `alarm`,
+    `alarm_enabled`, `alarm_count`, `alarms[{time,enabled}]`, `ringing`,
+    `ringing_kind` (`alarm`/`timer`/empty), `tab`, `timer{duration,remaining,running,
+    finished}`, `stopwatch{elapsed_ms,running,laps}`; written only when text changes.
+  - CLI: `--alarm HH:MM[:SS]` (in-memory enabled, not saved; invalid → rc 2),
+    `--timer SECONDS` 1..86400 (in-memory; invalid → rc 2), `--timer-run`, `--ring-now`,
+    `--no-window`, `--version`, `--help`. Main loop sleeps aligned to the next wall
+    second when idle (≈1 wake/s), 100 ms while a timer runs, 40 ms stopwatch on its
+    tab, 80 ms ringing.
+- Files changed/new: modified `Makefile`, `src/clock/main.c`; new
+  `src/common/clockcore.h/.c`, `tests/test_clock.c`; docs `README.md`,
+  `docs/{user-guide,architecture,keybinds,benchmarks}.md`, `NEXT_PLAN.md`,
+  `PROGRESS.md`.
+- Verification: `make -j1` clean under `-Werror`; `make -j1 test` ALL TESTS PASSED
+  (including `test_clock`: parse/format, alarm add/remove/next wrap, state round-trip
+  and corruption cases, timer/stopwatch formats). Rewritten headless
+  `/tmp/polaris/test-clock.sh` PASS=115 FAIL=0 (RC=0): CLI validation and exit codes;
+  default --no-window state (one 05:00:00 alarm off, alarm_enabled=false, timer 300
+  ready, stopwatch 0, no sound, no ring log, no state file, alarm.wav synthesized);
+  alarm 2 s ahead fires/logs/plays/notifies (JSON ringing kind alarm), SIGTERM rc 0
+  clears ringing and stops player, --alarm not persisted; --ring-now; --timer 2
+  --timer-run finishes, rings kind timer, plays; --timer 7 idle; corrupt state falls
+  back with warning; UI (headless `polaris`, `--no-bar --no-desktop`, fake pw-play and
+  at/batch/crontab/systemctl/systemd-run/loginctl stubs that log any call): window
+  mapped, app_id, floated+resized 480×470, screenshot pixel checks for active/inactive
+  tabs, OCR date line; Alarms tab keyboard toggle/-1 min/-5 min/delete/add from empty,
+  pointer toggle pill, click Add, delete all → count 0, persistence across Ctrl+Q and
+  relaunch (tab + alarm restored); stopwatch start/lap×2/stop freeze/reset (asserts
+  frozen elapsed); timer keyboard ±/start/pause/resume/reset, pointer 1m preset, −1 min
+  clamps to 5 s, Start → finish → ringing banner screenshot (OCR), sound, `notify`
+  history "Timer finished", click dismiss + sound stop, click Reset; state-file alarm
+  3 s ahead fires in UI, notification "Alarm · HH:MM", banner screenshot OCR, Space
+  dismiss, sound stop, Esc closes rc 0; no timer helpers called, no systemd units,
+  compositor rc 0, log clean, no stale processes. Screenshots inspected at 480×470 in
+  light and dark (Clock, Alarms default/two/empty, Timer ready/ringing/finished,
+  Stopwatch running, alarm ringing) — no clipping or overlap after the fixes.
+  Bench `/tmp/polaris/bench-light.py --out /tmp/polaris/bench-clock.txt`: compositor
+  PSS 18.3 MB, total PSS 37.3 MB with launcher, idle CPU 0.000% total, 60 client cycles
+  in 5.3 s, windows left clean, compositor rc 0, 0 sanitizer/crash lines; first bar
+  frame 3154 ms (host-load outlier, launcher median 120 ms).
+- NOT verified: real audio output (fake `pw-play` only), real GPU/HDD hardware,
+  ASan/UBSan (skipped per disk-health constraint), zoom/ui_scale > 1 visually, real
+  system login session with the clock, and long-running behavior beyond a few minutes
+  (ring timeout 600 s not waited out in tests; logic reviewed only).
+- Next: Phase H constellation mesh/sync; modernize the square taskbar; notification
+  appearance settings; install to system and verify login session (user request).

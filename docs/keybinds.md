@@ -86,6 +86,24 @@ data source, so any Wayland app can paste it with its normal paste shortcut. `cl
 and `clipboard-view` previews are not written to disk; `state.json` keeps only
 `clipboard_count`. History lives in memory and is cleared when Polaris exits.
 
+## Clock window
+
+`polaris-clock` opens as a regular window (float it with `Super+F` or `polaris-ctl float`
+for the 480×470 card). Keys inside the window:
+
+| Keys | Action |
+| --- | --- |
+| `1`–`4`, `Tab` / `Shift+Tab` | Clock / Alarms / Timer / Stopwatch tabs |
+| `Esc` | close the window (`Ctrl+Q` quits from any tab, even while ringing) |
+| Alarms: `Up`/`Down`, `Space`/`Return`, `Left`/`Right` (`Shift` = ±1 min), `N`/`Insert`, `Delete`/`Backspace` | select, toggle on/off, shift time by ±5 min (±1 min), add alarm, remove alarm |
+| Timer: `Space`/`Return`, `R`, `Left`/`Right` (`Shift` = ±10 s) | start/pause/resume, reset, adjust duration |
+| Stopwatch: `Space`/`Return`, `L`, `R`, `Up`/`Down` | start/stop, lap, reset, scroll laps |
+| While ringing: `Space`, `Return`, `Esc` or any click | dismiss the alarm/timer banner |
+
+Mouse clicks activate tabs, alarm rows, ON/OFF pills and × delete buttons, timer preset
+chips and buttons, and stopwatch buttons. Alarms are off by default and nothing is
+scheduled outside the `polaris-clock` process.
+
 ## Config file
 
 `~/.config/polaris/config`, plain `key = value`, `#` comments. Unknown keys are ignored.

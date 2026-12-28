@@ -498,6 +498,42 @@ for the look pass.
   scene is not composited by Polaris — Polaris only hides its own wallpaper while Mira
   owns the background.
 
+## Clock (Phase G)
+
+`src/common/clockcore.c/.h` is the pure, unit-tested logic shared by the clock app and
+`tests/test_clock.c`: up to 8 daily alarms (HH:MM[:SS], on/off, wrap-around adjust, next
+enabled alarm), strict HM(S) parsing/formatting, timer/stopwatch text formatting, and the
+versioned `clock.state` text format (`version=1`, `tab`, `timer`, `alarms` + `alarm=`
+lines; corrupt or mismatched input is rejected untouched, unknown keys ignored). No
+system timers or alarms are ever created.
+
+`src/clock/main.c` is a single Wayland client (`polaris-clock`, preferred 480×470 ×
+`ui_scale`, title "Polaris Clock") drawn with the shared `src/ui` helpers as a glass card.
+It keeps four tabs (Clock, Alarms, Timer, Stopwatch) as a small hit-table UI: the header
+follows the active tab, pointer clicks and keys edit the same state, and all cairo arcs
+start with `cairo_new_path` so pango text leaves no stray current point. The Clock tab
+draws the time, date and a 24-hour ring (progress arc, alarm dots on/off, current knob,
+percent, next-alarm line). Alarm additions default to the next full hour and ON; alarms
+are otherwise off by default (one pre-filled 05:00 alarm, off). Timer and stopwatch use
+`CLOCK_MONOTONIC` only (timer end timestamp; stopwatch accumulated + start timestamp) and
+are never saved.
+
+Main loop: wall-clock second aligned sleep when idle (about one wake per second), 100 ms
+while a timer runs, 40 ms while the stopwatch runs on its tab, 80 ms while ringing.
+Alarm checks use the elapsed wall-clock window since the previous tick (capped at 120 s
+after a clock jump), with a 60 s duplicate guard per alarm, so a loaded host that skips
+the exact second still fires. Ringing (`start_ring`/`ring_tick`) forks the first found
+`pw-play`/`paplay`/`aplay` on the synthesized `alarm.wav`, reaps and restarts it while
+ringing, auto-stops after 600 s, and sends a best-effort `notify` IPC line (≤300 ms poll,
+silent when the compositor is absent). Any click or Space/Return/Esc dismisses; SIGTERM
+clears ringing and the player before exiting 0. `save_state` writes
+`$XDG_STATE_HOME/polaris/clock.state` (0600, atomic) on tab switches, alarm edits and
+timer duration changes; invalid files log one warning and fall back to defaults.
+`publish_state` atomically rewrites `$XDG_CACHE_HOME/polaris/clock.json` only when the
+serialized text changes. `--no-window` runs the same loop without creating the window;
+`--alarm`, `--timer` and `--timer-run` inject in-memory state, `--ring-now` rings
+immediately.
+
 ## Files
 
 - `~/.config/polaris/config` — `key = value` settings. Unknown keys ignored; values clamped;

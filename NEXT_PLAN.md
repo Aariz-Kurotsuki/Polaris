@@ -1,7 +1,7 @@
 # Polaris next plan
 
-Updated after Round 2 Phase F (wallpaper: built-in default, fit modes, picker, Mira
-read-only support; A–F done).
+Updated after Round 2 Phase G (clock rebuild: alarms off by default, timer, stopwatch;
+A–G done, Phase H next).
 Ranked by value divided by risk; each item is small, tested headless with isolated
 HOME/XDG under /tmp, then committed and pushed.
 
@@ -72,8 +72,20 @@ HOME/XDG under /tmp, then committed and pushed.
    Unit test `test_wallpaper` added; `/tmp/polaris/test-wallpaper.sh` PASS=92 FAIL=0
    (twice), look regression PASS=26, theme2 PASS=52, screenshots inspected; bench
    compositor PSS 18.7–18.8 MB, total 38.6 MB with launcher, idle CPU 0.000%.
-6. **Phase G — clock** — rebuild with clock, alarms, timer and stopwatch; alarms off by
-   default, tests create no system timers or alarms.
+6. ~~**Phase G — clock**~~ — DONE: rebuilt `polaris-clock` with four tabs (Clock, Alarms,
+   Timer, Stopwatch) in a glass card at 480×470; alarms off by default (one 05:00 alarm
+   pre-filled off, up to 8 daily alarms, add/remove/toggle/±5 min/±1 min); 24-hour day
+   ring with alarm markers and next-alarm line; timer 5 s–24 h with presets, start/pause/
+   reset and ±1 min/±10 s; stopwatch with centisecond display and up to 64 laps/splits;
+   header follows the active tab; ringing banner (pulse) + synthesized `alarm.wav` looped
+   via `pw-play`/`paplay`/`aplay` (auto-stop 600 s) + desktop notification; dismiss by
+   Space/Return/Esc/click; `clock.state` (0600, atomic, corrupt-safe) for tab/alarms/timer
+   duration; `clock.json` version 2 (alarms[], ringing_kind, tab, timer, stopwatch);
+   `--alarm`, `--timer`, `--timer-run`, `--ring-now`, `--no-window`; pure `clockcore`
+   module with `tests/test_clock`. Loaded-host-safe alarm window check; **no system
+   timers/alarms of any kind**. Unit tests ALL PASSED; `/tmp/polaris/test-clock.sh`
+   PASS=115 FAIL=0; screenshots inspected light+dark; bench compositor PSS 18.3 MB,
+   idle CPU 0.000%.
 7. **Phase H — constellation mesh and sync** — status mesh across ATLAS apps and sync with
    them.
 8. ~~**User docs**~~ — DONE: `docs/user-guide.md` added and README/docs/keybinds/dependencies/

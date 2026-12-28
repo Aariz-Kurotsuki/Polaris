@@ -728,6 +728,7 @@ polaris-ctl quit                     # same as power logout --yes
 | `$XDG_STATE_HOME/polaris/pinned` | pinned desktop IDs (0600, atomic writes) |
 | `$XDG_STATE_HOME/polaris/desktop-icons.tsv` | desktop icon grid cells |
 | `$XDG_STATE_HOME/polaris/appearance.json` | published `theme`, `font`, `ui_scale` for ATLAS apps |
+| `$XDG_STATE_HOME/polaris/clock.state` | saved `polaris-clock` tab, alarms and timer duration (0600, atomic writes) |
 | `$XDG_CACHE_HOME/polaris/state.json` | versioned live state; readable while stopped |
 | `$XDG_CACHE_HOME/polaris/clock.json` | clock/alarm state published by `polaris-clock` |
 | `$XDG_RUNTIME_DIR/polaris/ipc.sock` | control/event socket (dir 0700) |
@@ -741,13 +742,36 @@ sharing `state.json`.
 
 ## Clock (`polaris-clock`)
 
-`polaris-clock` shows a large clock and date with an alarm (default 05:00). Options:
-`--alarm HH:MM[:SS]`, `--ring-now`, `--no-window`. The alarm synthesizes a 4-second WAV
-at `$XDG_CACHE_HOME/polaris/alarm.wav` and plays it through `pw-play`/`paplay`/`aplay`
-(auto-stops after 600 seconds), publishing `$XDG_CACHE_HOME/polaris/clock.json`
-(`time`, `alarm_time`, `alarm_enabled`, `ringing`). `--no-window` runs until `SIGTERM`
-and stops ringing on exit. Tests create no system timers or persistent alarms; loud
-alarm repeat behaviour is intentionally conservative.
+`polaris-clock` is a glass-card app with four tabs: **Clock**, **Alarms**, **Timer** and
+**Stopwatch** (click a tab or press `1`–`4`; `Tab`/`Shift+Tab` cycles). The Clock tab shows
+the time, date, a 24-hour progress ring with alarm markers and the next enabled alarm.
+Alarms are off by default (one 05:00 alarm is pre-filled, switched off); up to eight daily
+alarms can be added. The Timer (5 s – 24 h, presets 1–30 min, start/pause/reset) and
+Stopwatch (centiseconds, up to 64 laps with splits) run on the monotonic clock in memory
+only.
+
+When an alarm or a timer finishes, `polaris-clock` plays a synthesized 4-second WAV
+(`$XDG_CACHE_HOME/polaris/alarm.wav`) looped through `pw-play`/`paplay`/`aplay` (auto-stops
+after 10 minutes), sends a desktop notification (`Alarm · HH:MM` or `Timer finished`) and
+shows a pulsing urgent banner; `Space`, `Return`, `Esc` or any click dismisses it.
+
+Saved state lives in `$XDG_STATE_HOME/polaris/clock.state` (tab, alarm list, timer
+duration; 0600, atomic; corrupt files are ignored with a warning and defaults used).
+Tab switches, alarm edits and timer duration changes save immediately; a running timer,
+the stopwatch and laps are not persisted. `polaris-clock` publishes
+`$XDG_CACHE_HOME/polaris/clock.json` (version 2: `time`, `alarm`, `alarm_enabled`,
+`alarm_count`, `alarms[]`, `ringing`, `ringing_kind`, `tab`, `timer{...}`,
+`stopwatch{...}`) whenever something changes.
+
+Options: `--alarm HH:MM[:SS]` (adds an enabled alarm in memory, not saved),
+`--timer SECONDS` (1–86400, in memory), `--timer-run` (starts it immediately),
+`--ring-now`, `--no-window` (daemon mode until `SIGTERM`; clears ringing on exit),
+`--version`, `--help`. All timing is checked inside the process against the wall clock
+and the monotonic clock: `polaris-clock` creates **no** system timers, `at`/cron jobs or
+systemd units, and alarms still fire if a loaded machine skips their exact second. Tests
+use `--no-window`, a fake `pw-play` first in `PATH`, and temporary `HOME`/`XDG_*` so
+nothing touches the real session. Keyboard shortcuts are listed in
+[keybinds.md](keybinds.md#clock-window).
 
 ## Integration with other ATLAS projects
 
@@ -763,7 +787,8 @@ Polaris exposes:
   Polaris is stopped.
 - `polaris-ctl --json status` — one-line hook for live state; `polaris-ctl subscribe`
   gives change events.
-- `~/.cache/polaris/clock.json` — clock/alarm state.
+- `~/.cache/polaris/clock.json` — clock, alarms, timer and stopwatch state (version 2;
+  `~/.local/state/polaris/clock.state` holds saved settings).
 - `$XDG_RUNTIME_DIR/polaris/ipc.sock` — control socket for scripts.
 
 Polaris consumes `XDG_*`, `~/Desktop`, standard `.desktop` entries and `/sys/class/
