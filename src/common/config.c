@@ -65,6 +65,8 @@ void pconfig_defaults(struct pconfig *c) {
 	c->idle_timeout = 0;
 	copy_str(c->lid_action, sizeof(c->lid_action), "ignore");
 	c->notifications_dnd = false;
+	c->glass = true;
+	c->animations = true;
 	copy_str(c->night_light, sizeof(c->night_light), "off");
 	c->night_light_temp = 3500;
 	copy_str(c->night_light_from, sizeof(c->night_light_from), "19:00");
@@ -359,6 +361,10 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		}
 	} else if (strcmp(key, "notifications_dnd") == 0) {
 		c->notifications_dnd = parse_bool(value, c->notifications_dnd);
+	} else if (strcmp(key, "glass") == 0) {
+		c->glass = parse_bool(value, c->glass);
+	} else if (strcmp(key, "animations") == 0) {
+		c->animations = parse_bool(value, c->animations);
 	} else if (strcmp(key, "night_light") == 0) {
 		if (one_of(value, "off", "on", "auto")) {
 			const char *norm = strcasecmp(value, "on") == 0 ? "on" :
@@ -457,6 +463,8 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "idle_timeout") == 0) snprintf(out, cap, "%d", c->idle_timeout);
 	else if (strcmp(key, "lid_action") == 0) copy_str(out, cap, c->lid_action);
 	else if (strcmp(key, "notifications_dnd") == 0) copy_str(out, cap, c->notifications_dnd ? "on" : "off");
+	else if (strcmp(key, "glass") == 0) copy_str(out, cap, c->glass ? "on" : "off");
+	else if (strcmp(key, "animations") == 0) copy_str(out, cap, c->animations ? "on" : "off");
 	else if (strcmp(key, "night_light") == 0) copy_str(out, cap, c->night_light);
 	else if (strcmp(key, "night_light_temp") == 0) snprintf(out, cap, "%d", c->night_light_temp);
 	else if (strcmp(key, "night_light_from") == 0) copy_str(out, cap, c->night_light_from);

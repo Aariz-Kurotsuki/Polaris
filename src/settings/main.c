@@ -80,6 +80,8 @@ static const struct srow rows_appearance[] = {
 	{ "UI scale", "ui_scale", K_FLOAT, 0.75, 2.0, 0.05, NULL, 0 },
 	{ "Font", "font", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Wallpaper path", "wallpaper", K_TEXT, 0, 0, 0, NULL, 0 },
+	{ "Glass effects", "glass", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Animations", "animations", K_BOOL, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_display[] = {
 	{ "Output scale", "output_scale", K_FLOAT, 0.5, 4.0, 0.25, NULL, 0 },

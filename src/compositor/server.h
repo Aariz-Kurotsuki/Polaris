@@ -37,6 +37,7 @@
 #include "theme.h"
 #include "state.h"
 #include "ipc.h"
+#include "glass.h"
 
 #define POLARIS_WORKSPACES 9
 #define POLARIS_TITLE_BASE_H 24
@@ -213,17 +214,36 @@ struct polaris_menu {
 	struct wlr_scene_buffer *buffer;
 	bool grab_release;
 	uint32_t grab_button;
+	struct wl_event_source *fade_timer;
+	int64_t fade_start_ms;
 };
 
 struct notification_ui {
 	struct wlr_scene_buffer *buffer;
 	struct wl_event_source *timer;
+	struct wl_event_source *anim_timer;
+	int64_t anim_start_ms;
+	bool animating;
 	double x, y;
 	int w, h;
 	int count;
 	uint64_t ids[3];
 	double card_y[3];
 	double card_h[3];
+};
+
+/* Wallpaper + glass backdrop cache (look.c). */
+struct look_state {
+	struct wlr_scene_buffer *wallpaper_node;
+	struct pglass glass;
+	char wp_resolved[600];
+	bool wp_exists;
+	struct timespec wp_mtime;
+	long long wp_size;
+	bool wp_valid;
+	int rx, ry, rw, rh;
+	bool have_geom;
+	bool glass_published;
 };
 
 struct screenshot_area {
@@ -246,6 +266,9 @@ struct osd_state {
 	int brightness_pct;
 	int64_t hide_deadline_ms;
 	struct wl_event_source *timer;
+	struct wl_event_source *fade_timer;
+	int64_t fade_start_ms;
+	bool fading_in;
 	struct wlr_scene_buffer *buffer;
 	int x, y, w, h;
 };
@@ -456,6 +479,9 @@ struct polaris_server {
 	struct wl_event_source *night_timer;
 	bool night_light_active;
 
+	/* Wallpaper and blurred glass backdrop. */
+	struct look_state look;
+
 	/* Cached state.json content to avoid rewriting unchanged data. */
 	char *last_state_json;
 };
@@ -529,6 +555,12 @@ void nightlight_apply(struct polaris_server *s);
 void nightlight_update_geometry(struct polaris_server *s);
 bool nightlight_capture_hide(struct polaris_server *s);
 void nightlight_capture_restore(struct polaris_server *s, bool hidden);
+
+/* look.c */
+void server_look_init(struct polaris_server *s);
+void server_look_reload(struct polaris_server *s);
+void server_look_layout(struct polaris_server *s);
+void server_look_fini(struct polaris_server *s);
 
 /* output.c */
 void server_handle_new_output(struct wl_listener *listener, void *data);

@@ -6,6 +6,7 @@
 #include <cairo.h>
 #include <xkbcommon/xkbcommon.h>
 #include <wayland-client.h>
+#include "glass.h"
 
 /* Small Wayland client toolkit shared by polaris-bar, polaris-launcher and
  * polaris-settings: xdg-shell toplevel, wl_shm + cairo buffer, pango text,
@@ -68,6 +69,22 @@ double pui_text_height(cairo_t *cr, const char *font, double scale);
 /* Truncates/ellipsizes text to roughly max_width pixels. Returns bytes in out. */
 void pui_ellipsize(cairo_t *cr, const char *font, double scale, const char *text,
 	double max_width, char *out, size_t cap);
+
+/* Blurred-wallpaper glass backdrop for helper windows (bar, launcher, panel).
+ * sync() asks the compositor for the layout rect of app_id (borderless windows:
+ * the surface origin) and reloads the published blurred wallpaper cache. It is
+ * throttled internally (rect ~150 ms, cache ~1 s); force bypasses the throttle.
+ * Returns true when the rect or the cache changed since the previous call. */
+struct pui_glass {
+	struct pglass g;
+	bool have_rect;
+	int x, y, w, h;
+	time_t queried;
+	int64_t rect_ms;
+};
+
+bool pui_glass_sync(struct pui_glass *gs, const char *app_id, bool force);
+void pui_glass_free(struct pui_glass *gs);
 
 /* Runs argv (no shell), capturing stdout into out (NUL terminated, trimmed of the
  * final newline). Returns true when the program ran and exited 0 within timeout_ms. */

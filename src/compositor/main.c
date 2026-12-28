@@ -380,6 +380,7 @@ int main(int argc, char **argv) {
 	if (mkdir_p(rtdir, 0700))
 		chmod(rtdir, 0700);
 	free(rtdir);
+	server_look_init(s);
 
 	const char *sock = wl_display_add_socket_auto(s->display);
 	if (!sock) {
@@ -427,6 +428,7 @@ int main(int argc, char **argv) {
 	LOG_INFO("Polaris exiting");
 	server_stop_bar(s);
 	server_stop_desktop(s);
+	server_look_fini(s);
 	wm_menu_fini(s);
 	screenshot_area_fini(s);
 	osd_fini(s);

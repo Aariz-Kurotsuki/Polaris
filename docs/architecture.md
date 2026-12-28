@@ -386,6 +386,55 @@ for the look pass.
 - **Client crashes**: unmapped/destroyed clients have their listeners, workspace links,
   foreign-toplevel handles and scene nodes torn down; SIGCHLD reaps children.
 
+## Glass, wallpaper and look (Phase E)
+
+- **Shared glass cache** (`src/common/glass.h/.c`): `pglass_publish` decodes the wallpaper
+  PNG, cover-fits it to a reduced ARGB32 copy no larger than 512 px on either axis, runs
+  three separable box-blur passes and writes `glass.raw` (tight iw x ih x 4 bytes) and
+  `glass.meta` (`version=1`, layout rect `x/y/w/h`, image size `iw/ih`) atomically
+  (temp file + rename, mode 0600) into `$XDG_RUNTIME_DIR/polaris`. Nothing is written
+  outside the runtime directory. `pglass_refresh` stats the meta file at most once per
+  second, validates version/sizes and mmaps nothing — it reads into an owned buffer and
+  wraps it in a cairo ARGB32 surface; any error frees the cache and lets callers fall
+  back. `pglass_paint` maps the pattern with origin `(gx, gy)` in layout pixels and
+  `local_scale` (cairo units per layout pixel), so compositor buffers drawn in
+  `ui_scale` pixels align with 1:1 client surfaces. `pglass_fill` paints the backdrop and
+  then an alpha-scaled theme tint; with glass off or missing it paints the opaque tint.
+- **Compositor look state** (`src/compositor/look.c`): owns the wallpaper scene node and
+  publishes/removes the cache on init, `look_reload` (config reload) and
+  `server_look_layout` (output resize/layout, called after background updates).
+  `server_look_init` runs after the runtime directory exists; `look_refresh` early-returns
+  while the wallpaper node is not initialised yet so early config reloads cannot poison
+  state.
+- **Client alignment** (`src/ui/ui.h/.c`): `struct pui_glass` caches the shared image and
+  the surface layout rect. `pui_glass_sync(gs, app_id, force)` asks the compositor for
+  `rect <app_id>` (throttled to 150 ms, using `CLOCK_MONOTONIC`) and refreshes the cache
+  (stat at most once per second); it returns true when either changed. The bar, launcher
+  and panel clients poll it every 80 ms only while they do not have a rect yet, then
+  redraw and free everything on exit. `rect` scans mapped toplevels for the app_id and
+  returns `x/y/w/h`; for the bar it reports the full surface rect including the
+  transparent tooltip strip along the output edge (the client draws the strip inside that
+  surface). Launcher/panel report their compositor-assigned layout box.
+- **Compositor UI**: the context menu (`menu.c`), notification cards (`notify.c`) and OSD
+  (`osd.c`) use `s->look.glass` directly with `local_scale = ui_scale` and the buffer
+  origin, so they need no IPC. Notification cards are now 336 px wide with a 28 px rounded
+  accent badge (first alphanumeric letter), softer layered shadow, 12 px padding and a
+  glass background.
+- **Animations** are gated by `config.animations`: menu 120 ms opacity fade (quadratic
+  ease-out, `menu_fade_cb` timer created lazily on first open, cancelled and reset on
+  close, removed in `wm_menu_fini`); notifications 150 ms slide + fade when a previously
+  unseen notification id appears (ids captured before render, `notif_anim_cb` timer
+  created in `notif_ui_init`, removed in fini, reset on hide); OSD 130 ms fade-in on a
+  hidden→visible transition (`osd_fade_cb` timer in `osd_init`/`osd_fini`). All timers
+  disable themselves when the animation completes.
+- **Settings**: Appearance page rows `Glass effects` (`glass`, default on) and
+  `Animations` (`animations`, default on) after `Wallpaper path`; both are live config
+  keys (`on`/`off`, also `true`/`false`/`1`/`0`) and written by `set-config`.
+- **Limits**: glass only blurs the wallpaper cache; there is no server-side backdrop blur
+  of arbitrary windows behind a surface, and third-party toplevels are not rounded
+  (the wlroots 0.20 scene API has no corner-radius property). The glass cache is a flat
+  reduced copy of the wallpaper, not a per-window snapshot.
+
 ## Files
 
 - `~/.config/polaris/config` — `key = value` settings. Unknown keys ignored; values clamped;
@@ -487,9 +536,10 @@ timer, history dismissal) and `src/compositor/notifydbus.c` (session-bus service
   survive popup dismissal/expiry until `notifications-clear` (reason 2) or ring eviction
   (reason 2 if still popup).
 - **Popup overlay**: `notify.c` draws up to the three newest popup entries as stacked
-  rounded cards at the top-right of the primary work area (320 x ui_scale wide, app label,
-  bold title up to 2 lines, body up to 4 lines, accent strip using `theme.accent`, or
-  `theme.urgent` for urgency 2) into a small cairo CPU buffer on `layer_overlay`; the
+  rounded glass cards at the top-right of the primary work area (336 x ui_scale wide,
+  rounded accent badge with the first letter, app label, bold title up to 2 lines, body
+  up to 4 lines, accent using `theme.accent` or `theme.urgent` for urgency 2, glass
+  background and layered shadow) into a small cairo CPU buffer on `layer_overlay`; the
   buffer exists only while at least one popup is visible. A single timer armed for the
   nearest deadline expires popups, emits `NotificationClosed(..., 1)`, re-renders and
   reschedules. Left clicks are intercepted in `input.c` before menus/windows and hit-test

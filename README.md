@@ -16,12 +16,14 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 
 ## Status
 
-Milestones M0–M9, settings, services, clock and Round 2 Phases A–B (taskbar, quick
-settings/calendar panel, start menu, desktop icons and right-click context menus) and
-Phase C1–C3 (area screenshot, D-Bus notifications with popups/DND, volume/brightness media
-keys with on-screen display) are implemented and tested, along with process/D-Bus
-isolation and the user guide (`docs/user-guide.md`). Phases C (remaining services) and D–H
-are tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
+Milestones M0–M9, settings, services, clock and Round 2 Phases A–E are implemented and
+tested: taskbar, quick settings/calendar panel, start menu, desktop icons and context
+menus (A–B); area screenshot, D-Bus notifications with popups/DND, volume/brightness
+media keys with OSD, clipboard, keyboard layouts, panel toggles, night light and default
+apps (C); settings rebuild with themes/palettes and Display Apply/Keep/Revert (D);
+blurred-wallpaper glass cards, rounded surfaces, shadows and short animations (E).
+Process/D-Bus isolation and the user guide (`docs/user-guide.md`) are included; Phases
+F–H are tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
 the verified feature list, `docs/benchmarks.md` for measurements and `MORNING.md` for open
 notes and unverified hardware items.
 

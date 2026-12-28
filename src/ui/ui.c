@@ -3,6 +3,7 @@
 #include "log.h"
 #include "config.h"
 #include "theme.h"
+#include "ipc.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -976,6 +977,84 @@ static int64_t run_capture_now_ms(void) {
 	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
 		return 0;
 	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* ------------------------------------------------------------------ glass */
+
+static int64_t glass_now_ms(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0;
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static bool glass_query_rect(const char *app_id, int *x, int *y, int *w, int *h) {
+	int fd = ipc_connect();
+	if (fd < 0)
+		return false;
+	if (!ipc_send_line(fd, "rect %s", app_id)) {
+		close(fd);
+		return false;
+	}
+	struct ipc_reader r;
+	ipc_reader_init(&r, fd);
+	char line[256];
+	bool ok = false;
+	int n;
+	while ((n = ipc_reader_line(&r, line, sizeof(line))) >= 0) {
+		if (sscanf(line, "x %d y %d w %d h %d", x, y, w, h) == 4) {
+			ok = true;
+		} else if (strcmp(line, "ok") == 0 || strncmp(line, "err", 3) == 0) {
+			break;
+		}
+	}
+	close(fd);
+	return ok && *w > 0 && *h > 0;
+}
+
+bool pui_glass_sync(struct pui_glass *gs, const char *app_id, bool force) {
+	if (!gs)
+		return false;
+	time_t now = time(NULL);
+	int64_t now_ms = glass_now_ms();
+	bool changed = false;
+	bool did_any = false;
+	if ((force || now_ms - gs->rect_ms >= 150) && app_id && *app_id) {
+		gs->rect_ms = now_ms;
+		did_any = true;
+		int x, y, w, h;
+		if (glass_query_rect(app_id, &x, &y, &w, &h)) {
+			if (!gs->have_rect || gs->x != x || gs->y != y || gs->w != w || gs->h != h) {
+				gs->have_rect = true;
+				gs->x = x;
+				gs->y = y;
+				gs->w = w;
+				gs->h = h;
+				changed = true;
+			}
+		}
+	}
+	if (force || gs->queried != now) {
+		gs->queried = now;
+		did_any = true;
+		bool had = gs->g.ok;
+		struct timespec mt = gs->g.mtime;
+		pglass_refresh(&gs->g, force);
+		if (had != gs->g.ok)
+			changed = true;
+		else if (gs->g.ok && (mt.tv_sec != gs->g.mtime.tv_sec ||
+				mt.tv_nsec != gs->g.mtime.tv_nsec))
+			changed = true;
+	}
+	(void)did_any;
+	return changed;
+}
+
+void pui_glass_free(struct pui_glass *gs) {
+	if (!gs)
+		return;
+	pglass_free(&gs->g);
+	memset(gs, 0, sizeof(*gs));
 }
 
 bool pui_run_capture(char *const argv[], char *out, size_t cap, int timeout_ms) {

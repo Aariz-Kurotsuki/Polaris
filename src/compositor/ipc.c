@@ -539,6 +539,30 @@ static void handle_command(struct ipc_client *c, char *line) {
 			free(j);
 			client_ok(c);
 		}
+	} else if (strcmp(cmd, "rect") == 0) {
+		/* Layout rectangle of the mapped surface with this app_id (helpers query
+		 * their own position to align the glass backdrop with the wallpaper). */
+		const char *want = argc > 1 ? argv[1] : "";
+		struct polaris_toplevel *found = NULL;
+		if (*want) {
+			struct polaris_toplevel *t;
+			wl_list_for_each(t, &s->toplevels, link) {
+				if (!t->mapped)
+					continue;
+				const char *aid = wm_toplevel_app_id(t);
+				if (aid && strcmp(aid, want) == 0) {
+					found = t;
+					break;
+				}
+			}
+		}
+		if (!found) {
+			client_err(c, "no such window");
+		} else {
+			struct wlr_box b = wm_toplevel_box(found);
+			client_reply(c, "x %d y %d w %d h %d\n", b.x, b.y, b.width, b.height);
+			client_ok(c);
+		}
 	} else if (strcmp(cmd, "windows") == 0) {
 		char *wins = ipc_windows_text(s);
 		if (wins) {

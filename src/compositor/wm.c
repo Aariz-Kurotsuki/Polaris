@@ -143,6 +143,21 @@ struct wlr_box wm_toplevel_box(struct polaris_toplevel *t) {
 	struct polaris_server *s = t->server;
 	struct polaris_output *po = toplevel_output(t);
 	struct wlr_output *wo = po ? po->wlr_output : NULL;
+	if (t->is_bar) {
+		/* The bar surface spans the output width and includes the transparent
+		 * tooltip strip on the inner side; it is flush with the output edge. */
+		if (!wo)
+			return (struct wlr_box){0};
+		struct wlr_box ob = server_output_box(s, wo);
+		int h = s->bar_height_px > 0 ? s->bar_height_px : t->bar_h;
+		if (h < 8)
+			h = 8;
+		int tip = h >= 12 ? server_bar_tip_px(s) : 0;
+		int sh = h + tip;
+		int by = server_bar_is_top(s) ? ob.y : ob.y + ob.height - sh;
+		return (struct wlr_box){ .x = ob.x, .y = by, .width = ob.width,
+			.height = sh };
+	}
 	if (t->fullscreen && wo)
 		return server_output_box(s, wo);
 	if (t->maximized && wo)
@@ -1029,6 +1044,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		t->visible = true;
 		wlr_scene_node_set_enabled(&t->frame_tree->node, true);
 		t->workspace = -1;
+		t->floating = true;
+		t->tiled = false;
 		t->geom = launcher_geometry(s, g);
 		t->last_pw = t->last_ph = 0;
 		wm_apply_geometry(t);

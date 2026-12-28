@@ -38,6 +38,7 @@ struct launcher_state {
 	struct pui_app *app;
 	struct pconfig config;
 	struct ptheme theme;
+	struct pui_glass glass;
 	struct desktop_list desktops;
 	bool menu;
 	char query[L_QUERY_LEN];
@@ -284,9 +285,19 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	double pad = 14.0 * sc;
 	double radius = 10.0 * sc;
 
-	pui_rgba(cr, st->theme.bg);
+	pui_glass_sync(&st->glass, "polaris-launcher", false);
+	bool glass_on = st->config.glass && st->glass.have_rect;
+	cairo_save(cr);
 	pui_rrect(cr, 0, 0, width, height, radius);
-	cairo_fill(cr);
+	cairo_clip(cr);
+	if (glass_on)
+		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+			st->theme.bg, 0.74, true);
+	else {
+		pui_rgba(cr, st->theme.bg);
+		cairo_paint(cr);
+	}
+	cairo_restore(cr);
 	pui_rgba(cr, st->theme.border);
 	cairo_set_line_width(cr, 1.0 * sc);
 	pui_rrect(cr, 0.5 * sc, 0.5 * sc, width - sc, height - sc, radius);
@@ -918,10 +929,17 @@ int main(int argc, char **argv) {
 					timeout = 250;
 			}
 		}
+		if (st->config.glass && !st->glass.have_rect) {
+			if (pui_glass_sync(&st->glass, "polaris-launcher", false))
+				pui_app_request_redraw(st->app);
+			if (timeout < 0 || timeout > 80)
+				timeout = 80;
+		}
 		if (pui_app_iterate(st->app, timeout) < 0)
 			break;
 	}
 	pui_app_destroy(st->app);
+	pui_glass_free(&st->glass);
 	desktop_list_free(&st->desktops);
 	free(st);
 	return 0;

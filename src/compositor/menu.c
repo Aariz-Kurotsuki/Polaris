@@ -140,6 +140,41 @@ static double menu_width(const struct polaris_menu *m, double sc) {
 	return 232.0 * sc;
 }
 
+#define MENU_FADE_MS 120
+
+static int64_t menu_now_ms(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0;
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int menu_fade_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s)
+		return 0;
+	struct polaris_menu *m = &s->menu;
+	if (!m->open || !m->buffer) {
+		if (m->fade_timer)
+			wl_event_source_timer_update(m->fade_timer, 0);
+		return 0;
+	}
+	int64_t elapsed = menu_now_ms() - m->fade_start_ms;
+	double t = (double)elapsed / (double)MENU_FADE_MS;
+	if (t >= 1.0) {
+		wlr_scene_buffer_set_opacity(m->buffer, 1.0f);
+		wl_event_source_timer_update(m->fade_timer, 0);
+		return 0;
+	}
+	if (t < 0)
+		t = 0;
+	/* Ease-out quadratic: quick, calm settle. */
+	double ease = 1.0 - (1.0 - t) * (1.0 - t);
+	wlr_scene_buffer_set_opacity(m->buffer, (float)ease);
+	wl_event_source_timer_update(m->fade_timer, 16);
+	return 0;
+}
+
 static void menu_draw(struct polaris_server *s) {
 	struct polaris_menu *m = &s->menu;
 	if (!s->menu.buffer)
@@ -166,9 +201,16 @@ static void menu_draw(struct polaris_server *s) {
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 		double pad = 5.0 * sc;
+		/* Rounded glass panel: blurred wallpaper aligned to the menu position
+		 * (buffer pixels are ui_scale times layout pixels), tinted with bg_alt;
+		 * opaque fallback when glass effects are off. */
+		cairo_save(cr);
 		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 9.0 * sc);
-		set_source_hex(cr, s->theme.bg_alt, 0.985);
-		cairo_fill_preserve(cr);
+		cairo_clip(cr);
+		pglass_fill(&s->look.glass, cr, m->x, m->y, sc, s->theme.bg_alt, 0.84,
+			s->config.glass && s->look.glass.ok);
+		cairo_restore(cr);
+		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 9.0 * sc);
 		set_source_hex(cr, s->theme.border, 1.0);
 		cairo_set_line_width(cr, 1.0 * sc);
 		cairo_stroke(cr);
@@ -276,7 +318,10 @@ void wm_menu_close(struct polaris_server *s) {
 	s->menu.count = 0;
 	s->menu.target_id = 0;
 	s->menu.arg[0] = 0;
+	if (s->menu.fade_timer)
+		wl_event_source_timer_update(s->menu.fade_timer, 0);
 	if (s->menu.buffer) {
+		wlr_scene_buffer_set_opacity(s->menu.buffer, 1.0f);
 		wlr_scene_node_set_enabled(&s->menu.buffer->node, false);
 		wlr_scene_buffer_set_buffer(s->menu.buffer, NULL);
 	}
@@ -289,6 +334,10 @@ void wm_menu_fini(struct polaris_server *s) {
 	if (s->menu.buffer) {
 		wlr_scene_node_destroy(&s->menu.buffer->node);
 		s->menu.buffer = NULL;
+	}
+	if (s->menu.fade_timer) {
+		wl_event_source_remove(s->menu.fade_timer);
+		s->menu.fade_timer = NULL;
 	}
 }
 
@@ -378,6 +427,17 @@ static void menu_show(struct polaris_server *s) {
 		wlr_seat_pointer_notify_clear_focus(s->seat);
 	wlr_scene_node_raise_to_top(&m->buffer->node);
 	menu_draw(s);
+	if (s->config.animations) {
+		if (!m->fade_timer)
+			m->fade_timer = wl_event_loop_add_timer(s->loop, menu_fade_cb, s);
+		if (m->fade_timer) {
+			m->fade_start_ms = menu_now_ms();
+			wlr_scene_buffer_set_opacity(m->buffer, 0.0f);
+			wl_event_source_timer_update(m->fade_timer, 16);
+		}
+	} else {
+		wlr_scene_buffer_set_opacity(m->buffer, 1.0f);
+	}
 	LOG_DEBUG("menu open (%d items) at %.0f,%.0f", m->count, m->x, m->y);
 }
 

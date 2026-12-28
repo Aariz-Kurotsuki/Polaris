@@ -1,6 +1,6 @@
 # Polaris next plan
 
-Updated after Round 2 Phase C9 (optional login-session helpers; C1–C8 done).
+Updated after Round 2 Phase E (look: glass, rounded cards, shadows, animations; A–E done).
 Ranked by value divided by risk; each item is small, tested headless with isolated
 HOME/XDG under /tmp, then committed and pushed.
 
@@ -47,8 +47,15 @@ HOME/XDG under /tmp, then committed and pushed.
    "Keep these changes?" countdown; Keep/Revert buttons or Enter/Esc; timeout, window
    close and SIGTERM/SIGINT/SIGHUP revert the last kept values; pure discard writes
    nothing; headless test passes.
-4. **Phase E — look** — glass from a prepared wallpaper blur, rounded corners, shadows,
-   optional short animations; theme bases and palettes are done (D), extend if needed.
+4. ~~**Phase E — look**~~ — DONE: shared blurred-wallpaper glass cache in the runtime
+   dir (`glass.meta`/`glass.raw`, reduced to at most 512 px, 3-pass box blur, atomic
+   write, validated read, 1 s stat throttle) used by bar/launcher/panel (aligned via the
+   new `rect <app_id>` IPC) and by the compositor context menu, notification cards and
+   OSD; rounded glass cards + layered shadows; modern notification card (336 px, letter
+   badge, slide+fade 150 ms); menu fade 120 ms, OSD fade 130 ms; `glass`/`animations`
+   config keys + Settings Appearance toggles. Verified `/tmp/polaris/test-look.sh`
+   PASS=26 FAIL=0, theme regression PASS=51, screenshots inspected. Third-party window
+   rounded corners remain out of scope (no wlroots 0.20 scene corner-radius API).
 5. **Phase F — wallpaper** — always show one; own built-in default, image picker and fit
    modes; read Mira (`atlas-bg`) interface without editing its repo, fall back gracefully.
 6. **Phase G — clock** — rebuild with clock, alarms, timer and stopwatch; alarms off by

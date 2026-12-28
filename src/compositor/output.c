@@ -139,6 +139,7 @@ void server_output_apply_scale(struct polaris_server *s) {
 	wm_update_desktop(s);
 	wm_arrange(s);
 	server_update_bg(s);
+	server_look_layout(s);
 }
 
 static void output_frame(struct wl_listener *listener, void *data) {
@@ -182,6 +183,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	if (s->terminating)
 		return;
 	server_update_bg(s);
+	server_look_layout(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	wm_update_desktop(s);
@@ -230,6 +232,7 @@ void server_handle_new_output(struct wl_listener *listener, void *data) {
 	}
 
 	server_update_bg(s);
+	server_look_layout(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	wm_update_desktop(s);

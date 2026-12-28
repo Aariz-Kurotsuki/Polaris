@@ -76,6 +76,7 @@ struct bar_state {
 	struct pui_app *app;
 	struct pconfig config;
 	struct ptheme theme;
+	struct pui_glass glass;
 	char *config_path;
 	struct pui_icon_cache *icons;
 
@@ -880,10 +881,21 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 	double pad = 8.0 * sc;
 	double gap = 4.0 * sc;
 
-	/* Taskbar strip: background and a hairline on the edge facing the windows. */
-	pui_rgba(cr, st->theme.bg);
+	/* Taskbar strip: blurred-wallpaper glass tinted with the theme background,
+	 * plus a hairline on the edge facing the windows. */
+	pui_glass_sync(&st->glass, "polaris-bar", false);
+	bool glass_on = st->config.glass && st->glass.have_rect;
+	cairo_save(cr);
 	cairo_rectangle(cr, 0, strip_top, width, bar_h);
-	cairo_fill(cr);
+	cairo_clip(cr);
+	if (glass_on)
+		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+			st->theme.bg, 0.68, true);
+	else {
+		pui_rgba(cr, st->theme.bg);
+		cairo_paint(cr);
+	}
+	cairo_restore(cr);
 	double border = 1.0 * sc;
 	pui_rgba(cr, st->theme.border);
 	if (top)
@@ -1504,6 +1516,12 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 60000)
 			timeout = 60000;
+		if (st->config.glass && !st->glass.have_rect) {
+			if (pui_glass_sync(&st->glass, "polaris-bar", false))
+				pui_app_request_redraw(st->app);
+			if (timeout > 80)
+				timeout = 80;
+		}
 		if (pui_app_iterate(st->app, (int)timeout) < 0)
 			break;
 	}
@@ -1511,6 +1529,7 @@ int main(int argc, char **argv) {
 		close(st->ipc_fd);
 	if (st->app)
 		pui_app_destroy(st->app);
+	pui_glass_free(&st->glass);
 	pui_icon_cache_destroy(st->icons);
 	desktop_list_free(&st->desktops);
 	free(st->config_path);

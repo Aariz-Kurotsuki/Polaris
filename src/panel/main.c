@@ -58,6 +58,7 @@ struct panel_state {
 	struct pui_app *app;
 	struct pconfig config;
 	struct ptheme theme;
+	struct pui_glass glass;
 	bool calendar;
 	int pref_w, pref_h;
 
@@ -487,9 +488,21 @@ static void fill_tinted(cairo_t *cr, uint32_t color, double alpha) {
 
 static void draw_card(struct panel_state *st, cairo_t *cr, int width, int height, double sc) {
 	double radius = 12.0 * sc;
-	pui_rgba(cr, st->theme.bg);
+	pui_glass_sync(&st->glass, "polaris-panel", false);
+	bool glass_on = st->config.glass && st->glass.have_rect;
+	/* Rounded glass card: blurred wallpaper aligned with our layout origin,
+	 * tinted with the theme background; opaque fallback when glass is off. */
+	cairo_save(cr);
 	pui_rrect(cr, 0, 0, width, height, radius);
-	cairo_fill(cr);
+	cairo_clip(cr);
+	if (glass_on)
+		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+			st->theme.bg, 0.72, true);
+	else {
+		pui_rgba(cr, st->theme.bg);
+		cairo_paint(cr);
+	}
+	cairo_restore(cr);
 	pui_rgba(cr, st->theme.border);
 	cairo_set_line_width(cr, 1.0 * sc);
 	pui_rrect(cr, 0.5 * sc, 0.5 * sc, width - sc, height - sc, radius);
@@ -1252,8 +1265,6 @@ int main(int argc, char **argv) {
 			st->next_toggle_at = now + 30000;
 			redraw = true;
 		}
-		if (redraw)
-			pui_app_request_redraw(st->app);
 		now = now_ms();
 		int64_t timeout = 1000 - (now % 1000);
 		int64_t status_in = st->next_status_at - now;
@@ -1266,11 +1277,22 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 1000)
 			timeout = 1000;
+		if (st->config.glass && !st->glass.have_rect) {
+			/* The window is mapped a moment after its first frame; retry soon
+			 * so the first visible frame already has the aligned backdrop. */
+			if (pui_glass_sync(&st->glass, "polaris-panel", false))
+				redraw = true;
+			if (timeout > 80)
+				timeout = 80;
+		}
+		if (redraw)
+			pui_app_request_redraw(st->app);
 		if (pui_app_iterate(st->app, (int)timeout) < 0)
 			break;
 	}
 	if (st->app)
 		pui_app_destroy(st->app);
+	pui_glass_free(&st->glass);
 	free(st);
 	return 0;
 }

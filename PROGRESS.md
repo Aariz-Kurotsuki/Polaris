@@ -933,3 +933,68 @@
 - Next: Phase E look (glass blur, rounded corners, shadows, optional animations),
   Phase F wallpaper, Phase G clock rebuild, Phase H mesh; modernize square taskbar and
   notifications appearance.
+
+## Checkpoint — Phase E complete: Look (glass, rounded cards, shadows, animations)
+
+- Goal: finish Phase E — glass from a prepared wallpaper blur, rounded corners and
+  shadows on Polaris chrome, a modern notification look and short optional animations,
+  staying fast/light/safe.
+- Workspace: `/home/artix/Projects/atlas-wm` (SHA-256, branch `main`, origin
+  `git@github.com:Aariz-Kurotsuki/Polaris.git`).
+- Decisions:
+  - Shared glass cache in `$XDG_RUNTIME_DIR/polaris` (`glass.raw` + `glass.meta`)
+    produced by `src/common/glass.c`: reduced wallpaper copy (<=512 px), 3-pass box
+    blur, atomic temp+rename writes (0600), validated reads with full cleanup on any
+    error, stat throttled to once per second. Clients align the backdrop with their
+    own layout rect; the compositor UI uses the cache in-process.
+  - New IPC `rect <app_id>` returns the mapped layout box; `wm_toplevel_box` reports the
+    bar full surface rect (including the transparent tooltip strip) and launcher/panel
+    report their assigned boxes. Launcher map now marks itself floating so its box is
+    `t->geom` instead of an empty tiling box (also fixes world/geometry queries for it).
+  - `pui_glass` (ui.c) caches rect + glass image, throttles rect queries to 150 ms and
+    cache refresh to 1 s; bar/launcher/panel poll every 80 ms only while rect is pending;
+    all free on exit.
+  - Glass tint alphas: bar 0.68, panel 0.72, launcher 0.74, menu 0.84, notifications/OSD
+    0.82; glass off or cache absent falls back to opaque theme colours.
+  - Notification card redesigned: 336 px wide, 12 px padding, 28 px rounded accent badge
+    with the first alphanumeric letter of app/title, 4-layer soft shadow, glass background,
+    border; slide (22 px) + fade 150 ms only when a new notification id appears.
+  - Animations: menu 120 ms opacity fade, notification 150 ms slide+fade, OSD 130 ms
+    fade-in on hidden->visible; all gated by `animations`, timers lazily created and
+    removed in fini, cancelled on close/hide.
+  - Third-party toplevel rounded corners are not feasible with the wlroots 0.20 scene
+    API (no corner radius); scope rounded corners/shadows to Polaris-drawn surfaces and
+    document the limitation honestly.
+- Files changed: `src/common/glass.h`, `src/common/glass.c`, `src/compositor/look.c`,
+  `src/compositor/server.h`, `src/compositor/server.c`, `src/compositor/main.c`,
+  `src/compositor/output.c`, `src/compositor/wm.c`, `src/compositor/ipc.c`,
+  `src/compositor/menu.c`, `src/compositor/notify.c`, `src/compositor/osd.c`,
+  `src/common/config.h`, `src/common/config.c`, `src/ui/ui.h`, `src/ui/ui.c`,
+  `src/bar/main.c`, `src/launcher/main.c`, `src/panel/main.c`, `src/settings/main.c`,
+  `Makefile`; docs `docs/user-guide.md`, `docs/architecture.md`, `NEXT_PLAN.md`,
+  `README.md`, `PROGRESS.md`.
+- Verification: `make -j1` clean (`-Werror`), `make -j1 test` ALL TESTS PASSED. New
+  headless `/tmp/polaris/test-look.sh` PASS=26 FAIL=0 (isolated HOME/XDG, quadrant
+  wallpaper, light base): cache published (meta version 1, layout rect 0,0 1280x720, raw
+  size iw*ih*4=230400, 320x180 <=512), `rect polaris-bar` = 0,652 1280x68, unknown rect
+  errors, bar glass blue-left/warm-right then flat on glass=off (cache files removed) and
+  restored on glass=on, animations config on/off, launcher rect 330,140 620x400 with
+  aligned glass (blue left / warm right) and flat fallback, notification card glass green
+  / flat off / restored on live toggle, wallpaper change republishes cache (teal cyan on
+  both bar sides), compositor alive and no crash lines. Regression `/tmp/polaris/test-
+  theme2.sh` PASS=51 FAIL=0. Screenshots inspected for spacing/clipping: bar, launcher,
+  notification card, panel quick settings, context menu and OSD (all rounded glass,
+  aligned, readable). Ad-hoc headless check confirmed panel/OSD/menu open correctly with
+  glass (not added to test-look to keep it short).
+- NOT verified: real hardware/GPU (pixman headless only), ASan/UBSan skipped for disk
+  health, visual check of animations mid-frame (timers verified by code + eventual
+  opacity/position, screenshots taken after settle).
+- Next: Phase F wallpaper (built-in default, image picker/fit modes, Mira `atlas-bg`
+  read-only interface + graceful fallback), then G clock rebuild, H constellation mesh;
+  keep docs/PROGRESS/NEXT_PLAN updated; modernize square taskbar.
+- Bench: light bench `/tmp/polaris/bench-light.py --out /tmp/polaris/bench-look.txt`
+  clean under high host load (load average ~10.5): idle CPU 0.000% compositor / 0.083%
+  total over 12 s, compositor PSS ~10.4 MB, total PSS ~30.4 MB with launcher (bar 9.0 MB,
+  desktop 3.3 MB, launcher 7.8 MB), 60 client cycles in 5.2 s then total PSS ~23.9 MB, 0
+  crash/sanitizer lines, compositor rc 0, first bar frame 7943.3 ms (host-load outlier;
+  previous light runs were 140-1200 ms), launcher visible median 114.3 ms.

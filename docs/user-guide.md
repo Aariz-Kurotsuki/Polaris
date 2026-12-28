@@ -212,7 +212,7 @@ sidebar switches between nine pages and the search box at the top filters every 
 | Page | What it changes |
 | --- | --- |
 | Desktop | layout cards + `bar_position`, `bar_alignment`, `bar_height`, `gaps`, `tiling` |
-| Appearance | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` |
+| Appearance | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper`, `glass`, `animations` |
 | Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |
 | Input | natural scroll, tap-to-click, `keyboard_layout`, key repeat rate/delay |
 | Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
@@ -332,8 +332,9 @@ running (when the name is free), so `notify-send` and desktop apps work. It supp
 `GetCapabilities` (body only), `GetServerInformation`, `Notify`, `CloseNotification` and
 emits `NotificationClosed`.
 
-- New notifications appear as up to three stacked cards at the top right of the work
-  area (title, body, app name, urgency accent). Sender expiry defaults to 5 seconds when
+- New notifications appear as up to three stacked glass cards at the top right of the
+  work area (rounded accent badge with the first letter, app name, title, body, urgency
+  accent, soft shadow; new cards slide in when animations are on). Sender expiry defaults to 5 seconds when
   unspecified and is capped at 60 seconds; `0` keeps a card open until dismissed.
 - Click a card to dismiss just that popup; its history entry stays. `Esc`/outside clicks
   do not dismiss popups.
@@ -469,6 +470,31 @@ line under 256 characters; invalid values are rejected and leave the old value i
   `default_editor` (see [Default apps](#default-apps)); unset or missing commands fall
   back to `xdg-open`.
 
+## Look: glass, corners and animations
+
+Polaris renders its own chrome — taskbar strip, launcher card, quick settings/calendar
+panel, start menu, context menu, notification cards and OSD — with
+**glass**: the wallpaper is decoded once, cover-fitted to a small copy (at most 512 px),
+blurred in three box passes and shared through `$XDG_RUNTIME_DIR/polaris/glass.meta` +
+`glass.raw`. Clients read that cache and paint the blurred backdrop aligned to their own
+window rectangle, then tint it with the active theme so text stays readable and every
+theme/palette applies. The compositor publishes a new cache when the wallpaper, output
+layout or theme changes and removes it when glass is off; the cache lives only in the
+runtime directory and is rebuilt at startup.
+
+- **Rounded corners and shadows** apply to all Polaris-drawn surfaces and popups
+  (bar, launcher, panel, menu, notifications, OSD). Third-party
+  application windows stay square: the wlroots 0.20 scene graph has no per-surface corner
+  radius, so Polaris does not fake it with a costly per-frame mask.
+- **Animations** are short and calm: the context menu fades in over 120 ms, a new
+  notification card slides 22 px into place while fading over 150 ms, and the volume or
+  brightness OSD fades in over 130 ms. A second card arriving beside an existing one does
+  not re-animate it, and animation timers are created only while an animation runs.
+- **Turning it off** — `glass = off` (Settings → Appearance → Glass effects or
+  `polaris-ctl set-config glass off`) removes the shared cache and falls back to flat
+  opaque theme colours on every card; `animations = off` makes menus, notifications and
+  the OSD appear instantly. Neither setting affects input, screenshots or the bar.
+
 ## Configuration reference
 
 Config file: `$XDG_CONFIG_HOME/polaris/config` (default `~/.config/polaris/config`),
@@ -492,6 +518,8 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` maps to `system`) (see [Themes](#themes)) |
 | `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
 | `wallpaper` | empty | background image path |
+| `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
+| `animations` | `on` | short menu fade, notification slide and OSD fade; `off` = instant |
 | `font` | `Sans 10` | UI font family and size |
 | `notifications_dnd` | `off` | do not disturb |
 | `night_light` | `off` | `off`, `on` or `auto` (scheduled warm tint) |
@@ -752,5 +780,7 @@ backlight`; it does not depend on another ATLAS tool and falls back if they are 
   protocol (the taskbar has its own small tray area, not StatusNotifierItem/AppIndicator).
 - Hardware verification on real keyboard/pointer/touchpad, real Wi-Fi/battery changes,
   multi-output and real GPU performance is still listed in `MORNING.md` as unverified.
-- Remaining planned phases (C services, D settings rebuild, E look, F wallpaper/Mira,
-  G clock rebuild, H constellation mesh) are tracked in `NEXT_PLAN.md` and `PLAN.md`.
+- Remaining planned phases (F wallpaper/Mira, G clock rebuild, H constellation mesh) are
+  tracked in `NEXT_PLAN.md` and `PLAN.md`.
+- Third-party application windows are not rounded; rounded corners and shadows cover
+  Polaris-drawn surfaces and compositor UI only (see [Look](#look-glass-corners-and-animations)).

@@ -678,6 +678,12 @@ static void osd_render(struct polaris_server *s) {
 		buf_w = 1;
 	if (buf_h < 1)
 		buf_h = 1;
+	double x = wa.x + (wa.width - buf_w) / 2.0;
+	double y = wa.y + wa.height - buf_h - 34.0 * sc;
+	if (x < wa.x + 4.0)
+		x = wa.x + 4.0;
+	if (y < wa.y + 4.0)
+		y = wa.y + 4.0;
 	struct soft_buffer *sb = soft_buffer_create(buf_w, buf_h);
 	cairo_surface_t *surf = cairo_image_surface_create_for_data(sb->data,
 		CAIRO_FORMAT_ARGB32, buf_w, buf_h, (int)sb->stride);
@@ -699,9 +705,15 @@ static void osd_render(struct polaris_server *s) {
 			cairo_set_source_rgba(cr, 0, 0, 0, 0.12);
 			cairo_fill(cr);
 		}
+		/* Glass panel: blurred wallpaper aligned to the OSD position, tinted
+		 * with bg_alt; opaque fallback when glass is off/absent. */
+		cairo_save(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
-		set_source_hex(cr, s->theme.bg_alt, 0.97);
-		cairo_fill_preserve(cr);
+		cairo_clip(cr);
+		pglass_fill(&s->look.glass, cr, x, y, sc, s->theme.bg_alt, 0.82,
+			s->config.glass && s->look.glass.ok);
+		cairo_restore(cr);
+		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
 		set_source_hex(cr, s->theme.border, 1.0);
 		cairo_set_line_width(cr, 1.0 * sc);
 		cairo_stroke(cr);
@@ -765,12 +777,6 @@ static void osd_render(struct polaris_server *s) {
 		wlr_buffer_drop(&sb->base);
 		return;
 	}
-	double x = wa.x + (wa.width - buf_w) / 2.0;
-	double y = wa.y + wa.height - buf_h - 34.0 * sc;
-	if (x < wa.x + 4.0)
-		x = wa.x + 4.0;
-	if (y < wa.y + 4.0)
-		y = wa.y + 4.0;
 	o->x = (int)lround(x);
 	o->y = (int)lround(y);
 	o->w = buf_w;
@@ -781,6 +787,42 @@ static void osd_render(struct polaris_server *s) {
 	wlr_scene_node_set_position(&o->buffer->node, o->x, o->y);
 	wlr_scene_node_set_enabled(&o->buffer->node, true);
 	wlr_scene_node_raise_to_top(&o->buffer->node);
+	if (o->fading_in && o->fade_timer) {
+		wlr_scene_buffer_set_opacity(o->buffer, 0.0f);
+		wl_event_source_timer_update(o->fade_timer, 16);
+	} else {
+		o->fading_in = false;
+		wlr_scene_buffer_set_opacity(o->buffer, 1.0f);
+	}
+}
+
+#define OSD_FADE_MS 130
+
+static int osd_fade_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s)
+		return 0;
+	struct osd_state *o = &s->osd;
+	if (!o->visible || !o->buffer || !o->fading_in) {
+		o->fading_in = false;
+		if (o->fade_timer)
+			wl_event_source_timer_update(o->fade_timer, 0);
+		return 0;
+	}
+	int64_t elapsed = mono_ms() - o->fade_start_ms;
+	double t = (double)elapsed / (double)OSD_FADE_MS;
+	if (t >= 1.0) {
+		o->fading_in = false;
+		wlr_scene_buffer_set_opacity(o->buffer, 1.0f);
+		wl_event_source_timer_update(o->fade_timer, 0);
+		return 0;
+	}
+	if (t < 0)
+		t = 0;
+	double ease = 1.0 - (1.0 - t) * (1.0 - t);
+	wlr_scene_buffer_set_opacity(o->buffer, (float)ease);
+	wl_event_source_timer_update(o->fade_timer, 16);
+	return 0;
 }
 
 static int osd_timeout_cb(void *data) {
@@ -792,6 +834,9 @@ static int osd_timeout_cb(void *data) {
 		return 0;
 	o->visible = false;
 	o->hide_deadline_ms = 0;
+	o->fading_in = false;
+	if (o->fade_timer)
+		wl_event_source_timer_update(o->fade_timer, 0);
 	if (o->buffer) {
 		wlr_scene_node_set_enabled(&o->buffer->node, false);
 		wlr_scene_buffer_set_buffer(o->buffer, NULL);
@@ -806,11 +851,14 @@ void osd_show_volume(struct polaris_server *s, int pct, bool muted) {
 	if (!s)
 		return;
 	struct osd_state *o = &s->osd;
+	bool was_visible = o->visible;
 	o->visible = true;
 	o->kind = 0;
 	o->value = clamp_int(pct, 0, 100);
 	o->muted = muted;
 	o->hide_deadline_ms = mono_ms() + OSD_TIMEOUT_MS;
+	o->fading_in = !was_visible && s->config.animations;
+	o->fade_start_ms = mono_ms();
 	osd_render(s);
 	if (o->timer)
 		wl_event_source_timer_update(o->timer, OSD_TIMEOUT_MS);
@@ -821,11 +869,14 @@ void osd_show_brightness(struct polaris_server *s, int pct) {
 	if (!s)
 		return;
 	struct osd_state *o = &s->osd;
+	bool was_visible = o->visible;
 	o->visible = true;
 	o->kind = 1;
 	o->value = clamp_int(pct, 0, 100);
 	o->muted = false;
 	o->hide_deadline_ms = mono_ms() + OSD_TIMEOUT_MS;
+	o->fading_in = !was_visible && s->config.animations;
+	o->fade_start_ms = mono_ms();
 	osd_render(s);
 	if (o->timer)
 		wl_event_source_timer_update(o->timer, OSD_TIMEOUT_MS);
@@ -842,8 +893,10 @@ void osd_init(struct polaris_server *s) {
 	if (!s)
 		return;
 	memset(&s->osd, 0, sizeof(s->osd));
-	if (s->loop)
+	if (s->loop) {
 		s->osd.timer = wl_event_loop_add_timer(s->loop, osd_timeout_cb, s);
+		s->osd.fade_timer = wl_event_loop_add_timer(s->loop, osd_fade_cb, s);
+	}
 }
 
 void osd_fini(struct polaris_server *s) {
@@ -853,6 +906,10 @@ void osd_fini(struct polaris_server *s) {
 	if (o->timer) {
 		wl_event_source_remove(o->timer);
 		o->timer = NULL;
+	}
+	if (o->fade_timer) {
+		wl_event_source_remove(o->fade_timer);
+		o->fade_timer = NULL;
 	}
 	if (o->buffer) {
 		wlr_scene_node_destroy(&o->buffer->node);

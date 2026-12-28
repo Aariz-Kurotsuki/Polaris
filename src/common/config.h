@@ -42,6 +42,9 @@ struct pconfig {
 	int idle_timeout;
 	char lid_action[16];
 	bool notifications_dnd;
+	/* Look: blurred-wallpaper glass cards and short UI animations (both on by default). */
+	bool glass;
+	bool animations;
 	/* Night light: warm colour overlay, optional and off by default. */
 	char night_light[8];         /* off | on | auto */
 	int night_light_temp;        /* Kelvin, 1500..6500 */
