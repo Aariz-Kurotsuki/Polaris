@@ -33,6 +33,7 @@ int main(void) {
 		"bar_height = 40\n"
 		"bar_position = top\n"
 		"bar_alignment = left\n"
+		"taskbar_style = classic\n"
 		"  font =  JetBrains Mono 11  \n"
 		"ui_scale = 5.0\n"
 		"gaps = -4\n"
@@ -49,6 +50,7 @@ int main(void) {
 	CHECK(c.bar_height == 40);
 	CHECK_STR(c.bar_position, "top");
 	CHECK_STR(c.bar_alignment, "left");
+	CHECK_STR(c.taskbar_style, "classic");
 	CHECK_STR(c.font, "JetBrains Mono 11");
 	CHECK(c.ui_scale == 2.0);
 	CHECK(c.gaps == 0);

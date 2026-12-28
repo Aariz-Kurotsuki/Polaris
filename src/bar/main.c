@@ -23,6 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #define BAR_MAX_WINDOWS 128
 #define BAR_MAX_PINS 40
@@ -30,6 +31,18 @@
 #define BAR_TITLE_LEN 512
 #define BAR_IPC_BUF 32768
 #define BAR_MAX_HITS 320
+#define BAR_MAX_TRAY 3
+#define HOVER_ANIM_MS 115
+#define BAR_PI 3.14159265358979323846
+
+/* Taskbar presentation styles (config key "taskbar_style"):
+ *   modern  - default: floating rounded glass pill with centred app tiles,
+ *             smooth hover fades and drawn tray glyphs (Win11/Plasma inspired)
+ *   classic - the original full-width boxy strip with text tray labels */
+enum {
+	BAR_STYLE_MODERN = 0,
+	BAR_STYLE_CLASSIC,
+};
 
 struct bar_window {
 	int id;
@@ -116,6 +129,42 @@ struct bar_state {
 	char bat[64];
 	int64_t next_status_at;
 	char clock_str[16];
+
+	/* Taskbar style selected by the optional taskbar_style key. */
+	int style;
+
+	/* Parsed status for the modern tray glyphs. */
+	int vol_pct;
+	bool vol_known;
+	bool vol_muted;
+	int wifi_pct;       /* -1 when unknown */
+	int net_mode;       /* 0 none, 1 wifi, 2 ethernet */
+	bool net_known;
+	int bat_pct;        /* -1 when unknown */
+	bool bat_known;
+	bool bat_charging;
+
+	/* Asynchronous volume probe (wpctl, falling back to pactl). Runs as a
+	 * short-lived child with a non-blocking pipe so the UI never blocks. */
+	int probe_stage;    /* PROBE_* */
+	pid_t probe_pid;
+	int probe_fd;
+	char probe_out[256];
+	size_t probe_len;
+	int probe_exit;     /* -1 while running, else exit code or -2 */
+	int64_t probe_started_ms;
+	int pactl_pct;
+	int64_t next_vol_at;
+	bool visible;
+
+	/* Smooth hover fade (modern style). */
+	int hover_prev_type;
+	int hover_prev_index;
+	int64_t hover_anim_start;
+	bool hover_animating;
+
+	/* Tooltip labels for tray glyphs drawn in the modern style. */
+	char tray_tip[BAR_MAX_TRAY][24];
 
 	struct bar_hit hits[BAR_MAX_HITS];
 	int nhits;
@@ -236,6 +285,16 @@ static bool app_matches_desktop(const char *desktop_id, const char *app_id) {
 	return strcasecmp(base, appbase) == 0;
 }
 
+/* Built-in pins may be present before their desktop entry is installed
+ * (e.g. Polaris Settings). Recognise them by base name for label/icon fallbacks. */
+static bool pin_is_settings(const char *id) {
+	if (!id || !*id)
+		return false;
+	char base[128];
+	strip_desktop_ext(id, base, sizeof(base));
+	return strcasecmp(base, "polaris-settings") == 0;
+}
+
 static void pin_label(struct bar_state *st, const char *id, char *out, size_t cap) {
 	if (!out || cap == 0)
 		return;
@@ -245,6 +304,10 @@ static void pin_label(struct bar_state *st, const char *id, char *out, size_t ca
 	struct desktop_entry *e = desktop_list_find(&st->desktops, id);
 	if (e && e->name && *e->name) {
 		snprintf(out, cap, "%s", e->name);
+		return;
+	}
+	if (pin_is_settings(id)) {
+		snprintf(out, cap, "Settings");
 		return;
 	}
 	strip_desktop_ext(id, out, cap);
@@ -435,52 +498,254 @@ static void reload_config(struct bar_state *st) {
 	if (st->config_path)
 		pconfig_load(&st->config, st->config_path);
 	ptheme_load_config(&st->theme, &st->config);
+	st->style = strcmp(st->config.taskbar_style, "classic") == 0 ? BAR_STYLE_CLASSIC : BAR_STYLE_MODERN;
 	if (st->app)
 		pui_app_request_redraw(st->app);
 }
 
-static void status_volume(struct bar_state *st) {
-	char out[256];
-	st->vol[0] = 0;
-	char *argv_wp[] = { "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", NULL };
-	if (pui_run_capture(argv_wp, out, sizeof(out), 300)) {
-		char *vp = strstr(out, "Volume:");
-		if (!vp)
-			return;
-		double v = atof(vp + 7);
-		if (v < 0)
-			v = 0;
-		if (v > 2)
-			v = 2;
-		if (strstr(out, "MUTED"))
-			snprintf(st->vol, sizeof(st->vol), "vol muted");
-		else
-			snprintf(st->vol, sizeof(st->vol), "vol %d%%", (int)lround(v * 100.0));
+/* ---- asynchronous volume probe ------------------------------------------
+ * Spawns one short-lived helper at a time (wpctl, then pactl fallback) with a
+ * non-blocking pipe. The main loop drains it and reaps the child with
+ * waitpid(WNOHANG), so redraws, hover fades and clicks are never blocked by a
+ * slow or missing audio tool. The last known value is kept between probes. */
+enum {
+	PROBE_NONE = 0,
+	PROBE_WPCTL,
+	PROBE_PACTL_VOL,
+	PROBE_PACTL_MUTE,
+};
+
+static void probe_close_fd(struct bar_state *st) {
+	if (st->probe_fd >= 0) {
+		close(st->probe_fd);
+		st->probe_fd = -1;
+	}
+}
+
+static void probe_reset(struct bar_state *st, int64_t now, int delay_ms) {
+	probe_close_fd(st);
+	st->probe_pid = 0;
+	st->probe_stage = PROBE_NONE;
+	st->probe_len = 0;
+	st->probe_out[0] = 0;
+	st->probe_exit = -1;
+	st->next_vol_at = now + delay_ms;
+}
+
+static void set_vol_string(struct bar_state *st) {
+	if (!st->vol_known) {
+		st->vol[0] = 0;
 		return;
 	}
-	char *argv_pa[] = { "pactl", "get-sink-volume", "@DEFAULT_SINK@", NULL };
-	if (pui_run_capture(argv_pa, out, sizeof(out), 300)) {
-		char *pct = strchr(out, '%');
-		if (!pct)
-			return;
-		char *d = pct;
-		while (d > out && isdigit((unsigned char)d[-1]))
-			d--;
-		int pctv = atoi(d);
-		if (pctv < 0)
-			pctv = 0;
-		if (pctv > 200)
-			pctv = 200;
-		bool muted = false;
-		char out2[128];
-		char *argv_mute[] = { "pactl", "get-sink-mute", "@DEFAULT_SINK@", NULL };
-		if (pui_run_capture(argv_mute, out2, sizeof(out2), 300))
-			muted = strstr(out2, "yes") != NULL;
-		if (muted)
-			snprintf(st->vol, sizeof(st->vol), "vol muted");
-		else
-			snprintf(st->vol, sizeof(st->vol), "vol %d%%", pctv);
+	if (st->vol_muted)
+		snprintf(st->vol, sizeof(st->vol), "vol muted");
+	else
+		snprintf(st->vol, sizeof(st->vol), "vol %d%%", st->vol_pct);
+}
+
+static bool probe_spawn(struct bar_state *st, int stage, char *const argv[]) {
+	int pfd[2];
+	if (pipe(pfd) < 0)
+		return false;
+	if (!set_nonblock(pfd[0]) || !set_cloexec(pfd[0]) || !set_cloexec(pfd[1])) {
+		close(pfd[0]);
+		close(pfd[1]);
+		return false;
 	}
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(pfd[0]);
+		close(pfd[1]);
+		return false;
+	}
+	if (pid == 0) {
+		close(pfd[0]);
+		int dn = open("/dev/null", O_RDWR);
+		if (dn >= 0) {
+			dup2(dn, STDIN_FILENO);
+			dup2(dn, STDERR_FILENO);
+			if (dn > STDERR_FILENO)
+				close(dn);
+		}
+		if (pfd[1] != STDOUT_FILENO) {
+			if (dup2(pfd[1], STDOUT_FILENO) < 0)
+				_exit(127);
+		} else {
+			int fl = fcntl(STDOUT_FILENO, F_GETFD);
+			if (fl >= 0)
+				fcntl(STDOUT_FILENO, F_SETFD, fl & ~FD_CLOEXEC);
+		}
+		if (pfd[1] > STDERR_FILENO)
+			close(pfd[1]);
+		execvp(argv[0], argv);
+		_exit(127);
+	}
+	close(pfd[1]);
+	st->probe_pid = pid;
+	st->probe_fd = pfd[0];
+	st->probe_stage = stage;
+	st->probe_len = 0;
+	st->probe_out[0] = 0;
+	st->probe_exit = -1;
+	st->probe_started_ms = now_ms();
+	return true;
+}
+
+static void probe_apply_pactl(struct bar_state *st) {
+	st->vol_pct = st->pactl_pct;
+	st->vol_known = true;
+	set_vol_string(st);
+	if (st->app)
+		pui_app_request_redraw(st->app);
+}
+
+/* Handles a finished stage, possibly starting the next fallback stage. */
+static void probe_advance(struct bar_state *st, int64_t now) {
+	int stage = st->probe_stage;
+	bool exited_ok = (st->probe_exit == 0);
+	probe_close_fd(st);
+	st->probe_pid = 0;
+	st->probe_stage = PROBE_NONE;
+	if (stage == PROBE_WPCTL) {
+		if (exited_ok) {
+			char *vp = strstr(st->probe_out, "Volume:");
+			if (vp) {
+				double v = atof(vp + 7);
+				if (v < 0)
+					v = 0;
+				if (v > 2)
+					v = 2;
+				st->vol_pct = (int)lround(v * 100.0);
+				st->vol_muted = strstr(st->probe_out, "MUTED") != NULL;
+				st->vol_known = true;
+				set_vol_string(st);
+				if (st->app)
+					pui_app_request_redraw(st->app);
+				probe_reset(st, now, 5000);
+				return;
+			}
+		}
+		char *argv[] = { "pactl", "get-sink-volume", "@DEFAULT_SINK@", NULL };
+		if (!probe_spawn(st, PROBE_PACTL_VOL, argv))
+			probe_reset(st, now, 5000);
+		return;
+	}
+	if (stage == PROBE_PACTL_VOL) {
+		if (exited_ok) {
+			char *pct = strchr(st->probe_out, '%');
+			if (pct) {
+				char *d = pct;
+				while (d > st->probe_out && isdigit((unsigned char)d[-1]))
+					d--;
+				int v = atoi(d);
+				if (v < 0)
+					v = 0;
+				if (v > 200)
+					v = 200;
+				st->pactl_pct = v;
+				char *argv[] = { "pactl", "get-sink-mute", "@DEFAULT_SINK@", NULL };
+				if (probe_spawn(st, PROBE_PACTL_MUTE, argv))
+					return;
+				st->vol_muted = false;
+				probe_apply_pactl(st);
+			}
+		}
+		probe_reset(st, now, 5000);
+		return;
+	}
+	if (stage == PROBE_PACTL_MUTE) {
+		st->vol_muted = exited_ok && strstr(st->probe_out, "yes") != NULL;
+		probe_apply_pactl(st);
+		probe_reset(st, now, 5000);
+		return;
+	}
+	probe_reset(st, now, 5000);
+}
+
+static void probe_drain(struct bar_state *st) {
+	if (st->probe_fd < 0)
+		return;
+	for (;;) {
+		char chunk[128];
+		ssize_t n = read(st->probe_fd, chunk, sizeof(chunk));
+		if (n > 0) {
+			size_t room = sizeof(st->probe_out) - 1 - st->probe_len;
+			size_t take = (size_t)n < room ? (size_t)n : room;
+			if (take > 0) {
+				memcpy(st->probe_out + st->probe_len, chunk, take);
+				st->probe_len += take;
+				st->probe_out[st->probe_len] = 0;
+			}
+			if (take < (size_t)n) {
+				probe_close_fd(st);
+				break;
+			}
+			continue;
+		}
+		if (n == 0) {
+			probe_close_fd(st);
+			break;
+		}
+		if (errno == EINTR)
+			continue;
+		if (errno == EAGAIN || errno == EWOULDBLOCK)
+			break;
+		probe_close_fd(st);
+		break;
+	}
+}
+
+static void probe_poll(struct bar_state *st) {
+	if (!st || st->probe_stage == PROBE_NONE)
+		return;
+	int64_t now = now_ms();
+	probe_drain(st);
+	if (st->probe_pid > 0) {
+		int status = 0;
+		pid_t r = waitpid(st->probe_pid, &status, WNOHANG);
+		if (r == st->probe_pid) {
+			if (WIFEXITED(status))
+				st->probe_exit = WEXITSTATUS(status);
+			else
+				st->probe_exit = -2;
+			probe_drain(st);
+			probe_close_fd(st);
+			probe_advance(st, now);
+			return;
+		}
+		if (r < 0 && errno != EINTR) {
+			probe_reset(st, now, 5000);
+			return;
+		}
+	}
+	if (st->probe_stage != PROBE_NONE && st->probe_pid > 0 &&
+			now - st->probe_started_ms > 1500) {
+		kill(st->probe_pid, SIGKILL);
+		int status = 0;
+		while (waitpid(st->probe_pid, &status, 0) < 0 && errno == EINTR)
+			;
+		probe_reset(st, now, 5000);
+	}
+}
+
+static void probe_start(struct bar_state *st) {
+	if (!st || st->probe_stage != PROBE_NONE)
+		return;
+	char *argv[] = { "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", NULL };
+	if (!probe_spawn(st, PROBE_WPCTL, argv))
+		st->next_vol_at = now_ms() + 5000;
+}
+
+static void probe_shutdown(struct bar_state *st) {
+	if (st->probe_pid > 0) {
+		kill(st->probe_pid, SIGKILL);
+		int status = 0;
+		while (waitpid(st->probe_pid, &status, 0) < 0 && errno == EINTR)
+			;
+		st->probe_pid = 0;
+	}
+	probe_close_fd(st);
+	st->probe_stage = PROBE_NONE;
 }
 
 static bool read_trim_sys(const char *path, char *out, size_t cap) {
@@ -535,6 +800,9 @@ static const char *sysfs_root(void) {
 
 static void status_network(struct bar_state *st) {
 	st->net[0] = 0;
+	st->net_mode = 0;
+	st->wifi_pct = -1;
+	st->net_known = false;
 	const char *root = sysfs_root();
 	char dirpath[1024];
 	snprintf(dirpath, sizeof(dirpath), "%s/class/net", root);
@@ -569,12 +837,16 @@ static void status_network(struct bar_state *st) {
 	closedir(dir);
 	if (!any)
 		return;
+	st->net_known = true;
 	if (have_wifi) {
+		st->net_mode = 1;
+		st->wifi_pct = wifi_q;
 		if (wifi_q >= 0)
 			snprintf(st->net, sizeof(st->net), "wifi %d%%", wifi_q);
 		else
 			snprintf(st->net, sizeof(st->net), "wifi");
 	} else if (have_eth) {
+		st->net_mode = 2;
 		snprintf(st->net, sizeof(st->net), "eth");
 	} else {
 		snprintf(st->net, sizeof(st->net), "net down");
@@ -583,6 +855,9 @@ static void status_network(struct bar_state *st) {
 
 static void status_battery(struct bar_state *st) {
 	st->bat[0] = 0;
+	st->bat_known = false;
+	st->bat_pct = -1;
+	st->bat_charging = false;
 	const char *root = sysfs_root();
 	char dirpath[1024];
 	snprintf(dirpath, sizeof(dirpath), "%s/class/power_supply", root);
@@ -609,7 +884,10 @@ static void status_battery(struct bar_state *st) {
 		snprintf(path, sizeof(path), "%s/class/power_supply/%s/status", root, de->d_name);
 		char status[32] = "";
 		read_trim_sys(path, status, sizeof(status));
-		if (strcmp(status, "Charging") == 0)
+		st->bat_pct = (int)pct;
+		st->bat_charging = strcmp(status, "Charging") == 0;
+		st->bat_known = true;
+		if (st->bat_charging)
 			snprintf(st->bat, sizeof(st->bat), "bat %ld%%+", pct);
 		else
 			snprintf(st->bat, sizeof(st->bat), "bat %ld%%", pct);
@@ -619,15 +897,14 @@ static void status_battery(struct bar_state *st) {
 }
 
 static void status_refresh(struct bar_state *st) {
-	char old_vol[64], old_net[64], old_bat[64];
-	snprintf(old_vol, sizeof(old_vol), "%s", st->vol);
+	/* Network and battery come from tiny sysfs reads; volume is probed
+	 * asynchronously by probe_poll()/probe_start() instead. */
+	char old_net[64], old_bat[64];
 	snprintf(old_net, sizeof(old_net), "%s", st->net);
 	snprintf(old_bat, sizeof(old_bat), "%s", st->bat);
-	status_volume(st);
 	status_network(st);
 	status_battery(st);
-	if (strcmp(old_vol, st->vol) != 0 || strcmp(old_net, st->net) != 0 ||
-		strcmp(old_bat, st->bat) != 0) {
+	if (strcmp(old_net, st->net) != 0 || strcmp(old_bat, st->bat) != 0) {
 		if (st->app)
 			pui_app_request_redraw(st->app);
 	}
@@ -698,7 +975,8 @@ static int hit_at(struct bar_state *st, double x, double y) {
 static const struct bar_hit *find_hit(const struct bar_state *st, int type, int index) {
 	for (int i = 0; i < st->nhits; i++) {
 		const struct bar_hit *h = &st->hits[i];
-		if (h->type == type && (type != HIT_APP || h->index == index))
+		bool indexed = type == HIT_APP || type == HIT_TRAY;
+		if (h->type == type && (!indexed || h->index == index))
 			return h;
 	}
 	return NULL;
@@ -782,9 +1060,17 @@ static void item_icon_name(struct bar_state *st, const char *desktop_id,
 			copy_label(out, cap, e->icon);
 			return;
 		}
+		if (pin_is_settings(did)) {
+			copy_label(out, cap, "preferences-system");
+			return;
+		}
 		strip_desktop_ext(did, out, cap);
 		if (out[0])
 			return;
+	}
+	if (pin_is_settings(app_id)) {
+		copy_label(out, cap, "preferences-system");
+		return;
 	}
 	if (app_id && *app_id)
 		copy_label(out, cap, app_id);
@@ -849,22 +1135,54 @@ static void collect_items(struct bar_state *st) {
 		it->minimized = w->minimized;
 		if (w->title[0])
 			copy_label(it->label, sizeof(it->label), w->title);
+		else if (pin_is_settings(w->app_id))
+			copy_label(it->label, sizeof(it->label), "Settings");
 		else if (w->app_id[0])
 			copy_label(it->label, sizeof(it->label), w->app_id);
 		else
 			copy_label(it->label, sizeof(it->label), "(untitled)");
-		first_badge_char(w->app_id[0] ? w->app_id : it->label, it->badge, sizeof(it->badge));
+		first_badge_char(pin_is_settings(w->app_id) ? it->label :
+			(w->app_id[0] ? w->app_id : it->label), it->badge, sizeof(it->badge));
 		item_icon_name(st, NULL, w->app_id, it->icon, sizeof(it->icon));
 		st->nitems++;
 	}
 }
 
-static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
-	struct bar_state *st = user;
-	st->nhits = 0;
-	st->npin_slots = 0;
-	if (width <= 0 || height <= 0)
+/* Drawn gear fallback for Settings when no theme provides preferences-system. */
+static void draw_gear_glyph(cairo_t *cr, double cx, double cy, double r,
+		uint32_t color, double alpha) {
+	if (r <= 0.0)
 		return;
+	double cr_, cg, cb, ca;
+	ptheme_rgba(color, &cr_, &cg, &cb, &ca);
+	if (alpha < 0.0)
+		alpha = 0.0;
+	if (alpha > 1.0)
+		alpha = 1.0;
+	cairo_save(cr);
+	cairo_set_source_rgba(cr, cr_, cg, cb, ca * alpha);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	cairo_set_line_width(cr, r * 0.30);
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, cx, cy, r * 0.58, 0, 2 * BAR_PI);
+	cairo_stroke(cr);
+	cairo_set_line_width(cr, r * 0.26);
+	for (int i = 0; i < 8; i++) {
+		double a = i * BAR_PI / 4.0;
+		double c = cos(a), s = sin(a);
+		cairo_move_to(cr, cx + c * r * 0.62, cy + s * r * 0.62);
+		cairo_line_to(cr, cx + c * r * 0.98, cy + s * r * 0.98);
+		cairo_stroke(cr);
+	}
+	cairo_restore(cr);
+}
+
+static bool item_is_settings_icon(const struct bar_item *it) {
+	return it && it->icon[0] && strcasecmp(it->icon, "preferences-system") == 0;
+}
+
+static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
+	struct bar_state *st = user;
 	double sc = ui_scale_of(st);
 	const char *font = st->config.font[0] ? st->config.font : "Sans 10";
 	int tip = bar_tip_px(st);
@@ -1113,6 +1431,9 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 				cairo_paint_with_alpha(cr, dim);
 				cairo_restore(cr);
 			}
+		} else if (item_is_settings_icon(it)) {
+			draw_gear_glyph(cr, bx + bw / 2.0, cy, bh * 0.27,
+				it->active ? st->theme.accent : st->theme.fg_dim, dim);
 		} else {
 			/* Letter badge tile. */
 			double tile = fmin(bh * 0.62, bw * 0.62);
@@ -1182,9 +1503,13 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 
 	/* Hover tooltip in the transparent tip strip. */
 	if (tip > 0 && st->drag_pin < 0 && st->hover_type != HIT_NONE) {
-		const struct bar_hit *h = st->hover_type == HIT_APP
-			? find_hit(st, HIT_APP, st->hover_index)
-			: find_hit(st, st->hover_type, 0);
+		const struct bar_hit *h = NULL;
+		if (st->hover_type == HIT_APP)
+			h = find_hit(st, HIT_APP, st->hover_index);
+		else if (st->hover_type == HIT_TRAY)
+			h = find_hit(st, HIT_TRAY, st->hover_index);
+		else
+			h = find_hit(st, st->hover_type, 0);
 		const char *text = NULL;
 		char tbuf[48];
 		if (h) {
@@ -1230,6 +1555,769 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 			}
 		}
 	}
+}
+
+/* ---- modern taskbar style ------------------------------------------------ */
+
+static void set_rgba_alpha(cairo_t *cr, uint32_t color, double alpha) {
+	double r, g, b, a;
+	ptheme_rgba(color, &r, &g, &b, &a);
+	if (alpha < 0.0)
+		alpha = 0.0;
+	if (alpha > 1.0)
+		alpha = 1.0;
+	cairo_set_source_rgba(cr, r, g, b, a * alpha);
+}
+
+static uint32_t mix_color(uint32_t a, uint32_t b, double t) {
+	if (t <= 0.0)
+		return a;
+	if (t >= 1.0)
+		return b;
+	double ar, ag, ab, aa, br, bg, bb, ba;
+	ptheme_rgba(a, &ar, &ag, &ab, &aa);
+	ptheme_rgba(b, &br, &bg, &bb, &ba);
+	double r = ar + (br - ar) * t;
+	double g = ag + (bg - ag) * t;
+	double bl = ab + (bb - ab) * t;
+	double al = aa + (ba - aa) * t;
+	uint32_t ir = (uint32_t)lround(fmax(0.0, fmin(1.0, r)) * 255.0);
+	uint32_t ig = (uint32_t)lround(fmax(0.0, fmin(1.0, g)) * 255.0);
+	uint32_t ib = (uint32_t)lround(fmax(0.0, fmin(1.0, bl)) * 255.0);
+	uint32_t ia = (uint32_t)lround(fmax(0.0, fmin(1.0, al)) * 255.0);
+	return (ir << 24) | (ig << 16) | (ib << 8) | ia;
+}
+
+static double ease_out_cubic(double t) {
+	if (t <= 0.0)
+		return 0.0;
+	if (t >= 1.0)
+		return 1.0;
+	double u = 1.0 - t;
+	return 1.0 - u * u * u;
+}
+
+static bool hover_key_match(int type, int index, int want_type, int want_index) {
+	if (type != want_type)
+		return false;
+	if (want_type == HIT_APP || want_type == HIT_TRAY)
+		return index == want_index;
+	return true;
+}
+
+/* Opacity (0..1) of one element's hover highlight; the previously hovered
+ * element fades out while the new one fades in using an ease-out curve. */
+static double hover_alpha(const struct bar_state *st, int type, int index, int64_t now) {
+	if (!st || type == HIT_NONE)
+		return 0.0;
+	bool anim = st->config.animations && st->style == BAR_STYLE_MODERN && st->hover_animating;
+	double p = 1.0;
+	if (anim) {
+		double t = HOVER_ANIM_MS > 0
+			? (double)(now - st->hover_anim_start) / (double)HOVER_ANIM_MS : 1.0;
+		if (t < 0.0)
+			t = 0.0;
+		if (t > 1.0)
+			t = 1.0;
+		p = ease_out_cubic(t);
+	}
+	if (hover_key_match(st->hover_type, st->hover_index, type, index))
+		return p;
+	if (anim && hover_key_match(st->hover_prev_type, st->hover_prev_index, type, index))
+		return 1.0 - p;
+	return 0.0;
+}
+
+static void hover_set(struct bar_state *st, int type, int index) {
+	if (!st)
+		return;
+	if (hover_key_match(st->hover_type, st->hover_index, type, index))
+		return;
+	bool anim = st->config.animations && st->style == BAR_STYLE_MODERN;
+	if (anim) {
+		st->hover_prev_type = st->hover_type;
+		st->hover_prev_index = st->hover_index;
+		st->hover_anim_start = now_ms();
+		st->hover_animating = true;
+	} else {
+		st->hover_prev_type = HIT_NONE;
+		st->hover_prev_index = 0;
+		st->hover_animating = false;
+	}
+	st->hover_type = type;
+	st->hover_index = index;
+}
+
+static void paint_hover_pill(cairo_t *cr, uint32_t color, double x, double y,
+		double w, double h, double r, double alpha) {
+	if (alpha <= 0.001)
+		return;
+	double fr, fg, fb, fa;
+	ptheme_rgba(color, &fr, &fg, &fb, &fa);
+	cairo_set_source_rgba(cr, fr, fg, fb, fa * 0.12 * alpha);
+	pui_rrect(cr, x, y, w, h, r);
+	cairo_fill(cr);
+}
+
+/* Four-point Polaris star used as the start button glyph. */
+static void draw_polaris_star(cairo_t *cr, double cx, double cy, double r) {
+	double w = r * 0.30;
+	cairo_new_sub_path(cr);
+	for (int i = 0; i < 4; i++) {
+		double a0 = -BAR_PI / 2.0 + i * BAR_PI / 2.0;
+		double a1 = a0 + BAR_PI / 2.0;
+		double x0 = cx + cos(a0) * r, y0 = cy + sin(a0) * r;
+		double x1 = cx + cos(a1) * r, y1 = cy + sin(a1) * r;
+		double c1x = cx + cos(a0 + 0.55) * w, c1y = cy + sin(a0 + 0.55) * w;
+		double c2x = cx + cos(a1 - 0.55) * w, c2y = cy + sin(a1 - 0.55) * w;
+		if (i == 0)
+			cairo_move_to(cr, x0, y0);
+		cairo_curve_to(cr, c1x, c1y, c2x, c2y, x1, y1);
+	}
+	cairo_close_path(cr);
+}
+
+static void draw_volume_glyph(cairo_t *cr, double cx, double cy, double s,
+		uint32_t color, double alpha, int pct, bool muted, bool known) {
+	double u = s / 2.0;
+	cairo_save(cr);
+	set_rgba_alpha(cr, color, alpha);
+	cairo_set_line_width(cr, fmax(1.0, s * 0.085));
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	double x0 = cx - u * 0.90;
+	double x1 = cx - u * 0.38;
+	double x2 = cx + u * 0.02;
+	double ty = u * 0.34;
+	cairo_move_to(cr, x0, cy - ty * 0.55);
+	cairo_line_to(cr, x1, cy - ty * 0.55);
+	cairo_line_to(cr, x2, cy - u * 0.92);
+	cairo_line_to(cr, x2, cy + u * 0.92);
+	cairo_line_to(cr, x1, cy + ty * 0.55);
+	cairo_line_to(cr, x0, cy + ty * 0.55);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+	if (muted) {
+		double ax = cx + u * 0.36, bx = cx + u * 0.90;
+		double ay = cy - u * 0.38, dy = cy + u * 0.38;
+		cairo_move_to(cr, ax, ay);
+		cairo_line_to(cr, bx, dy);
+		cairo_move_to(cr, bx, ay);
+		cairo_line_to(cr, ax, dy);
+		cairo_stroke(cr);
+	} else if (!known) {
+		/* Unknown volume: speaker body only. */
+	} else {
+		int waves = pct <= 0 ? 0 : (pct < 34 ? 1 : (pct < 67 ? 2 : 3));
+		double ox = cx + u * 0.10;
+		for (int i = 0; i < waves; i++) {
+			double r = u * (0.32 + i * 0.24);
+			cairo_new_sub_path(cr);
+			cairo_arc(cr, ox, cy, r, -BAR_PI * 0.25, BAR_PI * 0.25);
+			cairo_stroke(cr);
+		}
+		if (waves == 0) {
+			cairo_arc(cr, cx + u * 0.45, cy, fmax(0.8, s * 0.06), 0, 2 * BAR_PI);
+			cairo_fill(cr);
+		}
+	}
+	cairo_restore(cr);
+}
+
+static void draw_wifi_glyph(cairo_t *cr, double cx, double cy, double s,
+		uint32_t color, double alpha, int pct, bool down, bool known) {
+	double u = s / 2.0;
+	cairo_save(cr);
+	set_rgba_alpha(cr, color, alpha);
+	cairo_set_line_width(cr, fmax(1.0, s * 0.09));
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	double ox = cx, oy = cy + u * 0.62;
+	if (down || !known) {
+		cairo_arc(cr, ox, oy, fmax(0.9, s * 0.07), 0, 2 * BAR_PI);
+		cairo_fill(cr);
+		cairo_move_to(cr, cx - u * 0.72, cy - u * 0.72);
+		cairo_line_to(cr, cx + u * 0.72, cy + u * 0.72);
+		cairo_stroke(cr);
+	} else {
+		int arcs = 3;
+		if (pct >= 0) {
+			if (pct < 25)
+				arcs = 1;
+			else if (pct < 50)
+				arcs = 2;
+		}
+		static const double radii[3] = { 0.42, 0.86, 1.30 };
+		for (int i = 0; i < arcs; i++) {
+			double r = u * radii[i];
+			cairo_new_sub_path(cr);
+			cairo_arc(cr, ox, oy, r, -BAR_PI * 0.75, -BAR_PI * 0.25);
+			cairo_stroke(cr);
+		}
+		cairo_arc(cr, ox, oy, fmax(0.9, s * 0.08), 0, 2 * BAR_PI);
+		cairo_fill(cr);
+	}
+	cairo_restore(cr);
+}
+
+static void draw_eth_glyph(cairo_t *cr, double cx, double cy, double s,
+		uint32_t color, double alpha) {
+	double u = s / 2.0;
+	cairo_save(cr);
+	set_rgba_alpha(cr, color, alpha);
+	cairo_set_line_width(cr, fmax(1.0, s * 0.10));
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	double dx = u * 0.36;
+	double lx = cx - dx;
+	cairo_move_to(cr, lx, cy - u * 0.80);
+	cairo_line_to(cr, lx, cy + u * 0.80);
+	cairo_stroke(cr);
+	cairo_move_to(cr, lx - u * 0.30, cy - u * 0.48);
+	cairo_line_to(cr, lx, cy - u * 0.82);
+	cairo_line_to(cr, lx + u * 0.30, cy - u * 0.48);
+	cairo_stroke(cr);
+	double rx = cx + dx;
+	cairo_move_to(cr, rx, cy - u * 0.80);
+	cairo_line_to(cr, rx, cy + u * 0.80);
+	cairo_stroke(cr);
+	cairo_move_to(cr, rx - u * 0.30, cy + u * 0.48);
+	cairo_line_to(cr, rx, cy + u * 0.82);
+	cairo_line_to(cr, rx + u * 0.30, cy + u * 0.48);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
+static void draw_battery_glyph(cairo_t *cr, double cx, double cy, double s,
+		uint32_t color, double alpha, int pct, bool charging, bool known) {
+	double u = s / 2.0;
+	double bw = u * 1.62, bh = u * 0.92;
+	double bx = cx - bw / 2.0 - u * 0.10, by = cy - bh / 2.0;
+	cairo_save(cr);
+	set_rgba_alpha(cr, color, alpha);
+	cairo_set_line_width(cr, fmax(1.0, s * 0.085));
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	pui_rrect(cr, bx, by, bw, bh, bh * 0.24);
+	cairo_stroke(cr);
+	/* Terminal nub. */
+	double nx = bx + bw + u * 0.02;
+	double nh = bh * 0.40;
+	pui_rrect(cr, nx, cy - nh / 2.0, u * 0.16, nh, u * 0.08);
+	cairo_fill(cr);
+	if (charging) {
+		/* Lightning bolt across the body. */
+		uint32_t boltc = color;
+		double br, bg, bb, ba;
+		ptheme_rgba(boltc, &br, &bg, &bb, &ba);
+		cairo_set_source_rgba(cr, br, bg, bb, (ba == 0 ? 1.0 : ba) * alpha);
+		double mx = bx + bw / 2.0;
+		cairo_move_to(cr, mx + u * 0.10, by + bh * 0.10);
+		cairo_line_to(cr, mx - u * 0.26, cy + bh * 0.02);
+		cairo_line_to(cr, mx - u * 0.02, cy + bh * 0.02);
+		cairo_line_to(cr, mx - u * 0.14, by + bh * 0.90);
+		cairo_line_to(cr, mx + u * 0.28, cy - bh * 0.02);
+		cairo_line_to(cr, mx + u * 0.04, cy - bh * 0.02);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+	} else if (known && pct > 0) {
+		double frac = pct > 100 ? 1.0 : pct / 100.0;
+		if (frac < 0.08)
+			frac = 0.08;
+		double pad = bh * 0.18;
+		double fillw = (bw - 2.0 * pad) * frac;
+		pui_rrect(cr, bx + pad, by + pad, fillw, bh - 2.0 * pad, bh * 0.12);
+		cairo_fill(cr);
+	}
+	cairo_restore(cr);
+}
+
+static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
+	struct bar_state *st = user;
+	double sc = ui_scale_of(st);
+	const char *font = st->config.font[0] ? st->config.font : "Sans 10";
+	int tip = bar_tip_px(st);
+	int bar_h = height - tip;
+	if (bar_h < 8) {
+		bar_h = height;
+		tip = 0;
+	}
+	bool top = bar_is_top(st);
+	double y0 = top ? 0.0 : (double)tip;
+	double strip_top = y0;
+	double strip_bot = y0 + bar_h;
+	double cy = strip_top + bar_h / 2.0;
+	int64_t now = now_ms();
+	bool dark = ptheme_config_dark(&st->config);
+
+	/* Floating pill inset inside the compositor-allocated strip. */
+	double mx = 8.0 * sc;
+	if (mx > width * 0.06)
+		mx = width * 0.06;
+	double my = 2.5 * sc;
+	if (my > bar_h * 0.12)
+		my = bar_h * 0.12;
+	double px = mx, py = strip_top + my;
+	double pw = width - 2.0 * mx;
+	double ph = bar_h - 2.0 * my;
+	if (pw < 24.0 || ph < 10.0) {
+		draw_classic(app, cr, width, height, user);
+		return;
+	}
+	double pr = fmin(ph / 2.0, 18.0 * sc);
+
+	/* Soft drop shadow beneath the pill. */
+	cairo_save(cr);
+	for (int i = 2; i >= 1; i--) {
+		double grow = i * 1.6 * sc;
+		double a = i == 2 ? 0.07 : 0.10;
+		cairo_set_source_rgba(cr, 0, 0, 0, dark ? a : a * 0.55);
+		pui_rrect(cr, px - grow * 0.4, py + 0.8 * sc - grow * 0.2,
+			pw + grow * 0.8, ph + grow * 0.5, pr + grow * 0.4);
+		cairo_fill(cr);
+	}
+	cairo_restore(cr);
+
+	/* Glass body: blurred wallpaper + theme tint, with a fallback to theme.bg. */
+	pui_glass_sync(&st->glass, "polaris-bar", false);
+	bool glass_on = st->config.glass && st->glass.have_rect;
+	double tint_alpha = dark ? 0.58 : 0.62;
+	cairo_save(cr);
+	pui_rrect(cr, px, py, pw, ph, pr);
+	cairo_clip(cr);
+	if (glass_on)
+		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+			st->theme.bg, tint_alpha, true);
+	else {
+		pui_rgba(cr, st->theme.bg);
+		cairo_paint(cr);
+	}
+	cairo_pattern_t *sheen = cairo_pattern_create_linear(0, py, 0, py + ph);
+	if (sheen && cairo_pattern_status(sheen) == CAIRO_STATUS_SUCCESS) {
+		double sa = dark ? 0.075 : 0.14;
+		cairo_pattern_add_color_stop_rgba(sheen, 0.0, 1, 1, 1, sa);
+		cairo_pattern_add_color_stop_rgba(sheen, 0.48, 1, 1, 1, sa * 0.25);
+		cairo_pattern_add_color_stop_rgba(sheen, 1.0, 1, 1, 1, 0.0);
+		cairo_set_source(cr, sheen);
+		cairo_paint(cr);
+	}
+	if (sheen)
+		cairo_pattern_destroy(sheen);
+	cairo_restore(cr);
+	pui_rgba(cr, st->theme.border);
+	cairo_set_line_width(cr, 1.0 * sc);
+	pui_rrect(cr, px + 0.5 * sc, py + 0.5 * sc, pw - sc, ph - sc, pr - 0.5 * sc);
+	cairo_stroke(cr);
+	{
+		double r2, g2, b2, a2;
+		ptheme_rgba(st->theme.fg, &r2, &g2, &b2, &a2);
+		cairo_set_source_rgba(cr, r2, g2, b2, dark ? 0.07 : 0.28);
+		cairo_set_line_width(cr, 1.0);
+		pui_rrect(cr, px + 1.5 * sc, py + 1.5 * sc, pw - 3.0 * sc, ph - 3.0 * sc,
+			fmax(0.0, pr - 1.5 * sc));
+		cairo_stroke(cr);
+	}
+
+	double pad = 6.0 * sc;
+	double gap = 4.0 * sc;
+	double right_edge = px + pw - pad;
+	double btn_h = ph - 6.0 * sc;
+	if (btn_h > 36.0 * sc)
+		btn_h = 36.0 * sc;
+	if (btn_h < 10.0)
+		btn_h = ph - 2.0;
+	if (btn_h < 6.0)
+		btn_h = ph;
+	double btn_y = cy - btn_h / 2.0;
+	double pill_r = btn_h * 0.5;
+
+	/* Show desktop: slim glyph at the far right. */
+	double sd_w = fmax(16.0 * sc, 12.0);
+	double sd_x = right_edge - sd_w;
+	double sd_a = hover_alpha(st, HIT_SHOWDESK, 0, now);
+	paint_hover_pill(cr, st->theme.fg, sd_x, btn_y, sd_w, btn_h, pill_r, sd_a);
+	double hw = 2.2 * sc, hh = fmin(15.0 * sc, ph * 0.46);
+	set_rgba_alpha(cr, mix_color(st->theme.fg_dim, st->theme.accent, sd_a), 1.0);
+	pui_rrect(cr, sd_x + (sd_w - hw) / 2.0, cy - hh / 2.0, hw, hh, hw / 2.0);
+	cairo_fill(cr);
+	add_hit(st, sd_x, strip_top, sd_w, bar_h, HIT_SHOWDESK, 0);
+	right_edge = sd_x - gap * 0.5;
+
+	/* Clock pill (opens the calendar panel). */
+	const char *clock_txt = st->clock_str[0] ? st->clock_str : "--:--";
+	double ctw = pui_text_width(cr, font, sc, clock_txt);
+	double clock_w = ctw + 20.0 * sc;
+	if (clock_w < 48.0 * sc)
+		clock_w = 48.0 * sc;
+	double clock_x = right_edge - clock_w;
+	if (clock_x > width * 0.35) {
+		double ca = hover_alpha(st, HIT_CLOCK, 0, now);
+		paint_hover_pill(cr, st->theme.fg, clock_x, btn_y, clock_w, btn_h, pill_r, ca);
+		pui_draw_text(cr, font, sc, clock_txt, clock_x, strip_top, clock_w, bar_h,
+			st->theme.fg, 2, false);
+		add_hit(st, clock_x, strip_top, clock_w, bar_h, HIT_CLOCK, 0);
+		right_edge = clock_x - gap * 0.5;
+	}
+
+	/* Tray glyphs left of the clock (open quick settings). Index order matches
+	 * the classic bar: 0 battery, 1 network, 2 volume. */
+	double tray_w = btn_h + 6.0 * sc;
+	if (tray_w > 36.0 * sc)
+		tray_w = 36.0 * sc;
+	if (tray_w < 18.0 * sc)
+		tray_w = 18.0 * sc;
+	double gs = fmin(tray_w - 8.0 * sc, btn_h * 0.66);
+	if (gs < 8.0 * sc)
+		gs = fmin(btn_h, tray_w) * 0.62;
+	if (gs < 6.0)
+		gs = 6.0;
+	for (int i = 0; i < BAR_MAX_TRAY; i++) {
+		bool show = false;
+		bool known = false;
+		bool flag = false;
+		int pct = 0;
+		const char *tip_label = NULL;
+		switch (i) {
+		case 0:
+			show = st->bat[0] != 0;
+			known = st->bat_known;
+			flag = st->bat_charging;
+			pct = st->bat_pct >= 0 ? st->bat_pct : 0;
+			tip_label = st->bat[0] ? st->bat : "Battery";
+			break;
+		case 1:
+			show = st->net[0] != 0;
+			known = st->net_known;
+			flag = (st->net_mode != 1);
+			pct = st->wifi_pct;
+			tip_label = st->net[0] ? st->net : "Network";
+			break;
+		case 2:
+			show = true;
+			known = st->vol_known;
+			flag = st->vol_muted;
+			pct = st->vol_pct;
+			tip_label = st->vol[0] ? st->vol : "Volume";
+			break;
+		default:
+			break;
+		}
+		if (tip_label && *tip_label)
+			copy_label(st->tray_tip[i], sizeof(st->tray_tip[i]), tip_label);
+		else
+			st->tray_tip[i][0] = 0;
+		if (!show)
+			continue;
+		double gx = right_edge - tray_w;
+		if (gx < px + pw * 0.32)
+			break;
+		double ga = hover_alpha(st, HIT_TRAY, i, now);
+		paint_hover_pill(cr, st->theme.fg, gx, btn_y, tray_w, btn_h, pill_r, ga);
+		double gcx = gx + tray_w / 2.0;
+		uint32_t gcol = mix_color(st->theme.fg_dim, st->theme.fg, ga);
+		if (i == 0 && known && pct <= 15 && !flag)
+			gcol = st->theme.urgent;
+		double ga_alpha = known || i == 2 ? 1.0 : 0.85;
+		switch (i) {
+		case 0:
+			draw_battery_glyph(cr, gcx, cy, gs, gcol, ga_alpha, pct, flag, known);
+			break;
+		case 1:
+			if (st->net_mode == 2)
+				draw_eth_glyph(cr, gcx, cy, gs, gcol, ga_alpha);
+			else if (st->net_mode == 1)
+				draw_wifi_glyph(cr, gcx, cy, gs, gcol, ga_alpha, pct, false, known);
+			else
+				draw_wifi_glyph(cr, gcx, cy, gs, gcol, ga_alpha, -1, true, known);
+			break;
+		case 2:
+			draw_volume_glyph(cr, gcx, cy, gs, gcol, ga_alpha, pct, flag, known);
+			break;
+		default:
+			break;
+		}
+		add_hit(st, gx, strip_top, tray_w, bar_h, HIT_TRAY, i);
+		right_edge = gx - 1.0 * sc;
+	}
+
+	/* Notification counter / latest title (opens quick settings). */
+	if (st->notif_count > 0 && right_edge > px + pw * 0.42) {
+		char label[192];
+		if (st->notif_title[0])
+			snprintf(label, sizeof(label), "%d  %s", st->notif_count, st->notif_title);
+		else
+			snprintf(label, sizeof(label), "%d", st->notif_count);
+		double maxw = 170.0 * sc;
+		char shortlbl[192];
+		double twmax = maxw - 20.0 * sc;
+		if (twmax < 20.0)
+			twmax = 20.0;
+		pui_ellipsize(cr, font, sc, label, twmax, shortlbl, sizeof(shortlbl));
+		double tw = pui_text_width(cr, font, sc, shortlbl) + 20.0 * sc;
+		double nx = right_edge - tw;
+		if (nx > px + pw * 0.40) {
+			double na = hover_alpha(st, HIT_NOTIF, 0, now);
+			set_rgba_alpha(cr, mix_color(st->theme.selection, st->theme.accent, na), 1.0);
+			pui_rrect(cr, nx, btn_y, tw, btn_h, pill_r);
+			cairo_fill(cr);
+			pui_draw_text(cr, font, sc, shortlbl, nx + 10.0 * sc, strip_top,
+				tw - 20.0 * sc, bar_h, mix_color(st->theme.fg, st->theme.bg, na),
+				2, false);
+			add_hit(st, nx, strip_top, tw, bar_h, HIT_NOTIF, 0);
+			right_edge = nx - gap;
+		}
+	}
+	double content_l = px + pad;
+	double cluster_limit = right_edge - gap * 3.0;
+	if (cluster_limit < content_l + btn_h)
+		cluster_limit = content_l + btn_h;
+
+	/* Centred (or left/right) cluster: star start button and app tiles. */
+	collect_items(st);
+	double start_w = btn_h + 12.0 * sc;
+	double app_w = btn_h;
+	double bgap = 3.0 * sc;
+	double avail = cluster_limit - content_l;
+	if (avail < start_w)
+		avail = start_w;
+	double cluster_w = start_w;
+	int fit = 0;
+	for (int i = 0; i < st->nitems; i++) {
+		if (cluster_w + bgap + app_w > avail)
+			break;
+		cluster_w += bgap + app_w;
+		fit++;
+	}
+	double cluster_x;
+	if (strcmp(st->config.bar_alignment, "left") == 0)
+		cluster_x = content_l;
+	else if (strcmp(st->config.bar_alignment, "right") == 0)
+		cluster_x = cluster_limit - cluster_w;
+	else
+		cluster_x = px + (pw - cluster_w) / 2.0;
+	if (cluster_x < content_l)
+		cluster_x = content_l;
+	if (cluster_x + cluster_w > cluster_limit) {
+		if (cluster_limit - cluster_w >= content_l)
+			cluster_x = cluster_limit - cluster_w;
+		else
+			cluster_x = content_l;
+	}
+
+	double sx = cluster_x;
+	double start_a = hover_alpha(st, HIT_START, 0, now);
+	paint_hover_pill(cr, st->theme.fg, sx, btn_y, start_w, btn_h, pill_r, start_a);
+	set_rgba_alpha(cr, st->theme.accent, 1.0);
+	draw_polaris_star(cr, sx + start_w / 2.0, cy, btn_h * 0.30);
+	cairo_fill(cr);
+	add_hit(st, sx, strip_top, start_w, bar_h, HIT_START, 0);
+
+	double tile_r = fmin(7.0 * sc, btn_h * 0.42);
+	double ind_h = fmax(2.0, 2.5 * sc);
+	double ind_y = py + ph - ind_h - 1.0 * sc;
+	double ax = sx + start_w;
+	for (int i = 0; i < fit; i++) {
+		struct bar_item *it = &st->items[i];
+		ax += bgap;
+		double bx = ax, by = btn_y, bw = app_w, bh = btn_h;
+		it->x = bx;
+		it->y = by;
+		it->w = bw;
+		it->h = bh;
+		bool dragging = st->drag_pin >= 0 && st->drag_active &&
+			it->kind == 0 && it->index == st->drag_pin;
+		if (it->kind == 0 && st->npin_slots < BAR_MAX_PINS) {
+			st->pin_slot_x[st->npin_slots] = bx;
+			st->pin_slot_w[st->npin_slots] = bw;
+			st->npin_slots++;
+		}
+		double ha = hover_alpha(st, HIT_APP, i, now);
+		if (it->active) {
+			double ar, ag, ab, aa;
+			ptheme_rgba(st->theme.accent, &ar, &ag, &ab, &aa);
+			cairo_set_source_rgba(cr, ar, ag, ab, aa * 0.20);
+			pui_rrect(cr, bx, by, bw, bh, tile_r);
+			cairo_fill(cr);
+		}
+		if (ha > 0.001) {
+			double fr, fg2, fb, fa;
+			ptheme_rgba(st->theme.fg, &fr, &fg2, &fb, &fa);
+			cairo_set_source_rgba(cr, fr, fg2, fb, fa * 0.12 * ha);
+			pui_rrect(cr, bx, by, bw, bh, tile_r);
+			cairo_fill(cr);
+		}
+		if (it->active) {
+			double ar, ag, ab, aa;
+			ptheme_rgba(st->theme.accent, &ar, &ag, &ab, &aa);
+			cairo_set_source_rgba(cr, ar, ag, ab, aa * 0.65);
+			cairo_set_line_width(cr, 1.0 * sc);
+			pui_rrect(cr, bx + 0.5 * sc, by + 0.5 * sc, bw - sc, bh - sc, tile_r - 0.5 * sc);
+			cairo_stroke(cr);
+		}
+		double dim = (it->minimized || it->other_ws) ? 0.55 : (dragging ? 0.4 : 1.0);
+		cairo_surface_t *icon = NULL;
+		if (st->icons && it->icon[0]) {
+			double isz = bh * 0.70;
+			double want = isz * pui_app_scale(app);
+			int ipx = (int)ceil(want - 0.5);
+			if (ipx < 8)
+				ipx = 8;
+			icon = pui_icon_cache_get(st->icons, it->icon, ipx);
+		}
+		if (icon) {
+			int iw = cairo_image_surface_get_width(icon);
+			int ih = cairo_image_surface_get_height(icon);
+			double isz = bh * 0.70;
+			if (iw > 0 && ih > 0) {
+				double k = isz / (double)(iw > ih ? iw : ih);
+				double dw = iw * k, dh = ih * k;
+				cairo_save(cr);
+				cairo_translate(cr, bx + (bw - dw) / 2.0, cy - dh / 2.0);
+				cairo_scale(cr, k, k);
+				cairo_set_source_surface(cr, icon, 0, 0);
+				cairo_paint_with_alpha(cr, dim);
+				cairo_restore(cr);
+			}
+		} else if (item_is_settings_icon(it)) {
+			draw_gear_glyph(cr, bx + bw / 2.0, cy, bh * 0.31,
+				it->active ? st->theme.accent : st->theme.fg_dim, dim);
+		} else {
+			double tile = fmin(bh * 0.58, bw * 0.58);
+			double tx = bx + (bw - tile) / 2.0;
+			double ty = cy - tile / 2.0;
+			uint32_t bcol = it->active ? st->theme.accent : st->theme.border;
+			double br, bg, bb, ba;
+			ptheme_rgba(bcol, &br, &bg, &bb, &ba);
+			cairo_set_source_rgba(cr, br, bg, bb, ba * (it->active ? 0.30 : 0.75) * dim);
+			pui_rrect(cr, tx, ty, tile, tile, tile * 0.24);
+			cairo_fill(cr);
+			if (it->active) {
+				ptheme_rgba(st->theme.accent, &br, &bg, &bb, &ba);
+				cairo_set_source_rgba(cr, br, bg, bb, 0.9 * dim);
+				cairo_set_line_width(cr, 1.2 * sc);
+				pui_rrect(cr, tx, ty, tile, tile, tile * 0.24);
+				cairo_stroke(cr);
+			}
+			uint32_t fcol = it->active ? st->theme.accent
+				: (it->minimized || it->other_ws ? st->theme.fg_dim : st->theme.fg);
+			pui_draw_text(cr, font, sc, it->badge, tx, ty, tile, tile, fcol, 2, false);
+		}
+		if (it->running) {
+			double iw = it->active ? 16.0 * sc : 4.5 * sc;
+			if (it->active)
+				set_rgba_alpha(cr, st->theme.accent, 0.95);
+			else {
+				double r, g, b, a;
+				ptheme_rgba(st->theme.fg_dim, &r, &g, &b, &a);
+				cairo_set_source_rgba(cr, r, g, b, a * 0.85 * (0.45 + 0.55 * ha));
+			}
+			pui_rrect(cr, bx + (bw - iw) / 2.0, ind_y, iw, ind_h, ind_h / 2.0);
+			cairo_fill(cr);
+		}
+		add_hit(st, bx, strip_top, bw, bar_h, HIT_APP, i);
+		ax += app_w;
+	}
+
+	/* Drag reorder insertion marker. */
+	if (st->drag_pin >= 0 && st->drag_active && st->npin_slots > 0) {
+		double ix = -1;
+		for (int i = 0; i < st->npin_slots; i++) {
+			if (i == st->drag_pin)
+				continue;
+			double cx = st->pin_slot_x[i] + st->pin_slot_w[i] / 2.0;
+			if (st->drag_x <= cx) {
+				ix = st->pin_slot_x[i] - bgap / 2.0;
+				break;
+			}
+		}
+		if (ix < 0) {
+			double lx = -1;
+			for (int i = 0; i < st->npin_slots; i++)
+				if (i != st->drag_pin)
+					lx = st->pin_slot_x[i] + st->pin_slot_w[i];
+			if (lx >= 0)
+				ix = lx + bgap / 2.0;
+		}
+		if (ix >= 0) {
+			pui_rgba(cr, st->theme.accent);
+			pui_rrect(cr, ix - 1.5 * sc, btn_y, 3.0 * sc, btn_h, 1.5 * sc);
+			cairo_fill(cr);
+		}
+	}
+
+	/* Hover tooltip in the transparent tip strip. */
+	if (tip > 0 && st->drag_pin < 0 && st->hover_type != HIT_NONE) {
+		const struct bar_hit *h = NULL;
+		if (st->hover_type == HIT_APP)
+			h = find_hit(st, HIT_APP, st->hover_index);
+		else if (st->hover_type == HIT_TRAY)
+			h = find_hit(st, HIT_TRAY, st->hover_index);
+		else
+			h = find_hit(st, st->hover_type, 0);
+		const char *text = NULL;
+		char tbuf[48];
+		if (h) {
+			switch (h->type) {
+			case HIT_START: text = "Start"; break;
+			case HIT_APP:
+				if (h->index >= 0 && h->index < st->nitems)
+					text = st->items[h->index].label;
+				break;
+			case HIT_CLOCK: text = "Calendar"; break;
+			case HIT_TRAY:
+				if (h->index >= 0 && h->index < BAR_MAX_TRAY && st->tray_tip[h->index][0])
+					text = st->tray_tip[h->index];
+				else
+					text = "Quick settings";
+				break;
+			case HIT_NOTIF: text = "Notifications"; break;
+			case HIT_SHOWDESK: text = "Show desktop"; break;
+			default: break;
+			}
+		}
+		double th = tip - 8.0 * sc;
+		if (th < 14.0)
+			th = tip - 4.0;
+		if (text && *text && h && th >= 10.0) {
+			double ty = top ? (strip_bot + (tip - th) / 2.0) : ((tip - th) / 2.0);
+			double maxw = fmin(320.0 * sc, width - 2.0 * mx);
+			if (maxw < 44.0 * sc)
+				maxw = 44.0 * sc;
+			double tw = pui_text_width(cr, font, sc, text);
+			if (tw > maxw - 22.0 * sc)
+				tw = maxw - 22.0 * sc;
+			double pill_w = tw + 22.0 * sc;
+			double tx = h->x + h->w / 2.0 - pill_w / 2.0;
+			if (tx < mx)
+				tx = mx;
+			if (tx + pill_w > width - mx)
+				tx = width - mx - pill_w;
+			pui_rgba(cr, st->theme.bg_alt);
+			pui_rrect(cr, tx, ty, pill_w, th, th * 0.5);
+			cairo_fill(cr);
+			pui_rgba(cr, st->theme.border);
+			cairo_set_line_width(cr, 1.0 * sc);
+			pui_rrect(cr, tx, ty, pill_w, th, th * 0.5);
+			cairo_stroke(cr);
+			if (tw > 4.0) {
+				pui_ellipsize(cr, font, sc, text, tw, tbuf, sizeof(tbuf));
+				pui_draw_text(cr, font, sc, tbuf, tx + 11.0 * sc, ty,
+					pill_w - 22.0 * sc, th, st->theme.fg, 2, false);
+			}
+		}
+	}
+}
+
+/* Style dispatcher: resets per-frame hit state and paints the selected style. */
+static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
+	struct bar_state *st = user;
+	st->nhits = 0;
+	st->npin_slots = 0;
+	if (width <= 0 || height <= 0)
+		return;
+	st->visible = true;
+	if (st->style == BAR_STYLE_CLASSIC)
+		draw_classic(app, cr, width, height, user);
+	else
+		draw_modern(app, cr, width, height, user);
 }
 
 /* ------------------------------------------------------------------ input */
@@ -1315,10 +2403,8 @@ static void bar_pointer_motion(struct pui_app *app, double px, double py, void *
 	int idx = hit_at(st, px, py);
 	int type = idx >= 0 ? st->hits[idx].type : HIT_NONE;
 	int index = idx >= 0 ? st->hits[idx].index : 0;
-	bool changed = type != st->hover_type || (type == HIT_APP && index != st->hover_index);
-	if (changed) {
-		st->hover_type = type;
-		st->hover_index = index;
+	if (!hover_key_match(st->hover_type, st->hover_index, type, index)) {
+		hover_set(st, type, index);
 		pui_app_request_redraw(st->app);
 	}
 }
@@ -1328,8 +2414,7 @@ static void bar_pointer_leave(struct pui_app *app, void *user) {
 	if (st->drag_pin >= 0)
 		return;
 	if (st->hover_type != HIT_NONE) {
-		st->hover_type = HIT_NONE;
-		st->hover_index = 0;
+		hover_set(st, HIT_NONE, 0);
 		pui_app_request_redraw(app);
 	}
 }
@@ -1478,6 +2563,8 @@ int main(int argc, char **argv) {
 	if (!st)
 		return 1;
 	st->ipc_fd = -1;
+	st->probe_fd = -1;
+	st->probe_exit = -1;
 	char *dir = polaris_config_dir();
 	st->config_path = dir ? path_join(dir, "config") : NULL;
 	free(dir);
@@ -1487,6 +2574,7 @@ int main(int argc, char **argv) {
 	clock_update(st);
 	status_refresh(st);
 	st->next_status_at = now_ms() + 5000;
+	st->next_vol_at = now_ms();
 	st->icons = pui_icon_cache_create();
 	int pref_h = (st->config.bar_height > 0 ? st->config.bar_height : 32) + bar_tip_px(st);
 	st->app = pui_app_create("polaris-bar", "Polaris Bar", 1024, pref_h,
@@ -1501,6 +2589,7 @@ int main(int argc, char **argv) {
 	ipc_sub_connect(st);
 	while (!pui_app_should_quit(st->app)) {
 		clock_update(st);
+		probe_poll(st);
 		int64_t now = now_ms();
 		config_check(st, now);
 		if (st->ipc_fd < 0 && now >= st->ipc_retry_at) {
@@ -1512,6 +2601,23 @@ int main(int argc, char **argv) {
 		if (now >= st->next_status_at) {
 			status_refresh(st);
 			st->next_status_at = now + 5000;
+		}
+		/* Volume: start the async probe only once the bar has painted, then
+		 * repeat every few seconds. The UI never waits for wpctl/pactl. */
+		if (st->visible && st->probe_stage == PROBE_NONE && now >= st->next_vol_at)
+			probe_start(st);
+		/* Drive the hover fade: keep redrawing while it runs, then paint one
+		 * final settled frame and go back to an idle timeout. */
+		if (st->hover_animating) {
+			if (!st->config.animations || st->style != BAR_STYLE_MODERN ||
+					now >= st->hover_anim_start + HOVER_ANIM_MS) {
+				st->hover_animating = false;
+				st->hover_prev_type = HIT_NONE;
+				st->hover_prev_index = 0;
+				pui_app_request_redraw(st->app);
+			} else {
+				pui_app_request_redraw(st->app);
+			}
 		}
 		time_t tnow = time(NULL);
 		struct tm tmv;
@@ -1538,9 +2644,22 @@ int main(int argc, char **argv) {
 			if (timeout > 80)
 				timeout = 80;
 		}
+		if (st->hover_animating) {
+			int64_t rem = st->hover_anim_start + HOVER_ANIM_MS - now;
+			if (rem < 4)
+				rem = 4;
+			if (timeout > rem)
+				timeout = rem;
+			/* Step at roughly 60 fps for a smooth fade. */
+			if (timeout > 12)
+				timeout = 12;
+		}
+		if (st->probe_stage != PROBE_NONE && timeout > 15)
+			timeout = 15;
 		if (pui_app_iterate(st->app, (int)timeout) < 0)
 			break;
 	}
+	probe_shutdown(st);
 	if (st->ipc_fd >= 0)
 		close(st->ipc_fd);
 	if (st->app)

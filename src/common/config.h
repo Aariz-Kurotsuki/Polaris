@@ -20,6 +20,7 @@ struct pconfig {
 	int bar_height;
 	char bar_position[8];       /* bottom | top */
 	char bar_alignment[8];      /* center | left | right */
+	char taskbar_style[16];     /* modern | classic */
 	char font[128];
 	double ui_scale;
 	int gaps;

@@ -44,6 +44,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->bar_height = 32;
 	copy_str(c->bar_position, sizeof(c->bar_position), "bottom");
 	copy_str(c->bar_alignment, sizeof(c->bar_alignment), "center");
+	copy_str(c->taskbar_style, sizeof(c->taskbar_style), "modern");
 	copy_str(c->font, sizeof(c->font), "Sans 10");
 	c->ui_scale = 1.0;
 	c->gaps = 6;
@@ -272,6 +273,16 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid bar_alignment '%s' (center|left|right)", value);
 			return false;
 		}
+	} else if (strcmp(key, "taskbar_style") == 0) {
+		/* Canonical values are modern|classic; friendly aliases are accepted. */
+		if (one_of(value, "modern", "float", "glass"))
+			copy_str(c->taskbar_style, sizeof(c->taskbar_style), "modern");
+		else if (one_of(value, "classic", "top", "square"))
+			copy_str(c->taskbar_style, sizeof(c->taskbar_style), "classic");
+		else {
+			LOG_WARN("config: invalid taskbar_style '%s' (modern|classic)", value);
+			return false;
+		}
 	} else if (strcmp(key, "font") == 0) {
 		if (*value)
 			copy_str(c->font, sizeof(c->font), value);
@@ -454,6 +465,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "bar_height") == 0) snprintf(out, cap, "%d", c->bar_height);
 	else if (strcmp(key, "bar_position") == 0) copy_str(out, cap, c->bar_position);
 	else if (strcmp(key, "bar_alignment") == 0) copy_str(out, cap, c->bar_alignment);
+	else if (strcmp(key, "taskbar_style") == 0) copy_str(out, cap, c->taskbar_style);
 	else if (strcmp(key, "font") == 0) copy_str(out, cap, c->font);
 	else if (strcmp(key, "ui_scale") == 0) snprintf(out, cap, "%.2f", c->ui_scale);
 	else if (strcmp(key, "gaps") == 0) snprintf(out, cap, "%d", c->gaps);

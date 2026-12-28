@@ -1293,3 +1293,31 @@
     taskbar work). **UNVERIFIED:** real login/DRM startup, real PipeWire/logind
     latency, installed desktop entry in the live session (install command in
     MORNING.md), and bar fallback visuals.
+
+- **Two taskbar styles + Settings pin visuals (2026-12-29, verified headless screenshots)**:
+  - `src/bar/main.c`: new default `taskbar_style = modern` (floating rounded glass pill,
+    shadow/sheen/hairline, Polaris-star Start button, rounded app tiles with cached theme
+    icons/active tint/running dots, drawn battery/network/volume tray glyphs with
+    tooltips, notification pill, 115 ms ease-out hover fades disabled with `animations =
+    off`, async volume probe via child + non-blocking pipe, 60 fps stepping only during
+    fades); `classic` preserves the original full-width boxy strip and text tray labels.
+    Settings pin `polaris-settings[.desktop]` resolves label "Settings" and icon
+    `preferences-system` (drawn gear fallback when no theme has it).
+  - `src/ui/icons.c/.h`: fixed size-directory arg-order bug; supports scalable, NxN,
+    Breeze/Tela and legacy layouts, env/GTK-KDE/system theme search, negative caching,
+    FIFO eviction, 8 MB guard and fitted PNG output.
+  - `src/common/config.{c,h}`: added validated `taskbar_style = modern|classic` (aliases
+    float/glass/top/square normalised; invalid warns and keeps previous) with formatter
+    and `tests/test_config.c` coverage; bar reads it live from config reload.
+  - Headless screenshots inspected for modern/classic in dark and light themes: rounded
+    glass pill with star, Settings gear and tray glyphs vs square strip with `eth`/
+    `bat 0%` text; crisp, unclipped, readable in both themes. Live `set-config
+    taskbar_style classic|modern` swaps styles after the bar's 2 s config poll.
+  - `make -j1` clean; `make -j1 test` ALL TESTS PASSED. `/tmp/polaris/bench-light.py`:
+    first bar frame 252.9 ms, launcher median 79.2 ms, PSS 32.9 MB with launcher
+    (compositor 14.4, bar 9.0, desktop 2.9, launcher 6.5), idle total 0.250% over 12 s
+    (compositor 0.167, bar 0.083), 60 cycles 4.9 s, rc 0, 0 crash/sanitizer lines.
+  - Docs updated (user guide taskbar/launcher/Settings/config table, keybinds table).
+  - **UNVERIFIED:** real-session hover smoothness/tooltips by hand, real PipeWire volume
+    probe in the bar, real installed icon theme behaviour beyond headless lookups, and
+    `src/panel/main.c` still uses synchronous volume capture (follow-up).

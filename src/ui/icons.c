@@ -8,14 +8,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define ICON_MAX_ENTRIES 256
 #define ICON_MAX_PX 256
+/* Refuse absurdly large icon files (decoding is one-time but must stay bounded). */
+#define ICON_MAX_FILE_BYTES (8u * 1024u * 1024u)
 
 struct icon_entry {
 	char *key;
-	cairo_surface_t *surface;
+	cairo_surface_t *surface; /* NULL after a cached miss */
 };
 
 struct pui_icon_cache {
@@ -53,7 +56,16 @@ void pui_icon_cache_destroy(struct pui_icon_cache *cache) {
 }
 
 static bool file_ok(const char *path) {
-	return path && *path && access(path, R_OK) == 0;
+	if (!path || !*path)
+		return false;
+	struct stat sb;
+	if (stat(path, &sb) != 0)
+		return false;
+	if (!S_ISREG(sb.st_mode) || sb.st_size <= 0)
+		return false;
+	if ((unsigned long long)sb.st_size > (unsigned long long)ICON_MAX_FILE_BYTES)
+		return false;
+	return access(path, R_OK) == 0;
 }
 
 static bool has_ext(const char *name, const char *ext) {
@@ -63,42 +75,22 @@ static bool has_ext(const char *name, const char *ext) {
 	return n > m && strcasecmp(name + n - m, ext) == 0;
 }
 
-static bool try_in_theme(const char *root, const char *theme, const char *name,
-	char *out, size_t cap) {
-	static const char *const layouts[] = {
-		"%s/%s/48x48/apps/%s.png",
-		"%s/%s/48x48/apps/%s.svg",
-		"%s/%s/64x64/apps/%s.png",
-		"%s/%s/64x64/apps/%s.svg",
-		"%s/%s/32x32/apps/%s.png",
-		"%s/%s/32x32/apps/%s.svg",
-		"%s/%s/scalable/apps/%s.svg",
-		"%s/%s/scalable/apps/%s.png",
-		"%s/%s/128x128/apps/%s.png",
-		"%s/%s/128x128/apps/%s.svg",
-		"%s/%s/256x256/apps/%s.png",
-		"%s/%s/256x256/apps/%s.svg",
-		"%s/%s/96x96/apps/%s.png",
-		"%s/%s/72x72/apps/%s.png",
-		"%s/%s/24x24/apps/%s.png",
-		"%s/%s/22x22/apps/%s.png",
-		"%s/%s/16x16/apps/%s.png",
-		"%s/%s/symbolic/apps/%s.svg",
-		"%s/%s/apps/scalable/%s.svg",
-		"%s/%s/apps/48/%s.png",
-		"%s/%s/apps/64/%s.png",
-		"%s/%s/apps/32/%s.png",
-	};
-	for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++) {
-		char path[1200];
-		int n = snprintf(path, sizeof(path), layouts[i], root, theme, name);
-		if (n > 0 && (size_t)n < sizeof(path) && file_ok(path)) {
-			snprintf(out, cap, "%s", path);
-			return true;
-		}
-	}
-	return false;
-}
+/* Categories searched in priority order for an icon name. App icons live in
+ * "apps"; status/tray glyphs in "status"/"devices". */
+static const char *const icon_categories[] = {
+	"apps", "status", "devices", "actions", "places", "categories", "mimetypes",
+};
+
+/* Standard freedesktop size directories, largest first so we can scale down
+ * once instead of scaling tiny bitmaps up on every paint. */
+static const char *const icon_px_sizes[] = {
+	"256x256", "128x128", "96x96", "64x64", "48x48", "32x32", "24x24", "22x22", "16x16",
+};
+
+/* Compact "<theme>/<size>/<category>/<name>" layouts used by Breeze and Tela. */
+static const char *const icon_compact_sizes[] = {
+	"64", "48", "32", "24", "22", "16",
+};
 
 static bool theme_has_dir(const char *root, const char *theme) {
 	char dir[1024];
@@ -112,6 +104,137 @@ static bool theme_has_dir(const char *root, const char *theme) {
 	return true;
 }
 
+static bool probe_file(const char *path, char *out, size_t cap) {
+	if (!file_ok(path))
+		return false;
+	snprintf(out, cap, "%s", path);
+	return true;
+}
+
+static bool try_in_theme(const char *root, const char *theme, const char *name,
+	char *out, size_t cap) {
+	if (!theme_has_dir(root, theme))
+		return false;
+	char path[1400];
+	int n;
+	size_t n_px = sizeof(icon_px_sizes) / sizeof(icon_px_sizes[0]);
+	size_t n_compact = sizeof(icon_compact_sizes) / sizeof(icon_compact_sizes[0]);
+	for (size_t c = 0; c < sizeof(icon_categories) / sizeof(icon_categories[0]); c++) {
+		const char *cat = icon_categories[c];
+		/* Scalable SVG/PNG first: crisp at every size and cheap to render. */
+		n = snprintf(path, sizeof(path), "%s/%s/scalable/%s/%s.svg", root, theme, cat, name);
+		if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+			return true;
+		n = snprintf(path, sizeof(path), "%s/%s/scalable/%s/%s.png", root, theme, cat, name);
+		if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+			return true;
+		/* Breeze-style layout: <theme>/<category>/<size>/<name>. */
+		for (size_t s = 0; s < n_compact; s++) {
+			n = snprintf(path, sizeof(path), "%s/%s/%s/%s/%s.svg",
+				root, theme, cat, icon_compact_sizes[s], name);
+			if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+				return true;
+			n = snprintf(path, sizeof(path), "%s/%s/%s/%s/%s.png",
+				root, theme, cat, icon_compact_sizes[s], name);
+			if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+				return true;
+		}
+		/* Standard freedesktop/Tela layout: <theme>/<size>/<category>/<name>. */
+		for (size_t s = 0; s < n_px; s++) {
+			n = snprintf(path, sizeof(path), "%s/%s/%s/%s/%s.svg",
+				root, theme, icon_px_sizes[s], cat, name);
+			if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+				return true;
+			n = snprintf(path, sizeof(path), "%s/%s/%s/%s/%s.png",
+				root, theme, icon_px_sizes[s], cat, name);
+			if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+				return true;
+		}
+		for (size_t s = 0; s < n_compact; s++) {
+			n = snprintf(path, sizeof(path), "%s/%s/%s/%s/%s.svg",
+				root, theme, icon_compact_sizes[s], cat, name);
+			if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+				return true;
+			n = snprintf(path, sizeof(path), "%s/%s/%s/%s/%s.png",
+				root, theme, icon_compact_sizes[s], cat, name);
+			if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+				return true;
+		}
+		if (strcmp(cat, "apps") == 0) {
+			/* Legacy layouts kept by a few older icon themes. */
+			static const char *const legacy[] = {
+				"%s/%s/apps/scalable/%s.svg", "%s/%s/apps/scalable/%s.png",
+				"%s/%s/apps/64/%s.png", "%s/%s/apps/48/%s.png", "%s/%s/apps/32/%s.png",
+			};
+			for (size_t l = 0; l < sizeof(legacy) / sizeof(legacy[0]); l++) {
+				n = snprintf(path, sizeof(path), legacy[l], root, theme, name);
+				if (n > 0 && (size_t)n < sizeof(path) && probe_file(path, out, cap))
+					return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* Reads the desktop's configured icon theme (GTK settings.ini or KDE
+ * kdeglobals) once per process so the theme the user actually chose is
+ * searched first instead of after every other installed theme. */
+static const char *preferred_theme(void) {
+	static bool loaded = false;
+	static char theme[96];
+	if (loaded)
+		return theme[0] ? theme : NULL;
+	loaded = true;
+	char base[700];
+	const char *cfg = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	if (cfg && *cfg)
+		snprintf(base, sizeof(base), "%s", cfg);
+	else if (home && *home)
+		snprintf(base, sizeof(base), "%s/.config", home);
+	else
+		return NULL;
+	static const char *const files[] = {
+		"/gtk-3.0/settings.ini", "/kdeglobals", "/gtk-4.0/settings.ini",
+	};
+	char path[1024];
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		snprintf(path, sizeof(path), "%s%s", base, files[i]);
+		char *data = read_file(path, 128 * 1024, NULL);
+		if (!data)
+			continue;
+		bool kde = strcmp(files[i], "/kdeglobals") == 0;
+		bool in_icons = false;
+		char *p = data;
+		while (*p) {
+			char *nl = strchr(p, '\n');
+			if (nl)
+				*nl = 0;
+			char *line = trim_inplace(p);
+			if (*line == '[') {
+				in_icons = kde && strncmp(line, "[Icons]", 7) == 0;
+			} else if (*line && *line != '#') {
+				const char *v = NULL;
+				if (strncasecmp(line, "gtk-icon-theme-name=", 20) == 0)
+					v = trim_inplace(line + 20);
+				else if (kde && in_icons && strncasecmp(line, "Theme=", 6) == 0)
+					v = trim_inplace(line + 6);
+				if (v && *v) {
+					snprintf(theme, sizeof(theme), "%s", v);
+					break;
+				}
+			}
+			if (!nl)
+				break;
+			p = nl + 1;
+		}
+		free(data);
+		if (theme[0])
+			break;
+	}
+	return theme[0] ? theme : NULL;
+}
+
 static bool try_root(const char *root, const char *name, char *out, size_t cap,
 		bool scan_others) {
 	if (!root || !*root)
@@ -119,12 +242,19 @@ static bool try_root(const char *root, const char *name, char *out, size_t cap,
 	const char *env_theme = getenv("POLARIS_ICON_THEME");
 	if (env_theme && *env_theme && try_in_theme(root, env_theme, name, out, cap))
 		return true;
+	const char *pref = preferred_theme();
+	if (pref && (!env_theme || strcmp(pref, env_theme) != 0) &&
+			try_in_theme(root, pref, name, out, cap))
+		return true;
 	static const char *const themes[] = {
-		"hicolor", "Adwaita", "breeze", "breeze-dark", "Pop", "Cosmic",
-		"elementary", "Tela-circle-dracula", "AdwaitaLegacy", "garuda",
-		"HighContrast", "default",
+		"hicolor", "breeze", "breeze-dark", "Breeze_Light", "Adwaita",
+		"AdwaitaLegacy", "Pop", "Tela-circle", "Tela-circle-dracula",
+		"Papirus", "Papirus-Dark", "Cosmic", "elementary", "garuda",
+		"Qogir", "Qogir-dark", "HighContrast", "default",
 	};
 	for (size_t i = 0; i < sizeof(themes) / sizeof(themes[0]); i++) {
+		if (pref && strcmp(themes[i], pref) == 0)
+			continue;
 		if (try_in_theme(root, themes[i], name, out, cap))
 			return true;
 	}
@@ -143,13 +273,17 @@ static bool try_root(const char *root, const char *name, char *out, size_t cap,
 		if (de->d_name[0] == '.')
 			continue;
 		if (strstr(de->d_name, "cursor") || strstr(de->d_name, "Cursor") ||
-				strstr(de->d_name, "Bibata"))
+				strstr(de->d_name, "Bibata") || strstr(de->d_name, "catppuccin"))
 			continue;
 		bool skip = false;
 		for (size_t i = 0; i < sizeof(themes) / sizeof(themes[0]); i++)
 			if (strcmp(de->d_name, themes[i]) == 0)
 				skip = true;
-		if (skip || !theme_has_dir(root, de->d_name))
+		if (pref && strcmp(de->d_name, pref) == 0)
+			skip = true;
+		if (env_theme && strcmp(de->d_name, env_theme) == 0)
+			skip = true;
+		if (skip)
 			continue;
 		if (try_in_theme(root, de->d_name, name, out, cap)) {
 			found = true;
@@ -191,7 +325,8 @@ bool pui_icon_find(const char *name, char *out, size_t cap) {
 		return false;
 	}
 	char *name_copy = xstrdup(name);
-	/* Accept an explicit extension in Icon= by trying it as a literal file name. */
+	if (!name_copy)
+		return false;
 	char roots[4][700];
 	int nroots = 0;
 	const char *home = getenv("HOME");
@@ -201,19 +336,21 @@ bool pui_icon_find(const char *name, char *out, size_t cap) {
 	} else if (home && *home) {
 		snprintf(roots[nroots++], sizeof(roots[0]), "%s/.local/share/icons", home);
 	}
-	if (home && *home)
+	if (home && *home && nroots < 4)
 		snprintf(roots[nroots++], sizeof(roots[0]), "%s/.icons", home);
 	const char *dirs = getenv("XDG_DATA_DIRS");
 	if (!dirs || !*dirs)
 		dirs = "/usr/local/share:/usr/share";
 	char *copy = xstrdup(dirs);
 	char *save = NULL;
-	for (char *tok = strtok_r(copy, ":", &save); tok; tok = strtok_r(NULL, ":", &save)) {
-		if (!*tok || nroots >= 4)
-			continue;
-		snprintf(roots[nroots++], sizeof(roots[0]), "%s/icons", tok);
+	if (copy) {
+		for (char *tok = strtok_r(copy, ":", &save); tok; tok = strtok_r(NULL, ":", &save)) {
+			if (!*tok || nroots >= 4)
+				continue;
+			snprintf(roots[nroots++], sizeof(roots[0]), "%s/icons", tok);
+		}
+		free(copy);
 	}
-	free(copy);
 
 	/* Try likely themes first without directory scanning. */
 	for (int r = 0; r < nroots; r++) {
@@ -239,6 +376,53 @@ bool pui_icon_find(const char *name, char *out, size_t cap) {
 	}
 	free(name_copy);
 	return false;
+}
+
+/* Scales/fits a decoded bitmap into a px×px ARGB surface once, so repeated
+ * frames paint a 1:1 surface instead of resampling a large bitmap every time. */
+static cairo_surface_t *surface_fit_square(cairo_surface_t *src, int px) {
+	if (!src)
+		return NULL;
+	int iw = cairo_image_surface_get_width(src);
+	int ih = cairo_image_surface_get_height(src);
+	if (iw < 1 || ih < 1) {
+		cairo_surface_destroy(src);
+		return NULL;
+	}
+	int maxdim = iw > ih ? iw : ih;
+	if (maxdim == px)
+		return src;
+	cairo_surface_t *dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
+	if (cairo_surface_status(dst) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(dst);
+		cairo_surface_destroy(src);
+		return NULL;
+	}
+	cairo_t *cr = cairo_create(dst);
+	bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+	if (ok) {
+		double k = (double)px / (double)maxdim;
+		double dw = (double)iw * k, dh = (double)ih * k;
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		cairo_translate(cr, (px - dw) / 2.0, (px - dh) / 2.0);
+		cairo_scale(cr, k, k);
+		cairo_set_source_surface(cr, src, 0, 0);
+		cairo_pattern_t *pat = cairo_get_source(cr);
+		if (pat)
+			cairo_pattern_set_filter(pat, CAIRO_FILTER_GOOD);
+		cairo_paint(cr);
+		cairo_surface_flush(dst);
+		ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+	}
+	cairo_destroy(cr);
+	cairo_surface_destroy(src);
+	if (!ok) {
+		cairo_surface_destroy(dst);
+		return NULL;
+	}
+	return dst;
 }
 
 cairo_surface_t *pui_icon_load_file(const char *path, int px) {
@@ -290,7 +474,7 @@ cairo_surface_t *pui_icon_load_file(const char *path, int px) {
 		cairo_surface_destroy(surf);
 		return NULL;
 	}
-	return surf;
+	return surface_fit_square(surf, px);
 }
 
 cairo_surface_t *pui_icon_cache_get(struct pui_icon_cache *cache, const char *name, int px) {
@@ -316,10 +500,20 @@ cairo_surface_t *pui_icon_cache_get(struct pui_icon_cache *cache, const char *na
 		entry_clear(&cache->entries[0]);
 		memmove(&cache->entries[0], &cache->entries[1],
 			(size_t)(ICON_MAX_ENTRIES - 1) * sizeof(cache->entries[0]));
+		memset(&cache->entries[ICON_MAX_ENTRIES - 1], 0, sizeof(cache->entries[0]));
 		cache->count = ICON_MAX_ENTRIES - 1;
 	}
-	struct icon_entry *e = &cache->entries[cache->count++];
+	/* Store misses as entries with a NULL surface so an unknown icon is only
+	 * searched once per size instead of rescanning every theme on every frame. */
+	struct icon_entry *e = &cache->entries[cache->count];
 	e->key = xstrdup(key);
 	e->surface = surf;
+	if (!e->key) {
+		if (e->surface)
+			cairo_surface_destroy(e->surface);
+		e->surface = NULL;
+		return NULL;
+	}
+	cache->count++;
 	return surf;
 }

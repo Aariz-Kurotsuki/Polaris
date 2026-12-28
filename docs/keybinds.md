@@ -117,6 +117,7 @@ scheduled outside the `polaris-clock` process.
 | `default_file_manager` | empty | command line for directories opened with `open-path`; empty = `xdg-open` |
 | `default_editor` | empty | command line for text files opened with `open-path`; empty = `xdg-open` |
 | `bar_height` | `32` | bar height in logical pixels before `ui_scale` |
+| `taskbar_style` | `modern` | `modern` (floating rounded glass pill, drawn tray glyphs) or `classic` (full-width strip, text tray labels) |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |
 | `gaps` | `6` | tiling gap in logical pixels before `ui_scale` |
@@ -127,7 +128,7 @@ scheduled outside the `polaris-clock` process.
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
 | `glass` | `on` | blurred-wallpaper glass; `off` = flat opaque tint |
 | `animations` | `on` | short menu/notification/OSD animations |
-| `pinned` | (empty) | comma-separated desktop ids pinned to the bar |
+| `pinned` | `polaris-settings.desktop` on first run | comma-separated desktop ids pinned to the bar |
 | `autostart` | (empty) | comma-separated desktop ids or commands started at login |
 | `output_scale` | `1.0` | output scale factor (separate from `ui_scale`) |
 | `mouse_natural_scroll` | `off` | invert mouse wheel |

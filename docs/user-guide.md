@@ -145,14 +145,20 @@ Polaris is intended to be safe beside your normal window manager:
 
 ### Taskbar (`polaris-bar`)
 
-Lives along the bottom edge by default (`bar_height = 32 * ui_scale`):
+Lives along the bottom edge by default (`bar_height = 32 * ui_scale`). Two styles are
+available with `taskbar_style = modern|classic` (default `modern`; changes apply live):
+`modern` is a floating rounded glass pill with a Polaris-star Start button, rounded app
+tiles, smooth hover fades and drawn status glyphs (battery, network, volume); `classic`
+is the previous full-width boxy strip with text tray labels.
 
-- **Start button** (accent 2×2 tiles left of the apps): opens the start menu
-  (`polaris-launcher --menu`).
+- **Start button**: opens the start menu (`polaris-launcher --menu`).
 - **Pinned apps**: show the app's real icon from the installed icon theme (a letter tile
-  when no icon exists); click to launch, drag to reorder (`pin-order`), right-click for
-  the Open / Unpin from taskbar menu, middle-click to spawn another instance. Pin/unpin
-  with `polaris-ctl pin|unpin <desktop-id>`.
+  when no icon exists; Settings falls back to `preferences-system` or a drawn gear);
+  click to launch, drag to reorder (`pin-order`), right-click for the Open / Unpin from
+  taskbar menu, middle-click to spawn another instance. Pin/unpin with
+  `polaris-ctl pin|unpin <desktop-id>`. **Settings** (`polaris-settings.desktop`) is
+  pinned by default on first run; an existing pinned file or `pinned =` key overrides
+  the default, and unpinning it is remembered.
 - **Window tiles**: current-workspace windows with the app's icon and active highlight;
   click to focus, click the active tile again to minimize, right-click for actions
   (focus/restore, minimize, maximize, fullscreen, float/tile, close).
@@ -172,7 +178,11 @@ minute, then waits and retries.
 The start button (or tapping `Super`) opens the **start menu**:
 
 - Top search field; empty query shows a **Pinned** grid (up to 10 apps) and **All apps**
-  list; typing filters apps and hides the headings. No matches shows
+  list; typing filters apps and hides the headings. Entries with `NoDisplay`, `Hidden`,
+  a non-`Application` `Type`, an unresolvable `TryExec`, or an `OnlyShowIn`/`NotShowIn`
+  that excludes `XDG_CURRENT_DESKTOP` are skipped (user dirs shadow system ids). A
+  built-in **Settings** entry is added when no `polaris-settings.desktop` is installed.
+  No matches shows
   `No applications match`.
 - Click a tile/app or select it with the arrow keys and press `Return` to launch it.
   `BackSpace` edits the query, `Esc` clears/closes, mouse wheel scrolls.
@@ -212,7 +222,9 @@ Outside click or `Esc` closes the panel and returns focus; `polaris-ctl panel
 
 ## Settings (`polaris-settings`)
 
-Run `polaris-settings` inside the Polaris session for a graphical settings window. A
+Settings is pinned on the taskbar by default, appears in the launcher/start menu, and is
+available from the desktop, taskbar and tray right-click menus. Run `polaris-settings`
+inside the Polaris session for a graphical settings window. A
 sidebar switches between nine pages and the search box at the top filters every setting:
 
 | Page | What it changes |
@@ -551,6 +563,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `default_file_manager` | empty | command for folders opened via `open-path` |
 | `default_editor` | empty | command for text files opened via `open-path` |
 | `bar_height` / `bar_position` / `bar_alignment` | `32` / `bottom` / `center` | bar size, edge and content alignment |
+| `taskbar_style` | `modern` | `modern` (floating glass pill, drawn tray glyphs) or `classic` (original full-width strip, text tray labels) |
 | `ui_scale` | `1.0` | UI scale 0.75–2.0; affects bar, launcher, panel, desktop, OSD, settings |
 | `gaps` | `6` | tiling gap in logical pixels |
 | `tiling` | `on` | start with tiling enabled |

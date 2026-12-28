@@ -6,11 +6,14 @@
 #include <cairo.h>
 
 /* Lightweight freedesktop icon lookup and caching for Polaris' own UI clients.
- * Icons are resolved from XDG icon roots (hicolor first, then common themes and
- * any remaining theme directories) as PNG or SVG; SVG is rendered at the
- * requested pixel size through librsvg. Missing icons simply return NULL so
- * callers can fall back to a letter badge. Surfaces returned by the cache are
- * owned by the cache and remain valid until clear/destroy. */
+ * Icons are resolved from XDG icon roots (the env override or common themes
+ * first, then any remaining theme directories) across standard freedesktop and
+ * compact (Breeze/Tela) size layouts, as PNG or SVG; SVG is rendered at the
+ * requested pixel size through librsvg and bitmaps are fitted once to px×px.
+ * Missing icons return NULL so callers can fall back to a drawn glyph/letter
+ * badge; misses are cached too, so lookups never rescan the theme on redraw.
+ * Surfaces returned by the cache are owned by the cache and remain valid until
+ * clear/destroy. */
 
 struct pui_icon_cache;
 
