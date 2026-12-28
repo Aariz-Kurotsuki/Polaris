@@ -911,9 +911,9 @@
 - Files changed: `src/settings/main.c`; docs `docs/user-guide.md`, `docs/architecture.md`,
   `NEXT_PLAN.md`, `PROGRESS.md`.
 - Verification: `make -j1` clean (`-Werror`), `make -j1 test` ALL TESTS PASSED. New
-  headless `/tmp/polaris/test-display.sh` PASS=96 FAIL=0 (the 3 OCR misses in the first
+  headless `/tmp/polaris/test-display.sh` PASS=99 FAIL=0 after one harness fix (the 3 OCR misses in the first
   run were tesseract dropping the "g" in "Display changes pending"; banner screenshot
-  inspected and regex relaxed to `display changes pend` with saved OCR re-checked):
+  inspected and regex relaxed to `display changes pend`; helper reads retry briefly):
   defaults 1.00/auto/auto; staging Output scale + XWayland writes no config and leaves
   compositor at scale 1.00/super; Revert button and Esc discard without closing or
   writing config; staging XWayland off + Modifier alt, Apply click -> config/compositor
