@@ -17,7 +17,8 @@
 
 `background`, `bottom`, `desktop` (transparent desktop icon layer), `windows`, `top` (bar),
 `fullscreen`, `overlay` (launcher, panel and the compositor context menu). Each is a
-`wlr_scene_tree` child of the scene root.
+`wlr_scene_tree` child of the scene root. The optional night light overlay rect is
+created after these trees, so it is the topmost node of the scene root.
 
 ## Protocols
 
@@ -288,6 +289,32 @@ region (clipped to the output and mapped through output scale) is cropped via ca
 written to PNG. Starting area select closes the compositor menu, launcher and panel and
 clears pointer focus.
 
+## Night light (Phase C)
+
+`src/compositor/nightlight.c` implements the optional warm overlay.
+`nightlight_init()` (from `main.c` after the scene layers and background rect exist)
+creates the topmost `wlr_scene_rect` and the timer, then applies the config;
+`nightlight_apply()` runs from `server_reload()`, the timer callback and after IPC
+changes. `nightlight_update_geometry()` is called from `server_update_bg()` so the
+rect follows the output layout box (position and size in layout coordinates, like
+`bg_rect`). Colour is an approximate blackbody fit (`kelvin_rgb`) with alpha
+`0.30 * (6500 - K) / 5000` and premultiplied RGB; 6500 K has alpha 0. `on` forces
+the overlay, `off` disables it, and `auto` evaluates the local-time window with
+`pconfig_night_active()` (same-day or midnight-wrapping; `from == to` never active)
+and arms one `wl_event_loop_add_timer` for the next boundary computed by
+`pconfig_night_next_change()` — no polling loop. `pconfig_parse_time()` validates and
+normalises `HH:MM` in the config layer, which is unit-tested in `tests/test_config.c`.
+IPC `night-light [on|off|auto|temp <1500-6500>]` writes the config key and calls
+`server_reload()`; `night-light` without arguments prints
+`night-light <mode> <active|inactive> <temp>K from <from> to <to>`. State JSON adds
+`night_light`, `night_light_active`, `night_light_temp`, `night_light_from` and
+`night_light_to`. `ipc_screenshot()` and `area_capture()` hide the rect around
+`wlr_scene_output_build_state()` so captures are untinted and restore it afterwards;
+`POLARIS_SCREENSHOT_TINT=1` skips hiding for tests. Limitation: as an alpha overlay it
+slightly lifts blacks at warm temperatures and does not tint the hardware cursor;
+wlroots output colour transforms (which headless/pixman may lack) remain a candidate
+for the look pass.
+
 ## Crash recovery and bad input
 
 - **Bar restart limit**: if `polaris-bar` exits unexpectedly while Polaris is running,
@@ -333,7 +360,8 @@ unmanaged on the overlay layer and position themselves. At shutdown XWayland is 
 before clients are torn down.
 
 Screenshots render through the output's scene buffer; opaque XRGB output buffers are decoded
-as RGB24 so the unused alpha byte is ignored when writing PNG.
+as RGB24 so the unused alpha byte is ignored when writing PNG. Both `ipc_screenshot()`
+and `area_capture()` hide the night light rect for the render so captures are untinted.
 
 ## State while stopped
 

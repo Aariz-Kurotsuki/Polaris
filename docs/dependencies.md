@@ -60,3 +60,8 @@ The clipboard history window (`polaris-clip`, Phase C4) adds no dependency eithe
 another cairo + pango + wl_shm xdg-shell helper client drawn from `src/ui`, and the
 compositor-owned selection source uses only wlroots/wayland-server already linked into
 `polaris`.
+
+Night light (Phase C7) adds no dependency and no runtime helper: it is a
+`wlr_scene_rect` in the existing scene graph, uses the already linked `libm` for its
+blackbody fit and a wlroots event-loop timer for the `auto` schedule. No external tool,
+daemon or configuration service is involved.

@@ -301,6 +301,29 @@ keymap for all keyboards. Over IPC: `polaris-ctl keyboard-layout` prints
 (1-based), `keyboard_layout_count` and `keyboard_layouts`. Reloading the config keeps the
 active layout if it is still in the list, else clamps to the last entry.
 
+### Night light
+
+- `night_light = off|on|auto` (default `off`): `on` always draws the warm layer,
+  `auto` draws it only between `night_light_from` and `night_light_to`, `off` never.
+- `night_light_temp = 1500..6500` Kelvin (default `3500`): lower is warmer, `6500` is
+  neutral (no visible tint). Values outside the range are clamped.
+- `night_light_from` / `night_light_to` in `HH:MM` local time (defaults `19:00` /
+  `07:00`). The window may cross midnight (`22:00` to `07:00`); `from == to` turns
+  the schedule off. `7:05` is accepted and stored as `07:05`.
+- In `auto` mode Polaris arms one timer for the next boundary (start or end) and
+  re-evaluates only then, so nothing is polled.
+- `polaris-ctl night-light` prints `night-light <mode> <active|inactive> <temp>K from
+  <from> to <to>`. `polaris-ctl night-light on|off|auto` and `polaris-ctl night-light
+  temp <1500-6500>` apply the change and save it to your config file.
+- `state.json` includes `night_light`, `night_light_active`, `night_light_temp`,
+  `night_light_from` and `night_light_to`.
+- Whole-screen and area screenshots leave the tint out so pictures show the real scene
+  colours. For testing, starting Polaris with `POLARIS_SCREENSHOT_TINT=1` makes
+  captures include the tint.
+- The tint is a translucent warm layer above the scene rather than a display gamma
+  lookup table: it works on every backend (including software/headless), but dark pixels
+  are lifted slightly at the warmest settings and the hardware cursor is not tinted.
+
 ### Screenshots
 
 - `Super+S` or `polaris-ctl screenshot [path]` — whole output.
@@ -355,6 +378,9 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `wallpaper` | empty | background image path |
 | `font` | `Sans 10` | UI font family and size |
 | `notifications_dnd` | `off` | do not disturb |
+| `night_light` | `off` | `off`, `on` or `auto` (scheduled warm tint) |
+| `night_light_temp` | `3500` | Kelvin 1500–6500 (lower is warmer; 6500 neutral) |
+| `night_light_from` / `night_light_to` | `19:00` / `07:00` | `HH:MM` `auto` window; may wrap midnight |
 | `idle_timeout` | `0` | seconds, 0 = off |
 | `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (disabled) |
 | `keybinds` | defaults | override actions: `action=key;...` |
@@ -387,6 +413,7 @@ polaris-ctl brightness up|down|set <0-100>
 polaris-ctl notify "Title" ["Body"] | notifications [--json] | notifications-clear
 polaris-ctl clipboard [--json] | clipboard-view | clipboard-set <index> | clipboard-clear
 polaris-ctl keyboard-layout [next | set <index|name>]
+polaris-ctl night-light [on|off|auto | temp <1500-6500>]
 polaris-ctl screenshot [path] | screenshot-area [path]
 polaris-ctl set-config <key> <value> | reload
 polaris-ctl power logout|suspend|reboot|poweroff --yes
@@ -466,6 +493,11 @@ backlight`; it does not depend on another ATLAS tool and falls back if they are 
 - **Quick settings card says `Unavailable`** — install/start NetworkManager (`nmcli`),
   BlueZ (`bluetoothctl`) or power-profiles-daemon (`powerprofilesctl`). The card is
   read again the next time the panel is opened (or after clicking another toggle).
+- **Night light looks off / screenshots are not warm** — run `polaris-ctl night-light`;
+  in `auto` mode `inactive` means the local time is outside
+  `night_light_from`..`night_light_to`, and `night_light_temp = 6500` is intentionally
+  neutral. Screenshots and area captures hide the tint by design; launch Polaris with
+  `POLARIS_SCREENSHOT_TINT=1` if you want captures that include it.
 - **A second launch did not show a window** — check
   `$XDG_RUNTIME_DIR/polaris` logs (`POLARIS_LOG=debug` for debug output) and `polaris-ctl
   status`; inspect the JSON/state files listed above. Nested instances live under
@@ -473,7 +505,8 @@ backlight`; it does not depend on another ATLAS tool and falls back if they are 
 - **Safe test hooks** — `POLARIS_TEST_POWER_BLOCK=1` (headless only) logs power actions
   instead of running `systemctl`; `POLARIS_VIRTUAL_INPUT=1` enables virtual keyboard/
   pointer for headless tests; fake `wpctl`/`pactl` first in `PATH` and `POLARIS_SYSFS` to
-  a temporary backlight tree avoid touching real audio/backlight. Tests use a private
+  a temporary backlight tree avoid touching real audio/backlight; `POLARIS_SCREENSHOT_TINT=1`
+  keeps the night light tint in screenshots for visual tests. Tests use a private
   D-Bus daemon and never the host session bus.
 - **Logs** — set `POLARIS_LOG=debug` (or `info`/`warn`) for the compositor output. Config
   and theme parse errors name the bad value and fall back; they never crash the session.

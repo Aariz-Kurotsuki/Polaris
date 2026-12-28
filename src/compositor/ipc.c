@@ -214,6 +214,10 @@ char *ipc_state_json(struct polaris_server *s) {
 	strbuf_appendf(&sb, ",\"keyboard_layout_index\":%d,\"keyboard_layout_count\":%d,\"keyboard_layouts\":",
 		server_keyboard_layout_current(s) + 1, server_keyboard_layout_count(s));
 	strbuf_append_json_string(&sb, s->config.keyboard_layout);
+	strbuf_appendf(&sb, ",\"night_light\":\"%s\",\"night_light_active\":%s,"
+		"\"night_light_temp\":%d,\"night_light_from\":\"%s\",\"night_light_to\":\"%s\"",
+		s->config.night_light, s->night_light_active ? "true" : "false",
+		s->config.night_light_temp, s->config.night_light_from, s->config.night_light_to);
 	services_append_state_json(s, &sb);
 	osd_append_state_json(s, &sb);
 	strbuf_appendf(&sb, ",\"timestamp\":%lld}", (long long)time(NULL));
@@ -362,10 +366,13 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 	}
 
 	/* wlr_scene_output_build_state renders into the output's swapchain and
-	 * publishes the rendered buffer in state.buffer. */
+	 * publishes the rendered buffer in state.buffer. Warm night light tint is
+	 * hidden during capture so screenshots show untinted colours. */
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
+	bool hid_night = nightlight_capture_hide(s);
 	bool rendered = wlr_scene_output_build_state(po->scene_output, &state, NULL);
+	nightlight_capture_restore(s, hid_night);
 	if (!rendered || !state.buffer) {
 		wlr_output_state_finish(&state);
 		snprintf(err, errcap, "render failed");
@@ -986,6 +993,44 @@ static void handle_command(struct ipc_client *c, char *line) {
 				client_err(c, "keyboard layout not found");
 		} else {
 			client_err(c, "usage: keyboard-layout [next|set <index|name>]");
+		}
+	} else if (strcmp(cmd, "night-light") == 0) {
+		const char *sub = argc > 1 ? argv[1] : NULL;
+		if (!sub) {
+			client_reply(c, "night-light %s %s %dK from %s to %s\n",
+				s->config.night_light, s->night_light_active ? "active" : "inactive",
+				s->config.night_light_temp, s->config.night_light_from,
+				s->config.night_light_to);
+			client_ok(c);
+		} else if (strcmp(sub, "on") == 0 || strcmp(sub, "off") == 0 ||
+			strcmp(sub, "auto") == 0) {
+			if (pconfig_apply_kv(&s->config, "night_light", sub)) {
+				if (s->config_path)
+					pconfig_write_key(s->config_path, "night_light", sub);
+				server_reload(s);
+				client_ok(c);
+			} else {
+				client_err(c, "cannot set night light mode");
+			}
+		} else if (strcmp(sub, "temp") == 0 && argc == 3) {
+			char *end = NULL;
+			long k = strtol(argv[2], &end, 10);
+			if (!end || *end || k < 1500 || k > 6500) {
+				client_err(c, "night-light temp must be 1500-6500");
+			} else {
+				char val[16];
+				snprintf(val, sizeof(val), "%ld", k);
+				if (pconfig_apply_kv(&s->config, "night_light_temp", val)) {
+					if (s->config_path)
+						pconfig_write_key(s->config_path, "night_light_temp", val);
+					server_reload(s);
+					client_ok(c);
+				} else {
+					client_err(c, "cannot set night light temperature");
+				}
+			}
+		} else {
+			client_err(c, "usage: night-light [on|off|auto|temp <1500-6500>]");
 		}
 	} else if (strcmp(cmd, "volume") == 0) {
 		const char *sub = argc > 1 ? argv[1] : NULL;

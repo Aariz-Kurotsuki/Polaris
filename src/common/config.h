@@ -36,6 +36,11 @@ struct pconfig {
 	int idle_timeout;
 	char lid_action[16];
 	bool notifications_dnd;
+	/* Night light: warm colour overlay, optional and off by default. */
+	char night_light[8];         /* off | on | auto */
+	int night_light_temp;        /* Kelvin, 1500..6500 */
+	char night_light_from[8];    /* "HH:MM" local time */
+	char night_light_to[8];      /* "HH:MM" local time */
 };
 
 void pconfig_defaults(struct pconfig *c);
@@ -54,5 +59,13 @@ void pconfig_parse_font(const char *spec, char *family, size_t family_cap, doubl
  * count returns 0 for an invalid/empty spec; at copies the name at index (0-based). */
 int pconfig_layout_count(const char *spec);
 bool pconfig_layout_at(const char *spec, int index, char *out, size_t cap);
+/* Parses "HH:MM" (0-23 : 00-59) into minutes since local midnight. */
+bool pconfig_parse_time(const char *spec, int *minutes_out);
+/* Auto-schedule helpers. from/to/now are minutes since midnight (0..1439).
+ * The window wraps midnight when from > to; from == to never activates. */
+bool pconfig_night_active(int from_min, int to_min, int now_min);
+/* Seconds from now (now_min:now_sec) until the next schedule boundary, or -1
+ * when there is no boundary (from == to). Always >= 1. */
+int pconfig_night_next_change(int from_min, int to_min, int now_min, int now_sec);
 
 #endif

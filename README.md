@@ -174,6 +174,19 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   in the C locale with hard timeouts, so no daemon or polling is added. Missing tools,
   no adapter or a failing command show `Unavailable` or an error message in the footer
   and never crash the panel; an enabled Wi-Fi card shows the connected SSID.
+- **Night light** — `night_light = off|on|auto` (default `off`), `night_light_temp`
+  in Kelvin (1500–6500, default 3500) and `night_light_from` / `night_light_to`
+  (`HH:MM` local time, defaults `19:00` / `07:00`; the window may wrap midnight and
+  `from == to` never activates). Night light draws a warm translucent layer above the
+  scene; `auto` arms one event-loop timer for the next window boundary (no polling),
+  `on` forces it regardless of the clock and 6500 K is neutral. `polaris-ctl
+  night-light` reports mode, active state, temperature and window;
+  `night-light on|off|auto` and `night-light temp <1500-6500>` change and persist
+  them. State adds `night_light`, `night_light_active`, `night_light_temp`,
+  `night_light_from` and `night_light_to`. Screenshots and area captures hide the
+  tint so pictures keep natural colours (`POLARIS_SCREENSHOT_TINT=1` keeps it for
+  tests). The overlay lifts blacks slightly at the warmest settings; a true display
+  colour transform can replace it in the look pass.
 - **Idle** — `idle_timeout = seconds` (0 = off). After that many seconds without input
   the compositor sets `"idle": true` in `state.json` (and `false` again on activity or
   when disabled with `idle_timeout = 0`).
@@ -211,7 +224,8 @@ Polaris publishes its state for the other ATLAS projects:
   want to match Polaris. Optional: Polaris works normally if no one reads it.
 - `~/.cache/polaris/state.json` — versioned live state (workspace, active window, windows,
   bar height, panel/menu state, config values, idle, clipboard_count, keyboard layout
-  fields, notifications_dnd, notifications, volume/brightness/OSD fields). Readable
+  fields, night_light fields, notifications_dnd, notifications, volume/brightness/OSD
+  fields). Readable
   while Polaris is stopped.
 - `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells. Optional; the
   desktop recreates it with defaults when missing or corrupt.

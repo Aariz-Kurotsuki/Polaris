@@ -22,6 +22,7 @@ static void usage(FILE *f) {
 		"  screenshot, set-config, subscribe, notify, notifications, notifications-clear,\n"
 		"  clipboard, clipboard-view, clipboard-set <index>, clipboard-clear,\n"
 		"  keyboard-layout [next|set <index|name>],\n"
+		"  night-light [on|off|auto|temp <1500-6500>],\n"
 		"  volume <up|down|mute|set 0-100>, brightness <up|down|set 0-100>,\n"
 		"  power <logout|suspend|reboot|poweroff> --yes\n");
 }

@@ -139,6 +139,64 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&c, "keyboard_layout", "de") == true);
 	CHECK_STR(c.keyboard_layout, "de");
 
+	/* Night light settings: mode, Kelvin clamping, HH:MM validation/wrap. */
+	pconfig_defaults(&c);
+	CHECK_STR(c.night_light, "off");
+	CHECK(c.night_light_temp == 3500);
+	CHECK_STR(c.night_light_from, "19:00");
+	CHECK_STR(c.night_light_to, "07:00");
+	CHECK(pconfig_apply_kv(&c, "night_light", "auto") == true);
+	CHECK_STR(c.night_light, "auto");
+	CHECK(pconfig_apply_kv(&c, "night_light", "always") == false);
+	CHECK_STR(c.night_light, "auto");
+	CHECK(pconfig_apply_kv(&c, "night_light", "ON") == true);
+	CHECK(pconfig_apply_kv(&c, "night_light_temp", "900") == true);
+	CHECK(c.night_light_temp == 1500);
+	CHECK(pconfig_apply_kv(&c, "night_light_temp", "9000") == true);
+	CHECK(c.night_light_temp == 6500);
+	CHECK(pconfig_apply_kv(&c, "night_light_temp", "2700") == true);
+	CHECK(c.night_light_temp == 2700);
+	CHECK(pconfig_apply_kv(&c, "night_light_from", "21:30") == true);
+	CHECK_STR(c.night_light_from, "21:30");
+	CHECK(pconfig_apply_kv(&c, "night_light_to", "6:05") == true);
+	CHECK_STR(c.night_light_to, "06:05");
+	CHECK(pconfig_apply_kv(&c, "night_light_from", "24:00") == false);
+	CHECK(pconfig_apply_kv(&c, "night_light_to", "12:60") == false);
+	CHECK(pconfig_apply_kv(&c, "night_light_to", "noon") == false);
+	CHECK(pconfig_apply_kv(&c, "night_light_to", "1230") == false);
+	CHECK_STR(c.night_light_from, "21:30");
+	CHECK_STR(c.night_light_to, "06:05");
+	CHECK(pconfig_format_value(&c, "night_light", val, sizeof(val)) && strcmp(val, "on") == 0);
+	CHECK(pconfig_format_value(&c, "night_light_temp", val, sizeof(val)) && strcmp(val, "2700") == 0);
+	CHECK(pconfig_format_value(&c, "night_light_from", val, sizeof(val)) && strcmp(val, "21:30") == 0);
+	CHECK(pconfig_format_value(&c, "night_light_to", val, sizeof(val)) && strcmp(val, "06:05") == 0);
+	int mins = -1;
+	CHECK(pconfig_parse_time("00:00", &mins) && mins == 0);
+	CHECK(pconfig_parse_time("23:59", &mins) && mins == 1439);
+	CHECK(pconfig_parse_time("7:05", &mins) && mins == 425);
+	CHECK(!pconfig_parse_time("", &mins));
+	CHECK(!pconfig_parse_time(":", &mins));
+	CHECK(!pconfig_parse_time("12:5", &mins));
+	CHECK(!pconfig_parse_time("-1:00", &mins));
+	CHECK(!pconfig_parse_time("1:2:3", &mins));
+	CHECK(!pconfig_parse_time("12:00x", &mins));
+	/* Same-day window [07:00, 19:00) and wrap window [19:00, 07:00). */
+	CHECK(pconfig_night_active(420, 1140, 480));
+	CHECK(!pconfig_night_active(420, 1140, 1200));
+	CHECK(pconfig_night_active(420, 1140, 420));
+	CHECK(pconfig_night_active(1140, 420, 1200));
+	CHECK(pconfig_night_active(1140, 420, 60));
+	CHECK(!pconfig_night_active(1140, 420, 600));
+	CHECK(!pconfig_night_active(1140, 420, 420));
+	CHECK(!pconfig_night_active(600, 600, 600));
+	/* Next boundary: strictly in the future, wraps past midnight. */
+	CHECK(pconfig_night_next_change(1140, 420, 1100, 0) == 40 * 60);
+	CHECK(pconfig_night_next_change(1140, 420, 1200, 30) == (1440 - 1200 + 420) * 60 - 30);
+	CHECK(pconfig_night_next_change(1140, 420, 419, 10) == 60 - 10);
+	CHECK(pconfig_night_next_change(1140, 420, 420, 0) == (1140 - 420) * 60);
+	CHECK(pconfig_night_next_change(1140, 420, 420, 30) == (1140 - 420) * 60 - 30);
+	CHECK(pconfig_night_next_change(600, 600, 100, 0) == -1);
+
 	unlink(path);
 	rmdir(dir);
 	TEST_MAIN_END();

@@ -451,6 +451,11 @@ struct polaris_server {
 	/* Volume/brightness media-key actions and on-screen display. */
 	struct osd_state osd;
 
+	/* Night light: warm overlay rect above the whole scene, optional timer. */
+	struct wlr_scene_rect *night_rect;
+	struct wl_event_source *night_timer;
+	bool night_light_active;
+
 	/* Cached state.json content to avoid rewriting unchanged data. */
 	char *last_state_json;
 };
@@ -515,6 +520,13 @@ void server_toggle_panel(struct polaris_server *s, const char *mode);
 void server_close_panel(struct polaris_server *s);
 char *server_default_terminal(struct polaris_server *s);
 void server_startup_apps(struct polaris_server *s);
+
+/* nightlight.c */
+void nightlight_init(struct polaris_server *s);
+void nightlight_apply(struct polaris_server *s);
+void nightlight_update_geometry(struct polaris_server *s);
+bool nightlight_capture_hide(struct polaris_server *s);
+void nightlight_capture_restore(struct polaris_server *s, bool hidden);
 
 /* output.c */
 void server_handle_new_output(struct wl_listener *listener, void *data);

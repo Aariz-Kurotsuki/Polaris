@@ -46,6 +46,69 @@ void pconfig_defaults(struct pconfig *c) {
 	c->idle_timeout = 0;
 	copy_str(c->lid_action, sizeof(c->lid_action), "ignore");
 	c->notifications_dnd = false;
+	copy_str(c->night_light, sizeof(c->night_light), "off");
+	c->night_light_temp = 3500;
+	copy_str(c->night_light_from, sizeof(c->night_light_from), "19:00");
+	copy_str(c->night_light_to, sizeof(c->night_light_to), "07:00");
+}
+
+bool pconfig_parse_time(const char *spec, int *minutes_out) {
+	if (!spec || !*spec)
+		return false;
+	const char *colon = strchr(spec, ':');
+	if (!colon || colon == spec || strchr(colon + 1, ':'))
+		return false;
+	size_t hlen = (size_t)(colon - spec);
+	if (hlen < 1 || hlen > 2)
+		return false;
+	for (size_t i = 0; i < hlen; i++) {
+		if (!isdigit((unsigned char)spec[i]))
+			return false;
+	}
+	const char *m = colon + 1;
+	if (!isdigit((unsigned char)m[0]) || !isdigit((unsigned char)m[1]) || m[2] != 0)
+		return false;
+	int hh = (hlen == 2) ? (spec[0] - '0') * 10 + (spec[1] - '0') : (spec[0] - '0');
+	int mm = (m[0] - '0') * 10 + (m[1] - '0');
+	if (hh > 23 || mm > 59)
+		return false;
+	if (minutes_out)
+		*minutes_out = hh * 60 + mm;
+	return true;
+}
+
+bool pconfig_night_active(int from_min, int to_min, int now_min) {
+	if (from_min < 0 || from_min >= 1440 || to_min < 0 || to_min >= 1440)
+		return false;
+	if (now_min < 0 || now_min >= 1440)
+		return false;
+	if (from_min == to_min)
+		return false;
+	if (from_min < to_min)
+		return now_min >= from_min && now_min < to_min;
+	return now_min >= from_min || now_min < to_min;
+}
+
+int pconfig_night_next_change(int from_min, int to_min, int now_min, int now_sec) {
+	if (from_min < 0 || from_min >= 1440 || to_min < 0 || to_min >= 1440 ||
+		from_min == to_min || now_min < 0 || now_min >= 1440)
+		return -1;
+	if (now_sec < 0)
+		now_sec = 0;
+	if (now_sec > 59)
+		now_sec = 59;
+	int best = -1;
+	int bounds[2] = { from_min, to_min };
+	for (int i = 0; i < 2; i++) {
+		int b = bounds[i];
+		int delta_min = b > now_min ? b - now_min : 1440 - now_min + b;
+		int secs = delta_min * 60 - now_sec;
+		if (secs < 1)
+			secs = 1;
+		if (best < 0 || secs < best)
+			best = secs;
+	}
+	return best;
 }
 
 static bool layout_seg_ok(const char *s, size_t len) {
@@ -237,6 +300,30 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		}
 	} else if (strcmp(key, "notifications_dnd") == 0) {
 		c->notifications_dnd = parse_bool(value, c->notifications_dnd);
+	} else if (strcmp(key, "night_light") == 0) {
+		if (one_of(value, "off", "on", "auto")) {
+			const char *norm = strcasecmp(value, "on") == 0 ? "on" :
+				(strcasecmp(value, "auto") == 0 ? "auto" : "off");
+			copy_str(c->night_light, sizeof(c->night_light), norm);
+		} else {
+			LOG_WARN("config: invalid night_light '%s' (off|on|auto)", value);
+			return false;
+		}
+	} else if (strcmp(key, "night_light_temp") == 0) {
+		c->night_light_temp = parse_int(value, c->night_light_temp, 1500, 6500);
+	} else if (strcmp(key, "night_light_from") == 0 || strcmp(key, "night_light_to") == 0) {
+		int mins = 0;
+		if (pconfig_parse_time(value, &mins)) {
+			char norm[16];
+			snprintf(norm, sizeof(norm), "%02d:%02d", mins / 60, mins % 60);
+			if (strcmp(key, "night_light_from") == 0)
+				copy_str(c->night_light_from, sizeof(c->night_light_from), norm);
+			else
+				copy_str(c->night_light_to, sizeof(c->night_light_to), norm);
+		} else {
+			LOG_WARN("config: invalid %s '%s' (HH:MM)", key, value);
+			return false;
+		}
 	} else {
 		return false;
 	}
@@ -306,6 +393,11 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "lock_enabled") == 0) copy_str(out, cap, c->lock_enabled ? "on" : "off");
 	else if (strcmp(key, "idle_timeout") == 0) snprintf(out, cap, "%d", c->idle_timeout);
 	else if (strcmp(key, "lid_action") == 0) copy_str(out, cap, c->lid_action);
+	else if (strcmp(key, "notifications_dnd") == 0) copy_str(out, cap, c->notifications_dnd ? "on" : "off");
+	else if (strcmp(key, "night_light") == 0) copy_str(out, cap, c->night_light);
+	else if (strcmp(key, "night_light_temp") == 0) snprintf(out, cap, "%d", c->night_light_temp);
+	else if (strcmp(key, "night_light_from") == 0) copy_str(out, cap, c->night_light_from);
+	else if (strcmp(key, "night_light_to") == 0) copy_str(out, cap, c->night_light_to);
 	else return false;
 	return true;
 }

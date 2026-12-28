@@ -669,3 +669,54 @@
   like the rest of the panel); nested Wayland session; ASan/UBSan on this change (skipped
   to keep disk/CPU load low per user request; no compositor/shared code changed); light
   bench not re-run (compositor idle path untouched; panel only spawns tools while open).
+
+- **Round 2 Phase C7 — night light (verified)**: config keys
+  `night_light = off|on|auto` (default `off`), `night_light_temp` (Kelvin, clamped
+  1500–6500, default 3500), `night_light_from` / `night_light_to` (`HH:MM`, normalized,
+  defaults 19:00 / 07:00; wrap-midnight windows supported, `from == to` never active);
+  invalid values log a warning and keep the previous/default value. New
+  `src/compositor/nightlight.c` (added to `COMPOSITOR_SRCS`): a premultiplied
+  `wlr_scene_rect` created as the topmost scene-root node (above overlay popups, panel,
+  menus, OSD and the area overlay), sized/positioned to the output layout box from
+  `server_update_bg()`; approximate blackbody colour fit with alpha
+  `0.30 * (6500 - K) / 5000` (6500 K neutral). `on` forces the overlay, `auto` checks
+  local time and arms one wlroots event-loop timer for the next boundary
+  (`pconfig_night_active()` / `pconfig_night_next_change()` in the config layer, unit
+  tested), no polling. Wired into `main.c` (`nightlight_init` after the scene/bg rect),
+  `server_reload()`, output layout updates and IPC `night-light` (no args prints
+  `night-light <mode> <active|inactive> <temp>K from <from> to <to>`; `on|off|auto` and
+  `temp <1500-6500>` validate, write the config key and reload). State JSON (live and
+  `state.json`) adds `night_light`, `night_light_active`, `night_light_temp`,
+  `night_light_from`, `night_light_to`. Screenshots (`ipc_screenshot`) and area captures
+  (`area_capture`) hide the rect around `wlr_scene_output_build_state()` and restore it
+  afterwards, so captures are untinted; `POLARIS_SCREENSHOT_TINT=1` (test/dev hook)
+  keeps the tint. `polaris-ctl` usage updated. No new library, daemon or tool.
+  Docs updated: README, `docs/keybinds.md` (config keys + IPC), `docs/user-guide.md`
+  (Night light section, config table, CLI, troubleshooting, test hook),
+  `docs/architecture.md` (scene layers, Night light section, screenshot note),
+  `docs/dependencies.md` (no new dependency).
+  Verified: incremental `make -j1` clean `-Werror`; `make test` ALL TESTS PASSED
+  (new `test_config` checks: defaults, mode validation/normalization, temp clamping,
+  `HH:MM` parsing/normalization/rejection, same-day + wrap + empty windows, next-boundary
+  seconds incl. midnight wrap and boundary-at-now); new sandboxed headless
+  `/tmp/polaris/test-night.sh` PASS=69 FAIL=0, two short runs: run A with
+  `POLARIS_SCREENSHOT_TINT=1` (initial state off/inactive/3500/19:00/07:00, IPC text
+  format, `on` warms the rendered scene measured over the desktop region: mean RGB
+  18/20/26 → 61/50/46 at 3500 K, 2000 K further lowers blue 46→22, 6500 K matches the
+  untinted baseline exactly, invalid temps/modes rejected with usage/range messages and
+  no state change, `off` restores the baseline exactly, auto window active/inactive,
+  wrap window active and excluding-now, `from == to` inactive, config reload via
+  `set-config` flips active, live auto timer flipped inactive→active at the next minute
+  boundary (waited ≤62 s, log "night light on (auto", scene tinted) and re-armed,
+  inotify config-file reload applied on/2700, invalid config file values fell back to
+  off/3500/19:00/07:00, state.json fields present); run B without the hook (active
+  `on` at 2000 K: screenshot equals the off screenshot (mean abs diff 0.000), area drag
+  capture crop matches pixel-exact (max channel diff 0), state.json shows
+  active=true); both runs exit 0 with no sanitizer/assert/segfault log lines. Tinted
+  screenshot visually inspected (warm dark desktop, no clipping). Light bench
+  `/tmp/polaris/bench-light.py` clean: idle CPU 0.000% for polaris/bar/desktop over 12 s,
+  compositor PSS ~9.9 MB, total PSS ~22.5 MB after 60 client cycles, 0 crash/sanitizer
+  lines, rc 0 (matches baseline). NOT verified: real DRM/multi-monitor outputs (geometry
+  follows the layout box like the background rect), `ui_scale` > 1, nested session,
+  hardware-cursor tinting (not tinted by design with an overlay), and ASan/UBSan (skipped
+  to keep disk/CPU load low per user request).

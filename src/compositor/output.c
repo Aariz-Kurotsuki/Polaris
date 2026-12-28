@@ -89,6 +89,7 @@ void server_update_bg(struct polaris_server *s) {
 	}
 	wlr_scene_rect_set_size(s->bg_rect, lb.width, lb.height);
 	wlr_scene_node_set_position(&s->bg_rect->node, lb.x, lb.y);
+	nightlight_update_geometry(s);
 }
 
 void server_output_configure(struct polaris_output *o) {

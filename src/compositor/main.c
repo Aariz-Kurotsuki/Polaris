@@ -371,6 +371,9 @@ int main(int argc, char **argv) {
 	if (s->bg_rect)
 		wlr_scene_node_set_position(&s->bg_rect->node, lb.x, lb.y);
 
+	/* Optional night light overlay: topmost scene rect, off by default. */
+	nightlight_init(s);
+
 	/* Ensure our runtime directory is private before exposing IPC/socket. */
 	char *rtdir = polaris_runtime_dir();
 	if (mkdir_p(rtdir, 0700))

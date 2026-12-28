@@ -116,6 +116,10 @@ and `clipboard-view` previews are not written to disk; `state.json` keeps only
 | `idle_timeout` | `0` | idle seconds before `state.json` reports `"idle": true`; any input clears it (0 = off) |
 | `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (disabled, logged) when the lid closes |
 | `notifications_dnd` | `off` | do not disturb: new notifications stay in history but show no popup; turning it on also hides open popups |
+| `night_light` | `off` | `off`, `on` (always) or `auto` (between from and to) |
+| `night_light_temp` | `3500` | colour temperature in Kelvin, clamped to 1500–6500 (lower is warmer; 6500 is neutral) |
+| `night_light_from` | `19:00` | start of the `auto` window, `HH:MM` local time (normalized to two-digit hour) |
+| `night_light_to` | `07:00` | end of the `auto` window; may be earlier than `from` to wrap midnight; equal to `from` disables |
 
 
 ## Configurable actions
@@ -147,6 +151,10 @@ layout:
 - `state.json` carries `keyboard_layout`, `keyboard_layout_index` (1-based),
   `keyboard_layout_count` and `keyboard_layouts`. Reloading the config keeps the active
   layout when it is still in the list, otherwise clamps to the last entry.
+- `polaris-ctl night-light` prints `night-light <mode> <active|inactive> <temp>K from
+  <from> to <to>`; `night-light on|off|auto` and `night-light temp <1500-6500>` set
+  and save the keys. `state.json` adds `night_light`, `night_light_active`,
+  `night_light_temp`, `night_light_from` and `night_light_to`.
 
 Mouse and touchpad keys (`mouse_natural_scroll`, `touchpad_natural_scroll`,
 `touchpad_tap_to_click`) and keyboard repeat keys are applied live on reload and via

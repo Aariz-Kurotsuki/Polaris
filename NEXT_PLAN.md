@@ -1,7 +1,7 @@
 # Polaris next plan
 
-Updated after Round 2 Phase C6 (panel Wi-Fi/Bluetooth/power-mode toggle cards; C1–C5
-done). Ranked by value divided by risk; each item is small, tested headless with isolated
+Updated after Round 2 Phase C7 (night light overlay with auto schedule; C1–C6 done).
+Ranked by value divided by risk; each item is small, tested headless with isolated
 HOME/XDG under /tmp, then committed and pushed.
 
 1. ~~**Phase B remaining — desktop surface**~~ — DONE (B3): `polaris-desktop` icon layer with
@@ -18,10 +18,14 @@ HOME/XDG under /tmp, then committed and pushed.
    (`nmcli`, connected SSID shown), Bluetooth (`bluetoothctl`) and Power mode
    (`powerprofilesctl`, cycles available profiles), refreshed on open, after an action
    and every 30 s only while the panel is open (C locale, hard timeouts, clean
-   `Unavailable` fallback). Remaining: night light; default apps; password prompt agent;
-   idle/lock only if safely testable; login session entry (not installed); snap assist,
-   Alt+Tab previews, drag-and-drop, multi-monitor, emoji picker. (Autostart exists from
-   M4; extend if needed.)
+   `Unavailable` fallback); C7 night light (`night_light = off|on|auto`,
+   `night_light_temp = 1500..6500`, `night_light_from`/`night_light_to = HH:MM`, top
+   scene overlay with blackbody tint, single event-loop timer for the next auto boundary,
+   `polaris-ctl night-light [on|off|auto|temp <K>]`, state fields, tint hidden from
+   screenshots). Remaining: default apps; password prompt agent; idle/lock only if safely
+   testable; login session entry (not installed); snap assist, Alt+Tab previews,
+   drag-and-drop, multi-monitor, emoji picker. (Autostart exists from M4; extend if
+   needed.)
 3. **Phase D — settings rebuild** — sidebar + search, page per service, COSMIC-style Desktop
    Layout cards with live previews (Windows, Plasma, macOS-like, Hyprland tiling, Custom);
    display changes with Apply / "Keep these changes?" 15 s revert.

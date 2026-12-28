@@ -247,7 +247,9 @@ static bool area_capture(struct polaris_server *s, const char *path, double lx, 
 	}
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
+	bool hid_night = nightlight_capture_hide(s);
 	bool rendered = wlr_scene_output_build_state(po->scene_output, &state, NULL);
+	nightlight_capture_restore(s, hid_night);
 	if (!rendered || !state.buffer) {
 		wlr_output_state_finish(&state);
 		snprintf(err, errcap, "render failed");
