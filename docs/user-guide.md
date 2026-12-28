@@ -206,16 +206,53 @@ Outside click or `Esc` closes the panel and returns focus; `polaris-ctl panel
 
 ## Settings (`polaris-settings`)
 
-Run `polaris-settings` inside the Polaris session for a graphical settings window with
-sections **Appearance**, **Display**, **Input**, **Keybinds**, **Apps** and **System**.
-Edits are sent to the running compositor via `set-config` and written to the config file
-(if no compositor is running the settings app writes the file directly). `Tab` switches
-sections, arrows select/adjust, `Enter` edits text or captures a keybinding, `Esc` closes.
+Run `polaris-settings` inside the Polaris session for a graphical settings window. A
+sidebar switches between nine pages and the search box at the top filters every setting:
 
+| Page | What it changes |
+| --- | --- |
+| Desktop | layout cards + `bar_position`, `bar_alignment`, `bar_height`, `gaps`, `tiling` |
+| Appearance | `ui_scale`, `theme` (built-in and custom themes, applied live as a preview), `font`, `wallpaper` |
+| Display | `output_scale`, `xwayland`, `modifier` |
+| Input | natural scroll, tap-to-click, `keyboard_layout`, key repeat rate/delay |
+| Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
+| Apps | `pinned`, `autostart`, `terminal`, `default_browser`, `default_file_manager`, `default_editor` |
+| Services (alias Notifications) | do not disturb, clear notifications, clipboard history view/clear, screenshot, screenshot area |
+| Night light | `night_light` mode, temperature, from/to schedule + live status line |
+| System | `idle_timeout`, `lid_action`, log out, suspend, reboot, power off |
+
+- **Desktop layout cards** — Windows 11, Plasma, macOS-like and Hyprland each apply a
+  bundle of bar/tiling keys in one click; the active card has an accent outline and
+  "Custom" lights up when the current values match no preset. The five options below
+  fine-tune the same keys.
+- **Editing rows** — click a row to select it. `Left`/`Right` (or the scroll wheel, or
+  clicking the left third and right third of the row) adjust numbers and enums; toggles
+  and action rows activate with `Enter`/`Space` or a click in the middle; text rows open
+  an inline editor (`Enter` saves, `Esc` cancels, `Backspace` deletes); keybinding rows
+  capture the next key press (`Esc` cancels).
+- **Search** — press `/` (or click the search box), type one or more words (`night temp`,
+  `default browser`); every word must match the page, label or key. `Up`/`Down` choose a
+  result, `Enter` jumps to the row on its page, `Esc`/`Backspace` clear the search.
+- **Theme preview** — changing the theme updates the settings window, bar and other live
+  Polaris windows immediately, so the highlighted theme is a live preview. Theme files
+  are described under [Configuration reference](#configuration-reference).
+- **Night light** — the page shows the live state from the compositor
+  (`Now: on, active - 3500K - from 19:00 to 07:00`) and refreshes after every change.
+- **Services** — action rows send IPC commands to the compositor (`Clear notifications`,
+  `Show clipboard history`, `Clear clipboard history`, `Take screenshot`,
+  `Screenshot area`); the footer reports the result.
+- **System power rows** — Log out, Suspend, Reboot and Power off arm on the first
+  `Enter`/click and run only on a second one; any other key or click disarms them. The
+  footer shows "Press Enter again to confirm: ...".
+- **Saving** — edits are sent to the running compositor via `set-config` and written to
+  the config file; if no compositor is running the settings app writes the file
+  directly. Offline edits apply the next time Polaris starts.
 - `polaris-settings --print` prints every current setting and keybinding.
-- `polaris-settings --section Keybinds` opens the window on that section.
-- The System section's Log out / Suspend / Reboot / Power off rows use the same
-  arm-then-confirm safety as the start menu.
+- `polaris-settings --section Keybinds` opens the window on that section (page names are
+  case-insensitive; `Notifications` is accepted for Services).
+
+`Esc` closes the window when you are not editing or searching; the title bar close
+button works too.
 
 ## Media keys, OSD and services
 

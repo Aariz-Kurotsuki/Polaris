@@ -57,11 +57,20 @@ clients using reserved app_ids:
   the IPC socket while open (no polling when closed), draws the newest-first list from
   `clipboard-view` and copies a row through `clipboard-set` before exiting; **Clear all**
   sends `clipboard-clear` and refreshes in place.
-- `polaris-settings`: ordinary floating window (760x560 before `ui_scale`), sections
-  Appearance/Display/Input/Keybinds/Apps/System. Edits are applied live through
-  `set-config` (or written to the config file when the compositor is not running);
-  keybinding rows capture the next key press. Themes are discovered from
-  `~/.config/polaris/themes/` plus the built-in `polestar`.
+- `polaris-settings`: ordinary floating window (760x560 before `ui_scale`) with a
+  sidebar, a `/` search box and nine pages (Desktop, Appearance, Display, Input,
+  Keybinds, Apps, Services, Night light, System). Desktop draws five layout cards
+  (Windows 11, Plasma, macOS-like, Hyprland presets plus a live Custom card); a preset
+  click calls `set-config` for `bar_position`, `bar_alignment`, `bar_height`, `gaps` and
+  `tiling` one key at a time. Rows come from small per-page tables (`K_FLOAT`, `K_INT`,
+  `K_BOOL`, `K_ENUM`, `K_TEXT`, `K_KEYBIND`, `K_POWER`, `K_IPC`); draw caches the
+  geometry needed by the pointer handler (`rows_y`, `row_h`, card/search boxes). Search
+  AND-matches whitespace words against "page label key" (lowercased) into at most 48
+  results; Enter jumps to the row, which also refreshes the Night light status line. Edits
+  are applied live through `set-config` (or written to the config file when the compositor
+  is not running); keybinding rows capture the next key press; power rows need two
+  activations. Themes are discovered from `~/.config/polaris/themes/` plus the built-in
+  `polestar`.
 
 Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output clients
 can use the standard protocols directly. Polaris' own IPC still provides window list,

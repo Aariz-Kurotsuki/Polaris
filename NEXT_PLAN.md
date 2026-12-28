@@ -32,9 +32,12 @@ HOME/XDG under /tmp, then committed and pushed.
    runtime-dir checks; not installed by `make`). Remaining: password prompt agent;
    idle/lock only if safely testable; snap assist, Alt+Tab previews, drag-and-drop,
    multi-monitor, emoji picker. (Autostart exists from M4; extend if needed.)
-3. **Phase D — settings rebuild** — sidebar + search, page per service, COSMIC-style Desktop
-   Layout cards with live previews (Windows, Plasma, macOS-like, Hyprland tiling, Custom);
-   display changes with Apply / "Keep these changes?" 15 s revert.
+3. ~~**Phase D — settings rebuild**~~ — DONE (core): sidebar + search, nine pages (Desktop,
+   Appearance, Display, Input, Keybinds, Apps, Services, Night light, System), Desktop
+   layout cards (Windows 11, Plasma, macOS-like, Hyprland presets + live Custom card),
+   live night-light status line, service action rows and power confirm. Still to come:
+   custom theme editor with live preview + built-in cobalt theme (next), and display
+   changes with Apply / "Keep these changes?" 15 s revert.
 4. **Phase E — look** — dark/light/custom themes, glass from a prepared wallpaper blur,
    rounded corners, shadows, optional short animations.
 5. **Phase F — wallpaper** — always show one; own built-in default, image picker and fit

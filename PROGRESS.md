@@ -794,3 +794,52 @@
   warns and still runs. NOT verified: a real display manager/session login (no real
   session or system files touched), or a real `polaris` run through the wrapper (fake
   binary only). Light bench not re-run (no compiled code changed).
+
+- **Round 2 Phase D (core) — Settings rebuild (verified)**: rewrote
+  `src/settings/main.c` (~1900 lines) around a sidebar, a `/` search box and nine pages:
+  Desktop, Appearance, Display, Input, Keybinds, Apps, Services (alias `Notifications`),
+  Night light (aliases `night-light`/`nightlight`) and System. Desktop shows five layout
+  cards in one row (Windows 11 bottom/center/32/8/floating, Plasma bottom/center/36/6/
+  floating, macOS-like top/left/28/10/floating, Hyprland top/left/28/10/tiling, plus a
+  live Custom card that mirrors the current config); clicking a preset writes
+  `bar_position`, `bar_alignment`, `bar_height`, `gaps` and `tiling` through
+  `set-config`. Rows are table-driven (`K_FLOAT`, `K_INT`, `K_BOOL`, `K_ENUM`, `K_TEXT`,
+  `K_KEYBIND`, `K_POWER`, `K_IPC`): arrows/Left-Right/wheel adjust, Enter/Space edit or
+  activate, bool rows draw a switch, text rows open an inline editor, keybinding rows
+  capture the next key, power rows need two activations, IPC rows run
+  `notifications-clear`/`clipboard-view`/`clipboard-clear`/`screenshot`/`screenshot-area`.
+  Night light page shows a live status line from the `night-light` IPC reply and
+  refreshes on entry and after each change. Search lowercases the query, ANDs up to 8
+  whitespace words against "page label key" into at most 48 results; Up/Down move,
+  Enter jumps to the row, Esc clears, typing re-enters the query. Appearance Theme enumerates
+  `polestar` plus files in `~/.config/polaris/themes/` and applies them live (whole UI
+  recolours as a preview). Sidebar header duplicate removed (the compositor titlebar
+  already shows "Polaris Settings"). Fixed during testing: Desktop cards were initially
+  swallowed by the row-bounds early return in `pointer_button_cb`, so they were
+  unclickable; card hit-testing now runs before that check. `--section` accepts page
+  names plus aliases; `--print` lists all pages and `(action)`/`(not set)` sentinels.
+  Docs updated: README, `docs/user-guide.md` (Settings section rewritten as a page table
+  plus editing/search/preview notes), `docs/architecture.md`, `NEXT_PLAN.md`.
+  Verified: `make -j1` clean (`-Werror`), `make -j1 test` ALL TESTS PASSED; old
+  `/tmp/polaris/test-settings.sh` PASS (`scale` OCR check replaced with `Bar height`
+  since the default page is now Desktop; still verifies window/app_id/760x560, `--print`
+  defaults, `--section Keybinds`, bad-section rejection, config overrides and live
+  set-config); new headless `/tmp/polaris/test-settings-d.sh` PASS=85 FAIL=0 covering
+  aliases, layout presets (config + live bar height 32/28/26, active card outline seen in
+  screenshots, Custom card leaves config intact), Desktop row clicks and Enter toggle,
+  UI scale 1.05→1.00, theme switch polestar→solar→polestar with orange recolor screenshot,
+  search `night` results, Down+Enter jump to Temperature (Left → 3400, restored),
+  night_light on/off with live "Now: on ..." status OCR, no-match message and Esc clear,
+  Services DND on/off (config + state JSON), Clear notifications (list 1→0), Take
+  screenshot (one file in ~/Pictures), keybind capture X and restore Return with Esc
+  cancel, Default browser text edit mybrowser and Backspace-clear to `(not set)`, System
+  power arm/cancel/confirm reaching "power (test block): suspend requested" with settings
+  and compositor still alive and no fake systemctl call, clean Esc exit rc=0 and
+  compositor rc=0, no sanitizer/assert lines. Screenshots inspected for clipping/spacing.
+  NOT verified: ASan/UBSan build (skipped for disk health), real hardware input and real
+  DRM output, display Apply/"Keep changes?" 15 s revert (not implemented yet), custom
+  theme editor with preview and built-in cobalt theme (next step), wallpaper picker
+  (Phase F). Light bench `/tmp/polaris/bench-light.py` clean: idle CPU 0.083% total
+  (bar tick only), compositor PSS ~9.6 MB, total PSS ~21.2 MB after 60 cycles, 0
+  crash/sanitizer lines, compositor rc 0, first bar frame 3212.7 ms, launcher visible
+  180 ms.

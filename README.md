@@ -121,11 +121,17 @@ choosing an item, or Up/Down/Return keyboard navigation.
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
 `~/.config/polaris/config`, themes in `~/.config/polaris/themes/` (built-in `polestar`).
 
-Run `polaris-settings` inside the session to change settings live: arrow keys select and
-adjust, Enter edits text or captures a keybinding, Tab switches sections, Esc closes.
-`polaris-settings --print` prints every setting and binding; `--section Keybinds` opens
-a section directly. Changes are sent through the compositor's `set-config` IPC and
-written to the config file; with no compositor running the file is written directly.
+Run `polaris-settings` inside the session to change settings live. The window has a
+sidebar (Desktop, Appearance, Display, Input, Keybinds, Apps, Services, Night light,
+System) and a search box: press `/`, type words such as `night temp`, then Up/Down and
+Enter to jump straight to a setting. Desktop has one-click layout cards (Windows 11,
+Plasma, macOS-like, Hyprland, Custom) that rewrite the bar and window options below
+them. Arrows select and adjust, Enter edits text or captures a keybinding, clicking the
+left/right side of a row adjusts it, Tab switches pages and Esc closes. Changes are sent
+through the compositor's `set-config` IPC and written to the config file (with no
+compositor running the file is written directly). `polaris-settings --print` prints every
+setting and binding; `--section Keybinds` opens a section directly (`--section
+Notifications` is an alias for Services).
 
 ## Services
 
