@@ -557,3 +557,40 @@
   other than the host's, malformed SVG theme files, high-dpi multi-output icon sizing
   (`pui_app_scale`), and icon appearance when a theme is installed while the bar runs
   (negative lookups are cached until bar restart).
+
+- **UI feedback pass 3 / Phase C4 — clipboard history window (verified)**: `Super+V`
+  (configurable action `clipboard`, default `v`) opens `polaris-clip`, a floating
+  `420x480 × ui_scale` centred helper client (`src/clip/main.c`, cairo+pango+wl_shm,
+  reserved app_id `polaris-clip`, reuses an existing mapped window on the current
+  workspace). It shows the last 8 entries newest first with preview + char count,
+  live refresh (1.5 s tick), Up/Down/Home/End, Enter or click copies the row (moves it
+  to newest, compositor-owned `wlr_data_source` selection that persists without the
+  original client), Esc closes, **Clear all** clears and keeps the window open, empty
+  and unreachable states. New IPC `clipboard-view` (`<index>\t<length>\t<preview>`,
+  newest first, preview collapses whitespace/drops controls, UTF-8-safe 160-byte cap)
+  and `clipboard-set <index>` (validated; errors `usage: clipboard-set <index>` /
+  `clipboard entry not found`); `clipboard` / `clipboard --json` / `clipboard-clear`
+  unchanged; `state.json` still carries only `clipboard_count`. `polaris-ctl` usage
+  updated; docs (`keybinds.md`, `user-guide.md`, `architecture.md`, `dependencies.md`
+  — no new library) and `src/clip` Makefile target updated.
+  Verified: build clean `-Werror`; `/tmp/polaris/test-clip.sh` (sandboxed headless,
+  sel-client capture + paste-client readback) PASS=69 FAIL=0 covering capture/dedupe/
+  JSON/state privacy, window geometry/active reuse, OCR of open/empty/scrolled states,
+  keyboard Down+Return copy, row click copy, Clear all, IPC error paths, whitespace/
+  UTF-8/200-byte preview truncation, 8-entry scroll + Home/End + Esc; screenshots
+  `/tmp/polaris-test-clip/{open,empty,scrolled,end}.png` inspected (no clipping, clean
+  spacing); focused ASan/UBSan smoke (`/tmp/polaris/smoke-clip-asan.sh`) rc=0 with 0
+  sanitizer lines (capture 2 entries, Super+V, Down+Return, paste readback, Clear all,
+  Esc, quit rc=0); `test-b1` functional checks all pass — the only FAIL lines were
+  tesseract misreading taskbar battery text `bat 88` as `bat8g8%` in 2 OCR checks (temp
+  test made tolerant of that OCR misread; not a Polaris failure). Light benchmark per
+  user request (HDD failing — no 500-cycle stress): `/tmp/polaris/bench-clip.txt`,
+  headless pixman, 60 open/close cycles + 12 s idle: launcher median 84.7 ms, PSS with
+  launcher 28.2 MB (compositor 10.3, bar 7.9, desktop 3.1, launcher 6.9), idle CPU
+  0.000% total, 60 cycles clean (compositor 9.8 / bar 8.7 / desktop 3.2 MB), windows
+  none, compositor rc=0, 0 sanitizer/crash lines (first bar frame 1017.8 ms outlier on a
+  loaded host). NOT verified: high-dpi/multi-output clipboard window layout, mouse-wheel
+  scrolling via virtual pointer axis (no winput axis command; selection scrolling
+  tested), real desktop apps pasting (verified with test Wayland clients), full
+  500-cycle bench / full test-b1 under ASan (skipped to keep disk/CPU load low; prior
+  ASan `make asan` unit tests ALL TESTS PASSED).

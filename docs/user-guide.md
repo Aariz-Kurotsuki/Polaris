@@ -260,10 +260,22 @@ Over IPC: `polaris-ctl notify "Title" ["Body"]`, `polaris-ctl notify $'Title\tBo
 The last 8 copied text selections are kept in memory only (never on disk; state.json
 stores only `clipboard_count`). A selection is captured when a focused Wayland client sets
 it; the entry survives the source client exiting; consecutive duplicates are ignored.
-`polaris-ctl clipboard [--json]` lists entries and `clipboard-clear` empties them.
-Clipboard history is cleared when Polaris exits. Pasting into another app is done with
-the app's own paste shortcut/primary selection; Polaris does not install a clipboard
+Clipboard history is cleared when Polaris exits; Polaris does not install a clipboard
 manager daemon.
+
+`Super+V` (or `polaris-ctl spawn polaris-clip` / the launcher) opens the **Clipboard
+history** window: a small floating card listing the saved entries newest first, with a
+preview, character count and live refresh while it is open. Selecting a row (`Up`/`Down`,
+`Home`/`End`, mouse wheel, then `Enter` or a click) copies it: the entry becomes the
+current Wayland selection (owned by the compositor, so it survives the original app
+closing) and moves to the top of the list. `Esc` closes the window; **Clear all** empties
+the history and keeps the window open.
+
+Over IPC: `polaris-ctl clipboard [--json]` lists entries oldest first, `clipboard-view`
+prints newest-first lines `<index>\t<length>\t<preview>`, `clipboard-set <index>` makes
+that entry the current selection and newest entry, and `clipboard-clear` empties the
+history. Previews collapse whitespace, drop control bytes and cut at 160 bytes without
+splitting a UTF-8 character.
 
 ### Screenshots
 
@@ -348,7 +360,7 @@ polaris-ctl pin <desktop-id> | unpin <desktop-id> | pinned | pin-order <ids...>
 polaris-ctl volume up|down|mute|set <0-100>
 polaris-ctl brightness up|down|set <0-100>
 polaris-ctl notify "Title" ["Body"] | notifications [--json] | notifications-clear
-polaris-ctl clipboard [--json] | clipboard-clear
+polaris-ctl clipboard [--json] | clipboard-view | clipboard-set <index> | clipboard-clear
 polaris-ctl screenshot [path] | screenshot-area [path]
 polaris-ctl set-config <key> <value> | reload
 polaris-ctl power logout|suspend|reboot|poweroff --yes

@@ -50,3 +50,8 @@ can find) and `loginctl`/`systemctl` for power actions. Brightness uses
 writing without root (sysfs fallback only when writable). No new dependency was added for
 Phase C3, and the audio tools are optional runtime helpers: a missing tool or device is
 reported as a clean error.
+
+The clipboard history window (`polaris-clip`, Phase C4) adds no dependency either: it is
+another cairo + pango + wl_shm xdg-shell helper client drawn from `src/ui`, and the
+compositor-owned selection source uses only wlroots/wayland-server already linked into
+`polaris`.

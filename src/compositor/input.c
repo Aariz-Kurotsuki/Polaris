@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-names.h>
 
@@ -412,15 +413,15 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 
 enum bind_action {
 	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
-	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_COUNT
+	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_COUNT
 };
 
 static const char *const bind_action_names[BA_COUNT] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
-	"screenshot", "screenshot-area"
+	"screenshot", "screenshot-area", "clipboard"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s"
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v"
 };
 
 static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
@@ -511,6 +512,26 @@ static bool run_binding(struct polaris_server *s, int act) {
 		char err[128] = "";
 		if (!screenshot_area_begin(s, NULL, err, sizeof(err)))
 			LOG_WARN("screenshot-area: %s", err[0] ? err : "failed");
+		return true;
+	}
+	case BA_CLIPBOARD: {
+		/* Reuse an open clipboard window on this workspace instead of stacking copies. */
+		struct polaris_toplevel *t;
+		wl_list_for_each(t, &s->toplevels, link) {
+			if (t->mapped && t->workspace == s->current_workspace &&
+				strcmp(wm_toplevel_app_id(t), "polaris-clip") == 0) {
+				wm_focus(s, t);
+				return true;
+			}
+		}
+		if (!s->clip_path || access(s->clip_path, X_OK) != 0) {
+			LOG_WARN("clipboard binary not available at %s",
+				s->clip_path ? s->clip_path : "?");
+			return true;
+		}
+		char *argv[] = { s->clip_path, NULL };
+		if (!server_spawn_argv(s, argv, NULL))
+			LOG_WARN("clipboard: failed to start polaris-clip");
 		return true;
 	}
 	default:

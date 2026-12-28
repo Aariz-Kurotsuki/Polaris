@@ -20,7 +20,9 @@ static void usage(FILE *f) {
 		"  workspace, movetoworkspace, tiling, switch, launcher, panel, showdesktop,\n"
 		"  pin, unpin, pinned, pin-order, reload, quit,\n"
 		"  screenshot, set-config, subscribe, notify, notifications, notifications-clear,\n"
-		"  clipboard, clipboard-clear, volume <up|down|mute|set 0-100>,\n  brightness <up|down|set 0-100>, power <logout|suspend|reboot|poweroff> --yes\n");
+		"  clipboard, clipboard-view, clipboard-set <index>, clipboard-clear,\n"
+		"  volume <up|down|mute|set 0-100>, brightness <up|down|set 0-100>,\n"
+		"  power <logout|suspend|reboot|poweroff> --yes\n");
 }
 
 int main(int argc, char **argv) {

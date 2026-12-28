@@ -174,6 +174,81 @@ char *services_notifications_text(struct polaris_server *s) {
 
 /* ------------------------------------------------------------------ clipboard (memory only) */
 
+/* A compositor-owned selection source, used when the clipboard history window puts
+ * an earlier entry back on the clipboard. Text is copied so the source outlives the
+ * history entry being reordered. wlroots frees base.mime_types (strings + array)
+ * itself before calling our destroy. */
+struct polaris_clip_source {
+	struct wlr_data_source base;
+	char *data;
+	size_t len;
+};
+
+static void clip_source_send(struct wlr_data_source *source, const char *mime_type, int32_t fd) {
+	(void)mime_type;
+	struct polaris_clip_source *cs = wl_container_of(source, cs, base);
+	if (!cs || fd < 0)
+		return;
+	if (cs->data && cs->len > 0) {
+		size_t off = 0;
+		while (off < cs->len) {
+			ssize_t n = write(fd, cs->data + off, cs->len - off);
+			if (n > 0) {
+				off += (size_t)n;
+			} else if (n < 0 && errno == EINTR) {
+				continue;
+			} else {
+				break;
+			}
+		}
+	}
+	close(fd);
+}
+
+static void clip_source_destroy(struct wlr_data_source *source) {
+	struct polaris_clip_source *cs = wl_container_of(source, cs, base);
+	if (!cs)
+		return;
+	free(cs->data);
+	free(cs);
+}
+
+static const struct wlr_data_source_impl clip_source_impl = {
+	.send = clip_source_send,
+	.destroy = clip_source_destroy,
+};
+
+static struct wlr_data_source *clip_source_create(const char *data, size_t len) {
+	struct polaris_clip_source *cs = xcalloc(1, sizeof(*cs));
+	if (!cs)
+		return NULL;
+	cs->data = xmalloc(len + 1);
+	if (!cs->data) {
+		free(cs);
+		return NULL;
+	}
+	memcpy(cs->data, data, len);
+	cs->data[len] = 0;
+	cs->len = len;
+	wlr_data_source_init(&cs->base, &clip_source_impl);
+	static const char *const mimes[] = {
+		"text/plain;charset=utf-8", "text/plain;charset=UTF-8",
+		"UTF8_STRING", "text/plain", NULL
+	};
+	for (int i = 0; mimes[i]; i++) {
+		char *m = strdup(mimes[i]);
+		if (!m)
+			continue;
+		char **slot = wl_array_add(&cs->base.mime_types, sizeof(char *));
+		if (!slot) {
+			free(m);
+			continue;
+		}
+		*slot = m;
+	}
+	return &cs->base;
+}
+
 static const char *pick_clip_mime(struct wlr_data_source *source) {
 	static const char *const prefs[] = {
 		"text/plain;charset=utf-8", "text/plain;charset=UTF-8",
@@ -340,6 +415,96 @@ void services_clipboard_selection(struct polaris_server *s, struct wlr_data_sour
 		return;
 	}
 	wl_event_source_timer_update(s->clip_pending_timer, 1000);
+}
+
+/* One-line preview for the clipboard window: whitespace collapsed, control bytes
+ * dropped, UTF-8 kept intact and never cut in the middle of a sequence. */
+static void clip_preview(char *dst, size_t cap, const char *src, size_t len) {
+	if (!dst || cap == 0)
+		return;
+	dst[0] = 0;
+	if (!src)
+		return;
+	const unsigned char *p = (const unsigned char *)src;
+	size_t o = 0, i = 0;
+	bool space = false;
+	while (i < len && p[i] && o + 1 < cap) {
+		unsigned char c = p[i];
+		if (c == ' ' || c == '\n' || c == '\r' || c == '\t' || c < 0x20 || c == 0x7f) {
+			if (o > 0)
+				space = true;
+			i++;
+			continue;
+		}
+		if (c >= 0x80 && c < 0xC0) {
+			i++; /* stray continuation byte */
+			continue;
+		}
+		int n = 1;
+		if (c >= 0xF0)
+			n = 4;
+		else if (c >= 0xE0)
+			n = 3;
+		else if (c >= 0xC0)
+			n = 2;
+		bool ok = (i + (size_t)n <= len) && (o + (size_t)n + 1 <= cap);
+		for (int k = 1; ok && k < n; k++) {
+			if ((p[i + k] & 0xC0) != 0x80)
+				ok = false;
+		}
+		if (!ok) {
+			i++;
+			continue;
+		}
+		if (space) {
+			dst[o++] = ' ';
+			space = false;
+		}
+		memcpy(dst + o, p + i, (size_t)n);
+		o += (size_t)n;
+		i += (size_t)n;
+	}
+	dst[o] = 0;
+}
+
+bool services_clipboard_set(struct polaris_server *s, int index) {
+	if (!s || index < 0 || index >= s->clipboard_count || !s->clipboard[index])
+		return false;
+	if (!s->seat || !s->display)
+		return false;
+	clip_cancel_pending(s);
+	/* Selected entry becomes the newest one (the window lists newest first). */
+	char *data = s->clipboard[index];
+	size_t len = s->clipboard_len[index];
+	if (index != s->clipboard_count - 1) {
+		for (int i = index; i < s->clipboard_count - 1; i++) {
+			s->clipboard[i] = s->clipboard[i + 1];
+			s->clipboard_len[i] = s->clipboard_len[i + 1];
+		}
+		s->clipboard[s->clipboard_count - 1] = data;
+		s->clipboard_len[s->clipboard_count - 1] = len;
+	}
+	struct wlr_data_source *src = clip_source_create(data, len);
+	if (!src)
+		return false;
+	wlr_seat_set_selection(s->seat, src, wl_display_next_serial(s->display));
+	server_notify_changed(s);
+	return true;
+}
+
+char *services_clipboard_view(struct polaris_server *s) {
+	if (!s)
+		return NULL;
+	struct strbuf sb;
+	strbuf_init(&sb);
+	/* Newest first. Each line is "<index>\t<length>\t<preview>". */
+	for (int i = s->clipboard_count - 1; i >= 0; i--) {
+		char preview[161];
+		clip_preview(preview, sizeof(preview),
+			s->clipboard[i] ? s->clipboard[i] : "", s->clipboard_len[i]);
+		strbuf_appendf(&sb, "%d\t%zu\t%s\n", i, s->clipboard_len[i], preview);
+	}
+	return sb.data;
 }
 
 char *services_clipboard_json(struct polaris_server *s) {

@@ -165,6 +165,7 @@ struct polaris_toplevel {
 	bool is_bar;
 	bool is_launcher;
 	bool is_settings;
+	bool is_clip;
 	bool is_panel;
 	bool is_desktop;
 	bool visible;
@@ -384,6 +385,7 @@ struct polaris_server {
 	pid_t launcher_pid;
 	pid_t settings_pid;
 	char *panel_path;
+	char *clip_path;
 	pid_t panel_pid;
 	bool panel_open;
 	struct polaris_toplevel *panel_toplevel;
@@ -479,6 +481,8 @@ char *services_clipboard_json(struct polaris_server *s);
 char *services_clipboard_text(struct polaris_server *s);
 void services_clipboard_clear(struct polaris_server *s);
 void services_clipboard_selection(struct polaris_server *s, struct wlr_data_source *source);
+char *services_clipboard_view(struct polaris_server *s);
+bool services_clipboard_set(struct polaris_server *s, int index);
 void services_handle_switch(struct polaris_server *s, struct wlr_input_device *dev);
 bool services_run_power(struct polaris_server *s, const char *action);
 void services_append_state_json(struct polaris_server *s, struct strbuf *sb);

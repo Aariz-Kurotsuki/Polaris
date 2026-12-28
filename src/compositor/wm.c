@@ -43,6 +43,8 @@ const char *wm_toplevel_app_id(struct polaris_toplevel *t) {
 		return "polaris-launcher";
 	if (t->is_settings)
 		return "polaris-settings";
+	if (t->is_clip)
+		return "polaris-clip";
 	if (t->is_panel)
 		return "polaris-panel";
 	if (t->is_desktop)
@@ -847,6 +849,8 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 			t->is_launcher = true;
 		else if (strcmp(xdg->app_id, "polaris-settings") == 0)
 			t->is_settings = true;
+		else if (strcmp(xdg->app_id, "polaris-clip") == 0)
+			t->is_clip = true;
 	}
 
 	t->frame_tree = wlr_scene_tree_create(s->layer_windows);
@@ -922,6 +926,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			t->is_launcher = true;
 		else if (strcmp(app_id, "polaris-settings") == 0)
 			t->is_settings = true;
+		else if (strcmp(app_id, "polaris-clip") == 0)
+			t->is_clip = true;
 		else if (strcmp(app_id, "polaris-panel") == 0)
 			t->is_panel = true;
 		else if (strcmp(app_id, "polaris-desktop") == 0)
@@ -1037,7 +1043,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	struct polaris_workspace *ws = &s->workspaces[t->workspace];
 	bool transient = t->xdg ? (t->xdg->parent != NULL)
 		: (t->xsurface && t->xsurface->parent != NULL);
-	if (t->is_settings || transient || !ws->tiling) {
+	if (t->is_settings || t->is_clip || transient || !ws->tiling) {
 		t->floating = true;
 		t->tiled = false;
 	} else {
@@ -1049,11 +1055,11 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	t->visible = true;
 	wlr_scene_node_set_enabled(&t->frame_tree->node, true);
 	if (t->floating) {
-		if (t->is_settings) {
+		if (t->is_settings || t->is_clip) {
 			struct polaris_output *po = server_primary_output(s);
 			struct wlr_box wa = po ? server_work_area(s, po->wlr_output)
 				: (struct wlr_box){0, 0, 1280, 800};
-			int w = 760, h = 560;
+			int w = t->is_clip ? 420 : 760, h = t->is_clip ? 480 : 560;
 			if (w > wa.width - 20)
 				w = wa.width - 20;
 			if (h > wa.height - 20)

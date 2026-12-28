@@ -127,7 +127,7 @@ $(BUILD)/libpolaris-common.a: $(COMMON_OBJS)
 	$(AR) rcs $@ $^
 
 # ---------------------------------------------------------------- binaries
-BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-settings polaris-ctl polaris-clock polaris-desktop
+BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-settings polaris-ctl polaris-clock polaris-desktop
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
@@ -157,6 +157,9 @@ $(BUILD)/polaris-settings: $(BUILD)/obj/settings/main.o $(UI_OBJS) $(BUILD)/libp
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
 $(BUILD)/polaris-panel: $(BUILD)/obj/panel/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+
+$(BUILD)/polaris-clip: $(BUILD)/obj/clip/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
 $(BUILD)/polaris-desktop: $(BUILD)/obj/desktop/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
@@ -193,6 +196,6 @@ clean:
 	rm -rf $(BUILD) $(BUILD)-asan
 
 -include $(COMMON_OBJS:.o=.d)
--include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/desktop/% src/settings/% src/ctl/% src/ui/% src/clock/%,$(wildcard src/*/*.c)))
+-include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/clip/% src/desktop/% src/settings/% src/ctl/% src/ui/% src/clock/%,$(wildcard src/*/*.c)))
 
 .PHONY: all test asan clean

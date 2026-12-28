@@ -924,6 +924,22 @@ static void handle_command(struct ipc_client *c, char *line) {
 	} else if (strcmp(cmd, "clipboard-clear") == 0) {
 		services_clipboard_clear(s);
 		client_ok(c);
+	} else if (strcmp(cmd, "clipboard-view") == 0) {
+		char *out = services_clipboard_view(s);
+		if (out) {
+			client_write_raw(c, out, strlen(out));
+			free(out);
+		}
+		client_ok(c);
+	} else if (strcmp(cmd, "clipboard-set") == 0) {
+		char *end = NULL;
+		long idx = argc > 1 ? strtol(argv[1], &end, 10) : -1;
+		if (argc <= 1 || !end || *end || idx < 0 || idx > 100000)
+			client_err(c, "usage: clipboard-set <index>");
+		else if (services_clipboard_set(s, (int)idx))
+			client_ok(c);
+		else
+			client_err(c, "clipboard entry not found");
 	} else if (strcmp(cmd, "volume") == 0) {
 		const char *sub = argc > 1 ? argv[1] : NULL;
 		int pct = 0;

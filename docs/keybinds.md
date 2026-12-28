@@ -19,6 +19,7 @@ key overrides this.
 | `Super+Shift+1..9` | move focused window to workspace 1..9 |
 | `Super+S` | take a screenshot (saved to the pictures directory) |
 | `Super+Shift+S` | take an area screenshot (drag to select, Esc or right-click cancels) |
+| `Super+V` | open the clipboard history window (focus it if already open) |
 | `Super+F` | toggle fullscreen |
 | `Super+Shift+R` | reload configuration, theme and pins |
 | `Super+Shift+E` | exit Polaris |
@@ -61,6 +62,29 @@ brightness off real hardware, and put fake `wpctl`/`pactl` scripts first in `PAT
 audio off real hardware. `POLARIS_NOTIFICATIONS_BUS=1` opts headless/nested runs into the
 session D-Bus notification service (off by default); normal sessions do not need it.
 
+## Clipboard history
+
+`Super+V` (action `clipboard`) opens a small floating **Clipboard history** window with the
+last 8 text selections, newest first. It is a normal Polaris helper client
+(`polaris-clip`, started on demand and reused if already open). Inside the window:
+`Up`/`Down`, `Home`/`End` and the mouse wheel move the selection, `Enter` or a click on a
+row copies that entry, `Esc` closes, and **Clear all** empties the history (the window
+stays open and refreshes live while other apps copy text).
+
+The same controls work from the command line:
+
+```sh
+polaris-ctl clipboard [--json]      # oldest first, list or JSON array of strings
+polaris-ctl clipboard-view          # newest first: <index>\t<length>\t<preview>
+polaris-ctl clipboard-set <index>   # make entry current selection + newest entry
+polaris-ctl clipboard-clear
+```
+
+Choosing an entry makes it the current Wayland selection through a compositor-owned
+data source, so any Wayland app can paste it with its normal paste shortcut. `clipboard`
+and `clipboard-view` previews are not written to disk; `state.json` keeps only
+`clipboard_count`. History lives in memory and is cleared when Polaris exits.
+
 ## Config file
 
 `~/.config/polaris/config`, plain `key = value`, `#` comments. Unknown keys are ignored.
@@ -98,8 +122,8 @@ session D-Bus notification service (off by default); normal sessions do not need
 The `keybinds` key overrides the key for the configurable actions. Format:
 `action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
 are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit`,
-`screenshot` and `screenshot-area` (defaults `Return`, `d`, `q`, `t`, `f`, `Shift+r`,
-`Shift+e`, `s`, `Shift+s`). Example:
+`screenshot`, `screenshot-area` and `clipboard` (defaults `Return`, `d`, `q`, `t`, `f`,
+`Shift+r`, `Shift+e`, `s`, `Shift+s`, `v`). Example:
 
     keybinds = launcher=w;quit=Shift+x
 

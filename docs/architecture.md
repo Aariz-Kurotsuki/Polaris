@@ -8,6 +8,7 @@
 | `polaris-bar` | Taskbar (start button, pinned apps, window buttons, tray, clock, show-desktop strip) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-launcher` | Application menu and search launcher | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-panel` | Quick settings and calendar popup card (`--mode quicksettings|calendar`) | xdg-shell client, cairo + pango + wl_shm |
+| `polaris-clip` | Clipboard history window (`Super+V`, started on demand) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-desktop` | Desktop icon layer over the work area (auto-started by the compositor) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-settings` | Settings window | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-ctl` | Command-line control client | none |
@@ -49,6 +50,12 @@ clients using reserved app_ids:
   excluded from tiling, Alt+Tab and the window list.
 - `polaris-launcher`: centred overlay, sized by the compositor in proportion to the output,
   focused while open; `Esc` closes it.
+- `polaris-clip`: ordinary floating window (`420x480` before `ui_scale`, centred) opened by
+  the `clipboard` binding (`Super+V`) or on demand; the binding focuses an existing mapped
+  window on the current workspace instead of opening a second one. `src/clip/main.c` polls
+  the IPC socket while open (no polling when closed), draws the newest-first list from
+  `clipboard-view` and copies a row through `clipboard-set` before exiting; **Clear all**
+  sends `clipboard-clear` and refreshes in place.
 - `polaris-settings`: ordinary floating window (760x560 before `ui_scale`), sections
   Appearance/Display/Input/Keybinds/Apps/System. Edits are applied live through
   `set-config` (or written to the config file when the compositor is not running);
@@ -238,7 +245,12 @@ block the event loop.
   1 s deadline, bounded to 4096 bytes, and stored in a ring of the last 8 strings (memory
   only, consecutive duplicates skipped). The ring is cleared on exit and never written to
   disk; `state.json` carries only `clipboard_count`. If the source exits, its already-read
-  entry stays.
+  entry stays. `clipboard-view` prints newest-first `<index>\t<length>\t<preview>` lines
+  (preview: whitespace collapsed, control bytes dropped, UTF-8-safe 160-byte cap).
+  `clipboard-set <index>` moves the chosen entry to newest and installs it as the seat
+  selection through a compositor-owned `wlr_data_source` (`struct polaris_clip_source`)
+  that writes the text and closes the pipe, so the selection outlives the original client;
+  selected entries are not re-captured.
 - **Idle**: `idle_timeout` (seconds, 0 = off) arms a timer; on expiry `idle` becomes true
   in state and `state.json`. Pointer/keyboard activity resets the timer and clears idle.
   Reloading config re-arms or disarms the timer.
@@ -445,8 +457,9 @@ Polaris should never surprise another desktop or leave anything running after it
 - **No installed services/daemons/timers**: the repository contains no systemd units,
   timers, D-Bus `.service` activation files or autostart installation. All services are
   modules of the single compositor process; bar/desktop are spawned children reaped and
-  stopped on exit. `polaris-launcher`, `polaris-settings`, `polaris-panel` and
-  `polaris-clock` run only when the user (or a taskbar click) starts them.
+  stopped on exit. `polaris-launcher`, `polaris-settings`, `polaris-panel`,
+  `polaris-clip` and `polaris-clock` run only when the user (or a taskbar click /
+  `Super+V`) starts them.
 - **D-Bus coexistence**: the only session-bus name Polaris ever requests is
   `org.freedesktop.Notifications`, only while the session compositor is running, only if
   unowned, and it is released on exit. Headless and nested runs skip it by default

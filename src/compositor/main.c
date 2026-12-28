@@ -242,6 +242,7 @@ int main(int argc, char **argv) {
 	s->launcher_path = path_join(s->exe_dir, "polaris-launcher");
 	s->settings_path = path_join(s->exe_dir, "polaris-settings");
 	s->panel_path = path_join(s->exe_dir, "polaris-panel");
+	s->clip_path = path_join(s->exe_dir, "polaris-clip");
 	s->desktop_path = path_join(s->exe_dir, "polaris-desktop");
 
 	char *parent_display = NULL;
