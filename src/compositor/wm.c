@@ -45,6 +45,8 @@ const char *wm_toplevel_app_id(struct polaris_toplevel *t) {
 		return "polaris-settings";
 	if (t->is_clip)
 		return "polaris-clip";
+	if (t->is_picker)
+		return "polaris-wallpaper";
 	if (t->is_panel)
 		return "polaris-panel";
 	if (t->is_desktop)
@@ -595,7 +597,15 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (t->is_launcher) {
 		s->launcher_open = false;
 		s->launcher_menu = false;
+		/* The launcher process may still be tearing down after its window is
+		 * gone; forget it now so a quick close/open always spawns a fresh one. */
+		if (s->launcher_pid > 0)
+			s->launcher_pid = 0;
 	}
+	/* The picker process may still be tearing down after its window is gone;
+	 * forget it now so a new "Choose wallpaper..." always spawns a fresh window. */
+	if (t->is_picker && s->wallpaper_picker_pid > 0)
+		s->wallpaper_picker_pid = 0;
 	if (s->panel_prev_focus == t)
 		s->panel_prev_focus = NULL;
 	free(t);
@@ -866,6 +876,8 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 			t->is_settings = true;
 		else if (strcmp(xdg->app_id, "polaris-clip") == 0)
 			t->is_clip = true;
+		else if (strcmp(xdg->app_id, "polaris-wallpaper") == 0)
+			t->is_picker = true;
 	}
 
 	t->frame_tree = wlr_scene_tree_create(s->layer_windows);
@@ -943,6 +955,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			t->is_settings = true;
 		else if (strcmp(app_id, "polaris-clip") == 0)
 			t->is_clip = true;
+		else if (strcmp(app_id, "polaris-wallpaper") == 0)
+			t->is_picker = true;
 		else if (strcmp(app_id, "polaris-panel") == 0)
 			t->is_panel = true;
 		else if (strcmp(app_id, "polaris-desktop") == 0)
@@ -1060,7 +1074,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	struct polaris_workspace *ws = &s->workspaces[t->workspace];
 	bool transient = t->xdg ? (t->xdg->parent != NULL)
 		: (t->xsurface && t->xsurface->parent != NULL);
-	if (t->is_settings || t->is_clip || transient || !ws->tiling) {
+	if (t->is_settings || t->is_clip || t->is_picker || transient || !ws->tiling) {
 		t->floating = true;
 		t->tiled = false;
 	} else {
@@ -1072,11 +1086,12 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	t->visible = true;
 	wlr_scene_node_set_enabled(&t->frame_tree->node, true);
 	if (t->floating) {
-		if (t->is_settings || t->is_clip) {
+		if (t->is_settings || t->is_clip || t->is_picker) {
 			struct polaris_output *po = server_primary_output(s);
 			struct wlr_box wa = po ? server_work_area(s, po->wlr_output)
 				: (struct wlr_box){0, 0, 1280, 800};
-			int w = t->is_clip ? 420 : 760, h = t->is_clip ? 480 : 560;
+			int w = t->is_picker ? 820 : (t->is_clip ? 420 : 760);
+			int h = t->is_picker ? 560 : (t->is_clip ? 480 : 560);
 			if (w > wa.width - 20)
 				w = wa.width - 20;
 			if (h > wa.height - 20)

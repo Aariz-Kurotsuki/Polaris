@@ -61,6 +61,7 @@ static const char *const enum_xwayland[] = { "auto", "off" };
 static const char *const enum_lid[] = { "ignore", "suspend", "lock" };
 static const char *const enum_night[] = { "off", "on", "auto" };
 static const char *const enum_theme[] = { "white", "black", "system" };
+static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
 #define S_TCARDS 3
 static const char *const theme_card_ids[S_TCARDS] = { "white", "black", "system" };
 static const char *const theme_card_labels[S_TCARDS] = { "White", "Black", "System (default)" };
@@ -80,6 +81,8 @@ static const struct srow rows_appearance[] = {
 	{ "UI scale", "ui_scale", K_FLOAT, 0.75, 2.0, 0.05, NULL, 0 },
 	{ "Font", "font", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Wallpaper path", "wallpaper", K_TEXT, 0, 0, 0, NULL, 0 },
+	{ "Choose wallpaper...", "wallpaper-picker", K_IPC, 0, 0, 0, NULL, 0 },
+	{ "Wallpaper fit", "wallpaper_fit", K_ENUM, 0, 0, 1, enum_fit, 5 },
 	{ "Glass effects", "glass", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Animations", "animations", K_BOOL, 0, 0, 0, NULL, 0 },
 };
@@ -1159,7 +1162,8 @@ static void draw_value_cell(cairo_t *cr, const struct settings_state *st, const 
 		return;
 	}
 	if (row->kind == K_IPC) {
-		pui_draw_text(cr, st->config.font, sc, "Run", vx, y, vw, row_h,
+		const char *act = strcmp(row->key, "wallpaper-picker") == 0 ? "Open" : "Run";
+		pui_draw_text(cr, st->config.font, sc, act, vx, y, vw, row_h,
 			st->theme.accent, 2, true);
 		return;
 	}

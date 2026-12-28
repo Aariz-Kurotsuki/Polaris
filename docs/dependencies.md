@@ -18,6 +18,7 @@ under `protocols/` (copyright headers kept): `xdg-shell.xml` from wayland-protoc
 | librsvg-2.0 (`rsvg_handle_render_document`) | bar (shared UI icon cache in `src/ui/icons.c`) | renders themed SVG app icons at the requested pixel size |
 | libinput, libdrm | `polaris` (wlroots) | input and DRM backends |
 | wayland-scanner | build only | generates xdg-shell client glue |
+| gdk-pixbuf-2.0 | `polaris`, `polaris-wallpaper` | decodes wallpaper image files (PNG/JPEG/WebP/BMP/TIFF/GIF) to ARGB32 surfaces |
 | libsystemd (`sd-bus`, `libsystemd`) | `polaris` | standard D-Bus client/server for the optional `org.freedesktop.Notifications` session service, logind `Session.SetBrightness` (system bus, best effort) and one 300 ms read of the portal `org.freedesktop.appearance` colour-scheme (session bus, best effort, `src/compositor/systemtheme.c`) |
 
 Build-time tools: `wayland-scanner` generates client glue for xdg-shell, foreign-toplevel
@@ -69,6 +70,19 @@ Default applications (Phase C8) add no dependency: `src/common/apps.c` is pure C
 (extension/name tables, a bounded `fread` sniff and `stat`), and spawning reuses the
 existing `fork`/`execvp` command-line splitter in the compositor. No MIME database
 library or `xdg-mime` call is required; `xdg-open` stays the fallback.
+
+Wallpaper decoding (Phase F) adds `gdk-pixbuf-2.0`, already installed as part of the
+GTK/desktop stack. It is linked only into `polaris` (for configured or Mira images) and
+`polaris-wallpaper` (thumbnails); every other client stays free of it. It decodes an
+image to a premultiplied ARGB32 surface with the long side capped at 4096 px (no
+upscaling); PNG also works through cairo alone as a fallback. The built-in default
+wallpaper is drawn procedurally with cairo, so a default startup decodes no image and
+gdk-pixbuf's image loaders are only pulled in on demand; the compositor's PSS with the
+built-in wallpaper is about 18.8 MB (total with bar/desktop/launcher 38.6 MB). The
+picker is an ordinary on-demand xdg-shell client that exits when closed (no daemon);
+it decodes thumbnails at ≤ 256 px and keeps at most 36 cached under
+`$XDG_CACHE_HOME/polaris/`. No image is written into Mira's directories; Mira's cache,
+config and library are only read.
 
 Night light (Phase C7) adds no dependency and no runtime helper: it is a
 `wlr_scene_rect` in the existing scene graph, uses the already linked `libm` for its

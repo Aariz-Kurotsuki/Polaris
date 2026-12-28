@@ -30,11 +30,12 @@ struct pglass {
 /* Directory holding glass.meta/glass.raw: $XDG_RUNTIME_DIR/polaris (or /tmp fallback). */
 void pglass_dir(char *out, size_t cap);
 
-/* Builds the blurred copy of wallpaper_path and writes glass.meta/glass.raw atomically
- * into dir. The image is cover-fitted to the layout region rx,ry,rw,rh and blurred by
- * about blur_px layout pixels. Returns false when the image cannot be read/written. */
-bool pglass_publish(const char *wallpaper_path, int rx, int ry, int rw, int rh,
-	int blur_px, const char *dir);
+/* Builds the blurred copy of the wallpaper image and writes glass.meta/glass.raw
+ * atomically into dir. The image is fitted (fit: PWALL_FIT_*) to the layout region
+ * rx,ry,rw,rh over an opaque bg_rgb background and blurred by about blur_px layout
+ * pixels. Returns false when the surface or the files cannot be used. */
+bool pglass_publish(cairo_surface_t *img, int rx, int ry, int rw, int rh, int fit,
+	int blur_px, uint32_t bg_rgb, const char *dir);
 
 /* Removes the published cache files. */
 void pglass_remove_cache(const char *dir);

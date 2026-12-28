@@ -998,3 +998,84 @@
   desktop 3.3 MB, launcher 7.8 MB), 60 client cycles in 5.2 s then total PSS ~23.9 MB, 0
   crash/sanitizer lines, compositor rc 0, first bar frame 7943.3 ms (host-load outlier;
   previous light runs were 140-1200 ms), launcher visible median 114.3 ms.
+
+## Checkpoint — Phase F complete: Wallpaper + Mira (read-only)
+
+- Goal: finish Phase F — always show a wallpaper with an own built-in default, image fit
+  modes, a picker window, and read-only support for Mira (`atlas-bg`) state, library and
+  live-scene detection, staying fast, light and safe.
+- Workspace: `/home/artix/Projects/atlas-wm` (SHA-256, branch `main`, origin
+  `git@github.com:Aariz-Kurotsuki/Polaris.git`).
+- Decisions:
+  - `src/common/wallpaper.c/.h`: fit enum/names/labels, `pwall_draw_fit` (correct
+    inverse pattern matrix; contain/center clipped to the drawn sub-rect so letterbox
+    keeps the theme background), procedural `pwall_builtin_surface(w,h)` polar night sky,
+    optional `pwall_builtin_png()` export, Mira directory/active/live/status.json
+    readers (read-only), image-name filter and depth-3 sorted library scan.
+  - `src/common/wallpaper_pix.c/.h`: gdk-pixbuf decode to premultiplied ARGB32, never
+    upscales, long side capped at 4096 px, cairo PNG fallback; linked only into
+    `polaris` and `polaris-wallpaper`.
+  - `look.c`: candidates config path (unless empty/`default`) → Mira active (unless
+    `default`) → built-in; file identity `F|path|size|mtime`, built-in `B|mem|WxH`;
+    broken files remembered in `failed_id` and warned once; built-in rendered directly
+    at layout size (long side capped 2560 px) — no PNG, no decoder at default startup;
+    glass published from the same decoded image and fit; 2 s poll timer; notify on
+    source/fit/live/resolved change; Mira live hides the wallpaper node while keeping
+    the glass cache.
+  - Config: `wallpaper_fit` (`cover` default; invalid value rejected with a warning and
+    falls back to cover); `wallpaper = default` forces the built-in and skips Mira.
+  - Picker `src/wallpaper/main.c` (app_id `polaris-wallpaper`, `is_picker` floating
+    820x560 centered, single instance): glass card, fit chips, Built-in + Mira library
+    3-column tiles (≤ 400 images, LRU disk thumbnails ≤ 36, ≤ 256 px decode), keys/wheel/
+    click, Enter/click applies via `set-config wallpaper` (default or realpath) and
+    quits, fit chip writes `wallpaper_fit`, Esc closes.
+  - Settings Appearance: `Choose wallpaper...` (K_IPC, shows Open) and `Wallpaper fit`
+    enum rows after `Wallpaper path`. IPC/state: `wallpaper-picker` command, JSON
+    `wallpaper`/`wallpaper_source`/`wallpaper_fit`/`wallpaper_live`, status line
+    `wallpaper <source> fit <fit>[ live]`; `rect` subtracts the title offset for titled
+    windows (picker/settings client rects).
+  - Fixed quick close/open races: the picker PID and the launcher PID are cleared when
+    their toplevel is destroyed (plus SIGCHLD for the picker), so a new
+    `wallpaper-picker` / launcher open always spawns instead of racing teardown.
+  - Docs: user-guide wallpaper/Mira section, config keys, ctl, files, integration and
+    limitations; architecture module/resolution/picker section; dependencies entry
+    justifying gdk-pixbuf; README status/binary/deps; keybinds config rows; NEXT_PLAN
+    Phase F DONE; benchmarks; this checkpoint.
+- Files changed/new: modified `Makefile`, `src/common/config.h/.c`,
+  `src/common/glass.h/.c`, `src/compositor/{look.c,server.h,ipc.c,wm.c,main.c,server.c}`,
+  `src/ctl/main.c`, `src/settings/main.c`; new `src/common/wallpaper.h/.c`,
+  `src/common/wallpaper_pix.h/.c`, `src/wallpaper/main.c`, `tests/test_wallpaper.c`;
+  docs `README.md`, `docs/{user-guide,architecture,dependencies,keybinds,benchmarks}.md`,
+  `NEXT_PLAN.md`, `PROGRESS.md`.
+- Verification: `make -j1` clean (`-Werror`); `make -j1 test` ALL TESTS PASSED
+  (including new `test_wallpaper`: fit names/parse, image extensions, sorted depth-3
+  scan and cap, built-in size clamp/determinism/huge reject, built-in PNG cache once,
+  Mira dir precedence, status.json parse/missing, live inactive). Headless
+  `/tmp/polaris/test-wallpaper.sh` PASS=92 FAIL=0 (and PASS=93 before the built-in PNG
+  startup check was replaced by the "no startup PNG" check), run twice; flat/rounded
+  fits pixel-checked (cover/contain/stretch/center/tile + glass quadrants), Mira
+  status.json/mango pointer/library/config, config override/missing/broken/`default`,
+  live hide→flat theme bg→restore, picker rect x230 y104 820x536, idempotent open, glass
+  card alignment, fit chip click, Esc, immediate respawn focused, Right+Return applies
+  realpath (contain kept) and closes, Settings Appearance rows mapped; screenshots
+  inspected (built-in sky, picker tiles/fit chips/footer, contain letterbox, applied
+  library cyan, Settings rows) — no clipping. Regressions: `test-look.sh` PASS=26
+  FAIL=0, `test-theme2.sh` PASS=52 FAIL=0 (desktop pixel checks updated: desktop now
+  shows the built-in wallpaper `081624` at 640,16, theme changes checked on the bar
+  strip; bar config poll timing now polled). Host load average 4.5–10.4 during runs.
+- NOT verified: real Mira (`atlas-bg`) installation/live session was simulated with a
+  fake `atlas-bg --live` ELF and synthetic status/config/library files (read-only
+  interface, no real Mira repo touched); real GPU/HDD hardware; ASan/UBSan skipped per
+  disk-health constraint; multi-monitor layout visually untested.
+- Next: Phase G clock rebuild (clock, alarms off by default, timer and stopwatch, no
+  system timers/alarms in tests), Phase H constellation mesh/sync, modernize the square
+  taskbar, notification appearance settings.
+- Bench: `/tmp/polaris/bench-light.py --out /tmp/polaris/bench-wallpaper2.txt`
+  (host load ~4.5–6.5): first bar frame 3587.1 ms (host-load outlier; 1098.6 ms at load
+  10.4, prior phases 120–250 ms), launcher visible median 81.7 ms, idle CPU 0.083%
+  total (compositor 0.000%, bar 0.083%, desktop 0.000%), compositor PSS 18.7 MB, total
+  PSS 38.5 MB with launcher (bar 8.8, desktop 3.1, launcher 7.8), after 60 client
+  cycles total 31.9 MB (compositor 18.4, bar 10.3, desktop 3.2), 0 crash/sanitizer
+  lines, compositor rc 0. Fix during the phase: direct built-in rendering cut
+  compositor PSS from 29.7 MB (startup PNG generate+decode) to 18.7 MB.
+

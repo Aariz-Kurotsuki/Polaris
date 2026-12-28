@@ -3,6 +3,7 @@
 #include "log.h"
 #include "desktop.h"
 #include "state.h"
+#include "wallpaper.h"
 
 #include <cairo/cairo.h>
 #include <drm_fourcc.h>
@@ -218,6 +219,13 @@ char *ipc_state_json(struct polaris_server *s) {
 		"\"night_light_temp\":%d,\"night_light_from\":\"%s\",\"night_light_to\":\"%s\"",
 		s->config.night_light, s->night_light_active ? "true" : "false",
 		s->config.night_light_temp, s->config.night_light_from, s->config.night_light_to);
+	strbuf_append(&sb, ",\"wallpaper\":");
+	strbuf_append_json_string(&sb, s->look.wp_resolved);
+	strbuf_append(&sb, ",\"wallpaper_source\":");
+	strbuf_append_json_string(&sb, look_source_name(s->look.wp_source));
+	strbuf_append(&sb, ",\"wallpaper_fit\":");
+	strbuf_append_json_string(&sb, pwall_fit_name(s->look.wp_fit));
+	strbuf_appendf(&sb, ",\"wallpaper_live\":%s", s->look.live_hidden ? "true" : "false");
 	services_append_state_json(s, &sb);
 	osd_append_state_json(s, &sb);
 	strbuf_appendf(&sb, ",\"timestamp\":%lld}", (long long)time(NULL));
@@ -525,6 +533,9 @@ static void handle_command(struct ipc_client *c, char *line) {
 				client_reply(c, "panel %s\n", s->panel_open ? "open" : "closed");
 			client_reply(c, "showdesktop %s\n", s->showdesktop ? "on" : "off");
 			client_reply(c, "menu %s\n", wm_menu_is_open(s) ? "open" : "closed");
+			client_reply(c, "wallpaper %s fit %s%s\n",
+				look_source_name(s->look.wp_source), pwall_fit_name(s->look.wp_fit),
+				s->look.live_hidden ? " live" : "");
 			if (s->osd.volume_known)
 				client_reply(c, "volume %d%%%s\n", s->osd.volume_pct,
 					s->osd.volume_muted ? " muted" : "");
@@ -560,6 +571,13 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_err(c, "no such window");
 		} else {
 			struct wlr_box b = wm_toplevel_box(found);
+			/* Titled windows: report the client surface area only. */
+			if (found->title_offset > 0) {
+				b.y += found->title_offset;
+				b.height -= found->title_offset;
+				if (b.height < 1)
+					b.height = 1;
+			}
 			client_reply(c, "x %d y %d w %d h %d\n", b.x, b.y, b.width, b.height);
 			client_ok(c);
 		}
@@ -813,6 +831,11 @@ static void handle_command(struct ipc_client *c, char *line) {
 			server_notify_changed(s);
 			client_ok(c);
 		}
+	} else if (strcmp(cmd, "wallpaper-picker") == 0) {
+		if (server_start_wallpaper_picker(s))
+			client_ok(c);
+		else
+			client_err(c, "cannot start polaris-wallpaper");
 	} else if (strcmp(cmd, "reload") == 0) {
 		server_reload(s);
 		client_ok(c);

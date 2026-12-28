@@ -105,7 +105,10 @@ and `clipboard-view` previews are not written to disk; `state.json` keeps only
 | `tiling` | `on` | start with tiling enabled |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` -> `system`) |
 | `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`, or a user theme file name in `~/.config/polaris/themes/` |
-| `wallpaper` | (empty) | background image path |
+| `wallpaper` | (empty) | background image path, or `default` for the built-in image (empty = Mira active wallpaper, then built-in) |
+| `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
+| `glass` | `on` | blurred-wallpaper glass; `off` = flat opaque tint |
+| `animations` | `on` | short menu/notification/OSD animations |
 | `pinned` | (empty) | comma-separated desktop ids pinned to the bar |
 | `autostart` | (empty) | comma-separated desktop ids or commands started at login |
 | `output_scale` | `1.0` | output scale factor (separate from `ui_scale`) |

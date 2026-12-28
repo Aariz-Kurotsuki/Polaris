@@ -108,6 +108,8 @@ static int sigchld_handler(int signal, void *data) {
 			}
 		} else if (pid == s->settings_pid) {
 			s->settings_pid = 0;
+		} else if (pid == s->wallpaper_picker_pid) {
+			s->wallpaper_picker_pid = 0;
 		} else if (pid == s->desktop_pid) {
 			LOG_WARN("desktop process %d exited (status %d)", (int)pid, status);
 			s->desktop_pid = 0;
@@ -244,6 +246,7 @@ int main(int argc, char **argv) {
 	s->panel_path = path_join(s->exe_dir, "polaris-panel");
 	s->clip_path = path_join(s->exe_dir, "polaris-clip");
 	s->desktop_path = path_join(s->exe_dir, "polaris-desktop");
+	s->wallpaper_picker_path = path_join(s->exe_dir, "polaris-wallpaper");
 
 	char *parent_display = NULL;
 	if (s->nested) {

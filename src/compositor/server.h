@@ -167,6 +167,7 @@ struct polaris_toplevel {
 	bool is_launcher;
 	bool is_settings;
 	bool is_clip;
+	bool is_picker;
 	bool is_panel;
 	bool is_desktop;
 	bool visible;
@@ -233,17 +234,37 @@ struct notification_ui {
 };
 
 /* Wallpaper + glass backdrop cache (look.c). */
+enum look_source {
+	LOOK_SRC_NONE = 0,
+	LOOK_SRC_CONFIG,
+	LOOK_SRC_MIRA,
+	LOOK_SRC_BUILTIN
+};
+
 struct look_state {
 	struct wlr_scene_buffer *wallpaper_node;
 	struct pglass glass;
-	char wp_resolved[600];
-	bool wp_exists;
+	char wp_resolved[600];      /* currently displayed image path ("builtin" in memory) */
+	char wp_loaded[800];        /* identity of the last image load attempt */
+	char failed_id[800];        /* last candidate that failed to decode */
 	struct timespec wp_mtime;
 	long long wp_size;
+	bool wp_have_file;
 	bool wp_valid;
+	int wp_source;              /* enum look_source */
+	int wp_fit;                 /* PWALL_FIT_* currently displayed */
 	int rx, ry, rw, rh;
 	bool have_geom;
 	bool glass_published;
+	bool live_hidden;           /* Mira live layer is drawing the background */
+	bool want_glass;
+	uint32_t bg_color;
+	char warn_key[720];         /* last unreadable wallpaper warned about */
+	int notified_source;
+	int notified_fit;
+	bool notified_live;
+	char notified_resolved[600];
+	struct wl_event_source *poll_timer;
 };
 
 struct screenshot_area {
@@ -408,6 +429,7 @@ struct polaris_server {
 	char *settings_path;
 	pid_t launcher_pid;
 	pid_t settings_pid;
+	pid_t wallpaper_picker_pid;
 	char *panel_path;
 	char *clip_path;
 	pid_t panel_pid;
@@ -416,6 +438,7 @@ struct polaris_server {
 	struct polaris_toplevel *panel_prev_focus;
 	char panel_mode[24];
 	char *desktop_path;
+	char *wallpaper_picker_path;
 	pid_t desktop_pid;
 	struct polaris_toplevel *desktop_toplevel;
 	bool no_desktop;
@@ -538,6 +561,8 @@ bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_ou
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id);
 bool server_open_path(struct polaris_server *s, const char *path);
 void server_start_desktop(struct polaris_server *s);
+bool server_start_wallpaper_picker(struct polaris_server *s);
+const char *look_source_name(int source);
 void server_stop_desktop(struct polaris_server *s);
 void server_ensure_launcher(struct polaris_server *s, bool menu_mode);
 void server_toggle_launcher(struct polaris_server *s, bool menu_mode);

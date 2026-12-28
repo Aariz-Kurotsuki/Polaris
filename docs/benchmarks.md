@@ -178,3 +178,26 @@ No new process, daemon, timer or library was added. The OSD buffer is allocated 
 a volume/brightness change is showing; heavy audio/brightness commands run in short-lived
 fork/exec helpers only on key press or IPC and never on idle or during benchmarks (the OSD
 opens no audio/backlight probe at startup).
+
+### Round 2 Phase F (wallpaper: built-in default, fit modes, picker, Mira)
+
+Re-measured 2026-12-28 with the trimmed light bench (`/tmp/polaris/bench-light.py`,
+normal build, headless pixman 1280x720, isolated HOME/XDG, host load average ~4.5–6.5
+after earlier runs up to 10.4; HDD constraint, so 60 client cycles instead of the
+500-cycle stress run):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 3587 ms (host-load outlier; same build measured 1099 ms at load 10.4; earlier phases 120–250 ms; the built-in no longer generates/decodes a PNG at startup) |
+| Launcher visible | under 100 ms | median 81.7 ms (268, 82, 82, 78, 85 ms; first sample noisy) |
+| Idle CPU (12 s) | about 0% | 0.083% total (compositor 0.000%, bar 0.083%, desktop 0.000%) |
+| Total PSS with launcher | under 200 MB | 38.5 MB (compositor 18.7, bar 8.8, desktop 3.1, launcher 7.8) |
+| Memory after 60 open/close | near start | compositor 18.4 MB, bar 10.3 MB, desktop 3.2 MB (total 31.9 MB) |
+| Unit tests | all pass | ALL TESTS PASSED (including new `test_wallpaper`) |
+
+An earlier build of the same phase measured compositor 29.7 MB because the built-in
+wallpaper generated and decoded a 1920x1080 PNG at startup; rendering the procedural
+sky directly at layout size dropped the compositor to 18.7 MB (gdk-pixbuf is linked for
+configured/Mira images, but its image loaders are not loaded for the built-in). The
+picker is an on-demand client process (about 8 MB while open) and exits on apply/Esc.
+

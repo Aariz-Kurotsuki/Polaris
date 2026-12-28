@@ -471,6 +471,25 @@ void server_start_desktop(struct polaris_server *s) {
 	}
 }
 
+bool server_start_wallpaper_picker(struct polaris_server *s) {
+	if (!s)
+		return false;
+	if (s->wallpaper_picker_pid > 0 && kill(s->wallpaper_picker_pid, 0) == 0)
+		return true;
+	s->wallpaper_picker_pid = 0;
+	if (s->wallpaper_picker_path && access(s->wallpaper_picker_path, X_OK) == 0) {
+		char *argv[] = { s->wallpaper_picker_path, NULL };
+		if (server_spawn_argv(s, argv, &s->wallpaper_picker_pid))
+			return true;
+		s->wallpaper_picker_pid = 0;
+		return false;
+	}
+	if (server_spawn_line(s, "polaris-wallpaper", &s->wallpaper_picker_pid))
+		return true;
+	s->wallpaper_picker_pid = 0;
+	return false;
+}
+
 void server_stop_desktop(struct polaris_server *s) {
 	if (!s)
 		return;

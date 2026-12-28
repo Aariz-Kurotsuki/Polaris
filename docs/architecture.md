@@ -11,6 +11,7 @@
 | `polaris-clip` | Clipboard history window (`Super+V`, started on demand) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-desktop` | Desktop icon layer over the work area (auto-started by the compositor) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-settings` | Settings window | xdg-shell client, cairo + pango + wl_shm |
+| `polaris-wallpaper` | Wallpaper picker (built-in default, Mira library, fit chips; started on demand) | xdg-shell client, cairo + pango + wl_shm, gdk-pixbuf thumbnails |
 | `polaris-ctl` | Command-line control client | none |
 
 ## Scene layers (bottom to top)
@@ -57,6 +58,10 @@ clients using reserved app_ids:
   the IPC socket while open (no polling when closed), draws the newest-first list from
   `clipboard-view` and copies a row through `clipboard-set` before exiting; **Clear all**
   sends `clipboard-clear` and refreshes in place.
+- `polaris-wallpaper`: ordinary floating window (820x560 before `ui_scale`, centred,
+  reserved app_id, `is_picker` floating/never tiled) opened by Settings → Choose
+  wallpaper… or `polaris-ctl wallpaper-picker`; single instance, drawn as a glass card
+  with fit chips and a 3-column tile grid; see "Wallpaper and Mira (Phase F)".
 - `polaris-settings`: ordinary floating window (760x560 before `ui_scale`) with a
   sidebar, a `/` search box and nine pages (Desktop, Appearance, Display, Input,
   Keybinds, Apps, Services, Night light, System). Desktop draws five layout cards
@@ -433,7 +438,65 @@ for the look pass.
 - **Limits**: glass only blurs the wallpaper cache; there is no server-side backdrop blur
   of arbitrary windows behind a surface, and third-party toplevels are not rounded
   (the wlroots 0.20 scene API has no corner-radius property). The glass cache is a flat
-  reduced copy of the wallpaper, not a per-window snapshot.
+  reduced copy of the wallpaper, not a per-window snapshot. Glass is taken from the same
+  decoded image and fit as the wallpaper (see the next section).
+
+## Wallpaper and Mira (Phase F)
+
+- **Modules** (`src/common/wallpaper.h/.c`): shared helpers — fit enum/names/labels,
+  `pwall_draw_fit` (source-surface fit with the inverse cairo pattern matrix; contain and
+  center are clipped to the drawn sub-rectangle so letterboxes keep the background
+  colour), `pwall_builtin_surface(w, h)` (procedural polar night sky: sky gradient,
+  stars, three aurora curtains, north star, hills, vignette, deterministic),
+  `pwall_builtin_png()` (optional cached export under `$XDG_CACHE_HOME/polaris`, not
+  needed at startup), read-only Mira readers (`pwall_mira_cache_dir`,
+  `pwall_mira_config_dir`, `pwall_mira_library_dir`, `pwall_mira_active`,
+  `pwall_mira_live_active`, `pwall_mira_read_status`), `pwall_is_image_name` and
+  `pwall_scan_images` (depth ≤ 3, sorted, bounded, ignores errors).
+- **Decoding** (`src/common/wallpaper_pix.h/.c`): gdk-pixbuf loads an image without
+  upscaling (long side capped at 4096 px) into a premultiplied ARGB32 cairo surface,
+  with a cairo PNG fallback. Linked only into `polaris` and `polaris-wallpaper`.
+- **Resolution** (`src/compositor/look.c`): candidates per refresh are the config path
+  (unless empty or `default`, must be an existing non-empty regular file) → Mira active
+  image (unless `default`) → built-in. Identity is `F|path|size|mtime` for files and
+  `B|mem|WxH` for the built-in. A file that fails to decode is remembered in
+  `failed_id` (warned once) so the poll does not retry it every cycle; a changed file
+  gets a fresh identity. The built-in is rendered directly at layout size (long side
+  capped at 2560 px, then fitted), so the default startup decodes no image, writes no
+  PNG and loads no gdk-pixbuf loader. `look_load_candidate` publishes the fitted
+  wallpaper scene buffer and — when glass is on — the shared blur cache from the same
+  image; `look_poll_cb` re-checks every 2 s; `server_notify_changed` fires when the
+  source, fit, live flag or resolved path changes. `wp_resolved` is the real path or
+  `builtin`; `look_source_name` maps `config`/`mira`/`builtin`.
+- **Mira interface (read-only)**: cache dir `MIRA_CACHE_DIR` → `ATLAS_CACHE_DIR/atlas-bg`
+  → `XDG_CACHE_HOME/atlas-bg` → `~/.cache/atlas-bg`; config dir `MIRA_CONFIG_DIR` →
+  `XDG_CONFIG_HOME/atlas-bg` → `~/.config/atlas-bg`; library `wallpaper_dir` from
+  `config.conf` when absolute, else `~/Pictures/Wallpapers`; active image from
+  `mango-theme/wallpaper` under `XDG_CACHE_HOME`, `~/.cache-mango`, `~/.cache` or
+  `status.json` `"wallpaper"`; live check reads `live.pid` and verifies the process
+  command line is an `atlas-bg` run with `--live`. While live, the wallpaper scene node
+  is disabled (Mira's live scene shows) while the glass cache stays published. Nothing
+  under Mira's directories is ever written.
+- **Picker** (`src/wallpaper/main.c`, app_id `polaris-wallpaper`): spawned by
+  `server_start_wallpaper_picker`; one instance at a time (`wallpaper_picker_pid` is
+  cleared when the toplevel is destroyed and in the SIGCHLD handler so an immediate
+  reopen always spawns). Floating 820×560 (× `ui_scale`), glass card with header, Fit
+  chips, a 3-column grid of Built-in default + Mira library images (up to 400, disk LRU
+  thumbnails ≤ 36, decoded at ≤ 256 px), keyboard/mouse/wheel navigation, footer hints.
+  Click/Enter writes `wallpaper = default` or the image's realpath through `set-config`
+  and exits; a fit chip writes `wallpaper_fit`; `Esc` exits without changes.
+- **Wiring**: Settings Appearance gains `Choose wallpaper...` (K_IPC row showing `Open`)
+  and `Wallpaper fit` (5-value enum) after `Wallpaper path`. `rect <app_id>` now
+  subtracts the title bar offset for titled windows so clients align their glass against
+  the actual client surface. JSON state adds `wallpaper`, `wallpaper_source`,
+  `wallpaper_fit`, `wallpaper_live`; the status text adds
+  `wallpaper <source> fit <fit>[ live]`; `polaris-ctl wallpaper-picker` opens the
+  picker. The launcher PID is also cleared when its toplevel is destroyed, matching the
+  picker so a quick close/open never races process teardown.
+- **Limits**: wallpapers are decoded at up to 4096 px on the long side (then fitted with
+  cairo into the layout-size buffer); glass blurs a separate ≤ 512 px copy. Mira's live
+  scene is not composited by Polaris — Polaris only hides its own wallpaper while Mira
+  owns the background.
 
 ## Files
 

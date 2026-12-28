@@ -1,6 +1,7 @@
 # Polaris next plan
 
-Updated after Round 2 Phase E (look: glass, rounded cards, shadows, animations; A–E done).
+Updated after Round 2 Phase F (wallpaper: built-in default, fit modes, picker, Mira
+read-only support; A–F done).
 Ranked by value divided by risk; each item is small, tested headless with isolated
 HOME/XDG under /tmp, then committed and pushed.
 
@@ -56,8 +57,21 @@ HOME/XDG under /tmp, then committed and pushed.
    config keys + Settings Appearance toggles. Verified `/tmp/polaris/test-look.sh`
    PASS=26 FAIL=0, theme regression PASS=51, screenshots inspected. Third-party window
    rounded corners remain out of scope (no wlroots 0.20 scene corner-radius API).
-5. **Phase F — wallpaper** — always show one; own built-in default, image picker and fit
-   modes; read Mira (`atlas-bg`) interface without editing its repo, fall back gracefully.
+5. ~~**Phase F — wallpaper**~~ — DONE: always-on wallpaper with a procedural built-in
+   polar-night sky (`src/common/wallpaper.c`, rendered directly with cairo, no startup PNG
+   or decoder), fit modes `cover`/`contain`/`stretch`/`center`/`tile` with letterboxing
+   in the theme background, candidate resolution config → Mira active → built-in with
+   skip-on-failure and one warning, 2 s poll, glass published from the same decoded image,
+   read-only Mira (`atlas-bg`) cache/config/library/active/live.pid/status.json readers
+   (live hides Polaris' wallpaper node while Mira's live scene shows), on-demand
+   `polaris-wallpaper` picker (glass card, fit chips, Built-in + Mira library tiles,
+   keyboard/mouse/wheel, Enter applies via `set-config`), Settings Appearance rows
+   "Choose wallpaper…" and "Wallpaper fit", JSON/status fields, `wallpaper-picker` IPC,
+   gdk-pixbuf decoding in `polaris`/`polaris-wallpaper` only documented in
+   `docs/dependencies.md`. Fixed quick close/open races for picker and launcher PIDs.
+   Unit test `test_wallpaper` added; `/tmp/polaris/test-wallpaper.sh` PASS=92 FAIL=0
+   (twice), look regression PASS=26, theme2 PASS=52, screenshots inspected; bench
+   compositor PSS 18.7–18.8 MB, total 38.6 MB with launcher, idle CPU 0.000%.
 6. **Phase G — clock** — rebuild with clock, alarms, timer and stopwatch; alarms off by
    default, tests create no system timers or alarms.
 7. **Phase H — constellation mesh and sync** — status mesh across ATLAS apps and sync with

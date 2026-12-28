@@ -10,6 +10,7 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-panel` — quick settings and calendar popup card opened from the taskbar.
 - `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
 - `polaris-settings` — settings window for appearance, display, input, keybinds, apps and system (live edits; `--print`, `--section NAME`).
+- `polaris-wallpaper` — wallpaper picker opened from Settings → Appearance → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
 - `polaris-clock` — clock and alarm app (default 05:00, loud alarm, `--alarm HH:MM[:SS]`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client (windows, workspaces, config,
   notifications, clipboard, volume, brightness, screenshots, power).
@@ -21,17 +22,19 @@ tested: taskbar, quick settings/calendar panel, start menu, desktop icons and co
 menus (A–B); area screenshot, D-Bus notifications with popups/DND, volume/brightness
 media keys with OSD, clipboard, keyboard layouts, panel toggles, night light and default
 apps (C); settings rebuild with themes/palettes and Display Apply/Keep/Revert (D);
-blurred-wallpaper glass cards, rounded surfaces, shadows and short animations (E).
+blurred-wallpaper glass cards, rounded surfaces, shadows and short animations (E);
+always-on wallpaper with a procedural built-in night sky, fit modes, a picker window and
+read-only Mira (`atlas-bg`) library/live-state support (F).
 Process/D-Bus isolation and the user guide (`docs/user-guide.md`) are included; Phases
-F–H are tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
+G–H are tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
 the verified feature list, `docs/benchmarks.md` for measurements and `MORNING.md` for open
 notes and unverified hardware items.
 
 ## Build
 
 Dependencies (all from the distribution): wlroots 0.20, wayland-server, wayland-client,
-wayland-protocols, xkbcommon, pixman, cairo, pango, wayland-scanner; `foot` for the default
-terminal and `Xwayland` for X11 apps.
+wayland-protocols, xkbcommon, pixman, cairo, pango, gdk-pixbuf-2.0 (wallpaper image
+decoding), wayland-scanner; `foot` for the default terminal and `Xwayland` for X11 apps.
 
 ```sh
 make            # builds the binaries in build/

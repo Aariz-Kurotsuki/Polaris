@@ -212,7 +212,7 @@ sidebar switches between nine pages and the search box at the top filters every 
 | Page | What it changes |
 | --- | --- |
 | Desktop | layout cards + `bar_position`, `bar_alignment`, `bar_height`, `gaps`, `tiling` |
-| Appearance | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper`, `glass`, `animations` |
+| Appearance | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `animations` |
 | Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |
 | Input | natural scroll, tap-to-click, `keyboard_layout`, key repeat rate/delay |
 | Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
@@ -470,13 +470,46 @@ line under 256 characters; invalid values are rejected and leave the old value i
   `default_editor` (see [Default apps](#default-apps)); unset or missing commands fall
   back to `xdg-open`.
 
+## Wallpaper and Mira
+
+Polaris always shows a wallpaper, even with an empty config:
+
+- **`wallpaper = <path>`** — a local image (PNG, JPEG, WebP, BMP, TIFF or GIF; `~/` is
+  expanded). **`wallpaper = default`** forces the built-in image and ignores Mira. When
+  the key is empty, missing or undecodable, the next source is used; a broken file is
+  remembered and skipped with one warning until it changes.
+- **Mira (`atlas-bg`)** — read-only. With no configured wallpaper, Polaris uses Mira's
+  active wallpaper (the `mango-theme/wallpaper` pointer under `XDG_CACHE_HOME`,
+  `~/.cache-mango` or `~/.cache`, falling back to `status.json`), and the picker lists
+  Mira's library folder (`wallpaper_dir` from its `config.conf`, default
+  `~/Pictures/Wallpapers`, depth 3, up to 400 images). While a Mira `--live` process is
+  running (`live.pid` points at a running `atlas-bg` process), Polaris hides its own
+  wallpaper node so Mira's live scene is visible; the glass backdrop stays published from
+  the same image. Polaris never writes to Mira's cache, config or library.
+- **Built-in default** — a procedural polar night sky (aurora curtains, stars, a north
+  star and low hills), rendered directly at the layout size with no image file or decoder
+  involved. It is the last fallback and the first tile in the picker.
+- **Fit** — `wallpaper_fit = cover` (default), `contain`, `stretch`, `center` or
+  `tile`. Letterboxed modes (`contain`, `center`, and gaps in `tile`) show the theme
+  background colour. Invalid values are rejected and fall back to `cover`.
+- **Picker** — Settings → Appearance → **Choose wallpaper…** (or
+  `polaris-ctl wallpaper-picker`) opens an 820×560 window with the current `Fit` chips and
+  a three-column tile grid: Built-in default plus the Mira library. Click a tile or press
+  Enter to apply it (`wallpaper = default` or the image's absolute path) and close the
+  window; `Left`/`Right`/`Up`/`Down`, `Home`/`End`, the wheel and the fit chips
+  change the selection/mode, and `Esc` closes. Thumbnails are cached in memory (and LRU
+  thumbnails on disk, at most 36).
+- **Live updates** — config reloads, the 2 s look poll and output layout changes pick up a
+  new wallpaper, fit, Mira state or live flag without restarting; state/JSON expose
+  `wallpaper`, `wallpaper_source` (`config`/`mira`/`builtin`) and `wallpaper_fit`.
+
 ## Look: glass, corners and animations
 
 Polaris renders its own chrome — taskbar strip, launcher card, quick settings/calendar
 panel, start menu, context menu, notification cards and OSD — with
-**glass**: the wallpaper is decoded once, cover-fitted to a small copy (at most 512 px),
-blurred in three box passes and shared through `$XDG_RUNTIME_DIR/polaris/glass.meta` +
-`glass.raw`. Clients read that cache and paint the blurred backdrop aligned to their own
+**glass**: the wallpaper is decoded once, fitted to the layout (per `wallpaper_fit`) and
+also reduced to a small copy (at most 512 px), blurred in three box passes and shared
+through `$XDG_RUNTIME_DIR/polaris/glass.meta` + `glass.raw`. Clients read that cache and paint the blurred backdrop aligned to their own
 window rectangle, then tint it with the active theme so text stays readable and every
 theme/palette applies. The compositor publishes a new cache when the wallpaper, output
 layout or theme changes and removes it when glass is off; the cache lives only in the
@@ -517,7 +550,8 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `tiling` | `on` | start with tiling enabled |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` maps to `system`) (see [Themes](#themes)) |
 | `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
-| `wallpaper` | empty | background image path |
+| `wallpaper` | empty | background image path, or `default` for the built-in image; empty = Mira active wallpaper, then built-in |
+| `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
 | `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
 | `animations` | `on` | short menu fade, notification slide and OSD fade; `off` = instant |
 | `font` | `Sans 10` | UI font family and size |
@@ -666,6 +700,7 @@ polaris-ctl snap left|right|... | maximize | fullscreen | minimize | restore
 polaris-ctl float | tile | move <x> <y> | resize <w> <h> | tiling on|off|toggle
 polaris-ctl switch [next|prev] | launcher open|close|toggle|menu
 polaris-ctl panel [quicksettings|calendar|close] | showdesktop [on|off|toggle]
+polaris-ctl wallpaper-picker                    # open the wallpaper picker window
 polaris-ctl pin <desktop-id> | unpin <desktop-id> | pinned | pin-order <ids...>
 polaris-ctl volume up|down|mute|set <0-100>
 polaris-ctl brightness up|down|set <0-100>
@@ -697,6 +732,7 @@ polaris-ctl quit                     # same as power logout --yes
 | `$XDG_CACHE_HOME/polaris/clock.json` | clock/alarm state published by `polaris-clock` |
 | `$XDG_RUNTIME_DIR/polaris/ipc.sock` | control/event socket (dir 0700) |
 | `$XDG_RUNTIME_DIR/polaris/instance.lock` | single-instance flock (PID text, 0600) |
+| `$XDG_RUNTIME_DIR/polaris/glass.meta`, `glass.raw` | shared blurred-wallpaper backdrop (written only while glass is on) |
 
 Nested mode uses `/tmp/polaris-nested-<uid>` for its runtime directory. Clipboard text
 and notification bodies are kept in memory only, not written to disk by Polaris; state
@@ -722,7 +758,8 @@ Polaris exposes:
 - `~/.cache/polaris/state.json`: versioned live state (`workspace`, active window,
   windows, bar/panel/menu flags, config values, `idle`, `clipboard_count`,
   `keyboard_layout`/`keyboard_layout_index`/`keyboard_layout_count`/`keyboard_layouts`,
-  `notifications_dnd`, `notifications`, volume/brightness/OSD fields). Readable while
+  `notifications_dnd`, `notifications`, volume/brightness/OSD fields,
+  `wallpaper`/`wallpaper_source`/`wallpaper_fit`/`wallpaper_live`). Readable while
   Polaris is stopped.
 - `polaris-ctl --json status` — one-line hook for live state; `polaris-ctl subscribe`
   gives change events.
@@ -730,7 +767,9 @@ Polaris exposes:
 - `$XDG_RUNTIME_DIR/polaris/ipc.sock` — control socket for scripts.
 
 Polaris consumes `XDG_*`, `~/Desktop`, standard `.desktop` entries and `/sys/class/
-backlight`; it does not depend on another ATLAS tool and falls back if they are absent.
+backlight`; it also reads Mira (`atlas-bg`) state, config and wallpaper library on a
+read-only basis. It does not depend on another ATLAS tool and falls back if they are
+absent.
 
 ## Troubleshooting
 
@@ -780,7 +819,8 @@ backlight`; it does not depend on another ATLAS tool and falls back if they are 
   protocol (the taskbar has its own small tray area, not StatusNotifierItem/AppIndicator).
 - Hardware verification on real keyboard/pointer/touchpad, real Wi-Fi/battery changes,
   multi-output and real GPU performance is still listed in `MORNING.md` as unverified.
-- Remaining planned phases (F wallpaper/Mira, G clock rebuild, H constellation mesh) are
-  tracked in `NEXT_PLAN.md` and `PLAN.md`.
+- Remaining planned phases (G clock rebuild, H constellation mesh) are tracked in
+  `NEXT_PLAN.md` and `PLAN.md`. Wallpaper decoding caps the long side at 4096 px;
+  the wallpaper picker's thumbnail cache lives under `$XDG_CACHE_HOME/polaris/`.
 - Third-party application windows are not rounded; rounded corners and shadows cover
   Polaris-drawn surfaces and compositor UI only (see [Look](#look-glass-corners-and-animations)).

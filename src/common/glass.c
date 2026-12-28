@@ -1,4 +1,5 @@
 #include "glass.h"
+#include "wallpaper.h"
 #include "util.h"
 #include "log.h"
 
@@ -104,23 +105,14 @@ static void box_blur_v(const unsigned char *src, unsigned char *dst, int w, int 
 	}
 }
 
-bool pglass_publish(const char *wallpaper_path, int rx, int ry, int rw, int rh,
-		int blur_px, const char *dir) {
-	if (!wallpaper_path || !*wallpaper_path || !dir || !*dir || rw < 1 || rh < 1)
+bool pglass_publish(cairo_surface_t *img, int rx, int ry, int rw, int rh, int fit,
+		int blur_px, uint32_t bg_rgb, const char *dir) {
+	if (!img || !dir || !*dir || rw < 1 || rh < 1)
 		return false;
-	cairo_surface_t *img = cairo_image_surface_create_from_png(wallpaper_path);
-	if (!img)
-		return false;
-	if (cairo_surface_status(img) != CAIRO_STATUS_SUCCESS) {
-		cairo_surface_destroy(img);
-		return false;
-	}
 	int sw = cairo_image_surface_get_width(img);
 	int sh = cairo_image_surface_get_height(img);
-	if (sw < 1 || sh < 1) {
-		cairo_surface_destroy(img);
+	if (sw < 1 || sh < 1 || cairo_surface_status(img) != CAIRO_STATUS_SUCCESS)
 		return false;
-	}
 	int div = 4;
 	while (rw / div > 512 || rh / div > 512)
 		div *= 2;
@@ -134,36 +126,19 @@ bool pglass_publish(const char *wallpaper_path, int rx, int ry, int rw, int rh,
 	cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
 	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
 		cairo_surface_destroy(surf);
-		cairo_surface_destroy(img);
 		return false;
 	}
 	cairo_t *cr = cairo_create(surf);
 	if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
 		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-		cairo_set_source_rgb(cr, 0, 0, 0);
+		cairo_set_source_rgb(cr, (double)((bg_rgb >> 16) & 0xff) / 255.0,
+			(double)((bg_rgb >> 8) & 0xff) / 255.0, (double)(bg_rgb & 0xff) / 255.0);
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-		double fx = (double)iw / (double)sw;
-		double fy = (double)ih / (double)sh;
-		double factor = fx > fy ? fx : fy;
-		double dw = (double)sw * factor;
-		double dh = (double)sh * factor;
-		double dx = ((double)iw - dw) / 2.0;
-		double dy = ((double)ih - dh) / 2.0;
-		cairo_save(cr);
-		cairo_rectangle(cr, 0, 0, iw, ih);
-		cairo_clip(cr);
-		cairo_translate(cr, dx, dy);
-		cairo_scale(cr, factor, factor);
-		cairo_set_source_surface(cr, img, 0, 0);
-		cairo_pattern_t *pat = cairo_get_source(cr);
-		cairo_pattern_set_filter(pat, CAIRO_FILTER_GOOD);
-		cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
-		cairo_paint(cr);
-		cairo_restore(cr);
+		/* Same fit as the displayed wallpaper, applied to the reduced layout copy. */
+		pwall_draw_fit(cr, img, sw, sh, 0, 0, iw, ih, fit);
 	}
 	cairo_destroy(cr);
-	cairo_surface_destroy(img);
 	cairo_surface_flush(surf);
 
 	unsigned char *src = cairo_image_surface_get_data(surf);

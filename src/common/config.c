@@ -1,6 +1,7 @@
 #include "config.h"
 #include "util.h"
 #include "log.h"
+#include "wallpaper.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -50,6 +51,7 @@ void pconfig_defaults(struct pconfig *c) {
 	copy_str(c->theme, sizeof(c->theme), "system");
 	copy_str(c->palette, sizeof(c->palette), "default");
 	c->wallpaper[0] = 0;
+	copy_str(c->wallpaper_fit, sizeof(c->wallpaper_fit), "cover");
 	c->pinned[0] = 0;
 	c->autostart[0] = 0;
 	c->keybinds[0] = 0;
@@ -314,6 +316,17 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		}
 	} else if (strcmp(key, "wallpaper") == 0) {
 		copy_str(c->wallpaper, sizeof(c->wallpaper), value);
+	} else if (strcmp(key, "wallpaper_fit") == 0) {
+		if (pwall_fit_from_name(value) >= 0) {
+			char low[16];
+			snprintf(low, sizeof(low), "%s", value);
+			for (char *p = low; *p; p++)
+				*p = (char)tolower((unsigned char)*p);
+			copy_str(c->wallpaper_fit, sizeof(c->wallpaper_fit), low);
+		} else {
+			LOG_WARN("config: invalid wallpaper_fit '%s' (cover|contain|stretch|center|tile)", value);
+			return false;
+		}
 	} else if (strcmp(key, "pinned") == 0) {
 		copy_str(c->pinned, sizeof(c->pinned), value);
 	} else if (strcmp(key, "autostart") == 0) {
@@ -448,6 +461,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "theme") == 0) copy_str(out, cap, c->theme);
 	else if (strcmp(key, "palette") == 0) copy_str(out, cap, c->palette);
 	else if (strcmp(key, "wallpaper") == 0) copy_str(out, cap, c->wallpaper);
+	else if (strcmp(key, "wallpaper_fit") == 0) copy_str(out, cap, c->wallpaper_fit);
 	else if (strcmp(key, "pinned") == 0) copy_str(out, cap, c->pinned);
 	else if (strcmp(key, "autostart") == 0) copy_str(out, cap, c->autostart);
 	else if (strcmp(key, "keybinds") == 0) copy_str(out, cap, c->keybinds);

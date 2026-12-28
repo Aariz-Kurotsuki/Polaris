@@ -27,6 +27,7 @@ struct pconfig {
 	char theme[64];             /* system | white | black */
 	char palette[32];           /* default | cobalt | bloom | ember | moss | <theme file> */
 	char wallpaper[512];
+	char wallpaper_fit[16];     /* cover | contain | stretch | center | tile */
 	char pinned[1024];
 	char autostart[1024];
 	char keybinds[512];          /* optional action=key;... overrides */

@@ -18,7 +18,7 @@ static void usage(FILE *f) {
 		"Commands: version, status, windows, focus, close, spawn, spawn-desktop, snap,\n"
 		"  maximize, fullscreen, minimize, restore, float, tile, move, resize,\n"
 		"  workspace, movetoworkspace, tiling, switch, launcher, panel, showdesktop,\n"
-		"  pin, unpin, pinned, pin-order, reload, quit,\n"
+		"  pin, unpin, pinned, pin-order, wallpaper-picker, reload, quit,\n"
 		"  screenshot, set-config, subscribe, notify, notifications, notifications-clear,\n"
 		"  clipboard, clipboard-view, clipboard-set <index>, clipboard-clear,\n"
 		"  keyboard-layout [next|set <index|name>],\n"

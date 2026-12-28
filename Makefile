@@ -24,6 +24,10 @@ UI_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UI_PKGS))
 UI_LIBS := $(shell $(PKG_CONFIG) --libs $(UI_PKGS)) -lm
 ICON_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(ICON_PKGS))
 ICON_LIBS := $(shell $(PKG_CONFIG) --libs $(ICON_PKGS))
+# gdk-pixbuf decodes wallpaper images (PNG/JPG/WebP/...) in the compositor and the
+# wallpaper picker only; the rest of Polaris stays free of it.
+GDK_PIXBUF_CFLAGS := $(shell $(PKG_CONFIG) --cflags gdk-pixbuf-2.0)
+GDK_PIXBUF_LIBS := $(shell $(PKG_CONFIG) --libs gdk-pixbuf-2.0)
 MATH_LIBS := -lm
 NOTIFY_LIBS := $(shell $(PKG_CONFIG) --libs libsystemd 2>/dev/null)
 
@@ -80,9 +84,14 @@ COMMON_SRCS := \
 	src/common/desktop.c \
 	src/common/theme.c \
 	src/common/state.c \
-	src/common/glass.c
+	src/common/glass.c \
+	src/common/wallpaper.c
 
 COMMON_OBJS := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(COMMON_SRCS))
+WALLPAPER_PIX_OBJ := $(BUILD)/obj/common/wallpaper_pix.o
+$(WALLPAPER_PIX_OBJ): src/common/wallpaper_pix.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(GDK_PIXBUF_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/obj/compositor/%.o: src/compositor/%.c $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
 	@mkdir -p $(dir $@)
@@ -112,6 +121,10 @@ $(BUILD)/obj/desktop/%.o: src/desktop/%.c $(BUILD)/generated/xdg-shell-client-pr
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD)/obj/wallpaper/%.o: src/wallpaper/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) $(GDK_PIXBUF_CFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD)/obj/ui/%.o: src/ui/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
@@ -129,15 +142,15 @@ $(BUILD)/libpolaris-common.a: $(COMMON_OBJS)
 	$(AR) rcs $@ $^
 
 # ---------------------------------------------------------------- binaries
-BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-settings polaris-ctl polaris-clock polaris-desktop
+BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-settings polaris-ctl polaris-clock polaris-desktop polaris-wallpaper
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
 COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c systemtheme.c look.c
 COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
 
-$(BUILD)/polaris: $(COMPOSITOR_OBJS) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(WLROOTS_LIBS) $(COMMON_LIBS) $(MATH_LIBS) $(NOTIFY_LIBS)
+$(BUILD)/polaris: $(COMPOSITOR_OBJS) $(WALLPAPER_PIX_OBJ) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(WLROOTS_LIBS) $(COMMON_LIBS) $(MATH_LIBS) $(NOTIFY_LIBS) $(GDK_PIXBUF_LIBS)
 
 UI_SRCS := ui.c
 UI_OBJS := $(patsubst %.c,$(BUILD)/obj/ui/%.o,$(UI_SRCS))
@@ -170,11 +183,14 @@ $(BUILD)/polaris-desktop: $(BUILD)/obj/desktop/main.o $(UI_OBJS) $(BUILD)/libpol
 $(BUILD)/polaris-clock: $(BUILD)/obj/clock/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
+$(BUILD)/polaris-wallpaper: $(BUILD)/obj/wallpaper/main.o $(UI_OBJS) $(WALLPAPER_PIX_OBJ) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(GDK_PIXBUF_LIBS)
+
 $(BUILD)/polaris-ctl: $(BUILD)/obj/ctl/main.o $(BUILD)/libpolaris-common.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(COMMON_LIBS)
 
 # ---------------------------------------------------------------- tests
-TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state
+TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state test_wallpaper
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
 
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libpolaris-common.a
@@ -197,7 +213,7 @@ asan:
 clean:
 	rm -rf $(BUILD) $(BUILD)-asan
 
--include $(COMMON_OBJS:.o=.d)
--include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/clip/% src/desktop/% src/settings/% src/ctl/% src/ui/% src/clock/%,$(wildcard src/*/*.c)))
+-include $(COMMON_OBJS:.o=.d) $(WALLPAPER_PIX_OBJ:.o=.d)
+-include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/clip/% src/desktop/% src/settings/% src/ctl/% src/ui/% src/clock/% src/wallpaper/%,$(wildcard src/*/*.c)))
 
 .PHONY: all test asan clean
