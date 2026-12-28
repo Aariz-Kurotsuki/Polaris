@@ -43,6 +43,10 @@ const char *wm_toplevel_app_id(struct polaris_toplevel *t) {
 		return "polaris-launcher";
 	if (t->is_settings)
 		return "polaris-settings";
+	if (t->is_panel)
+		return "polaris-panel";
+	if (t->is_desktop)
+		return "polaris-desktop";
 	if (t->xdg)
 		return t->xdg->app_id ? t->xdg->app_id : "";
 	if (t->xsurface) {
@@ -154,6 +158,7 @@ static void cascade_geom(struct polaris_server *s, struct polaris_toplevel *t) {
 	struct polaris_toplevel *o;
 	wl_list_for_each(o, &s->toplevels, link) {
 		if (o != t && o->mapped && !o->is_bar && !o->is_launcher &&
+			!o->is_panel && !o->is_desktop &&
 			o->workspace == t->workspace)
 			n++;
 	}
@@ -189,6 +194,22 @@ static void cascade_geom(struct polaris_server *s, struct polaris_toplevel *t) {
 
 /* ------------------------------------------------------------------ geometry */
 
+bool server_bar_is_top(struct polaris_server *s) {
+	return s && strcmp(s->config.bar_position, "top") == 0;
+}
+
+int server_bar_tip_px(struct polaris_server *s) {
+	double sc = s ? s->config.ui_scale : 1.0;
+	if (sc < 0.5)
+		sc = 0.5;
+	if (sc > 2.0)
+		sc = 2.0;
+	int t = (int)lround(28.0 * sc);
+	if (t < 12)
+		t = 12;
+	return t;
+}
+
 static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box from_client) {
 	(void)from_client;
 	double sc = s->config.ui_scale;
@@ -201,6 +222,7 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 	struct polaris_output *po = server_primary_output(s);
 	struct wlr_box ob = po ? server_output_box(s, po->wlr_output)
 		: (struct wlr_box){0, 0, 1280, 800};
+	struct wlr_box wa = po ? server_work_area(s, po->wlr_output) : ob;
 	if (ob.width > 20 && w > ob.width - 20)
 		w = ob.width - 20;
 	if (ob.height > 20 && h > ob.height - 20)
@@ -209,18 +231,51 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 		w = 200;
 	if (h < 120)
 		h = 120;
+	/* Centre in the work area so the taskbar never covers the launcher. */
 	return (struct wlr_box){
-		.x = ob.x + (ob.width - w) / 2,
-		.y = ob.y + (ob.height - h) / 2,
+		.x = wa.x + (wa.width - w) / 2,
+		.y = wa.y + (wa.height - h) / 2,
 		.width = w,
 		.height = h,
 	};
 }
 
+/* Panels (quick settings, calendar) are anchored to the bottom-right corner of the
+ * work area, just above the taskbar (or below a top taskbar). */
+static struct wlr_box panel_geometry(struct polaris_server *s, struct wlr_box from_client) {
+	double sc = s->config.ui_scale;
+	if (sc < 0.75)
+		sc = 0.75;
+	if (sc > 2.0)
+		sc = 2.0;
+	int w = from_client.width > 0 ? from_client.width : (int)lround(380.0 * sc);
+	int h = from_client.height > 0 ? from_client.height : (int)lround(440.0 * sc);
+	struct polaris_output *po = server_primary_output(s);
+	if (!po)
+		return (struct wlr_box){0, 0, w, h};
+	struct wlr_box wa = server_work_area(s, po->wlr_output);
+	int margin = (int)lround(8.0 * sc);
+	if (w > wa.width - 2 * margin)
+		w = wa.width - 2 * margin;
+	if (h > wa.height - 2 * margin)
+		h = wa.height - 2 * margin;
+	if (w < 160)
+		w = 160;
+	if (h < 120)
+		h = 120;
+	int x = wa.x + wa.width - w - margin;
+	int y = wa.y + wa.height - h - margin;
+	if (x < wa.x)
+		x = wa.x;
+	if (y < wa.y)
+		y = wa.y;
+	return (struct wlr_box){ .x = x, .y = y, .width = w, .height = h };
+}
+
 void wm_apply_geometry(struct polaris_toplevel *t) {
 	if (!t || (!t->xdg && !t->is_x11))
 		return;
-	if (!t->mapped && !(t->is_bar || t->is_launcher))
+	if (!t->mapped && !(t->is_bar || t->is_launcher || t->is_panel))
 		return;
 	struct polaris_server *s = t->server;
 
@@ -245,17 +300,40 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		int h = s->bar_height_px > 0 ? s->bar_height_px : t->bar_h;
 		if (h < 8)
 			h = 8;
-		wlr_scene_node_set_position(&t->frame_tree->node, ob.x, ob.y);
+		/* The bar surface is the taskbar strip plus a transparent tooltip strip on
+		 * the inner side; the compositor reserves only the taskbar strip in the
+		 * work area and positions the surface flush with the output edge. */
+		int tip = h >= 12 ? server_bar_tip_px(s) : 0;
+		int sh = h + tip;
+		int by = server_bar_is_top(s) ? ob.y : ob.y + ob.height - sh;
+		wlr_scene_node_set_position(&t->frame_tree->node, ob.x, by);
 		wlr_scene_node_set_position(&t->scene_tree->node, 0, 0);
 		wlr_scene_node_set_enabled(&t->titlebar->node, false);
 		t->title_offset = 0;
 		t->title_w = t->title_h = 0;
 		t->bar_w = ob.width;
 		t->bar_h = h;
-		if (ob.width > 0 && (ob.width != t->last_pw || h != t->last_ph)) {
+		if (ob.width > 0 && (ob.width != t->last_pw || sh != t->last_ph)) {
 			t->last_pw = ob.width;
-			t->last_ph = h;
-			toplevel_set_size_g(t, ob.width, h);
+			t->last_ph = sh;
+			toplevel_set_size_g(t, ob.width, sh);
+		}
+		return;
+	}
+
+	if (t->is_panel) {
+		struct wlr_box b = t->geom;
+		if (b.width <= 0 || b.height <= 0)
+			return;
+		wlr_scene_node_set_position(&t->frame_tree->node, b.x, b.y);
+		wlr_scene_node_set_position(&t->scene_tree->node, 0, 0);
+		wlr_scene_node_set_enabled(&t->titlebar->node, false);
+		t->title_offset = 0;
+		t->title_w = t->title_h = 0;
+		if (b.width != t->last_pw || b.height != t->last_ph) {
+			t->last_pw = b.width;
+			t->last_ph = b.height;
+			toplevel_set_size_g(t, b.width, b.height);
 		}
 		return;
 	}
@@ -355,6 +433,48 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 
 /* ------------------------------------------------------------------ create / destroy */
 
+static bool toplevel_alive(struct polaris_server *s, struct polaris_toplevel *t) {
+	if (!s || !t)
+		return false;
+	struct polaris_toplevel *it;
+	wl_list_for_each(it, &s->toplevels, link) {
+		if (it == t)
+			return true;
+	}
+	return false;
+}
+
+/* Give focus back to prev when it is still a usable normal window, otherwise to the
+ * topmost window of the current workspace. */
+void wm_focus_panel_return(struct polaris_server *s, struct polaris_toplevel *prev) {
+	if (!s)
+		return;
+	struct polaris_toplevel *back = NULL;
+	if (prev && toplevel_alive(s, prev) && prev->mapped && prev->visible &&
+		!prev->minimized && !prev->is_bar && !prev->is_launcher &&
+		!prev->is_panel && !prev->is_desktop)
+		back = prev;
+	if (!back)
+		back = topmost_in_workspace(s, s->current_workspace, NULL);
+	wm_focus(s, back);
+}
+
+/* Detach a closing panel from the server state and hand focus back to the window
+ * that was focused before it opened. */
+static void panel_detach(struct polaris_server *s, struct polaris_toplevel *t) {
+	if (!s || !t || !t->is_panel || s->panel_toplevel != t)
+		return;
+	s->panel_toplevel = NULL;
+	s->panel_open = false;
+	struct polaris_toplevel *prev = s->panel_prev_focus;
+	s->panel_prev_focus = NULL;
+	if (s->focused == t) {
+		s->focused = NULL;
+		wm_focus_panel_return(s, prev);
+	}
+	server_notify_changed(s);
+}
+
 void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (!t)
 		return;
@@ -367,7 +487,8 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	}
 	bool was_focused = (s->focused == t);
 	bool was_normal_mapped = t->mapped && !t->is_bar && !t->is_launcher &&
-		!t->override_redirect;
+		!t->is_panel && !t->is_desktop && !t->override_redirect;
+	panel_detach(s, t);
 	if (t->is_x11) {
 		if (t->x11_meta_listeners && t->xsurface) {
 			wl_list_remove(&t->x11_associate.link);
@@ -414,7 +535,7 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 		t->in_ws_list = false;
 	}
 	wl_list_remove(&t->link);
-	if (was_focused) {
+	if (was_focused && !t->is_panel) {
 		s->focused = NULL;
 		if (was_normal_mapped && !s->launcher_open) {
 			struct polaris_toplevel *best = topmost_in_workspace(s, s->current_workspace, NULL);
@@ -430,6 +551,8 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 		s->bar_toplevel = NULL;
 	if (t->is_launcher)
 		s->launcher_open = false;
+	if (s->panel_prev_focus == t)
+		s->panel_prev_focus = NULL;
 	free(t);
 }
 
@@ -448,6 +571,10 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 		s->bar_mapped = false;
 		s->bar_toplevel = NULL;
 		wm_update_bar(s);
+		return;
+	}
+	if (t->is_panel) {
+		panel_detach(s, t);
 		return;
 	}
 	if (t->is_launcher) {
@@ -477,7 +604,8 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 		struct polaris_toplevel *best = NULL;
 		struct polaris_toplevel *it;
 		wl_list_for_each(it, &ws->windows, ws_link) {
-			if (it->visible && !it->minimized && !it->is_bar && !it->is_launcher)
+			if (it->visible && !it->minimized && !it->is_bar && !it->is_launcher &&
+				!it->is_panel && !it->is_desktop)
 				best = it;
 		}
 		if (best)
@@ -547,7 +675,7 @@ static void handle_request_maximize(struct wl_listener *listener, void *data) {
 	struct polaris_toplevel *t = wl_container_of(listener, t, request_maximize);
 	if (!t->xdg)
 		return;
-	if (t->is_bar || t->is_launcher) {
+	if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop) {
 		toplevel_schedule_configure(t);
 		return;
 	}
@@ -565,7 +693,7 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data) 
 	struct polaris_toplevel *t = wl_container_of(listener, t, request_fullscreen);
 	if (!t->xdg)
 		return;
-	if (t->is_bar || t->is_launcher) {
+	if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop) {
 		toplevel_schedule_configure(t);
 		return;
 	}
@@ -582,7 +710,7 @@ static void handle_request_minimize(struct wl_listener *listener, void *data) {
 	struct polaris_toplevel *t = wl_container_of(listener, t, request_minimize);
 	if (!t->xdg)
 		return;
-	if (t->is_bar || t->is_launcher) {
+	if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop) {
 		toplevel_schedule_configure(t);
 		return;
 	}
@@ -758,6 +886,10 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			t->is_launcher = true;
 		else if (strcmp(app_id, "polaris-settings") == 0)
 			t->is_settings = true;
+		else if (strcmp(app_id, "polaris-panel") == 0)
+			t->is_panel = true;
+		else if (strcmp(app_id, "polaris-desktop") == 0)
+			t->is_desktop = true;
 		if (t->xdg->title) {
 			snprintf(t->title, sizeof(t->title), "%s", t->xdg->title);
 			t->title_dirty = true;
@@ -801,6 +933,31 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		t->workspace = -1;
 		t->last_pw = t->last_ph = 0;
 		wm_update_bar(s);
+		server_notify_changed(s);
+		return;
+	}
+
+	if (t->is_panel) {
+		wlr_scene_node_reparent(&t->frame_tree->node, s->layer_overlay);
+		t->visible = true;
+		wlr_scene_node_set_enabled(&t->frame_tree->node, true);
+		t->workspace = -1;
+		t->floating = true;
+		t->tiled = false;
+		t->geom = panel_geometry(s, g);
+		t->last_pw = t->last_ph = 0;
+		struct polaris_toplevel *old_panel = s->panel_toplevel;
+		if (old_panel && old_panel != t) {
+			s->panel_toplevel = NULL;
+			wm_toplevel_close(old_panel);
+		}
+		s->panel_toplevel = t;
+		s->panel_open = true;
+		if (s->focused && s->focused != t && !s->focused->is_panel &&
+			!s->focused->is_bar && !s->focused->is_launcher)
+			s->panel_prev_focus = s->focused;
+		wm_apply_geometry(t);
+		wm_focus(s, t);
 		server_notify_changed(s);
 		return;
 	}
@@ -870,7 +1027,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 static void issue_initial_configure(struct polaris_toplevel *t) {
 	if (!toplevel_ready(t) || t->configure_sent)
 		return;
-	if (t->is_bar || t->is_launcher) {
+	if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop) {
 		if (!server_primary_output(t->server))
 			return; /* retried on the next commit */
 		t->configure_sent = true;
@@ -961,7 +1118,7 @@ void wm_apply_activation(struct polaris_server *s) {
 		return;
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link) {
-		if (!t->mapped || t->is_bar || t->is_launcher)
+		if (!t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 			continue;
 		bool active = (t == s->focused);
 		if (active != t->last_activated) {
@@ -993,7 +1150,7 @@ void wm_focus(struct polaris_server *s, struct polaris_toplevel *t) {
 		wl_list_insert(s->workspaces[t->workspace].windows.prev, &t->ws_link);
 		if (t->frame_tree)
 			wlr_scene_node_raise_to_top(&t->frame_tree->node);
-	} else if (t && (t->is_launcher || t->override_redirect) && t->frame_tree) {
+	} else if (t && (t->is_launcher || t->is_panel || t->override_redirect) && t->frame_tree) {
 		wlr_scene_node_raise_to_top(&t->frame_tree->node);
 	}
 	if (s->seat) {
@@ -1038,7 +1195,8 @@ void wm_focus_next(struct polaris_server *s, bool reverse) {
 		if (node == &ws->windows)
 			node = reverse ? ws->windows.prev : ws->windows.next;
 		t = wl_container_of(node, t, ws_link);
-		if (!t->minimized && t->visible && !t->is_bar && !t->is_launcher) {
+		if (!t->minimized && t->visible && !t->is_bar && !t->is_launcher &&
+			!t->is_panel && !t->is_desktop) {
 			wm_focus(s, t);
 			return;
 		}
@@ -1061,7 +1219,7 @@ void wm_toplevel_close(struct polaris_toplevel *t) {
 }
 
 void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize) {
-	if (!t || !t->mapped || t->is_bar || t->is_launcher)
+	if (!t || !t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 		return;
 	struct polaris_server *s = t->server;
 	if (minimize && t->fullscreen)
@@ -1075,7 +1233,8 @@ void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize) {
 		struct polaris_toplevel *best = NULL;
 		struct polaris_toplevel *it;
 		wl_list_for_each(it, &s->workspaces[s->current_workspace].windows, ws_link) {
-			if (it != t && it->visible && !it->minimized && !it->is_bar && !it->is_launcher)
+			if (it != t && it->visible && !it->minimized && !it->is_bar && !it->is_launcher &&
+				!it->is_panel && !it->is_desktop)
 				best = it;
 		}
 		wm_focus(s, best);
@@ -1087,7 +1246,7 @@ void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize) {
 }
 
 void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize) {
-	if (!t || (!t->xdg && !t->is_x11) || t->is_bar || t->is_launcher)
+	if (!t || (!t->xdg && !t->is_x11) || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 		return;
 	struct polaris_server *s = t->server;
 	if (maximize) {
@@ -1129,7 +1288,7 @@ void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize) {
 }
 
 void wm_toplevel_set_fullscreen(struct polaris_toplevel *t, bool fullscreen) {
-	if (!t || (!t->xdg && !t->is_x11) || t->is_bar || t->is_launcher)
+	if (!t || (!t->xdg && !t->is_x11) || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 		return;
 	struct polaris_server *s = t->server;
 	if (fullscreen) {
@@ -1168,7 +1327,7 @@ void wm_toplevel_set_fullscreen(struct polaris_toplevel *t, bool fullscreen) {
 }
 
 void wm_toplevel_restore(struct polaris_toplevel *t) {
-	if (!t || !t->mapped || t->is_bar || t->is_launcher)
+	if (!t || !t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 		return;
 	if (t->fullscreen) {
 		wm_toplevel_set_fullscreen(t, false);
@@ -1197,7 +1356,7 @@ void wm_toplevel_restore(struct polaris_toplevel *t) {
 }
 
 void wm_toplevel_snap(struct polaris_toplevel *t, int zone) {
-	if (!t || !t->mapped || t->is_bar || t->is_launcher)
+	if (!t || !t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 		return;
 	struct polaris_server *s = t->server;
 	if (zone == SNAP_NONE) {
@@ -1242,7 +1401,7 @@ void wm_toplevel_snap(struct polaris_toplevel *t, int zone) {
 }
 
 void wm_toplevel_set_floating(struct polaris_toplevel *t, bool floating) {
-	if (!t || !t->mapped || t->is_bar || t->is_launcher)
+	if (!t || !t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 		return;
 	struct polaris_server *s = t->server;
 	if (floating == t->floating && t->tiled == !floating)
@@ -1322,7 +1481,7 @@ void wm_update_visibility(struct polaris_server *s) {
 		if (!t->frame_tree)
 			continue;
 		bool vis;
-		if (t->is_bar || t->is_launcher) {
+		if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop) {
 			vis = t->mapped;
 		} else {
 			vis = t->mapped && t->workspace == ws && !t->minimized;
@@ -1336,7 +1495,8 @@ static struct polaris_toplevel *topmost_in_workspace(struct polaris_server *s, i
 	struct polaris_workspace *w = &s->workspaces[ws];
 	struct polaris_toplevel *it;
 	wl_list_for_each_reverse(it, &w->windows, ws_link) {
-		if (it != skip && it->mapped && !it->minimized && !it->is_bar && !it->is_launcher)
+		if (it != skip && it->mapped && !it->minimized && !it->is_bar && !it->is_launcher &&
+			!it->is_panel && !it->is_desktop)
 			return it;
 	}
 	return NULL;
@@ -1348,7 +1508,7 @@ void wm_workspace_switch(struct polaris_server *s, int ws) {
 	if (ws == s->current_workspace)
 		return;
 	s->current_workspace = ws;
-	if (s->focused && !s->focused->is_launcher) {
+	if (s->focused && !s->focused->is_launcher && !s->focused->is_panel) {
 		struct polaris_toplevel *f = s->focused;
 		if (!f->in_ws_list || f->workspace != ws || f->minimized)
 			s->focused = NULL;
@@ -1363,7 +1523,7 @@ void wm_workspace_switch(struct polaris_server *s, int ws) {
 }
 
 void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws) {
-	if (!t || !t->mapped || t->is_bar || t->is_launcher)
+	if (!t || !t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 		return;
 	if (ws < 0 || ws >= POLARIS_WORKSPACES || ws == t->workspace)
 		return;
@@ -1421,7 +1581,7 @@ void wm_toggle_tiling(struct polaris_server *s) {
 	ws->tiling = !ws->tiling;
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &ws->windows, ws_link) {
-		if (t->is_bar || t->is_launcher || !t->mapped)
+		if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop || !t->mapped)
 			continue;
 		if (t->fullscreen)
 			continue;
@@ -1465,7 +1625,7 @@ void wm_arrange(struct polaris_server *s) {
 	int n = 0;
 	wl_list_for_each(t, &ws->windows, ws_link) {
 		if (t->mapped && t->tiled && !t->floating && !t->minimized && !t->fullscreen &&
-			!t->is_bar && !t->is_launcher)
+			!t->is_bar && !t->is_launcher && !t->is_panel && !t->is_desktop)
 			n++;
 	}
 	if (!ws->tiling || n == 0) {
@@ -1493,7 +1653,7 @@ void wm_arrange(struct polaris_server *s) {
 		int idx = 0;
 		wl_list_for_each(t, &ws->windows, ws_link) {
 			if (!t->mapped || !t->tiled || t->floating || t->minimized || t->fullscreen ||
-				t->is_bar || t->is_launcher)
+				t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 				continue;
 			(void)idx;
 			t->tile_geom = area;
@@ -1513,7 +1673,7 @@ void wm_arrange(struct polaris_server *s) {
 	int stack_i = 0;
 	wl_list_for_each(t, &ws->windows, ws_link) {
 		if (!t->mapped || !t->tiled || t->floating || t->minimized || t->fullscreen ||
-			t->is_bar || t->is_launcher)
+			t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 			continue;
 		if (idx == 0) {
 			t->tile_geom = (struct wlr_box){area.x, area.y, master_w, area.height};
@@ -1575,7 +1735,9 @@ void wm_update_bar(struct polaris_server *s) {
 			if (t->mapped && t->maximized && t->workspace == s->current_workspace)
 				wm_apply_geometry(t);
 		}
+		wm_update_launcher(s);
 	}
+	wm_update_panel(s);
 }
 
 void wm_update_launcher(struct polaris_server *s) {
@@ -1588,6 +1750,54 @@ void wm_update_launcher(struct polaris_server *s) {
 		t->geom = launcher_geometry(s, t->geom);
 		wm_apply_geometry(t);
 	}
+}
+
+void wm_update_panel(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t = s->panel_toplevel;
+	if (!t || !t->mapped)
+		return;
+	t->geom = panel_geometry(s, t->geom);
+	wm_apply_geometry(t);
+}
+
+/* Show desktop: minimize every normal window on the current workspace and remember
+ * their ids so the same toggle brings them back. Windows closed in the meantime are
+ * skipped on restore. */
+void wm_show_desktop(struct polaris_server *s, bool on) {
+	if (!s)
+		return;
+	if (on) {
+		if (!s->showdesktop) {
+			s->nshowdesk = 0;
+			struct polaris_workspace *ws = &s->workspaces[s->current_workspace];
+			struct polaris_toplevel *t;
+			wl_list_for_each_reverse(t, &ws->windows, ws_link) {
+				if (s->nshowdesk >= (int)(sizeof(s->showdesk_ids) / sizeof(s->showdesk_ids[0])))
+					break;
+				if (!t->mapped || t->minimized || t->is_bar || t->is_launcher ||
+					t->is_panel || t->is_desktop || t->override_redirect)
+					continue;
+				s->showdesk_ids[s->nshowdesk++] = t->id;
+			}
+		}
+		s->showdesktop = true;
+		for (int i = 0; i < s->nshowdesk; i++) {
+			struct polaris_toplevel *t = server_toplevel_by_id(s, s->showdesk_ids[i]);
+			if (t && t->mapped && t->workspace == s->current_workspace && !t->minimized)
+				wm_toplevel_minimize(t, true);
+		}
+	} else {
+		s->showdesktop = false;
+		for (int i = s->nshowdesk - 1; i >= 0; i--) {
+			struct polaris_toplevel *t = server_toplevel_by_id(s, s->showdesk_ids[i]);
+			if (t && t->mapped && t->minimized && t->workspace == s->current_workspace)
+				wm_toplevel_minimize(t, false);
+		}
+		s->nshowdesk = 0;
+	}
+	server_notify_changed(s);
 }
 
 /* ------------------------------------------------------------------ interactive move/resize */

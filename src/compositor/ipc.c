@@ -164,7 +164,7 @@ char *ipc_state_json(struct polaris_server *s) {
 	bool first = true;
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link) {
-		if (!t->mapped || t->is_bar || t->is_launcher)
+		if (!t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 			continue;
 		if (!first)
 			strbuf_append(&sb, ",");
@@ -186,10 +186,14 @@ char *ipc_state_json(struct polaris_server *s) {
 		strbuf_appendf(&sb, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"scale\":%.2f}",
 			ob.x, ob.y, ob.width, ob.height, (double)o->wlr_output->scale);
 	}
-	strbuf_appendf(&sb, "],\"bar\":{\"mapped\":%s,\"height\":%d,\"pid\":%d},",
-		s->bar_mapped ? "true" : "false", s->bar_height_px, (int)s->bar_pid);
+	strbuf_appendf(&sb, "],\"bar\":{\"mapped\":%s,\"height\":%d,\"pid\":%d,\"position\":\"%s\",\"alignment\":\"%s\"},",
+		s->bar_mapped ? "true" : "false", s->bar_height_px, (int)s->bar_pid,
+		s->config.bar_position, s->config.bar_alignment);
 	strbuf_append(&sb, "\"launcher_open\":");
 	strbuf_append(&sb, s->launcher_open ? "true" : "false");
+	strbuf_appendf(&sb, ",\"panel_open\":%s,\"panel_mode\":\"%s\",\"showdesktop\":%s",
+		s->panel_open ? "true" : "false", s->panel_mode,
+		s->showdesktop ? "true" : "false");
 	strbuf_append(&sb, ",\"pinned\":[");
 	for (int i = 0; i < s->pinned.count; i++) {
 		if (i)
@@ -217,7 +221,7 @@ char *ipc_windows_text(struct polaris_server *s) {
 	strbuf_init(&sb);
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link) {
-		if (!t->mapped || t->is_bar || t->is_launcher)
+		if (!t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 			continue;
 		struct wlr_box b = wm_toplevel_box(t);
 		char title[256];
@@ -247,7 +251,7 @@ static char *ipc_snapshot_text(struct polaris_server *s) {
 		s->workspaces[s->current_workspace].tiling ? 1 : 0);
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link) {
-		if (!t->mapped || t->is_bar || t->is_launcher)
+		if (!t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
 			continue;
 		char title[256];
 		sanitize_line_field(title, sizeof(title), t->title);
@@ -482,6 +486,11 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_reply(c, "bar %s height %d pid %d\n", s->bar_mapped ? "mapped" : "down",
 				s->bar_height_px, (int)s->bar_pid);
 			client_reply(c, "launcher %s\n", s->launcher_open ? "open" : "closed");
+			if (s->panel_open && s->panel_mode[0])
+				client_reply(c, "panel open mode %s\n", s->panel_mode);
+			else
+				client_reply(c, "panel %s\n", s->panel_open ? "open" : "closed");
+			client_reply(c, "showdesktop %s\n", s->showdesktop ? "on" : "off");
 			if (wins) {
 				client_write_raw(c, wins, strlen(wins));
 				free(wins);
@@ -506,7 +515,12 @@ static void handle_command(struct ipc_client *c, char *line) {
 		} else if (strcmp(cmd, "focus") == 0) {
 			if (t->workspace >= 0 && t->workspace != s->current_workspace)
 				wm_workspace_switch(s, t->workspace);
-			wm_focus(s, t);
+			/* Focusing a minimized window brings it back instead of focusing a
+			 * hidden surface. */
+			if (t->minimized)
+				wm_toplevel_minimize(t, false);
+			else
+				wm_focus(s, t);
 			client_ok(c);
 		} else if (strcmp(cmd, "close") == 0) {
 			wm_toplevel_close(t);
@@ -628,6 +642,63 @@ static void handle_command(struct ipc_client *c, char *line) {
 			return;
 		}
 		client_ok(c);
+	} else if (strcmp(cmd, "panel") == 0) {
+		const char *mode = argc > 1 ? argv[1] : "";
+		if (strcmp(mode, "close") == 0) {
+			server_close_panel(s);
+		} else if (strcmp(mode, "quicksettings") == 0 || strcmp(mode, "calendar") == 0) {
+			server_toggle_panel(s, mode);
+		} else {
+			client_err(c, "usage: panel quicksettings|calendar|close");
+			free(orig);
+			return;
+		}
+		client_ok(c);
+	} else if (strcmp(cmd, "showdesktop") == 0) {
+		bool want = !s->showdesktop;
+		if (argc > 1) {
+			if (strcmp(argv[1], "on") == 0)
+				want = true;
+			else if (strcmp(argv[1], "off") == 0)
+				want = false;
+			else if (strcmp(argv[1], "toggle") == 0)
+				want = !s->showdesktop;
+			else {
+				client_err(c, "usage: showdesktop [on|off|toggle]");
+				free(orig);
+				return;
+			}
+		}
+		wm_show_desktop(s, want);
+		client_ok(c);
+	} else if (strcmp(cmd, "pin-order") == 0) {
+		struct pinned_list next = {0};
+		bool valid = true;
+		for (int i = 1; i < argc; i++) {
+			if (pinned_index_of(&s->pinned, argv[i]) < 0 ||
+				pinned_index_of(&next, argv[i]) >= 0) {
+				valid = false;
+				break;
+			}
+			pinned_add(&next, argv[i]);
+		}
+		if (!valid || next.count != s->pinned.count) {
+			pinned_list_free(&next);
+			client_err(c, "pin-order needs every pinned id exactly once");
+			free(orig);
+			return;
+		}
+		struct pinned_list old = s->pinned;
+		s->pinned = next;
+		if (!pinned_save(&s->pinned)) {
+			pinned_list_free(&s->pinned);
+			s->pinned = old;
+			client_err(c, "cannot save pins");
+		} else {
+			pinned_list_free(&old);
+			server_notify_changed(s);
+			client_ok(c);
+		}
 	} else if (strcmp(cmd, "reload") == 0) {
 		server_reload(s);
 		client_ok(c);
@@ -656,7 +727,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 			char *val = xstrdup(tail ? tail : "");
 			char *trimmed = trim_inplace(val);
 			if (!pconfig_apply_kv(&s->config, argv[1], trimmed)) {
-				client_err(c, "unknown config key");
+				client_err(c, "unknown config key or invalid value");
 			} else {
 				if (s->config_path)
 					pconfig_write_key(s->config_path, argv[1], trimmed);

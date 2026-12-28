@@ -21,6 +21,7 @@
 #include <strings.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #define BAR_MAX_WINDOWS 128
 #define BAR_MAX_PINS 40
@@ -50,8 +51,23 @@ struct bar_hit {
 enum {
 	HIT_NONE = 0,
 	HIT_START,
-	HIT_PIN,
-	HIT_WINDOW,
+	HIT_APP,
+	HIT_CLOCK,
+	HIT_TRAY,
+	HIT_NOTIF,
+	HIT_SHOWDESK,
+};
+
+struct bar_item {
+	int kind;          /* 0 = pinned app, 1 = running window that is not pinned */
+	int index;         /* pin index or window index */
+	double x, y, w, h;
+	char label[192];   /* tooltip text */
+	char badge[8];     /* letter(s) drawn in the icon tile */
+	bool running;
+	bool active;
+	bool minimized;
+	bool other_ws;
 };
 
 struct bar_state {
@@ -99,6 +115,24 @@ struct bar_state {
 
 	struct bar_hit hits[BAR_MAX_HITS];
 	int nhits;
+	struct bar_item items[BAR_MAX_PINS + BAR_MAX_WINDOWS];
+	int nitems;
+
+	/* Pin button slots from the last painted frame (for drag reordering). */
+	double pin_slot_x[BAR_MAX_PINS];
+	double pin_slot_w[BAR_MAX_PINS];
+	int npin_slots;
+
+	/* Hover tooltip and drag-to-reorder state. */
+	int hover_type;
+	int hover_index;
+	int drag_pin;
+	bool drag_active;
+	double drag_start_x;
+	double drag_x;
+
+	time_t config_mtime;
+	int64_t next_config_check;
 };
 
 static int64_t now_ms(void) {
@@ -611,6 +645,31 @@ static void clock_update(struct bar_state *st) {
 
 /* ------------------------------------------------------------------ drawing */
 
+static double ui_scale_of(const struct bar_state *st) {
+	double sc = st->config.ui_scale;
+	if (sc < 0.75)
+		sc = 0.75;
+	if (sc > 2.0)
+		sc = 2.0;
+	return sc;
+}
+
+static bool bar_is_top(const struct bar_state *st) {
+	return strcmp(st->config.bar_position, "top") == 0;
+}
+
+static int bar_tip_px(const struct bar_state *st) {
+	double sc = st->config.ui_scale;
+	if (sc < 0.5)
+		sc = 0.5;
+	if (sc > 2.0)
+		sc = 2.0;
+	int t = (int)lround(28.0 * sc);
+	if (t < 12)
+		t = 12;
+	return t;
+}
+
 static void add_hit(struct bar_state *st, double x, double y, double w, double h,
 		int type, int index) {
 	if (st->nhits >= BAR_MAX_HITS)
@@ -624,188 +683,462 @@ static void add_hit(struct bar_state *st, double x, double y, double w, double h
 	hit->index = index;
 }
 
+static int hit_at(struct bar_state *st, double x, double y) {
+	for (int i = st->nhits - 1; i >= 0; i--) {
+		struct bar_hit *h = &st->hits[i];
+		if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h)
+			return i;
+	}
+	return -1;
+}
+
+static const struct bar_hit *find_hit(const struct bar_state *st, int type, int index) {
+	for (int i = 0; i < st->nhits; i++) {
+		const struct bar_hit *h = &st->hits[i];
+		if (h->type == type && (type != HIT_APP || h->index == index))
+			return h;
+	}
+	return NULL;
+}
+
+static void first_badge_char(const char *s, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return;
+	out[0] = 0;
+	if (!s)
+		return;
+	for (const char *p = s; *p; p++) {
+		unsigned char c = (unsigned char)*p;
+		if (isalnum(c)) {
+			out[0] = (char)toupper(c);
+			out[1] = 0;
+			return;
+		}
+	}
+	if (cap > 1) {
+		out[0] = '?';
+		out[1] = 0;
+	}
+}
+
+/* Bounded copies that never trigger -Wrestrict when source and destination are
+ * both members of the same bar_state object. */
+static void copy_label(char *dst, size_t cap, const char *src) {
+	if (!dst || cap == 0)
+		return;
+	if (!src)
+		src = "";
+	size_t n = strlen(src);
+	if (n >= cap)
+		n = cap - 1;
+	if (n)
+		memmove(dst, src, n);
+	dst[n] = 0;
+}
+
+static void join_label(char *dst, size_t cap, const char *a, const char *sep, const char *b) {
+	if (!dst || cap == 0)
+		return;
+	size_t used = 0;
+	for (int part = 0; part < 3; part++) {
+		const char *s = part == 0 ? a : part == 1 ? sep : b;
+		if (!s)
+			continue;
+		size_t n = strlen(s);
+		if (used + n >= cap)
+			n = cap - 1 - used;
+		if (n) {
+			memmove(dst + used, s, n);
+			used += n;
+		}
+	}
+	dst[used] = 0;
+}
+
+/* Collects pinned apps (in pin order) followed by unpinned windows on the current
+ * workspace. Fills tooltip labels, badge letters and running/active state. */
+static void collect_items(struct bar_state *st) {
+	int max = BAR_MAX_PINS + BAR_MAX_WINDOWS;
+	st->nitems = 0;
+	for (int i = 0; i < st->npins && st->nitems < max; i++) {
+		struct bar_item *it = &st->items[st->nitems];
+		memset(it, 0, sizeof(*it));
+		it->kind = 0;
+		it->index = i;
+		char name[128];
+		pin_label(st, st->pins[i], name, sizeof(name));
+		copy_label(it->label, sizeof(it->label), name);
+		first_badge_char(name, it->badge, sizeof(it->badge));
+		bool any = false, any_unmin = false, active = false;
+		char active_title[BAR_TITLE_LEN];
+		active_title[0] = 0;
+		for (int wi = 0; wi < st->nwindows; wi++) {
+			struct bar_window *w = &st->windows[wi];
+			if (!app_matches_desktop(st->pins[i], w->app_id))
+				continue;
+			any = true;
+			if (!w->minimized)
+				any_unmin = true;
+			if (w->active) {
+				active = true;
+				copy_label(active_title, sizeof(active_title), w->title);
+			}
+		}
+		it->running = any;
+		it->active = active;
+		it->minimized = any && !any_unmin;
+		if (active && active_title[0])
+			join_label(it->label, sizeof(it->label), name, " \xe2\x80\x94 ", active_title);
+		st->nitems++;
+	}
+	for (int wi = 0; wi < st->nwindows && st->nitems < max; wi++) {
+		struct bar_window *w = &st->windows[wi];
+		if (w->ws != st->ws)
+			continue;
+		bool pinned = false;
+		for (int pi = 0; pi < st->npins; pi++) {
+			if (app_matches_desktop(st->pins[pi], w->app_id)) {
+				pinned = true;
+				break;
+			}
+		}
+		if (pinned)
+			continue;
+		struct bar_item *it = &st->items[st->nitems];
+		memset(it, 0, sizeof(*it));
+		it->kind = 1;
+		it->index = wi;
+		it->running = true;
+		it->active = w->active;
+		it->minimized = w->minimized;
+		if (w->title[0])
+			copy_label(it->label, sizeof(it->label), w->title);
+		else if (w->app_id[0])
+			copy_label(it->label, sizeof(it->label), w->app_id);
+		else
+			copy_label(it->label, sizeof(it->label), "(untitled)");
+		first_badge_char(w->app_id[0] ? w->app_id : it->label, it->badge, sizeof(it->badge));
+		st->nitems++;
+	}
+}
+
 static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
 	(void)app;
 	struct bar_state *st = user;
 	st->nhits = 0;
+	st->npin_slots = 0;
 	if (width <= 0 || height <= 0)
 		return;
-	double sc = st->config.ui_scale;
-	if (sc < 0.75)
-		sc = 0.75;
-	if (sc > 2.0)
-		sc = 2.0;
+	double sc = ui_scale_of(st);
 	const char *font = st->config.font[0] ? st->config.font : "Sans 10";
-	const double two_pi = 6.28318530717958647692;
-	double pad = 6.0 * sc;
+	int tip = bar_tip_px(st);
+	int bar_h = height - tip;
+	if (bar_h < 8) {
+		bar_h = height;
+		tip = 0;
+	}
+	bool top = bar_is_top(st);
+	double y0 = top ? 0.0 : (double)tip;
+	double strip_top = y0;
+	double strip_bot = y0 + bar_h;
+	double cy = strip_top + bar_h / 2.0;
+	double pad = 8.0 * sc;
 	double gap = 4.0 * sc;
 
-	/* Background and bottom border. */
+	/* Taskbar strip: background and a hairline on the edge facing the windows. */
 	pui_rgba(cr, st->theme.bg);
-	cairo_rectangle(cr, 0, 0, width, height);
+	cairo_rectangle(cr, 0, strip_top, width, bar_h);
 	cairo_fill(cr);
 	double border = 1.0 * sc;
 	pui_rgba(cr, st->theme.border);
-	cairo_rectangle(cr, 0, height - border, width, border);
+	if (top)
+		cairo_rectangle(cr, 0, strip_bot - border, width, border);
+	else
+		cairo_rectangle(cr, 0, strip_top, width, border);
 	cairo_fill(cr);
 
 	double right_edge = width - pad;
 
-	/* Clock on the far right. */
-	double clock_w = pui_text_width(cr, font, sc, "00:00");
-	if (st->clock_str[0])
-		clock_w = pui_text_width(cr, font, sc, st->clock_str);
-	if (clock_w < 28.0 * sc)
-		clock_w = 28.0 * sc;
+	/* Show desktop: a slim strip at the far right. */
+	double sd_w = fmax(10.0 * sc, 8.0);
+	double sd_x = width - sd_w;
+	bool hov_sd = st->hover_type == HIT_SHOWDESK;
+	if (hov_sd) {
+		pui_rgba(cr, st->theme.bg_alt);
+		cairo_rectangle(cr, sd_x, strip_top + border, sd_w, bar_h - 2.0 * border);
+		cairo_fill(cr);
+	}
+	pui_rgba(cr, hov_sd ? st->theme.accent : st->theme.border);
+	double hw = 2.0 * sc, hh = fmin(14.0 * sc, bar_h * 0.45);
+	pui_rrect(cr, sd_x + (sd_w - hw) / 2.0, cy - hh / 2.0, hw, hh, hw / 2.0);
+	cairo_fill(cr);
+	add_hit(st, sd_x, strip_top, sd_w, bar_h, HIT_SHOWDESK, 0);
+	right_edge = sd_x - pad;
+
+	/* Clock (opens the calendar panel). */
+	const char *clock_txt = st->clock_str[0] ? st->clock_str : "--:--";
+	double ctw = pui_text_width(cr, font, sc, clock_txt);
+	double clock_w = ctw + 18.0 * sc;
+	if (clock_w < 46.0 * sc)
+		clock_w = 46.0 * sc;
 	double clock_x = right_edge - clock_w;
-	pui_draw_text(cr, font, sc, st->clock_str, clock_x, 0, clock_w, height,
-		st->theme.fg, 2, false);
-	right_edge = clock_x - pad;
-
-	/* Status items to the left of the clock, right to left. */
-	const char *items[3];
-	int nitems = 0;
-	if (st->bat[0])
-		items[nitems++] = st->bat;
-	if (st->net[0])
-		items[nitems++] = st->net;
-	if (st->vol[0])
-		items[nitems++] = st->vol;
-	for (int i = 0; i < nitems; i++) {
-		double tw = pui_text_width(cr, font, sc, items[i]);
-		if (tw <= 0)
-			continue;
-		double ix = right_edge - tw;
-		if (ix < pad)
-			break;
-		pui_draw_text(cr, font, sc, items[i], ix, 0, tw, height,
-			st->theme.fg_dim, 0, false);
-		right_edge = ix - gap * 2.0;
-	}
-	if (st->notif_count > 0) {
-		char label[192];
-		snprintf(label, sizeof(label), "%d  %s", st->notif_count, st->notif_title);
-		double maxw = 240.0 * sc;
-		double tw = pui_text_width(cr, font, sc, label);
-		if (tw > maxw)
-			tw = maxw;
-		double nx = right_edge - tw;
-		if (nx > pad) {
-			pui_draw_text(cr, font, sc, label, nx, 0, tw, height,
-				st->theme.accent, 2, true);
-			right_edge = nx - gap * 2.0;
-		}
-	}
-	double right_start = right_edge - pad;
-	if (right_start < width * 0.45)
-		right_start = width * 0.45;
-
-	/* Start button. */
-	double x = pad * 0.5;
-	double btn_h = height - 8.0 * sc;
-	if (btn_h < 8)
-		btn_h = height - 2;
-	double btn_y = (height - btn_h) / 2.0;
-	double start_tw = pui_text_width(cr, font, sc, "Polaris");
-	double start_w = start_tw + 12.0 * sc;
-	pui_rgba(cr, st->theme.bg_alt);
-	pui_rrect(cr, x, btn_y, start_w, btn_h, 4.0 * sc);
-	cairo_fill(cr);
-	pui_rgba(cr, st->theme.accent);
-	pui_rrect(cr, x, btn_y, 2.5 * sc, btn_h, 1.25 * sc);
-	cairo_fill(cr);
-	pui_draw_text(cr, font, sc, "Polaris", x + 6.0 * sc, 0, start_w - 6.0 * sc,
-		height, st->theme.accent, 1, false);
-	add_hit(st, x, 0, start_w, height, HIT_START, 0);
-	x += start_w + gap * 1.5;
-
-	/* Pinned applications. */
-	for (int i = 0; i < st->npins; i++) {
-		char label[128];
-		pin_label(st, st->pins[i], label, sizeof(label));
-		if (!label[0])
-			continue;
-		double maxw = 110.0 * sc;
-		if (pui_text_width(cr, font, sc, label) > maxw) {
-			char shortlbl[128];
-			pui_ellipsize(cr, font, sc, label, maxw, shortlbl, sizeof(shortlbl));
-			snprintf(label, sizeof(label), "%s", shortlbl);
-		}
-		double tw = pui_text_width(cr, font, sc, label);
-		double item_w = tw + 10.0 * sc;
-		if (x + item_w > right_start)
-			break;
-		bool running = false;
-		bool active_match = false;
-		for (int wi = 0; wi < st->nwindows; wi++) {
-			if (app_matches_desktop(st->pins[i], st->windows[wi].app_id)) {
-				running = true;
-				if (st->windows[wi].active)
-					active_match = true;
-			}
-		}
-		uint32_t color = active_match ? st->theme.accent : (running ? st->theme.fg : st->theme.fg_dim);
-		pui_draw_text(cr, font, sc, label, x + 5.0 * sc, 0, tw, height, color, 0, false);
-		if (running) {
-			pui_rgba(cr, active_match ? st->theme.accent : st->theme.fg_dim);
-			double dot = 2.5 * sc;
-			double dx = x + 5.0 * sc + tw / 2.0;
-			cairo_arc(cr, dx, height - 4.5 * sc, dot, 0, two_pi);
+	if (clock_x > width * 0.35) {
+		if (st->hover_type == HIT_CLOCK) {
+			pui_rgba(cr, st->theme.bg_alt);
+			pui_rrect(cr, clock_x, strip_top + 4.0 * sc, clock_w, bar_h - 8.0 * sc, 6.0 * sc);
 			cairo_fill(cr);
 		}
-		add_hit(st, x, 0, item_w, height, HIT_PIN, i);
-		x += item_w + gap * 0.5;
+		pui_draw_text(cr, font, sc, clock_txt, clock_x, strip_top, clock_w, bar_h,
+			st->hover_type == HIT_CLOCK ? st->theme.fg : st->theme.fg, 2, false);
+		add_hit(st, clock_x, strip_top, clock_w, bar_h, HIT_CLOCK, 0);
+		right_edge = clock_x - gap * 0.5;
 	}
 
-	/* Window list filling the remaining space. */
-	double win_start = x + gap * 1.5;
-	double win_avail = right_start - win_start;
-	if (win_avail > 24.0 * sc && st->nwindows > 0) {
-		double wgap = 3.0 * sc;
-		double slot = (win_avail - wgap * (st->nwindows - 1)) / st->nwindows;
-		double min_w = 36.0 * sc;
-		double max_w = 220.0 * sc;
-		if (slot > max_w)
-			slot = max_w;
-		if (slot < min_w)
-			slot = min_w;
-		double wx = win_start;
-		for (int i = 0; i < st->nwindows; i++) {
-			if (wx + 1 > width - pad)
-				break;
-			struct bar_window *w = &st->windows[i];
-			bool other = w->ws != st->ws;
-			char full[BAR_TITLE_LEN + 32];
-			const char *title = w->title[0] ? w->title : (w->app_id[0] ? w->app_id : "(untitled)");
-			if (other)
-				snprintf(full, sizeof(full), "[%d] %s", w->ws + 1, title);
-			else
-				snprintf(full, sizeof(full), "%s", title);
-			double inner_w = slot - 8.0 * sc;
-			if (inner_w < 4.0)
-				inner_w = slot;
-			char display[512];
-			pui_ellipsize(cr, font, sc, full, inner_w, display, sizeof(display));
-			double draw_w = slot;
-			if (wx + draw_w > right_start - gap)
-				draw_w = right_start - gap - wx;
-			if (draw_w < 20.0 * sc)
-				break;
-			if (w->active) {
-				pui_rgba(cr, st->theme.selection);
-				pui_rrect(cr, wx, btn_y, draw_w, btn_h, 4.0 * sc);
-				cairo_fill(cr);
+	/* Tray status items left of the clock (open quick settings). */
+	const char *tray_items[3];
+	int ntray = 0;
+	if (st->bat[0])
+		tray_items[ntray++] = st->bat;
+	if (st->net[0])
+		tray_items[ntray++] = st->net;
+	if (st->vol[0])
+		tray_items[ntray++] = st->vol;
+	for (int i = 0; i < ntray; i++) {
+		double tw = pui_text_width(cr, font, sc, tray_items[i]);
+		if (tw <= 0)
+			continue;
+		double iw = tw + 16.0 * sc;
+		double ix = right_edge - iw;
+		if (ix < width * 0.38)
+			break;
+		bool hov = st->hover_type == HIT_TRAY && st->hover_index == i;
+		if (hov) {
+			pui_rgba(cr, st->theme.bg_alt);
+			pui_rrect(cr, ix, strip_top + 4.0 * sc, iw, bar_h - 8.0 * sc, 6.0 * sc);
+			cairo_fill(cr);
+		}
+		pui_draw_text(cr, font, sc, tray_items[i], ix + 8.0 * sc, strip_top, tw, bar_h,
+			hov ? st->theme.fg : st->theme.fg_dim, 0, false);
+		add_hit(st, ix, strip_top, iw, bar_h, HIT_TRAY, i);
+		right_edge = ix - 2.0 * sc;
+	}
+
+	/* Notification counter / latest title (opens quick settings). */
+	if (st->notif_count > 0 && right_edge > width * 0.45) {
+		char label[192];
+		if (st->notif_title[0])
+			snprintf(label, sizeof(label), "%d  %s", st->notif_count, st->notif_title);
+		else
+			snprintf(label, sizeof(label), "%d", st->notif_count);
+		double maxw = 180.0 * sc;
+		char shortlbl[192];
+		pui_ellipsize(cr, font, sc, label, maxw - 18.0 * sc, shortlbl, sizeof(shortlbl));
+		double tw = pui_text_width(cr, font, sc, shortlbl) + 18.0 * sc;
+		double nx = right_edge - tw;
+		if (nx > width * 0.42) {
+			bool hov = st->hover_type == HIT_NOTIF;
+			double nh = bar_h - 10.0 * sc;
+			pui_rgba(cr, hov ? st->theme.accent : st->theme.selection);
+			pui_rrect(cr, nx, cy - nh / 2.0, tw, nh, nh / 2.0);
+			cairo_fill(cr);
+			pui_draw_text(cr, font, sc, shortlbl, nx + 9.0 * sc, strip_top, tw - 18.0 * sc, bar_h,
+				hov ? st->theme.bg : st->theme.fg, 2, false);
+			add_hit(st, nx, strip_top, tw, bar_h, HIT_NOTIF, 0);
+			right_edge = nx - gap;
+		}
+	}
+	double cluster_limit = right_edge - gap * 2.0;
+	if (cluster_limit < width * 0.4)
+		cluster_limit = width * 0.4;
+
+	/* Centred (or left/right) cluster: start button followed by app buttons. */
+	collect_items(st);
+	double btn_h = bar_h - 6.0 * sc;
+	if (btn_h > 34.0 * sc)
+		btn_h = 34.0 * sc;
+	if (btn_h < 12.0)
+		btn_h = bar_h - 2.0;
+	double btn_y = cy - btn_h / 2.0;
+	double start_w = btn_h + 16.0 * sc;
+	double app_w = btn_h + 16.0 * sc;
+	double bgap = 4.0 * sc;
+	double cluster_w = start_w;
+	int fit = 0;
+	for (int i = 0; i < st->nitems; i++) {
+		if (cluster_w + bgap + app_w > cluster_limit - pad)
+			break;
+		cluster_w += bgap + app_w;
+		fit++;
+	}
+	double cluster_x;
+	if (strcmp(st->config.bar_alignment, "left") == 0)
+		cluster_x = pad;
+	else if (strcmp(st->config.bar_alignment, "right") == 0)
+		cluster_x = cluster_limit - cluster_w;
+	else
+		cluster_x = (width - cluster_w) / 2.0;
+	if (cluster_x < pad)
+		cluster_x = pad;
+	if (cluster_x + cluster_w > cluster_limit)
+		cluster_x = pad;
+
+	/* Start button: four rounded tiles in the accent colour. */
+	double sx = cluster_x;
+	bool hov_start = st->hover_type == HIT_START;
+	if (hov_start) {
+		pui_rgba(cr, st->theme.bg_alt);
+		pui_rrect(cr, sx, btn_y, start_w, btn_h, 6.0 * sc);
+		cairo_fill(cr);
+	}
+	double sq = btn_h * 0.34;
+	double ig = fmax(1.5 * sc, sq * 0.20);
+	double total = 2.0 * sq + ig;
+	double ox = sx + (start_w - total) / 2.0;
+	double oy = cy - total / 2.0;
+	pui_rgba(cr, st->theme.accent);
+	for (int r = 0; r < 2; r++) {
+		for (int c = 0; c < 2; c++) {
+			pui_rrect(cr, ox + c * (sq + ig), oy + r * (sq + ig), sq, sq, sq * 0.24);
+			cairo_fill(cr);
+		}
+	}
+	add_hit(st, sx, strip_top, start_w, bar_h, HIT_START, 0);
+
+	double ax = sx + start_w;
+	for (int i = 0; i < fit; i++) {
+		struct bar_item *it = &st->items[i];
+		ax += bgap;
+		double bx = ax, by = btn_y, bw = app_w, bh = btn_h;
+		it->x = bx;
+		it->y = by;
+		it->w = bw;
+		it->h = bh;
+		bool hov = st->hover_type == HIT_APP && st->hover_index == i;
+		bool dragging = st->drag_pin >= 0 && st->drag_active && it->kind == 0 && it->index == st->drag_pin;
+		if (it->kind == 0 && st->npin_slots < BAR_MAX_PINS) {
+			st->pin_slot_x[st->npin_slots] = bx;
+			st->pin_slot_w[st->npin_slots] = bw;
+			st->npin_slots++;
+		}
+		if (it->active || hov) {
+			pui_rgba(cr, it->active ? st->theme.selection : st->theme.bg_alt);
+			pui_rrect(cr, bx, by, bw, bh, 6.0 * sc);
+			cairo_fill(cr);
+		}
+		/* Letter badge tile. */
+		double tile = fmin(bh * 0.62, bw * 0.62);
+		double tx = bx + (bw - tile) / 2.0;
+		double ty = cy - tile / 2.0;
+		double dim = (it->minimized || it->other_ws) ? 0.55 : (dragging ? 0.4 : 1.0);
+		uint32_t bcol = it->active ? st->theme.accent : st->theme.border;
+		double br, bg, bb, ba;
+		ptheme_rgba(bcol, &br, &bg, &bb, &ba);
+		cairo_set_source_rgba(cr, br, bg, bb, ba * (it->active ? 0.30 : 0.75) * dim);
+		pui_rrect(cr, tx, ty, tile, tile, tile * 0.24);
+		cairo_fill(cr);
+		if (it->active) {
+			ptheme_rgba(st->theme.accent, &br, &bg, &bb, &ba);
+			cairo_set_source_rgba(cr, br, bg, bb, 0.9 * dim);
+			cairo_set_line_width(cr, 1.2 * sc);
+			pui_rrect(cr, tx, ty, tile, tile, tile * 0.24);
+			cairo_stroke(cr);
+		}
+		uint32_t fcol = it->active ? st->theme.accent : (it->minimized || it->other_ws ? st->theme.fg_dim : st->theme.fg);
+		pui_draw_text(cr, font, sc, it->badge, tx, ty, tile, tile, fcol, 2, false);
+
+		/* Running indicator: accent pill when active, small dim dash otherwise. */
+		if (it->running) {
+			double iw = it->active ? 14.0 * sc : 5.0 * sc;
+			double ih = 2.5 * sc;
+			if (it->active)
 				pui_rgba(cr, st->theme.accent);
-				double ul = 2.0 * sc;
-				pui_rrect(cr, wx + 4.0 * sc, height - ul - 1.0 * sc, draw_w - 8.0 * sc, ul, 1.0 * sc);
-				cairo_fill(cr);
+			else {
+				double r, g, b, a;
+				ptheme_rgba(st->theme.fg_dim, &r, &g, &b, &a);
+				cairo_set_source_rgba(cr, r, g, b, a * 0.85);
 			}
-			uint32_t color = w->active ? st->theme.fg :
-				(w->minimized || other) ? st->theme.fg_dim : st->theme.fg;
-			pui_draw_text(cr, font, sc, display, wx + 4.0 * sc, 0, inner_w, height,
-				color, 0, false);
-			add_hit(st, wx, 0, draw_w, height, HIT_WINDOW, i);
-			wx += slot + wgap;
+			pui_rrect(cr, bx + (bw - iw) / 2.0, strip_bot - ih - 2.5 * sc, iw, ih, ih / 2.0);
+			cairo_fill(cr);
+		}
+		add_hit(st, bx, strip_top, bw, bar_h, HIT_APP, i);
+		ax += app_w;
+	}
+
+	/* Drag reorder insertion marker. */
+	if (st->drag_pin >= 0 && st->drag_active && st->npin_slots > 0) {
+		double ix = -1;
+		for (int i = 0; i < st->npin_slots; i++) {
+			if (i == st->drag_pin)
+				continue;
+			double cx = st->pin_slot_x[i] + st->pin_slot_w[i] / 2.0;
+			if (st->drag_x <= cx) {
+				ix = st->pin_slot_x[i] - bgap / 2.0;
+				break;
+			}
+		}
+		if (ix < 0) {
+			double lx = -1;
+			for (int i = 0; i < st->npin_slots; i++)
+				if (i != st->drag_pin)
+					lx = st->pin_slot_x[i] + st->pin_slot_w[i];
+			if (lx >= 0)
+				ix = lx + bgap / 2.0;
+		}
+		if (ix >= 0) {
+			pui_rgba(cr, st->theme.accent);
+			pui_rrect(cr, ix - 1.5 * sc, btn_y, 3.0 * sc, btn_h, 1.5 * sc);
+			cairo_fill(cr);
+		}
+	}
+
+	/* Hover tooltip in the transparent tip strip. */
+	if (tip > 0 && st->drag_pin < 0 && st->hover_type != HIT_NONE) {
+		const struct bar_hit *h = st->hover_type == HIT_APP
+			? find_hit(st, HIT_APP, st->hover_index)
+			: find_hit(st, st->hover_type, 0);
+		const char *text = NULL;
+		char tbuf[48];
+		if (h) {
+			switch (h->type) {
+			case HIT_START: text = "Start"; break;
+			case HIT_APP:
+				if (h->index >= 0 && h->index < st->nitems)
+					text = st->items[h->index].label;
+				break;
+			case HIT_CLOCK: text = "Calendar"; break;
+			case HIT_TRAY: text = "Quick settings"; break;
+			case HIT_NOTIF: text = "Notifications"; break;
+			case HIT_SHOWDESK: text = "Show desktop"; break;
+			default: break;
+			}
+		}
+		double th = tip - 8.0 * sc;
+		if (th < 14.0)
+			th = tip - 4.0;
+		if (text && *text && h && th >= 10.0) {
+			double ty = top ? (strip_bot + (tip - th) / 2.0) : ((tip - th) / 2.0);
+			double maxw = 320.0 * sc;
+			double tw = pui_text_width(cr, font, sc, text);
+			if (tw > maxw - 22.0 * sc)
+				tw = maxw - 22.0 * sc;
+			double pill_w = tw + 22.0 * sc;
+			double px = h->x + h->w / 2.0 - pill_w / 2.0;
+			if (px < pad)
+				px = pad;
+			if (px + pill_w > width - pad)
+				px = width - pad - pill_w;
+			pui_rgba(cr, st->theme.bg_alt);
+			pui_rrect(cr, px, ty, pill_w, th, th * 0.35);
+			cairo_fill(cr);
+			pui_rgba(cr, st->theme.border);
+			cairo_set_line_width(cr, 1.0 * sc);
+			pui_rrect(cr, px, ty, pill_w, th, th * 0.35);
+			cairo_stroke(cr);
+			if (tw > 4.0) {
+				pui_ellipsize(cr, font, sc, text, tw, tbuf, sizeof(tbuf));
+				pui_draw_text(cr, font, sc, tbuf, px + 11.0 * sc, ty, pill_w - 22.0 * sc, th,
+					st->theme.fg, 2, false);
+			}
 		}
 	}
 }
@@ -840,47 +1173,141 @@ static void activate_pin(struct bar_state *st, int idx) {
 		bar_ipc_cmd_fmt("spawn-desktop %s", id);
 }
 
+/* Commits a pin drag: reorders the pinned list, inserts the dragged pin where it was
+ * dropped and persists the new order through the compositor. */
+static void finish_pin_drag(struct bar_state *st, int from, double drop_x) {
+	if (from < 0 || from >= st->npins)
+		return;
+	int pos = 0;
+	for (int i = 0; i < st->npin_slots; i++) {
+		if (i == from)
+			continue;
+		double cx = st->pin_slot_x[i] + st->pin_slot_w[i] / 2.0;
+		if (drop_x > cx)
+			pos++;
+	}
+	if (pos == from)
+		return;
+	int order[BAR_MAX_PINS];
+	int n = 0;
+	for (int i = 0; i < st->npins; i++)
+		if (i != from)
+			order[n++] = i;
+	if (pos > n)
+		pos = n;
+	for (int i = n; i > pos; i--)
+		order[i] = order[i - 1];
+	order[pos] = from;
+	struct strbuf sb;
+	strbuf_init(&sb);
+	strbuf_append(&sb, "pin-order");
+	for (int i = 0; i < n + 1; i++) {
+		strbuf_append_ch(&sb, ' ');
+		strbuf_append(&sb, st->pins[order[i]]);
+	}
+	if (sb.data)
+		bar_ipc_cmd(sb.data);
+	strbuf_free(&sb);
+}
+
+static void bar_pointer_motion(struct pui_app *app, double px, double py, void *user) {
+	(void)app;
+	struct bar_state *st = user;
+	if (st->drag_pin >= 0) {
+		double sc = ui_scale_of(st);
+		if (!st->drag_active && fabs(px - st->drag_start_x) > 8.0 * sc)
+			st->drag_active = true;
+		if (st->drag_active) {
+			st->drag_x = px;
+			pui_app_request_redraw(st->app);
+		}
+		return;
+	}
+	int idx = hit_at(st, px, py);
+	int type = idx >= 0 ? st->hits[idx].type : HIT_NONE;
+	int index = idx >= 0 ? st->hits[idx].index : 0;
+	bool changed = type != st->hover_type || (type == HIT_APP && index != st->hover_index);
+	if (changed) {
+		st->hover_type = type;
+		st->hover_index = index;
+		pui_app_request_redraw(st->app);
+	}
+}
+
+static void bar_pointer_leave(struct pui_app *app, void *user) {
+	struct bar_state *st = user;
+	if (st->drag_pin >= 0)
+		return;
+	if (st->hover_type != HIT_NONE) {
+		st->hover_type = HIT_NONE;
+		st->hover_index = 0;
+		pui_app_request_redraw(app);
+	}
+}
+
 static void bar_pointer_button(struct pui_app *app, double px, double py,
 		uint32_t button, bool pressed, void *user) {
 	(void)app;
 	struct bar_state *st = user;
-	if (!pressed)
-		return;
-	int found = -1;
-	for (int i = st->nhits - 1; i >= 0; i--) {
-		struct bar_hit *h = &st->hits[i];
-		if (px >= h->x && px < h->x + h->w && py >= h->y && py < h->y + h->h) {
-			found = i;
-			break;
-		}
-	}
-	if (found < 0)
-		return;
-	struct bar_hit *h = &st->hits[found];
-	if (h->type == HIT_START) {
-		if (button == BTN_LEFT)
-			bar_ipc_cmd("launcher menu");
-	} else if (h->type == HIT_PIN) {
-		if (h->index < 0 || h->index >= st->npins)
-			return;
-		if (button == BTN_LEFT)
-			activate_pin(st, h->index);
-		else if (button == BTN_RIGHT)
-			bar_ipc_cmd_fmt("unpin %s", st->pins[h->index]);
-		else if (button == BTN_MIDDLE)
-			bar_ipc_cmd_fmt("spawn-desktop %s", st->pins[h->index]);
-	} else if (h->type == HIT_WINDOW) {
-		if (h->index < 0 || h->index >= st->nwindows)
-			return;
-		struct bar_window *w = &st->windows[h->index];
-		if (button == BTN_LEFT) {
-			if (w->active)
-				bar_ipc_cmd_fmt("minimize %d", w->id);
+	if (!pressed) {
+		if (button == BTN_LEFT && st->drag_pin >= 0) {
+			int from = st->drag_pin;
+			bool was_drag = st->drag_active;
+			double drop_x = st->drag_x;
+			st->drag_pin = -1;
+			st->drag_active = false;
+			if (was_drag)
+				finish_pin_drag(st, from, drop_x);
 			else
-				bar_ipc_cmd_fmt("focus %d", w->id);
-		} else if (button == BTN_MIDDLE) {
-			bar_ipc_cmd_fmt("close %d", w->id);
+				activate_pin(st, from);
+			pui_app_request_redraw(st->app);
 		}
+		return;
+	}
+	int idx = hit_at(st, px, py);
+	if (idx < 0)
+		return;
+	struct bar_hit *h = &st->hits[idx];
+	if (h->type == HIT_APP) {
+		if (h->index < 0 || h->index >= st->nitems)
+			return;
+		struct bar_item *it = &st->items[h->index];
+		if (it->kind == 0) {
+			/* Pinned app: left press may turn into a drag reorder. */
+			if (button == BTN_LEFT) {
+				st->drag_pin = it->index;
+				st->drag_active = false;
+				st->drag_start_x = px;
+				st->drag_x = px;
+			} else if (button == BTN_RIGHT) {
+				bar_ipc_cmd_fmt("unpin %s", st->pins[it->index]);
+			} else if (button == BTN_MIDDLE) {
+				bar_ipc_cmd_fmt("spawn-desktop %s", st->pins[it->index]);
+			}
+		} else {
+			if (it->index < 0 || it->index >= st->nwindows)
+				return;
+			struct bar_window *w = &st->windows[it->index];
+			if (button == BTN_LEFT || button == BTN_RIGHT) {
+				if (w->active)
+					bar_ipc_cmd_fmt("minimize %d", w->id);
+				else
+					bar_ipc_cmd_fmt("focus %d", w->id);
+			} else if (button == BTN_MIDDLE) {
+				bar_ipc_cmd_fmt("close %d", w->id);
+			}
+		}
+		return;
+	}
+	if (button != BTN_LEFT)
+		return;
+	switch (h->type) {
+	case HIT_START: bar_ipc_cmd("launcher menu"); break;
+	case HIT_CLOCK: bar_ipc_cmd("panel calendar"); break;
+	case HIT_TRAY:
+	case HIT_NOTIF: bar_ipc_cmd("panel quicksettings"); break;
+	case HIT_SHOWDESK: bar_ipc_cmd("showdesktop"); break;
+	default: break;
 	}
 }
 
@@ -889,13 +1316,52 @@ static void bar_closed(struct pui_app *app, void *user) {
 	(void)user;
 }
 
+static void bar_configure(struct pui_app *app, int width, int height, void *user) {
+	struct bar_state *st = user;
+	int tip = bar_tip_px(st);
+	int bar_h = height - tip;
+	if (bar_h < 8) {
+		tip = 0;
+		bar_h = height;
+	}
+	int y0 = bar_is_top(st) ? 0 : tip;
+	pui_app_set_input_rect(app, 0, y0, width, bar_h > 0 ? bar_h : 1);
+}
+
 static const struct pui_callbacks bar_callbacks = {
 	.draw = draw_bar,
+	.pointer_motion = bar_pointer_motion,
 	.pointer_button = bar_pointer_button,
+	.pointer_leave = bar_pointer_leave,
+	.configure = bar_configure,
 	.closed = bar_closed,
 };
 
 /* ------------------------------------------------------------------ main */
+
+static time_t config_mtime_of(const char *path) {
+	if (!path)
+		return 0;
+	struct stat sb;
+	if (stat(path, &sb) != 0)
+		return 0;
+	return sb.st_mtime;
+}
+
+static void config_check(struct bar_state *st, int64_t now) {
+	if (now < st->next_config_check)
+		return;
+	st->next_config_check = now + 2000;
+	time_t mt = config_mtime_of(st->config_path);
+	if (mt == st->config_mtime)
+		return;
+	st->config_mtime = mt;
+	reload_config(st);
+	if (st->app) {
+		bar_configure(st->app, pui_app_width(st->app), pui_app_height(st->app), st);
+		pui_app_request_redraw(st->app);
+	}
+}
 
 int main(int argc, char **argv) {
 	for (int i = 1; i < argc; i++) {
@@ -913,10 +1379,12 @@ int main(int argc, char **argv) {
 	st->config_path = dir ? path_join(dir, "config") : NULL;
 	free(dir);
 	reload_config(st);
+	st->config_mtime = config_mtime_of(st->config_path);
+	st->next_config_check = now_ms() + 2000;
 	clock_update(st);
 	status_refresh(st);
 	st->next_status_at = now_ms() + 5000;
-	int pref_h = st->config.bar_height > 0 ? st->config.bar_height : 28;
+	int pref_h = (st->config.bar_height > 0 ? st->config.bar_height : 32) + bar_tip_px(st);
 	st->app = pui_app_create("polaris-bar", "Polaris Bar", 1024, pref_h,
 		&bar_callbacks, st);
 	if (!st->app) {
@@ -929,11 +1397,11 @@ int main(int argc, char **argv) {
 	while (!pui_app_should_quit(st->app)) {
 		clock_update(st);
 		int64_t now = now_ms();
+		config_check(st, now);
 		if (st->ipc_fd < 0 && now >= st->ipc_retry_at) {
 			ipc_sub_connect(st);
-			if (st->ipc_fd < 0) {
+			if (st->ipc_fd < 0)
 				st->ipc_retry_at = now + 1000;
-			}
 		}
 		now = now_ms();
 		if (now >= st->next_status_at) {
@@ -947,6 +1415,9 @@ int main(int argc, char **argv) {
 		int64_t status_in = st->next_status_at - now;
 		if (status_in < timeout)
 			timeout = status_in;
+		int64_t cfg_in = st->next_config_check - now;
+		if (cfg_in < timeout)
+			timeout = cfg_in;
 		if (st->ipc_fd < 0) {
 			int64_t r = st->ipc_retry_at - now;
 			if (r < timeout)

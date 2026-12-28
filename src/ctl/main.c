@@ -17,7 +17,8 @@ static void usage(FILE *f) {
 		"  --version     print version\n"
 		"Commands: version, status, windows, focus, close, spawn, spawn-desktop, snap,\n"
 		"  maximize, fullscreen, minimize, restore, float, tile, move, resize,\n"
-		"  workspace, movetoworkspace, tiling, switch, launcher, reload, quit,\n"
+		"  workspace, movetoworkspace, tiling, switch, launcher, panel, showdesktop,\n"
+		"  pin, unpin, pinned, pin-order, reload, quit,\n"
 		"  screenshot, set-config, subscribe, notify, notifications, notifications-clear,\n"
 		"  clipboard, clipboard-clear, power <logout|suspend|reboot|poweroff> --yes\n");
 }

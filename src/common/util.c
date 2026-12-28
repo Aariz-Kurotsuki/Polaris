@@ -435,9 +435,15 @@ void sanitize_line_field(char *dst, size_t cap, const char *src) {
 		return;
 	size_t i = 0;
 	if (src) {
-		for (const unsigned char *p = (const unsigned char *)src; *p && i + 1 < cap; p++) {
+		size_t n = 0;
+		for (const unsigned char *p = (const unsigned char *)src; *p && i + 1 < cap; p++, n++) {
 			unsigned char c = *p;
 			dst[i++] = (c < 0x20 || c == 0x7f) ? ' ' : (char)c;
+		}
+		/* Do not leave a partial UTF-8 sequence behind when the field was cut. */
+		if (src[n] && i > 0) {
+			while (i > 0 && ((unsigned char)src[i] & 0xc0) == 0x80)
+				i--;
 		}
 	}
 	dst[i] = 0;

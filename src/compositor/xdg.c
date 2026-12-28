@@ -142,9 +142,12 @@ static void layer_configure(struct layer_ctx *ctx) {
 		return;
 	struct wlr_box full = server_output_box(s, wo);
 	struct wlr_box usable = full;
-	int top = s->bar_height_px;
-	if (top > 0 && top < usable.height)
-		usable.height -= top;
+	int reserve = s->bar_height_px;
+	if (reserve > 0 && reserve < usable.height) {
+		usable.height -= reserve;
+		if (server_bar_is_top(s))
+			usable.y += reserve;
+	}
 	wlr_scene_layer_surface_v1_configure(ctx->scene, &full, &usable);
 }
 

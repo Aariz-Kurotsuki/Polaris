@@ -11,6 +11,8 @@ struct pconfig {
 	char modifier[16];          /* auto | super | alt */
 	char terminal[256];
 	int bar_height;
+	char bar_position[8];       /* bottom | top */
+	char bar_alignment[8];      /* center | left | right */
 	char font[128];
 	double ui_scale;
 	int gaps;

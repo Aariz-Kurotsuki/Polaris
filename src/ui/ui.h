@@ -22,6 +22,8 @@ struct pui_callbacks {
 		uint32_t button, bool pressed, void *user);
 	void (*pointer_axis)(struct pui_app *app, double x, double y,
 		uint32_t axis, double value, void *user);
+	/* The pointer left the surface (no position arguments). */
+	void (*pointer_leave)(struct pui_app *app, void *user);
 	/* sym is the xkb keysym, text is UTF-8 (may be empty), mods is the effective
 	 * modifier mask (XKB_STATE_MODS_EFFECTIVE). */
 	void (*key)(struct pui_app *app, xkb_keysym_t sym, const char *text,
@@ -52,6 +54,9 @@ void pui_app_set_title(struct pui_app *app, const char *title);
  * socket). cb is called with user_data when the fd is readable or hung up. Pass
  * fd < 0 to remove it. */
 void pui_app_set_extra_fd(struct pui_app *app, int fd, void (*cb)(void *user), void *user_data);
+/* Restrict pointer input to one rectangle in logical (surface) coordinates. Pass
+ * w <= 0 or h <= 0 to accept input on the whole surface again. */
+void pui_app_set_input_rect(struct pui_app *app, int x, int y, int w, int h);
 
 /* Drawing helpers. font is a pango font spec such as "Sans 10". */
 void pui_rgba(cairo_t *cr, uint32_t color);

@@ -91,7 +91,8 @@ void server_cursor_update(struct polaris_server *s) {
 		struct wlr_surface *surface = NULL;
 		double sx = 0, sy = 0;
 		struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
-		if (t && !t->is_bar && !t->is_launcher && t->floating && !t->maximized && !t->fullscreen) {
+		if (t && !t->is_bar && !t->is_launcher && !t->is_panel && !t->is_desktop &&
+			t->floating && !t->maximized && !t->fullscreen) {
 			double fx = t->frame_tree->node.x, fy = t->frame_tree->node.y;
 			int b = POLARIS_BORDER_GRAB;
 			bool left = lx < fx + b;
@@ -269,10 +270,21 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	if (s->launcher_open && (!t || !t->is_launcher)) {
 		server_close_launcher(s);
 	}
+	/* Clicking outside an open panel dismisses it. Clicks on the bar are left to the
+	 * bar so its tray buttons can toggle panels without a close/reopen flicker. */
+	if (s->panel_toplevel && s->panel_open && t != s->panel_toplevel && (!t || !t->is_bar)) {
+		server_close_panel(s);
+		if (t == s->panel_toplevel)
+			t = NULL;
+	}
 	if (!t)
 		return;
 	if (t->is_bar)
 		return; /* bar handles its own clicks */
+	if (t->is_panel) {
+		wm_focus(s, t);
+		return;
+	}
 	if (t->is_launcher) {
 		wm_focus(s, t);
 		return;
@@ -602,6 +614,10 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 		}
 		if (!handled && sym == XKB_KEY_Escape && s->focused && s->focused->is_launcher) {
 			server_close_launcher(s);
+			handled = true;
+		}
+		if (!handled && sym == XKB_KEY_Escape && s->focused && s->focused->is_panel) {
+			server_close_panel(s);
 			handled = true;
 		}
 		if (handled) {

@@ -68,6 +68,8 @@ struct pui_app {
 
 	double pointer_x, pointer_y;
 	bool pointer_inside;
+	bool has_input_rect;
+	int input_x, input_y, input_w, input_h;
 
 	const struct pui_callbacks *cb;
 	void *user;
@@ -172,6 +174,22 @@ void pui_app_set_title(struct pui_app *app, const char *title) {
 	xdg_toplevel_set_title(app->toplevel, app->title);
 }
 
+void pui_app_set_input_rect(struct pui_app *app, int x, int y, int w, int h) {
+	if (!app)
+		return;
+	if (w <= 0 || h <= 0) {
+		app->has_input_rect = false;
+		app->input_x = app->input_y = app->input_w = app->input_h = 0;
+	} else {
+		app->has_input_rect = true;
+		app->input_x = x;
+		app->input_y = y;
+		app->input_w = w;
+		app->input_h = h;
+	}
+	pui_app_request_redraw(app);
+}
+
 static void render_and_commit(struct pui_app *app) {
 	if (!app || app->closed || app->failed)
 		return;
@@ -257,6 +275,16 @@ static void render_and_commit(struct pui_app *app) {
 	wl_buffer_add_listener(wl, &b->release, b);
 	app->buffers[slot] = b;
 	wl_surface_set_buffer_scale(app->surface, scale);
+	if (app->has_input_rect && app->input_w > 0 && app->input_h > 0) {
+		struct wl_region *reg = wl_compositor_create_region(app->compositor);
+		if (reg) {
+			wl_region_add(reg, app->input_x, app->input_y, app->input_w, app->input_h);
+			wl_surface_set_input_region(app->surface, reg);
+			wl_region_destroy(reg);
+		}
+	} else {
+		wl_surface_set_input_region(app->surface, NULL);
+	}
 	wl_surface_attach(app->surface, wl, 0, 0);
 	wl_surface_damage_buffer(app->surface, 0, 0, pw, ph);
 	wl_surface_commit(app->surface);
@@ -394,6 +422,8 @@ static void ptr_leave_cb(void *data, struct wl_pointer *p, uint32_t serial,
 	(void)p; (void)serial; (void)surface;
 	struct pui_app *app = data;
 	app->pointer_inside = false;
+	if (app->cb && app->cb->pointer_leave)
+		app->cb->pointer_leave(app, app->user);
 }
 static void ptr_motion_cb(void *data, struct wl_pointer *p, uint32_t time,
 		wl_fixed_t sx, wl_fixed_t sy) {
@@ -819,7 +849,14 @@ static PangoLayout *make_layout(cairo_t *cr, const char *font, double scale,
 		pango_layout_set_font_description(layout, desc);
 		pango_font_description_free(desc);
 	}
-	pango_layout_set_text(layout, text ? text : "", -1);
+	const char *safe = text ? text : "";
+	char *fixed = NULL;
+	if (safe[0] && !g_utf8_validate(safe, -1, NULL)) {
+		fixed = g_utf8_make_valid(safe, -1);
+		safe = fixed ? fixed : "";
+	}
+	pango_layout_set_text(layout, safe, -1);
+	g_free(fixed);
 	pango_layout_set_wrap(layout, PANGO_WRAP_CHAR);
 	if (ellipsize) {
 		pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
@@ -871,42 +908,65 @@ double pui_text_height(cairo_t *cr, const char *font, double scale) {
 	return (double)th;
 }
 
+/* Copies at most max_bytes of src into out (capacity cap), truncating on a UTF-8
+ * character boundary so the result is always valid UTF-8. */
+static void copy_utf8_bounded(char *out, size_t cap, const char *src, size_t max_bytes) {
+	if (!out || cap == 0)
+		return;
+	out[0] = 0;
+	if (!src)
+		return;
+	size_t total = strlen(src);
+	size_t n = total < max_bytes ? total : max_bytes;
+	if (n > cap - 1)
+		n = cap - 1;
+	while (n > 0 && n < total && ((unsigned char)src[n] & 0xc0) == 0x80)
+		n--;
+	memcpy(out, src, n);
+	out[n] = 0;
+}
+
 void pui_ellipsize(cairo_t *cr, const char *font, double scale, const char *text,
 		double max_width, char *out, size_t cap) {
 	if (!out || cap == 0)
 		return;
 	out[0] = 0;
-	if (!text)
+	if (!text || !*text)
 		return;
-	if (pui_text_width(cr, font, scale, text) <= max_width || max_width <= 0) {
-		snprintf(out, cap, "%s", text);
+	if (max_width <= 0 || pui_text_width(cr, font, scale, text) <= max_width) {
+		copy_utf8_bounded(out, cap, text, (size_t)-1);
 		return;
 	}
+	/* Candidate forms are: cut bytes + 3-byte ellipsis + NUL. Reserve 4 bytes so
+	 * truncating to cap can never split a character or the ellipsis. */
+	if (cap < 5)
+		return;
 	size_t len = strlen(text);
-	if (len >= cap)
-		len = cap - 1;
-	/* Drop characters from the end until the string with an ellipsis fits. */
-	for (;;) {
-		size_t cut = len;
-		/* Back up to a UTF-8 boundary. */
-		while (cut > 0 && ((unsigned char)text[cut] & 0xc0) == 0x80)
-			cut--;
-		if (cut == 0)
-			break;
-		char tmp[512];
-		if (cut + 4 >= sizeof(tmp))
-			cut = sizeof(tmp) - 4;
-		memcpy(tmp, text, cut);
-		memcpy(tmp + cut, "\xe2\x80\xa6", 4);
-		if (pui_text_width(cr, font, scale, tmp) <= max_width) {
-			snprintf(out, cap, "%s", tmp);
-			return;
-		}
-		len = cut - 1;
+	size_t max_cut = cap - 4;
+	if (max_cut > 508)
+		max_cut = 508;
+	if (len > max_cut) {
+		len = max_cut;
 		while (len > 0 && ((unsigned char)text[len] & 0xc0) == 0x80)
 			len--;
 	}
-	snprintf(out, cap, "%s", "");
+	while (len > 0) {
+		char tmp[512];
+		memcpy(tmp, text, len);
+		memcpy(tmp + len, "\xe2\x80\xa6", 4); /* ellipsis + NUL */
+		if (pui_text_width(cr, font, scale, tmp) <= max_width) {
+			size_t n = len + 4;
+			if (n > cap)
+				n = cap;
+			memcpy(out, tmp, n);
+			out[cap - 1] = 0;
+			return;
+		}
+		/* Drop one whole UTF-8 character from the end. */
+		len--;
+		while (len > 0 && ((unsigned char)text[len] & 0xc0) == 0x80)
+			len--;
+	}
 }
 
 /* ------------------------------------------------------------------ process capture */

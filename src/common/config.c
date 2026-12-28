@@ -22,7 +22,9 @@ void pconfig_defaults(struct pconfig *c) {
 	memset(c, 0, sizeof(*c));
 	copy_str(c->modifier, sizeof(c->modifier), "auto");
 	copy_str(c->terminal, sizeof(c->terminal), "foot");
-	c->bar_height = 28;
+	c->bar_height = 32;
+	copy_str(c->bar_position, sizeof(c->bar_position), "bottom");
+	copy_str(c->bar_alignment, sizeof(c->bar_alignment), "center");
 	copy_str(c->font, sizeof(c->font), "Sans 10");
 	c->ui_scale = 1.0;
 	c->gaps = 6;
@@ -65,6 +67,20 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			copy_str(c->terminal, sizeof(c->terminal), value);
 	} else if (strcmp(key, "bar_height") == 0) {
 		c->bar_height = parse_int(value, c->bar_height, 16, 96);
+	} else if (strcmp(key, "bar_position") == 0) {
+		if (strcmp(value, "bottom") == 0 || strcmp(value, "top") == 0)
+			copy_str(c->bar_position, sizeof(c->bar_position), value);
+		else {
+			LOG_WARN("config: invalid bar_position '%s' (bottom|top)", value);
+			return false;
+		}
+	} else if (strcmp(key, "bar_alignment") == 0) {
+		if (one_of(value, "center", "left", "right"))
+			copy_str(c->bar_alignment, sizeof(c->bar_alignment), value);
+		else {
+			LOG_WARN("config: invalid bar_alignment '%s' (center|left|right)", value);
+			return false;
+		}
 	} else if (strcmp(key, "font") == 0) {
 		if (*value)
 			copy_str(c->font, sizeof(c->font), value);
@@ -165,6 +181,8 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	if (strcmp(key, "modifier") == 0) copy_str(out, cap, c->modifier);
 	else if (strcmp(key, "terminal") == 0) copy_str(out, cap, c->terminal);
 	else if (strcmp(key, "bar_height") == 0) snprintf(out, cap, "%d", c->bar_height);
+	else if (strcmp(key, "bar_position") == 0) copy_str(out, cap, c->bar_position);
+	else if (strcmp(key, "bar_alignment") == 0) copy_str(out, cap, c->bar_alignment);
 	else if (strcmp(key, "font") == 0) copy_str(out, cap, c->font);
 	else if (strcmp(key, "ui_scale") == 0) snprintf(out, cap, "%.2f", c->ui_scale);
 	else if (strcmp(key, "gaps") == 0) snprintf(out, cap, "%d", c->gaps);

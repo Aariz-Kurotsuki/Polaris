@@ -433,3 +433,64 @@ void server_stop_bar(struct polaris_server *s) {
 	s->bar_mapped = false;
 	s->bar_toplevel = NULL;
 }
+
+/* ------------------------------------------------------------------ panels */
+
+void server_close_panel(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t = s->panel_toplevel;
+	if (!t) {
+		if (s->panel_pid > 0) {
+			/* Panel process spawned but not mapped yet: stop it. */
+			kill(s->panel_pid, SIGTERM);
+			s->panel_pid = 0;
+		}
+		if (s->panel_open) {
+			s->panel_open = false;
+			server_notify_changed(s);
+		}
+		return;
+	}
+	bool was_focus = (s->focused == t);
+	s->panel_toplevel = NULL;
+	s->panel_open = false;
+	struct polaris_toplevel *prev = s->panel_prev_focus;
+	s->panel_prev_focus = NULL;
+	if (was_focus) {
+		s->focused = NULL;
+		wm_focus_panel_return(s, prev);
+	}
+	wm_toplevel_close(t);
+	server_notify_changed(s);
+}
+
+void server_toggle_panel(struct polaris_server *s, const char *mode) {
+	if (!s || !mode)
+		return;
+	if (strcmp(mode, "quicksettings") != 0 && strcmp(mode, "calendar") != 0)
+		return;
+	/* Same panel again toggles it closed; a different one replaces it. */
+	if (s->panel_open && strcmp(s->panel_mode, mode) == 0) {
+		server_close_panel(s);
+		return;
+	}
+	if (s->panel_open || s->panel_toplevel)
+		server_close_panel(s);
+	if (s->panel_pid > 0 && kill(s->panel_pid, 0) != 0)
+		s->panel_pid = 0;
+	if (!s->panel_path || access(s->panel_path, X_OK) != 0) {
+		LOG_WARN("panel binary not available at %s", s->panel_path ? s->panel_path : "?");
+		return;
+	}
+	snprintf(s->panel_mode, sizeof(s->panel_mode), "%s", mode);
+	s->panel_open = true;
+	s->panel_toplevel = NULL;
+	char *argv[] = { s->panel_path, (char *)"--mode", (char *)mode, NULL };
+	if (!server_spawn_argv(s, argv, &s->panel_pid)) {
+		s->panel_open = false;
+		server_notify_changed(s);
+		return;
+	}
+	server_notify_changed(s);
+}

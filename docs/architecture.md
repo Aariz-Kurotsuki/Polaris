@@ -5,8 +5,9 @@
 | Process | Role | Rendering |
 | --- | --- | --- |
 | `polaris` | Wayland compositor, window manager, IPC hub, config/state owner | wlroots 0.20 scene graph |
-| `polaris-bar` | Top bar (start button, pinned apps, window list, clock, status) | xdg-shell client, cairo + pango + wl_shm |
+| `polaris-bar` | Taskbar (start button, pinned apps, window buttons, tray, clock, show-desktop strip) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-launcher` | Application menu and search launcher | xdg-shell client, cairo + pango + wl_shm |
+| `polaris-panel` | Quick settings and calendar popup card (`--mode quicksettings|calendar`) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-settings` | Settings window | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-ctl` | Command-line control client | none |
 
@@ -34,8 +35,13 @@ spawn and screenshot control.
 The bar, launcher, settings and other Polaris helper windows are regular xdg-shell
 clients using reserved app_ids:
 
-- `polaris-bar`: placed by the compositor at the top of every output, full width, with
-  height `bar_height * ui_scale`. Its area is excluded from the tiling work area.
+- `polaris-bar`: placed by the compositor at the bottom (default) or top of every output,
+  full width, with height `bar_height * ui_scale`. Its pointer input is limited to the
+  bar strip so the transparent tooltip strip above it stays click-through. Its area is
+  excluded from the tiling work area.
+- `polaris-panel`: borderless card opened from the bar clock (calendar) or tray
+  (quick settings), placed at the bottom/top right of the work area on layer overlay,
+  excluded from tiling, Alt+Tab and the window list.
 - `polaris-launcher`: centred overlay, sized by the compositor in proportion to the output,
   focused while open; `Esc` closes it.
 - `polaris-settings`: ordinary floating window (760x560 before `ui_scale`), sections
@@ -78,6 +84,8 @@ err <message>
 ```
 
 Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cmd...>`,
+`panel [quicksettings|calendar|close]`, `showdesktop [on|off|toggle]`,
+`pin-order <desktop-id>...`,
 `spawn-desktop <desktop-id>`, `snap <id> left|right|top|bottom|tl|tr|bl|br`, `maximize <id>`,
 `fullscreen <id>`, `minimize <id>`, `restore <id>`, `float <id>`, `tile <id>`,
 `move <id> <x> <y>`, `resize <id> <w> <h>`, `workspace <1-9>`,
@@ -117,6 +125,48 @@ changes:
 - clock: local `HH:MM`, updated on the minute boundary.
 
 For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`).
+
+## Taskbar, panel and start menu (Phase B)
+
+`polaris-bar` is a bottom taskbar by default (`bar_height = 32`, `bar_position = bottom|top`,
+`bar_alignment = center|left|right`):
+
+- left-to-right in the strip: aligned app cluster, flexible space, notification pill
+  (`N  Title`, when there are notifications), tray items (`bat 88%`, `eth`/`wifi`/`net down`,
+  `vol 42%`, hidden when unavailable; clicked opens quick settings), clock (`HH:MM`, clicked
+  opens the calendar), and a slim show-desktop strip at the far right edge.
+- The app cluster holds the start button (2x2 accent tiles; launches `launcher menu`) followed
+  by pinned apps (letter badge tiles; left click launches, middle click also launches, right
+  click unpins) and then unpinned windows of the current workspace (letter badge, active
+  accent outline + pill, dim running dash; left or right click focuses, or minimizes when
+  already focused; middle click closes). Pins can be
+  dragged with the pointer to reorder (`pin-order`); an accent insertion bar previews the drop.
+- Hovering an item shows a pill tooltip in a transparent strip above/below the bar (window
+  title, or `Name — Title` for an active pin). The extra strip has no pointer input.
+- Config/theme changes are picked up live (mtime poll every 2 s).
+
+`polaris-panel --mode quicksettings|calendar` is a borderless popup card placed at the
+bottom-right (or top-right for a top bar) of the work area on the overlay layer:
+
+- Quick settings: header with date/time, three live tiles (Volume from wpctl/pactl, Network
+  from sysfs, Battery from sysfs — refreshed every 5 s), quick buttons Show desktop, Calendar,
+  Settings, and four power buttons (Log out, Suspend, Reboot, Power off) that arm on first
+  click and dispatch `power <action> --yes` only on a second consecutive click within 5 s
+  (any other button or outside click disarms; `Esc` closes).
+- Calendar: month title + live `HH:MM`, `<` / Today / `>` navigation, Monday-first 6-week
+  grid with today highlighted, and footer buttons to switch to Quick settings or open Settings.
+- `panel quicksettings` and `panel calendar` toggle closed when the same mode is already
+  open and replace the other mode; clicking outside the panel (except the bar) closes it and
+  focus returns to the previously focused window.
+
+IPC additions: `panel [quicksettings|calendar|close]`, `showdesktop [on|off|toggle]`,
+`pin-order <id>...` (must list every pinned id exactly once). `showdesktop on` hides all
+normal windows of the current workspace (state `showdesktop`); spawning/focusing a window
+brings windows back. Status/JSON expose `bar.position`, `bar.alignment`, `panel_open`,
+`panel_mode`, `showdesktop` and `pinned`.
+
+`focus <id>` restores a minimized window before focusing it. `set-config` rejects unknown
+keys or invalid values with `unknown config key or invalid value`.
 
 ## Services
 

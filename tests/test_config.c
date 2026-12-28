@@ -15,7 +15,7 @@ int main(void) {
 
 	struct pconfig c;
 	pconfig_defaults(&c);
-	CHECK(c.bar_height == 28);
+	CHECK(c.bar_height == 32);
 	CHECK(c.ui_scale == 1.0);
 	CHECK(c.gaps == 6);
 	CHECK(c.tiling == true);
@@ -24,12 +24,14 @@ int main(void) {
 
 	/* Missing file keeps defaults. */
 	CHECK(pconfig_load(&c, path) == false);
-	CHECK(c.bar_height == 28);
+	CHECK(c.bar_height == 32);
 
 	const char *cfg =
 		"# comment\n"
 		"\n"
-		"bar_height = 32\n"
+		"bar_height = 40\n"
+		"bar_position = top\n"
+		"bar_alignment = left\n"
 		"  font =  JetBrains Mono 11  \n"
 		"ui_scale = 5.0\n"
 		"gaps = -4\n"
@@ -42,7 +44,9 @@ int main(void) {
 		"mouse_natural_scroll = on\n";
 	CHECK(write_file_atomic_str(path, cfg));
 	CHECK(pconfig_load(&c, path) == true);
-	CHECK(c.bar_height == 32);
+	CHECK(c.bar_height == 40);
+	CHECK_STR(c.bar_position, "top");
+	CHECK_STR(c.bar_alignment, "left");
 	CHECK_STR(c.font, "JetBrains Mono 11");
 	CHECK(c.ui_scale == 2.0);
 	CHECK(c.gaps == 0);
@@ -56,10 +60,10 @@ int main(void) {
 	/* Empty and garbage files never crash and keep defaults. */
 	CHECK(write_file_atomic_str(path, ""));
 	CHECK(pconfig_load(&c, path) == true);
-	CHECK(c.bar_height == 28);
+	CHECK(c.bar_height == 32);
 	CHECK(write_file_atomic_str(path, "\x01\x02=====###\n=\nkey=\n"));
 	CHECK(pconfig_load(&c, path) == true);
-	CHECK(c.bar_height == 28);
+	CHECK(c.bar_height == 32);
 
 	/* Overlong line is ignored; huge file accepted without overrun. */
 	struct strbuf big;
@@ -77,7 +81,7 @@ int main(void) {
 	strbuf_append(&big, "\ngaps = 4\n");
 	CHECK(write_file_atomic_str(path, big.data));
 	CHECK(pconfig_load(&c, path) == true);
-	CHECK(c.bar_height == 28);
+	CHECK(c.bar_height == 32);
 	CHECK(c.gaps == 4);
 	strbuf_free(&big);
 

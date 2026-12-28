@@ -255,3 +255,41 @@
   Measurements (normal build, headless pixman): first bar frame 96 ms, launcher median
   72 ms, total PSS 20.5 MB with launcher, idle CPU 0.033%, after 500 open/close
   compositor 7.7 MB + bar 6.0 MB, no crash/sanitizer lines. Unit tests pass.
+
+- **Phase B1 — Taskbar, quick settings, calendar (verified)**: `polaris-bar` is now a bottom
+  taskbar by default (`bar_height = 32`; `bar_position = bottom|top`, `bar_alignment =
+  center|left|right`, invalid values rejected + logged). Strip contents: aligned app cluster
+  (start button 2x2 accent tiles -> `launcher menu`; pinned app tiles with left click launch,
+  drag reorder -> `pin-order`, right click unpin, middle click spawn; unpinned current-workspace
+  window tiles with active outline/pill, left/right click focus or minimize when active,
+  middle click close), notification pill, tray items (click -> quick settings), clock (click
+  -> calendar), slim show-desktop strip. Hover tooltips live in a transparent extra strip
+  owned by the bar surface whose pointer input is restricted to the taskbar strip. Config
+  mtime is polled every 2 s. New `polaris-panel --mode quicksettings|calendar`: quick
+  settings (date/time, Volume/Network/Battery tiles refreshed every 5 s, Show desktop,
+  Calendar, Settings buttons, Log out/Suspend/Reboot/Power off buttons with 5 s arm +
+  second click confirm -> `power <action> --yes`), calendar (month title, HH:MM, `<` Today
+  `>` nav, 6-week Monday-first grid, footer Quick settings/Settings). Compositor/IPC: `panel
+  [quicksettings|calendar|close]`, `showdesktop [on|off|toggle]`, `pin-order`, status/JSON
+  fields `bar.position/alignment`, `panel_open/mode`, `showdesktop`, `pinned`; panel excluded
+  from window list/tiling/Alt+Tab; outside click and Esc close it and restore focus;
+  `focus <id>` unminimizes first; `set-config` reports `unknown config key or invalid value`.
+  Fixed UTF-8 handling in `pui_ellipsize`, `make_layout` (g_utf8_make_valid) and
+  `sanitize_line_field` so non-UTF-8 titles/names never trigger Pango warnings; fixed panel
+  hover state being reset each redraw and `-Werror` issues found by the ASan build.
+  Verified with `/tmp/polaris/test-b1.sh` (13 sections, normal build FAIL=0, rc=0 and
+  ASan/UBSan build FAIL=0 with no sanitizer reports): bar height/JSON initial state, clock ->
+  calendar, month nav, footer switch, quick settings OCR layout, outside/bar click/Esc
+  dismissal + focus return, unpinned window hover/minimize/restore/close, pin tooltips,
+  start menu, click spawn/focus/minimize, drag reorder, right-click unpin, quick settings
+  Show desktop/Settings/Calendar, showdesktop IPC + bad arg, power arm/expire/confirm/switch
+  with `POLARIS_TEST_POWER_BLOCK=1` (exactly two test-block dispatches, no real power lines),
+  invalid IPC usage, live bar position top/bottom with work-area geometry, alignment
+  left/right/center, compositor rc=0, no Pango warnings in log. Full regression batch
+  (test-input, m1-m9, nested, settings, services, clock, foundation, foundation-recovery,
+  m5-stress) rc=0. Screenshots (`/tmp/polaris-test-b1/*.png`) inspected: quick settings,
+  calendar, armed/expired power, bar top/left/right, tooltips all render cleanly without
+  clipping. Benchmark: first bar frame 98 ms, launcher median 79 ms, PSS 21.4 MB with
+  launcher, idle CPU 0.033%, 500 cycles stable.
+  NOT verified: multi-output bar/panel placement, real touch/mouse hover on hardware, panel
+  on a real desktop session with live audio/network/battery.

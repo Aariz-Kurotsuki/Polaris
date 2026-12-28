@@ -58,6 +58,12 @@ static int sigchld_handler(int signal, void *data) {
 			server_notify_changed(s);
 		} else if (pid == s->launcher_pid) {
 			s->launcher_pid = 0;
+		} else if (pid == s->panel_pid) {
+			s->panel_pid = 0;
+			if (!s->panel_toplevel) {
+				s->panel_open = false;
+				server_notify_changed(s);
+			}
 		} else if (pid == s->settings_pid) {
 			s->settings_pid = 0;
 		}
@@ -176,6 +182,7 @@ int main(int argc, char **argv) {
 	s->bar_path = path_join(s->exe_dir, "polaris-bar");
 	s->launcher_path = path_join(s->exe_dir, "polaris-launcher");
 	s->settings_path = path_join(s->exe_dir, "polaris-settings");
+	s->panel_path = path_join(s->exe_dir, "polaris-panel");
 
 	char *parent_display = NULL;
 	if (s->nested) {

@@ -160,6 +160,8 @@ struct polaris_toplevel {
 	bool is_bar;
 	bool is_launcher;
 	bool is_settings;
+	bool is_panel;
+	bool is_desktop;
 	bool visible;
 	int snap_zone;
 	struct wlr_box geom;       /* floating geometry (x, y, w, h) in layout coords */
@@ -315,6 +317,16 @@ struct polaris_server {
 	char *settings_path;
 	pid_t launcher_pid;
 	pid_t settings_pid;
+	char *panel_path;
+	pid_t panel_pid;
+	bool panel_open;
+	struct polaris_toplevel *panel_toplevel;
+	struct polaris_toplevel *panel_prev_focus;
+	char panel_mode[24];
+	/* Show desktop: windows minimized by the toggle, restored on toggle off. */
+	bool showdesktop;
+	int showdesk_ids[128];
+	int nshowdesk;
 
 	/* Services: notifications, clipboard (memory only), idle, lid. */
 	struct wl_list switches;
@@ -387,6 +399,8 @@ void server_toggle_launcher(struct polaris_server *s, bool menu_mode);
 void server_close_launcher(struct polaris_server *s);
 void server_start_bar(struct polaris_server *s);
 void server_stop_bar(struct polaris_server *s);
+void server_toggle_panel(struct polaris_server *s, const char *mode);
+void server_close_panel(struct polaris_server *s);
 char *server_default_terminal(struct polaris_server *s);
 void server_startup_apps(struct polaris_server *s);
 
@@ -455,6 +469,11 @@ void wm_apply_geometry(struct polaris_toplevel *t);
 void wm_apply_activation(struct polaris_server *s);
 void wm_update_bar(struct polaris_server *s);
 void wm_update_launcher(struct polaris_server *s);
+void wm_update_panel(struct polaris_server *s);
+void wm_focus_panel_return(struct polaris_server *s, struct polaris_toplevel *prev);
+void wm_show_desktop(struct polaris_server *s, bool on);
+bool server_bar_is_top(struct polaris_server *s);
+int server_bar_tip_px(struct polaris_server *s);
 void wm_begin_interactive(struct polaris_toplevel *t, enum cursor_mode mode, uint32_t edges);
 void wm_end_interactive(struct polaris_server *s);
 struct wlr_box wm_toplevel_box(struct polaris_toplevel *t);

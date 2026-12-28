@@ -34,13 +34,15 @@ struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *ou
 
 struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out) {
 	struct wlr_box box = server_output_box(s, out);
-	int top = s ? s->bar_height_px : 0;
-	if (top < 0)
-		top = 0;
-	if (box.height > 0 && box.height - top < 64)
-		top = box.height > 64 ? box.height - 64 : 0;
-	box.y += top;
-	box.height -= top;
+	int reserve = s ? s->bar_height_px : 0;
+	if (reserve < 0)
+		reserve = 0;
+	if (box.height > 0 && box.height - reserve < 64)
+		reserve = box.height > 64 ? box.height - 64 : 0;
+	/* The taskbar sits at the bottom by default; a top taskbar shifts the work area down. */
+	if (s && server_bar_is_top(s))
+		box.y += reserve;
+	box.height -= reserve;
 	if (box.height < 1)
 		box.height = 1;
 	return box;

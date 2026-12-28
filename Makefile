@@ -98,6 +98,10 @@ $(BUILD)/obj/clock/%.o: src/clock/%.c $(BUILD)/generated/xdg-shell-client-protoc
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD)/obj/panel/%.o: src/panel/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD)/obj/ui/%.o: src/ui/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
@@ -115,7 +119,7 @@ $(BUILD)/libpolaris-common.a: $(COMMON_OBJS)
 	$(AR) rcs $@ $^
 
 # ---------------------------------------------------------------- binaries
-BINS := polaris polaris-bar polaris-launcher polaris-settings polaris-ctl polaris-clock
+BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-settings polaris-ctl polaris-clock
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
@@ -136,6 +140,9 @@ $(BUILD)/polaris-launcher: $(BUILD)/obj/launcher/main.o $(UI_OBJS) $(BUILD)/libp
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
 $(BUILD)/polaris-settings: $(BUILD)/obj/settings/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+
+$(BUILD)/polaris-panel: $(BUILD)/obj/panel/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
 $(BUILD)/polaris-clock: $(BUILD)/obj/clock/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
@@ -169,6 +176,6 @@ clean:
 	rm -rf $(BUILD) $(BUILD)-asan
 
 -include $(COMMON_OBJS:.o=.d)
--include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/settings/% src/ctl/% src/ui/% src/clock/%,$(wildcard src/*/*.c)))
+-include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/settings/% src/ctl/% src/ui/% src/clock/%,$(wildcard src/*/*.c)))
 
 .PHONY: all test asan clean

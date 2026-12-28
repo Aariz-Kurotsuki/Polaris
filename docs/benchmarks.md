@@ -64,3 +64,20 @@ handling (same normal build, headless pixman 1280x720, `/tmp/polaris/bench.py`):
 | Unit tests | all pass | ALL TESTS PASSED |
 
 All targets still met; no new runtime library was added.
+
+### Round 2 Phase B1 (taskbar, quick settings, calendar)
+
+Re-measured 2026-12-28 after adding the bottom taskbar, quick settings/calendar panel
+(same normal build, headless pixman 1280x720, `scripts/bench.py`):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 98 ms (a first cold run right after rebuilding took 716 ms, still under target; immediate rerun 98 ms) |
+| Launcher visible | under 100 ms | median 79 ms (79, 84, 77, 79, 77 ms) and 80 ms on the first run |
+| Idle CPU (30 s) | about 0% | 0.033% total (compositor 0.000%, bar 0.033%) |
+| Total PSS with launcher | under 200 MB | 21.4 MB (compositor 8.2, bar 6.0, launcher 7.2) |
+| Memory after 500 open/close | near start | compositor 8.0 MB, bar 6.9 MB |
+| Unit tests | all pass | ALL TESTS PASSED (normal and ASan/UBSan builds) |
+
+No new runtime library was added (`polaris-panel` uses the existing cairo/pango/wl_shm UI
+toolkit).
