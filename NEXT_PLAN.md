@@ -1,8 +1,9 @@
 # Polaris next plan
 
-Updated after Round 2 Phase C2 (notifications D-Bus/popups/DND; C1 area screenshot done). Ranked by value divided
-by risk; each item is small, tested headless with isolated HOME/XDG under /tmp, then
-committed and pushed.
+Updated after Round 2 Phase C3 (volume/brightness media keys + OSD, isolation lock and
+D-Bus coexistence gate; C1 area screenshot and C2 notifications/popups/DND done). Ranked
+by value divided by risk; each item is small, tested headless with isolated HOME/XDG under
+/tmp, then committed and pushed.
 
 1. ~~**Phase B remaining — desktop surface**~~ — DONE (B3): `polaris-desktop` icon layer with
    multi-select, drag/grid snap, open, rename, copy/paste, new folder, Trash/delete with
@@ -10,12 +11,13 @@ committed and pushed.
    pinned/running tiles and title bars. Verified `/tmp/polaris/test-b3.sh` normal + ASan.
 2. **Phase C — own services, started only when needed** — done: C1 screenshot with area
    select (`Super+Shift+S`), C2 D-Bus notifications (`org.freedesktop.Notifications`) with
-   popup cards, memory history and do-not-disturb. Remaining: volume/brightness media keys
-   and on-screen popup (brightness via logind, test-blocked hooks); network/Bluetooth/battery/
-   power profiles where supported; clipboard history window; night light; autostart; default
-   apps; password prompt agent; idle/lock only if safely testable; login session entry (not
-   installed); snap assist, Alt+Tab previews, drag-and-drop, multi-monitor, keyboard layout
-   switching, emoji picker.
+   popup cards, memory history and do-not-disturb, C3 volume/brightness media keys with OSD
+   (wpctl/pactl, logind SetBrightness with test hooks) plus instance lock and D-Bus/process
+   isolation. Remaining: network/Bluetooth/battery/power profiles where supported; clipboard
+   history window; night light; default apps; password prompt agent; idle/lock only if
+   safely testable; login session entry (not installed); snap assist, Alt+Tab previews,
+   drag-and-drop, multi-monitor, keyboard layout switching, emoji picker. (Autostart exists
+   from M4; extend if needed.)
 3. **Phase D — settings rebuild** — sidebar + search, page per service, COSMIC-style Desktop
    Layout cards with live previews (Windows, Plasma, macOS-like, Hyprland tiling, Custom);
    display changes with Apply / "Keep these changes?" 15 s revert.
@@ -27,9 +29,9 @@ committed and pushed.
    default, tests create no system timers or alarms.
 7. **Phase H — constellation mesh and sync** — status mesh across ATLAS apps and sync with
    them.
-8. **User docs** — `docs/user-guide.md` and updated README: getting started, running Polaris,
-   desktop/taskbar/start menu/context menus, keybinds, settings pages, services,
-   themes/wallpaper/glass, clock, configuration reference, integration, troubleshooting.
+8. ~~**User docs**~~ — DONE: `docs/user-guide.md` added and README/docs/keybinds/dependencies/
+   architecture/benchmarks updated for Round 2 A–C3 and isolation; keep extending as Phases
+   D–H land (themes/wallpaper/glass, clock rebuild, mesh).
 9. **Integration tests in repo** — the headless/virtual-input scripts live under /tmp/polaris
    (not in git); ask the user before copying them into tests/integration.
 10. **Hardware verification** — real keyboard/pointer/touchpad, lid switch, XWayland resize,

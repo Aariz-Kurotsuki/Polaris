@@ -157,3 +157,24 @@ first-bar under load, immediate rerun below):
 
 No new process or daemon was added; `polaris` links the already-installed `libsystemd`
 (sd-bus). The popup buffer is allocated only while notifications are visible.
+
+### Round 2 Phase C3 (volume/brightness media keys, OSD, isolation lock)
+
+Re-measured 2026-12-28 after adding `src/compositor/osd.c`, media-key handling, the
+runtime instance lock and the D-Bus isolation gate (normal build, headless pixman
+1280x720, `scripts/bench.py` with `DBUS_SESSION_BUS_ADDRESS` unset; host load average
+~3.6; first cold run right after rebuild was noisy under load, immediate rerun below):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 162.6 ms |
+| Launcher visible | under 100 ms | median 94.7 ms (213, 95, 112, 71, 85 ms; noisy under load) |
+| Idle CPU (30 s) | about 0% | 0.033% total (compositor 0.000%, bar 0.033%, desktop 0.000%) |
+| Total PSS with launcher | under 200 MB | 28.0 MB (compositor 11.1, bar 6.3, desktop 3.2, launcher 7.4) |
+| Memory after 500 open/close | near start | compositor 10.8 MB, bar 7.0 MB, desktop 3.3 MB (total 21.1 MB) |
+| Unit tests | all pass | ALL TESTS PASSED (normal and ASan/UBSan) |
+
+No new process, daemon, timer or library was added. The OSD buffer is allocated only while
+a volume/brightness change is showing; heavy audio/brightness commands run in short-lived
+fork/exec helpers only on key press or IPC and never on idle or during benchmarks (the OSD
+opens no audio/backlight probe at startup).

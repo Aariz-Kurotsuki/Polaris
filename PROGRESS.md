@@ -453,3 +453,66 @@
   with other apps (only an isolated private daemon + gdbus/notify-style calls), actions
   buttons/ActionInvoked callbacks (capabilities advertise body only), output scale != 1
   or multi-output popup placement, real hardware pointer clicks.
+
+- **Phase C3 — Volume/brightness media keys, OSD and isolation hardening (verified)**:
+  new `src/compositor/osd.c` handles the hardware media keys (`XF86AudioRaiseVolume`,
+  `XF86AudioLowerVolume`, `XF86AudioMute`, `XF86MonBrightnessUp`, `XF86MonBrightnessDown`)
+  in `input.c` before normal dispatch and consumes press/release so apps do not double-handle
+  them. Volume reads/writes through `wpctl` with `pactl` fallback using a compositor-local
+  fork/pipe/poll/waitpid helper (`run_capture`, 400 ms timeout, no shell, extra fds closed);
+  missing backend, no sink or command failure is a clean error. Brightness scans
+  `$POLARIS_SYSFS/class/backlight` (default `/sys/class/backlight`) for
+  `{max_brightness,brightness}`, steps ±5%, clamps to `1..max` (never fully dark via keys or
+  `set 0`), and writes via logind `org.freedesktop.login1.Session.SetBrightness("backlight",
+  name, value)` on a short-lived system sd-bus connection, falling back to a writable sysfs
+  file; test/sandbox override `POLARIS_SYSFS` (or `POLARIS_TEST_BRIGHTNESS_BLOCK=1`) skips
+  logind and writes only the fake tree. New bottom-centre OSD card (340×80 × `ui_scale`,
+  icon/label/percent or `Muted`/progress bar, `layer_overlay`, auto-hides after 1500 ms,
+  re-renders live on config reload, buffer only allocated while used). IPC:
+  `volume up|down|mute|set <0-100>` and `brightness up|down|set <0-100>` (validated;
+  `err volume unavailable` / `err brightness unavailable`); status/JSON/state.json add
+  `volume_known`, `volume_pct`, `volume_muted`, `brightness_known`, `brightness_pct`,
+  `osd_visible`, `osd_kind`, `osd_value`. Documentation updated: README, user guide
+  (`docs/user-guide.md`, new), `docs/keybinds.md`, `docs/dependencies.md`,
+  `docs/architecture.md`, `docs/benchmarks.md`.
+  **Isolation hardening**: `main.c` acquires a non-blocking process-lifetime `flock` on
+  `$XDG_RUNTIME_DIR/polaris/instance.lock` before creating the Wayland display/socket/IPC
+  so a second launch refuses to start without disturbing the live instance; `notifydbus.c`
+  skips session-bus registration in `--headless`/`--nested` runs unless
+  `POLARIS_NOTIFICATIONS_BUS=1`, requests `org.freedesktop.Notifications` only when free
+  (no replace/queue flags) and skips quietly if another daemon owns it; no systemd units,
+  timers, D-Bus activation files or background daemons exist in the repo, and all built-in
+  services/children end with the compositor.
+  Verified with `/tmp/polaris/test-c3.sh` (normal build FAIL=0 rc=0 and ASan/UBSan build
+  FAIL=0 with no sanitizer reports; 6 sections): initial unknown/hidden state, volume IPC
+  up/down/set/mute, fake `wpctl` file updates (not host audio), OSD bbox 340×72 at x=470
+  (centred), OCR reads `Volume 45%`/`Muted`/`Brightness 55%`, auto-hide clears pixels,
+  pactl fallback and missing-backend/no-sink recovery, invalid args rejected, brightness
+  IPC via fake sysfs with floor at 1/max clamp/corrupt/missing/read-only failures, media
+  keys via `winput` (volume/mute/brightness keycodes 113/114/115/224/225) change state and
+  show OSD, UI scale 1x -> 2x live reload (bbox 678×158, OCR Volume 50%), state.json
+  validation, host backlight unchanged (2440 before/after), blocked system bus
+  (`DBUS_SYSTEM_BUS_ADDRESS` missing socket), clean shutdown rc=0, no ERR/WARN in log.
+  Screenshots inspected (`/tmp/polaris-test-c3/vol45.png`, `bri55.png`, `vol_muted.png`,
+  `osd_2x.png`): card, icon, label, percent and bar render cleanly with no clipping.
+  Verified `/tmp/polaris/test-c2.sh` (normal + ASan) still passes with
+  `POLARIS_NOTIFICATIONS_BUS=1`, `/tmp/polaris/test-c1.sh` and
+  `/tmp/polaris/test-services.sh` pass, `make test` ALL TESTS PASSED. New
+  `/tmp/polaris/test-isolation.sh` (normal + ASan FAIL=0) with a private dbus-daemon:
+  headless run skips the session notification name by default, second Polaris refused
+  with lock error while the first stays responsive, another daemon owning
+  `org.freedesktop.Notifications` causes Polaris to skip and never queue/take over after
+  the owner exits, opt-in headless acquires the private-bus name and releases it on exit.
+  `/tmp/polaris/test-nested.sh` (normal, headless Sway parent, isolated runtime) passes
+  FAIL=0 after the instance lock and headless/nested notification-bus gate: nested
+  Wayland backend with Alt modifier, bar mapped, screenshot matches parent window,
+  compositor rc=0. Benchmark (`/tmp/polaris/bench-c3.txt`, normal build, headless pixman,
+  host load ~3.6, `DBUS_SESSION_BUS_ADDRESS` unset): first bar frame 162.6 ms, launcher
+  median 94.7 ms,
+  PSS 28.0 MB with launcher+desktop (compositor 11.1, bar 6.3, desktop 3.2, launcher 7.4),
+  idle CPU 0.033% total, 500 cycles clean (compositor 10.8 MB / bar 7.0 MB / desktop
+  3.3 MB), compositor rc=0, no crash/sanitizer lines. NOT verified: real hardware
+  media keys/backlight/logind `SetBrightness` on the live session (fake sysfs/blocked
+  system bus in tests; host backlight checked unchanged), real audio sink control via
+  `wpctl`/`pactl` (fake scripts in tests), OSD on output scale != 1/multi-output, and
+  nested run inside the live mango session after the new headless/nested D-Bus gate.

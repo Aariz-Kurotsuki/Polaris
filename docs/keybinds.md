@@ -25,6 +25,41 @@ key overrides this.
 
 `Ctrl+Alt+F1..F12` are left alone for VT switching.
 
+## Media keys and OSD
+
+While Polaris is running, the compositor handles these keys without a modifier and
+consumes them so applications do not react twice:
+
+| Key | Action |
+| --- | --- |
+| `XF86AudioRaiseVolume` / `XF86AudioLowerVolume` | volume ±5% via `wpctl` (or `pactl` fallback) |
+| `XF86AudioMute` | toggle mute |
+| `XF86MonBrightnessUp` / `XF86MonBrightnessDown` | backlight ±5% via logind `Session.SetBrightness` (or writable sysfs fallback) |
+
+Every change shows a bottom-centre OSD card (icon, `Volume`/`Brightness`, percent or
+`Muted`, progress bar) for 1.5 s; it follows `ui_scale` and is re-rendered live when the
+config reloads. Brightness never goes below 1 raw step so the panel cannot be driven fully
+dark by repeated key presses. Volume up while muted also unmutes.
+
+The same actions are available without a keyboard:
+
+```sh
+polaris-ctl volume up|down|mute|set <0-100>
+polaris-ctl brightness up|down|set <0-100>
+```
+
+`status` / `--json status` and `state.json` expose `volume_known`, `volume_pct`,
+`volume_muted`, `brightness_known`, `brightness_pct`, `osd_visible`, `osd_kind` and
+`osd_value`. If no audio backend is available or the backlight is missing/read-only, the
+command returns an error (`volume unavailable` / `brightness unavailable`) and state is
+left untouched.
+
+Test sandbox: set `POLARIS_SYSFS` to a fake tree containing
+`class/backlight/<name>/{max_brightness,brightness}` (writable regular files) to keep
+brightness off real hardware, and put fake `wpctl`/`pactl` scripts first in `PATH` to keep
+audio off real hardware. `POLARIS_NOTIFICATIONS_BUS=1` opts headless/nested runs into the
+session D-Bus notification service (off by default); normal sessions do not need it.
+
 ## Config file
 
 `~/.config/polaris/config`, plain `key = value`, `#` comments. Unknown keys are ignored.

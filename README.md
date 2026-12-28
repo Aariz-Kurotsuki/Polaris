@@ -11,15 +11,19 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
 - `polaris-settings` — settings window for appearance, display, input, keybinds, apps and system (live edits; `--print`, `--section NAME`).
 - `polaris-clock` — clock and alarm app (default 05:00, loud alarm, `--alarm HH:MM[:SS]`, `--ring-now`, `--no-window`).
-- `polaris-ctl` — command-line control and status client.
+- `polaris-ctl` — command-line control and status client (windows, workspaces, config,
+  notifications, clipboard, volume, brightness, screenshots, power).
 
 ## Status
 
 Milestones M0–M9, settings, services, clock and Round 2 Phases A–B (taskbar, quick
-settings/calendar panel, start menu, desktop icons and right-click context menus) are
-implemented and tested. See `PROGRESS.md` for the verified feature list,
-`docs/benchmarks.md` for measurements and `MORNING.md` for open notes and unverified
-hardware items.
+settings/calendar panel, start menu, desktop icons and right-click context menus) and
+Phase C1–C3 (area screenshot, D-Bus notifications with popups/DND, volume/brightness media
+keys with on-screen display) are implemented and tested, along with process/D-Bus
+isolation and the user guide (`docs/user-guide.md`). Phases C (remaining services) and D–H
+are tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
+the verified feature list, `docs/benchmarks.md` for measurements and `MORNING.md` for open
+notes and unverified hardware items.
 
 ## Build
 
@@ -47,6 +51,33 @@ make asan       # sanitizer build in build-asan/
   inject real key combos and pointer moves/clicks/drags. Off by default.
   With `POLARIS_TEST_POWER_BLOCK=1` on the headless backend only, suspend/reboot/poweroff
   requests are logged instead of run with `systemctl`, so UI tests cannot touch the machine.
+
+## Coexistence and isolation
+
+Polaris is designed to be a quiet neighbour in a multi-WM machine:
+
+- **No background service** — notifications, clipboard history, idle/lid and the volume/
+  brightness helpers live inside the `polaris` process and die with it. There are no
+  systemd user units, timers, D-Bus activation `.service` files or always-on daemons
+  installed by this repo; Polaris only runs when you start it. Its own clients
+  (`polaris-bar`, `polaris-desktop`, panels, launcher) are children of the compositor and
+  are stopped when it exits.
+- **One Polaris per runtime directory** — a process-lifetime `flock` on
+  `$XDG_RUNTIME_DIR/polaris/instance.lock` makes a second accidental launch refuse to
+  start (leaving the running compositor's socket, state cache and clients untouched). The
+  lock is released automatically by the kernel on exit or crash.
+- **D-Bus only while running, never by force** — Polaris requests
+  `org.freedesktop.Notifications` only while it is the running session shell, only if the
+  name is free (no queueing, no replacement), and releases it on exit. If another desktop
+  or notification daemon owns the name, Polaris quietly skips its D-Bus service and keeps
+  working locally. Headless and nested runs never claim session-wide bus names unless
+  explicitly opted in with `POLARIS_NOTIFICATIONS_BUS=1`.
+- **Deterministic sandbox hooks** — tests use isolated `HOME`/`XDG_*` directories, a
+  private D-Bus daemon when needed, fake `wpctl`/`pactl` scripts on `PATH`, a temporary
+  `POLARIS_SYSFS` backlight tree and `POLARIS_TEST_POWER_BLOCK=1`; they never touch the
+  host session bus, real audio, real backlight or power actions. Nested runs use the
+  separate `/tmp/polaris-nested-<uid>` runtime directory and never modify another WM's
+  configuration or process.
 
 ## Desktop and context menus
 
@@ -91,9 +122,11 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
 
 - **Notifications** — Polaris implements the standard session-bus service
   `org.freedesktop.Notifications` (GetCapabilities, GetServerInformation, Notify,
-  CloseNotification, NotificationClosed), so any app or `notify-send` works too. If no
-  session bus is available or another daemon already owns the name, Polaris quietly
-  skips the service and IPC notifications still work. `Notify` and
+  CloseNotification, NotificationClosed), so any app or `notify-send` works too. The name
+  is requested only while Polaris is running and free (never queued/replaced); if no
+  session bus is available, another daemon owns the name, or Polaris runs headless/nested
+  without `POLARIS_NOTIFICATIONS_BUS=1`, Polaris quietly skips the service and IPC
+  notifications still work. `Notify` and
   `polaris-ctl notify "Title" "Body"` (body optional) add to a memory queue of the last
   8 entries (app, title, body, urgency, timestamp); the bar shows `N  Title` in the accent
   colour, `state.json` includes the queue and `notifications_dnd`, and
@@ -105,6 +138,21 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   reason (1 expired, 2 dismissed, 3 closed via CloseNotification). Do not disturb
   (`notifications_dnd = on`, the Settings toggle, or `polaris-ctl set-config
   notifications_dnd on`) suppresses popups and hides open ones immediately.
+- **Volume and brightness** — when Polaris is running, the hardware media keys are
+  intercepted by the compositor: `XF86AudioRaiseVolume`/`LowerVolume` step 5% through
+  `wpctl` (PipeWire) with `pactl` fallback, `XF86AudioMute` toggles mute, and
+  `XF86MonBrightnessUp`/`Down` step 5% using `/sys/class/backlight` and write via
+  logind's `Session.SetBrightness` without root (falling back to a writable sysfs file).
+  Each change shows a compact bottom-centre on-screen display card (volume/brightness
+  icon, label, percent or `Muted`, progress bar, auto-hides after 1.5 s, follows
+  `ui_scale`). The same actions are available over IPC:
+  `polaris-ctl volume up|down|mute|set <0-100>` and
+  `polaris-ctl brightness up|down|set <0-100>`. Missing tools, missing backlight, a
+  read-only file or a corrupt `max_brightness` are reported as a clean error and never
+  crash the compositor. For tests, `POLARIS_SYSFS` points at a fake sysfs tree and fake
+  `wpctl`/`pactl` scripts are placed first in `PATH`; real hardware is never touched.
+  State JSON/text includes `volume_known`, `volume_pct`, `volume_muted`,
+  `brightness_known`, `brightness_pct`, `osd_visible`, `osd_kind` and `osd_value`.
 - **Clipboard history** — the last 8 copied text selections are kept in memory only
   (never written to disk; `state.json` stores just `clipboard_count`), consecutive
   duplicates are ignored, and the history is discarded on exit. `polaris-ctl clipboard
@@ -134,7 +182,9 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
 - [PLAN.md](PLAN.md) — the detailed build plan and approved additions.
 - [docs/architecture.md](docs/architecture.md) — layers, processes, IPC and protocols.
 - [docs/dependencies.md](docs/dependencies.md) — what Polaris links against.
-- [docs/keybinds.md](docs/keybinds.md) — default key bindings and config keys.
+- [docs/user-guide.md](docs/user-guide.md) — getting started, desktop, services, config,
+  IPC and troubleshooting.
+- [docs/keybinds.md](docs/keybinds.md) — default key bindings, media keys and config keys.
 - [docs/benchmarks.md](docs/benchmarks.md) — measured performance and memory numbers.
 - [MORNING.md](MORNING.md) — status report, known gaps and things to do.
 
@@ -146,7 +196,7 @@ Polaris publishes its state for the other ATLAS projects:
   want to match Polaris. Optional: Polaris works normally if no one reads it.
 - `~/.cache/polaris/state.json` — versioned live state (workspace, active window, windows,
   bar height, panel/menu state, config values, idle, clipboard_count, notifications_dnd,
-  notifications). Readable
+  notifications, volume/brightness/OSD fields). Readable
   while Polaris is stopped.
 - `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells. Optional; the
   desktop recreates it with defaults when missing or corrupt.

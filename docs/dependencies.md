@@ -17,7 +17,7 @@ under `protocols/` (copyright headers kept): `xdg-shell.xml` from wayland-protoc
 | cairo, pango, pangocairo | bar, launcher, settings, title bars, screenshot | 2D drawing and text |
 | libinput, libdrm | `polaris` (wlroots) | input and DRM backends |
 | wayland-scanner | build only | generates xdg-shell client glue |
-| libsystemd (`sd-bus`, `libsystemd`) | `polaris` | standard D-Bus client/server for the optional `org.freedesktop.Notifications` session service |
+| libsystemd (`sd-bus`, `libsystemd`) | `polaris` | standard D-Bus client/server for the optional `org.freedesktop.Notifications` session service and logind `Session.SetBrightness` (system bus, best effort) |
 
 Build-time tools: `wayland-scanner` generates client glue for xdg-shell, foreign-toplevel
 and screencopy, and the layer-shell server glue.
@@ -32,5 +32,9 @@ from-scratch D-Bus authentication/marshalling stack; it adds no daemon, no polli
 optional at runtime (a missing session bus or owned bus name is ignored).
 
 Runtime helpers (optional, detected): `foot` (default terminal), `Xwayland` (X11 apps),
-an audio tool (`wpctl`, `pamixer`, `amixer` or `pactl`) for the volume widget,
-`loginctl`/`systemctl` for power actions.
+an audio tool (`wpctl` with `pactl` fallback for media keys; the bar's widget shows what it
+can find) and `loginctl`/`systemctl` for power actions. Brightness uses
+`/sys/class/backlight` for reading and logind `Session.SetBrightness` over sd-bus for
+writing without root (sysfs fallback only when writable). No new dependency was added for
+Phase C3, and the audio tools are optional runtime helpers: a missing tool or device is
+reported as a clean error.

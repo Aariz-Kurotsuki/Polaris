@@ -233,6 +233,22 @@ struct screenshot_area {
 	struct wlr_scene_buffer *buffer;
 };
 
+struct osd_state {
+	bool visible;
+	int kind; /* 0 = volume, 1 = brightness */
+	int value; /* 0..100 shown in the OSD */
+	bool muted;
+	bool volume_known;
+	int volume_pct;
+	bool volume_muted;
+	bool brightness_known;
+	int brightness_pct;
+	int64_t hide_deadline_ms;
+	struct wl_event_source *timer;
+	struct wlr_scene_buffer *buffer;
+	int x, y, w, h;
+};
+
 struct polaris_keyboard {
 	struct wl_list link;
 	struct polaris_server *server;
@@ -429,6 +445,9 @@ struct polaris_server {
 	struct wl_event_source *notif_bus_fd;
 	struct wl_event_source *notif_bus_timer;
 
+	/* Volume/brightness media-key actions and on-screen display. */
+	struct osd_state osd;
+
 	/* Cached state.json content to avoid rewriting unchanged data. */
 	char *last_state_json;
 };
@@ -442,6 +461,7 @@ void server_reload(struct polaris_server *s);
 void server_update_bar_metrics(struct polaris_server *s);
 void server_publish_appearance(struct polaris_server *s);
 void server_notify_changed(struct polaris_server *s);
+void server_close_extra_fds(void);
 void server_request_quit(struct polaris_server *s);
 /* services.c */
 void services_init(struct polaris_server *s);
@@ -601,6 +621,20 @@ void screenshot_area_motion(struct polaris_server *s, double x, double y);
 bool screenshot_area_pointer_button(struct polaris_server *s, uint32_t button, bool pressed);
 void screenshot_area_cancel(struct polaris_server *s);
 void screenshot_area_fini(struct polaris_server *s);
+
+/* osd.c */
+void osd_init(struct polaris_server *s);
+void osd_fini(struct polaris_server *s);
+void osd_apply_config(struct polaris_server *s);
+void osd_append_state_json(struct polaris_server *s, struct strbuf *sb);
+bool osd_handle_media_key(struct polaris_server *s, uint32_t keysym);
+void osd_show_volume(struct polaris_server *s, int pct, bool muted);
+void osd_show_brightness(struct polaris_server *s, int pct);
+bool osd_volume_step(struct polaris_server *s, int delta);
+bool osd_volume_set(struct polaris_server *s, int percent);
+bool osd_volume_mute(struct polaris_server *s);
+bool osd_brightness_step(struct polaris_server *s, int delta);
+bool osd_brightness_set(struct polaris_server *s, int percent);
 
 /* state.c */
 bool server_state_write(struct polaris_server *s, const char *json);

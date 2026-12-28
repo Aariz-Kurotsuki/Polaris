@@ -223,6 +223,19 @@ static const sd_bus_vtable notif_vtable[] = {
 void notif_dbus_init(struct polaris_server *s) {
 	if (!s || s->notif_bus)
 		return;
+	/* Coexistence: headless and nested sessions must not claim session-wide bus
+	 * names (they may be running inside another desktop/WM). The compositor only
+	 * requests the notification name while it is the running session shell, and
+	 * tests/opt-in nested runs can enable it explicitly. No D-Bus activation or
+	 * service files exist for Polaris, so nothing wakes when Polaris is not running. */
+	if (s->nested || s->headless) {
+		const char *allow = getenv("POLARIS_NOTIFICATIONS_BUS");
+		if (!allow || strcmp(allow, "1") != 0) {
+			LOG_DEBUG("notifications D-Bus skipped in %s mode (set POLARIS_NOTIFICATIONS_BUS=1 to enable)",
+				s->nested ? "nested" : "headless");
+			return;
+		}
+	}
 	struct sd_bus *bus = NULL;
 	int r = sd_bus_open_user(&bus);
 	if (r < 0) {
@@ -236,9 +249,19 @@ void notif_dbus_init(struct polaris_server *s) {
 		sd_bus_unref(bus);
 		return;
 	}
+	/* Never queue and never replace another daemon: if the name is already owned
+	 * (e.g. another WM's notification daemon), quietly skip. */
 	r = sd_bus_request_name(bus, NOTIF_BUS_NAME, 0);
 	if (r < 0) {
-		LOG_DEBUG("notifications bus name busy or unavailable: %s", strerror(-r));
+		if (r == -EEXIST || r == -EALREADY)
+			LOG_DEBUG("notifications bus name already owned; skipping");
+		else
+			LOG_DEBUG("notifications bus name busy or unavailable: %s", strerror(-r));
+		sd_bus_unref(bus);
+		return;
+	}
+	if (r == 0) {
+		LOG_DEBUG("notifications bus name queued; skipping");
 		sd_bus_unref(bus);
 		return;
 	}

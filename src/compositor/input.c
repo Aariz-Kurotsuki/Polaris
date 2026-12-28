@@ -54,6 +54,9 @@ static bool consumed_remove(struct polaris_server *s, uint32_t keycode) {
 }
 
 static void consumed_add(struct polaris_server *s, uint32_t keycode) {
+	for (int i = 0; i < s->consumed_count; i++)
+		if (s->consumed_keys[i] == keycode)
+			return;
 	if (s->consumed_count >= (int)(sizeof(s->consumed_keys) / sizeof(s->consumed_keys[0])))
 		return;
 	s->consumed_keys[s->consumed_count++] = keycode;
@@ -636,6 +639,11 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			wm_menu_key(s, (uint32_t)sym);
 			consumed_add(s, ev->keycode);
 		}
+		return;
+	}
+
+	if (pressed && osd_handle_media_key(s, (uint32_t)sym)) {
+		consumed_add(s, ev->keycode);
 		return;
 	}
 

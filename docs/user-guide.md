@@ -1,0 +1,444 @@
+# Polaris user guide
+
+Polaris is a small Wayland window manager and desktop shell written in C. The compositor
+(`polaris`) draws the desktop, manages windows, and hosts the built-in services; the bar,
+panel, launcher, settings window, clock and control client are separate programs started
+only when needed or as children of the compositor (the bar and desktop layer).
+
+This guide covers everyday use, configuration, the `polaris-ctl` command line, isolation
+from other desktops, and troubleshooting. For developer/architecture details see
+[architecture.md](architecture.md), key and config tables in [keybinds.md](keybinds.md),
+and measured numbers in [benchmarks.md](benchmarks.md).
+
+## Getting started
+
+### Build
+
+Requirements are the distribution packages for wlroots 0.20, wayland-server,
+wayland-client, wayland-protocols, wayland-scanner, xkbcommon, pixman, cairo, pango and
+libsystemd; `foot` is the default terminal and `Xwayland` is optional for X11 apps. No
+package is downloaded by the build.
+
+```sh
+make            # optimized binaries in build/
+make test       # unit tests
+make asan       # sanitiser build in build-asan/ (for development/testing)
+```
+
+### Run Polaris
+
+Run the compositor on a TTY or from a display manager with the usual environment
+(`XDG_RUNTIME_DIR`, and a seat/DRM or a nested Wayland parent):
+
+```sh
+./build/polaris
+```
+
+It starts `polaris-bar` and `polaris-desktop` automatically, loads your config/theme and
+starts `autostart` entries once. Configuration is optional: with no files at all Polaris
+uses safe defaults.
+
+**Isolated trial run (recommended for trying Polaris without touching your real desktop):**
+
+- Nested inside another Wayland session:
+
+  ```sh
+  T=/tmp/polaris-try; NRT=/tmp/polaris-nested-$(id -u)
+  rm -rf "$T" "$NRT"; mkdir -p "$T"/{home,run,config,state,cache}; chmod 700 "$T/run"
+  RT=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+  case "$WAYLAND_DISPLAY" in /*) SOCK=$WAYLAND_DISPLAY ;; *) SOCK=$RT/${WAYLAND_DISPLAY:-wayland-0} ;; esac
+  env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" XDG_CONFIG_HOME="$T/config" \
+      XDG_STATE_HOME="$T/state" XDG_CACHE_HOME="$T/cache" \
+      WAYLAND_DISPLAY="$SOCK" ./build/polaris --nested
+  ```
+
+  Nested mode uses `Alt` as the modifier instead of `Super`, shows Polaris in a window
+  inside the parent compositor, and moves its own socket/IPC to
+  `/tmp/polaris-nested-<uid>`. Clients and `polaris-ctl` for that instance need
+  `XDG_RUNTIME_DIR=/tmp/polaris-nested-<uid>` along with the same isolated `HOME`/`XDG_*`.
+
+- Headless (tests/automation):
+
+  ```sh
+  WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman ./build/polaris --headless
+  ```
+
+- Leave Polaris with `Super+Shift+E` (nested: `Alt+Shift+E`) or
+  `./build/polaris-ctl quit`. `Ctrl+Alt+F1..F12` is left to the kernel for VT switching.
+
+## Isolation and coexistence with another desktop
+
+Polaris is intended to be safe beside your normal window manager:
+
+- **Nothing runs unless you start Polaris.** All services live inside the `polaris`
+  process and stop when it exits. The repository installs no systemd user units, timers,
+  D-Bus activation `.service` files or background daemons. `polaris-bar` and
+  `polaris-desktop` are stopped with the compositor; the launcher, panel, settings and
+  clock are only running when opened.
+- **One Polaris per runtime directory.** A non-blocking `flock` on
+  `$XDG_RUNTIME_DIR/polaris/instance.lock` (mode 0600, created on start, released by the
+  kernel on exit or crash) makes an accidental second launch refuse to start with
+  `Polaris is already running for this runtime directory; refusing to start`. It cannot
+  overwrite the live instance's socket, state cache or child clients.
+- **No forced D-Bus ownership.** Polaris never installs activation files and never
+  replaces another notification daemon. While running as the normal session shell it asks
+  for `org.freedesktop.Notifications` only if the name is free (the request has neither
+  the replace nor the queue flag), and releases it on exit. If another desktop owns the
+  name, Polaris skips its D-Bus service quietly and still shows notifications sent over
+  its own IPC. `--headless` and `--nested` runs do not touch the session bus for
+  notifications unless you explicitly set `POLARIS_NOTIFICATIONS_BUS=1`.
+- **Separate files.** Polaris reads and writes only its own names:
+  `$XDG_CONFIG_HOME/polaris/`, `$XDG_STATE_HOME/polaris/`, `$XDG_CACHE_HOME/polaris/` and
+  `$XDG_RUNTIME_DIR/polaris/` (nested uses `/tmp/polaris-nested-<uid>`). It never edits
+  another WM's config, processes or Wayland socket.
+- **No system-wide install** is done by `make` or the tests. To use Polaris as a real
+  session you start it yourself (or configure your login manager yourself).
+
+## Desktop
+
+`polaris-desktop` covers the work area behind windows and shows the contents of
+`~/Desktop` (respecting `XDG_DESKTOP_DIR` if set) in a 96×104 grid.
+
+- **Open:** double-click or `Return` on the selected icon. `.desktop` entries run their
+  `Exec` line; folders and other files go through `xdg-open`.
+- **Move:** drag an icon; it snaps to the nearest free grid cell. Positions are saved in
+  `$XDG_STATE_HOME/polaris/desktop-icons.tsv`.
+- **Select:** click selects; drag on empty space draws a rubberband; `Shift`/`Ctrl`
+  clicks extend; typing letters jumps to matching icons; `Ctrl+A` selects all.
+- **File operations:** `Ctrl+C`/`Ctrl+X`/`Ctrl+V` copy/cut/paste (folders recursively,
+  copying into the same folder gives a `(copy)` name), `F2` renames, `Delete` moves to
+  the freedesktop Trash (`~/.local/share/Trash/{files,info}` with `.trashinfo`),
+  `Shift+Delete` deletes permanently. Delete/Trash ask for confirmation first; `Esc`
+  cancels.
+- **Right-click menus:** on an icon (Open, Rename, Copy, Cut, Move to Trash, Delete
+  Permanently…), on empty desktop (New Folder, New File, Paste, Select All, Sort Icons,
+  Open Terminal, Settings). Right-click menus also work on the taskbar, pinned tiles,
+  window tiles, tray, clock and window title bars. Navigate with Up/Down/Return, click an
+  item, click outside or press Esc to close.
+
+## Taskbar, start menu and panel
+
+### Taskbar (`polaris-bar`)
+
+Lives along the bottom edge by default (`bar_height = 32 * ui_scale`):
+
+- **Start button** (accent 2×2 tiles left of the apps): opens the start menu
+  (`polaris-launcher --menu`).
+- **Pinned apps**: click to launch, drag to reorder (`pin-order`), right-click to unpin,
+  middle-click to spawn another instance. Pin/unpin with `polaris-ctl pin|unpin <desktop-id>`.
+- **Window tiles**: current-workspace windows with active highlight; click to focus,
+  click the active tile again to minimize, right-click for actions (focus/restore,
+  minimize, maximize, fullscreen, float/tile, close).
+- **Notification pill** (`N  Title` in accent) when unread notifications exist.
+- **Tray items** (volume, network, battery, clock) -> click opens Quick Settings; clock
+  opens the calendar. Sources that are missing are hidden rather than showing fake data.
+- **Show-desktop strip** at the right edge: minimize/restore all windows.
+- Hover tooltips work on icon/tile labels. The bar polls config mtime every 2 seconds and
+  updates the clock/status every few seconds.
+
+`bar_position = bottom|top`, `bar_alignment = center|left|right` are config keys.
+If the bar exits unexpectedly the compositor restarts it at most five times in a rolling
+minute, then waits and retries.
+
+### Start menu and launcher (`polaris-launcher`)
+
+The start button (or tapping `Super`) opens the **start menu**:
+
+- Top search field; empty query shows a **Pinned** grid (up to 10 apps) and **All apps**
+  list; typing filters apps and hides the headings. No matches shows
+  `No applications match`.
+- Click a tile/app or select it with the arrow keys and press `Return` to launch it.
+  `BackSpace` edits the query, `Esc` clears/closes, mouse wheel scrolls.
+- Bottom **Power** footer with Log out / Suspend / Reboot / Power off. A power action
+  needs two consecutive clicks: the first arms it (red outline and confirmation text),
+  any other click, key, selection move or 5 seconds cancels it; the second click asks the
+  compositor to run `power <action> --yes` and closes the menu on success. Log out exits
+  Polaris after confirmation; suspend/reboot/poweroff require `systemctl`.
+
+`Super+D` (or `polaris-ctl launcher open|toggle`) opens the compact **apps launcher** with
+the same search and list, sized `620×400 * ui_scale` (menu is `620×480 * ui_scale`).
+
+### Quick settings and calendar (`polaris-panel`)
+
+Opened from the taskbar tray/clock or the context menu:
+
+- **Quick settings** (`polaris-panel --mode quicksettings`): date/time, Volume/Network/
+  Battery tiles (refreshed every 5 seconds, showing unknown/unavailable cleanly), Show
+  Desktop, Calendar, Settings buttons, and Log out / Suspend / Reboot / Power off buttons.
+  Power buttons arm for 5 seconds and require a second click to confirm.
+- **Calendar** (`--mode calendar`): month title, time, `< Today >` navigation, a
+  Monday-first month grid, and footer buttons for Quick settings/Settings.
+
+Outside click or `Esc` closes the panel and returns focus; `polaris-ctl panel
+[quicksettings|calendar|close]` works too.
+
+## Settings (`polaris-settings`)
+
+Run `polaris-settings` inside the Polaris session for a graphical settings window with
+sections **Appearance**, **Display**, **Input**, **Keybinds**, **Apps** and **System**.
+Edits are sent to the running compositor via `set-config` and written to the config file
+(if no compositor is running the settings app writes the file directly). `Tab` switches
+sections, arrows select/adjust, `Enter` edits text or captures a keybinding, `Esc` closes.
+
+- `polaris-settings --print` prints every current setting and keybinding.
+- `polaris-settings --section Keybinds` opens the window on that section.
+- The System section's Log out / Suspend / Reboot / Power off rows use the same
+  arm-then-confirm safety as the start menu.
+
+## Media keys, OSD and services
+
+All of these are handled by the running `polaris` process; nothing is a separate daemon.
+
+### Volume and brightness (Phase C3)
+
+The hardware media keys are consumed by the compositor while Polaris is running:
+
+| Key | Action |
+| --- | --- |
+| `XF86AudioRaiseVolume` / `XF86AudioLowerVolume` | change output volume by 5% |
+| `XF86AudioMute` | toggle mute |
+| `XF86MonBrightnessUp` / `XF86MonBrightnessDown` | change backlight by 5% |
+
+Volume uses `wpctl` (PipeWire) when present, otherwise `pactl` (PulseAudio/PipeWire
+pulse compatibility). Missing tools, no default sink, or a command error is reported at
+debug level and leaves state alone; the compositor keeps running. `volume up` while muted
+unmutes.
+
+Brightness reads `/sys/class/backlight` (the first device with readable
+`max_brightness` and `brightness`). Writes go through logind's D-Bus method
+`org.freedesktop.login1.Session.SetBrightness("backlight", device, value)` so no root is
+needed; if the system bus/logind is unavailable it falls back to writing the sysfs file
+when that file is writable. Brightness is clamped to `1..max_brightness`, so repeated
+"down" presses never turn the panel completely dark; `set 0` reports 0% while writing the
+safe minimum 1.
+
+Every change shows an on-screen display card at the bottom centre of the work area for
+1.5 seconds: rounded dark card, volume/brightness icon, `Volume` or `Brightness`, the
+percentage (or `Muted`), and a progress bar (accent when active, dimmed when muted). It
+follows `ui_scale` and re-renders live if settings change while visible. No audio or
+backlight command runs at startup or while idle; `run_capture` helpers are short-lived
+child processes with a 400 ms timeout.
+
+The same actions over IPC:
+
+```sh
+polaris-ctl volume up|down|mute|set 0-100
+polaris-ctl brightness up|down|set 0-100
+```
+
+Invalid arguments return a usage error. Unavailable audio/backlight returns
+`err volume unavailable` / `err brightness unavailable`.
+
+### Notifications
+
+Polaris provides the standard `org.freedesktop.Notifications` D-Bus service while
+running (when the name is free), so `notify-send` and desktop apps work. It supports
+`GetCapabilities` (body only), `GetServerInformation`, `Notify`, `CloseNotification` and
+emits `NotificationClosed`.
+
+- New notifications appear as up to three stacked cards at the top right of the work
+  area (title, body, app name, urgency accent). Sender expiry defaults to 5 seconds when
+  unspecified and is capped at 60 seconds; `0` keeps a card open until dismissed.
+- Click a card to dismiss just that popup; its history entry stays. `Esc`/outside clicks
+  do not dismiss popups.
+- History keeps the last 8 notifications in memory (`state.json` records timestamps, app,
+  title, body, urgency); it is never written to disk. The bar shows the newest unread
+  title.
+- **Do not disturb** (`notifications_dnd = on`, Settings toggle, or
+  `polaris-ctl set-config notifications_dnd on`) suppresses popups but still stores
+  history; turning it on closes currently open popups with reason 2.
+
+Over IPC: `polaris-ctl notify "Title" ["Body"]`, `polaris-ctl notify $'Title\tBody'`,
+`notifications [--json]`, `notifications-clear`.
+
+### Clipboard history
+
+The last 8 copied text selections are kept in memory only (never on disk; state.json
+stores only `clipboard_count`). A selection is captured when a focused Wayland client sets
+it; the entry survives the source client exiting; consecutive duplicates are ignored.
+`polaris-ctl clipboard [--json]` lists entries and `clipboard-clear` empties them.
+Clipboard history is cleared when Polaris exits. Pasting into another app is done with
+the app's own paste shortcut/primary selection; Polaris does not install a clipboard
+manager daemon.
+
+### Screenshots
+
+- `Super+S` or `polaris-ctl screenshot [path]` — whole output.
+- `Super+Shift+S` or `polaris-ctl screenshot-area [path]` — dims the screen for a modal
+  drag selection: left-drag selects, live `W × H` badge, accent border/corner ticks,
+  right-click or `Esc` cancels, tiny (<4×4) clicks are ignored, selection is clipped to
+  the output.
+- Without a path, files go to `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it
+  exists, else `$HOME`, named `polaris-YYYYMMDD-HHMMSS.png`.
+
+### Idle, lid and power
+
+- `idle_timeout = seconds` (0, the default, = off): after that many seconds with no input,
+  Polaris sets `"idle": true` in `state.json`; input or disabling resets it to false. It
+  does **not** blank, dim or lock the screen.
+- `lid_action = ignore|suspend|lock` (default `ignore`): `suspend` runs `systemctl
+  --no-ask-password suspend` on lid close; `lock` is accepted but the lock screen is
+  disabled and only logs that it is ignored.
+- `polaris-ctl power logout|suspend|reboot|poweroff --yes`: without `--yes` the request
+  is refused with a confirmation message. `logout` quits Polaris; the other three run
+  `systemctl --no-ask-password <action>` directly (no shell, no sudo). The Settings and
+  start-menu power buttons send `--yes` only after their two-step confirmation.
+
+### Autostart, pinned apps and default apps
+
+- `autostart` config key: comma-separated `.desktop` ids or commands launched once when
+  the compositor starts (via the same no-shell `.desktop` exec path as the launcher).
+- `pinned` key / bar pin/unpin / drag-reorder: persisted under
+  `$XDG_STATE_HOME/polaris/pinned`.
+- `.desktop` files are discovered using the standard XDG data directories
+  (`$XDG_DATA_HOME/applications`, `$XDG_DATA_DIRS/applications`); `.desktop` entries with
+  `Exec` lines are launched without a shell.
+
+## Configuration reference
+
+Config file: `$XDG_CONFIG_HOME/polaris/config` (default `~/.config/polaris/config`),
+plain `key = value`, `#` comments; missing or unknown keys are ignored and invalid values
+fall back with a log message. Changes are watched with inotify and also reloaded with
+`Super+Shift+R` or `polaris-ctl reload`.
+
+All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The most used:
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `modifier` | `super` (nested `alt`) | modifier for keybinds |
+| `terminal` | `foot` | command for `Super+Enter` |
+| `bar_height` / `bar_position` / `bar_alignment` | `32` / `bottom` / `center` | bar size, edge and content alignment |
+| `ui_scale` | `1.0` | UI scale 0.75–2.0; affects bar, launcher, panel, desktop, OSD, settings |
+| `gaps` | `6` | tiling gap in logical pixels |
+| `tiling` | `on` | start with tiling enabled |
+| `theme` | `polestar` | theme name under `$XDG_CONFIG_HOME/polaris/themes/` |
+| `wallpaper` | empty | background image path |
+| `font` | `Sans 10` | UI font family and size |
+| `notifications_dnd` | `off` | do not disturb |
+| `idle_timeout` | `0` | seconds, 0 = off |
+| `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (disabled) |
+| `keybinds` | defaults | override actions: `action=key;...` |
+| `pinned`, `autostart` | empty | comma-separated ids/commands |
+| `xwayland` | `auto` | lazy XWayland or `off` |
+
+Themes are plain text/color files in `$XDG_CONFIG_HOME/polaris/themes/`; the built-in
+`polestar` dark theme always works as fallback. Unknown or malformed colour values log a
+warning and use defaults.
+
+## `polaris-ctl` command line
+
+`polaris-ctl` talks to the running compositor over the line-oriented Unix socket
+`$XDG_RUNTIME_DIR/polaris/ipc.sock` (owner-only directory). If the compositor is not
+running, `status` prints the cached `state.json` instead.
+
+```sh
+polaris-ctl [--json] status          # live state, or cached when stopped
+polaris-ctl windows | focus <id> | close [id]
+polaris-ctl spawn <cmd...> | spawn-desktop <desktop-id>
+polaris-ctl workspace <1-9> | movetoworkspace <1-9> [id]
+polaris-ctl snap left|right|... | maximize | fullscreen | minimize | restore
+polaris-ctl float | tile | move <x> <y> | resize <w> <h> | tiling on|off|toggle
+polaris-ctl switch [next|prev] | launcher open|close|toggle|menu
+polaris-ctl panel [quicksettings|calendar|close] | showdesktop [on|off|toggle]
+polaris-ctl pin <desktop-id> | unpin <desktop-id> | pinned | pin-order <ids...>
+polaris-ctl volume up|down|mute|set <0-100>
+polaris-ctl brightness up|down|set <0-100>
+polaris-ctl notify "Title" ["Body"] | notifications [--json] | notifications-clear
+polaris-ctl clipboard [--json] | clipboard-clear
+polaris-ctl screenshot [path] | screenshot-area [path]
+polaris-ctl set-config <key> <value> | reload
+polaris-ctl power logout|suspend|reboot|poweroff --yes
+polaris-ctl subscribe                # live event stream
+polaris-ctl quit                     # same as power logout --yes
+```
+
+`polaris-ctl --json status` prints one JSON object with the same live fields as
+`state.json`. `polaris --status [--json]` also reads the cached state while stopped.
+
+## Files and sockets
+
+| Path | Contents |
+| --- | --- |
+| `$XDG_CONFIG_HOME/polaris/config` | `key = value` config |
+| `$XDG_CONFIG_HOME/polaris/themes/` | theme files (`polestar` built in) |
+| `$XDG_STATE_HOME/polaris/pinned` | pinned desktop IDs (0600, atomic writes) |
+| `$XDG_STATE_HOME/polaris/desktop-icons.tsv` | desktop icon grid cells |
+| `$XDG_STATE_HOME/polaris/appearance.json` | published `theme`, `font`, `ui_scale` for ATLAS apps |
+| `$XDG_CACHE_HOME/polaris/state.json` | versioned live state; readable while stopped |
+| `$XDG_CACHE_HOME/polaris/clock.json` | clock/alarm state published by `polaris-clock` |
+| `$XDG_RUNTIME_DIR/polaris/ipc.sock` | control/event socket (dir 0700) |
+| `$XDG_RUNTIME_DIR/polaris/instance.lock` | single-instance flock (PID text, 0600) |
+
+Nested mode uses `/tmp/polaris-nested-<uid>` for its runtime directory. Clipboard text
+and notification bodies are kept in memory only, not written to disk by Polaris; state
+JSON contains notification title/body for live integration, so be aware of that when
+sharing `state.json`.
+
+## Clock (`polaris-clock`)
+
+`polaris-clock` shows a large clock and date with an alarm (default 05:00). Options:
+`--alarm HH:MM[:SS]`, `--ring-now`, `--no-window`. The alarm synthesizes a 4-second WAV
+at `$XDG_CACHE_HOME/polaris/alarm.wav` and plays it through `pw-play`/`paplay`/`aplay`
+(auto-stops after 600 seconds), publishing `$XDG_CACHE_HOME/polaris/clock.json`
+(`time`, `alarm_time`, `alarm_enabled`, `ringing`). `--no-window` runs until `SIGTERM`
+and stops ringing on exit. Tests create no system timers or persistent alarms; loud
+alarm repeat behaviour is intentionally conservative.
+
+## Integration with other ATLAS projects
+
+Polaris exposes:
+
+- `~/.local/state/polaris/appearance.json`: `theme`, `font`, `ui_scale` for apps that
+  want to match Polaris; optional.
+- `~/.cache/polaris/state.json`: versioned live state (`workspace`, active window,
+  windows, bar/panel/menu flags, config values, `idle`, `clipboard_count`,
+  `notifications_dnd`, `notifications`, volume/brightness/OSD fields). Readable while
+  Polaris is stopped.
+- `polaris-ctl --json status` — one-line hook for live state; `polaris-ctl subscribe`
+  gives change events.
+- `~/.cache/polaris/clock.json` — clock/alarm state.
+- `$XDG_RUNTIME_DIR/polaris/ipc.sock` — control socket for scripts.
+
+Polaris consumes `XDG_*`, `~/Desktop`, standard `.desktop` entries and `/sys/class/
+backlight`; it does not depend on another ATLAS tool and falls back if they are absent.
+
+## Troubleshooting
+
+- **"Polaris is already running for this runtime directory"** — another `polaris` has the
+  lock in the same `XDG_RUNTIME_DIR` (or nested runtime directory). Quit it with
+  `polaris-ctl quit`, or use a different isolated `XDG_RUNTIME_DIR` for a test run. A
+  killed/compositor crash releases the lock automatically; the `instance.lock` file itself
+  may remain and is reused.
+- **No notifications from other apps** — check whether another notification daemon owns
+  `org.freedesktop.Notifications`; Polaris deliberately does not steal or queue for it.
+  `polaris-ctl notify` and in-session notifications still work. In headless/nested runs
+  set `POLARIS_NOTIFICATIONS_BUS=1` only if you really want it to request the name on the
+  current session bus (tests should use a private bus instead).
+- **Volume keys do nothing / `volume unavailable`** — install/start PipeWire (`wpctl`) or
+  PulseAudio compatibility (`pactl`) and ensure a default sink exists. Missing audio is
+  not an error for the compositor.
+- **Brightness keys do nothing / `brightness unavailable`** — check
+  `/sys/class/backlight/*/{max_brightness,brightness}` exists and is readable; writing
+  needs logind `Session.SetBrightness` on the system bus or a writable sysfs file.
+- **A second launch did not show a window** — check
+  `$XDG_RUNTIME_DIR/polaris` logs (`POLARIS_LOG=debug` for debug output) and `polaris-ctl
+  status`; inspect the JSON/state files listed above. Nested instances live under
+  `/tmp/polaris-nested-<uid>`, not `$XDG_RUNTIME_DIR`.
+- **Safe test hooks** — `POLARIS_TEST_POWER_BLOCK=1` (headless only) logs power actions
+  instead of running `systemctl`; `POLARIS_VIRTUAL_INPUT=1` enables virtual keyboard/
+  pointer for headless tests; fake `wpctl`/`pactl` first in `PATH` and `POLARIS_SYSFS` to
+  a temporary backlight tree avoid touching real audio/backlight. Tests use a private
+  D-Bus daemon and never the host session bus.
+- **Logs** — set `POLARIS_LOG=debug` (or `info`/`warn`) for the compositor output. Config
+  and theme parse errors name the bad value and fall back; they never crash the session.
+
+## Known limitations (see `MORNING.md`)
+
+- Lock screen/blanking are off by design (only the idle state flag is implemented).
+- `lid_action = lock` is accepted but ignored; real lid events are hardware-dependent.
+- No multi-monitor configuration UI, cell-placement beyond one output layout, or tray
+  protocol (the taskbar has its own small tray area, not StatusNotifierItem/AppIndicator).
+- Hardware verification on real keyboard/pointer/touchpad, real Wi-Fi/battery changes,
+  multi-output and real GPU performance is still listed in `MORNING.md` as unverified.
+- Remaining planned phases (C services, D settings rebuild, E look, F wallpaper/Mira,
+  G clock rebuild, H constellation mesh) are tracked in `NEXT_PLAN.md` and `PLAN.md`.

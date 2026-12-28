@@ -130,6 +130,7 @@ void server_reload(struct polaris_server *s) {
 	server_update_bg(s);
 	wm_apply_theme(s);
 	notifications_ui_apply_config(s);
+	osd_apply_config(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	server_publish_appearance(s);
@@ -168,7 +169,7 @@ void server_terminate(struct polaris_server *s) {
 
 /* ------------------------------------------------------------------ spawning */
 
-static void close_extra_fds(void) {
+void server_close_extra_fds(void) {
 	int maxfd = (int)sysconf(_SC_OPEN_MAX);
 	if (maxfd < 0 || maxfd > 65536)
 		maxfd = 1024;
@@ -185,7 +186,7 @@ bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_
 		return false;
 	}
 	if (pid == 0) {
-		close_extra_fds();
+		server_close_extra_fds();
 		signal(SIGPIPE, SIG_DFL);
 		signal(SIGCHLD, SIG_DFL);
 		signal(SIGTERM, SIG_DFL);

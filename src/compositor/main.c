@@ -4,15 +4,57 @@
 #include "state.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wlr/util/log.h>
 #include <wlr/backend/wayland.h>
+
+/* One Polaris per runtime directory. The lock is advisory and process-lifetime
+ * (released by the kernel on exit/crash), so a second accidental launch cannot
+ * clobber our socket, state cache or child clients, and we never touch another
+ * compositor's Wayland socket. */
+static int acquire_instance_lock(void) {
+	char *rtdir = polaris_runtime_dir();
+	if (!rtdir)
+		return -1;
+	if (!mkdir_p(rtdir, 0700)) {
+		LOG_ERR("cannot create runtime directory %s", rtdir);
+		free(rtdir);
+		return -1;
+	}
+	chmod(rtdir, 0700);
+	char *path = path_join(rtdir, "instance.lock");
+	free(rtdir);
+	int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		LOG_ERR("cannot open instance lock %s: %s", path, strerror(errno));
+		free(path);
+		return -1;
+	}
+	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+		if (errno == EWOULDBLOCK || errno == EAGAIN)
+			LOG_ERR("Polaris is already running for this runtime directory; refusing to start");
+		else
+			LOG_ERR("cannot lock %s: %s", path, strerror(errno));
+		close(fd);
+		free(path);
+		return -1;
+	}
+	(void)ftruncate(fd, 0);
+	char buf[32];
+	int n = snprintf(buf, sizeof(buf), "%d\n", (int)getpid());
+	if (n > 0)
+		(void)!write(fd, buf, (size_t)n);
+	free(path);
+	return fd;
+}
 
 static int bar_retry_cb(void *data) {
 	struct polaris_server *s = data;
@@ -224,9 +266,14 @@ int main(int argc, char **argv) {
 		free(myrt);
 	}
 
+	int instance_fd = acquire_instance_lock();
+	if (instance_fd < 0)
+		return 1;
+
 	s->display = wl_display_create();
 	if (!s->display) {
 		LOG_ERR("cannot create Wayland display");
+		close(instance_fd);
 		return 1;
 	}
 	s->loop = wl_display_get_event_loop(s->display);
@@ -345,6 +392,7 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	services_init(s);
+	osd_init(s);
 
 	/* Signals via the event loop. */
 	s->bar_retry_timer = wl_event_loop_add_timer(s->loop, bar_retry_cb, s);
@@ -376,6 +424,7 @@ int main(int argc, char **argv) {
 	server_stop_desktop(s);
 	wm_menu_fini(s);
 	screenshot_area_fini(s);
+	osd_fini(s);
 	if (s->bar_retry_timer) {
 		wl_event_source_remove(s->bar_retry_timer);
 		s->bar_retry_timer = NULL;
@@ -414,5 +463,6 @@ int main(int argc, char **argv) {
 		wl_display_destroy_clients(s->display);
 		wl_display_destroy(s->display);
 	}
+	close(instance_fd);
 	return 0;
 }

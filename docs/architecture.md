@@ -336,8 +336,16 @@ timer, history dismissal) and `src/compositor/notifydbus.c` (session-bus service
 
 - **D-Bus service**: if `sd_bus_open_user` succeeds, Polaris registers
   `/org/freedesktop/Notifications` with interface `org.freedesktop.Notifications` and
-  requests the name `org.freedesktop.Notifications` (no replacement). A missing bus or a
-  name already owned by another daemon is ignored (debug log only), never fatal. Methods:
+  requests the name `org.freedesktop.Notifications` only when it is free (request flags 0:
+  neither `SD_BUS_NAME_REPLACE_EXISTING`, `SD_BUS_NAME_ALLOW_REPLACEMENT` nor
+  `SD_BUS_NAME_QUEUE` is set; a positive reply means acquired, `-EEXIST`/`-EALREADY` or a
+  defensive queued reply `0` is skipped and the connection dropped). The bus connection and name are dropped in
+  `notif_dbus_fini`/process exit, so nothing remains owned or auto-started when Polaris is
+  not running. Headless (`--headless`) and nested (`--nested`) runs skip session-bus
+  registration by default so a test or nested Polaris inside another desktop cannot claim
+  the host's notifications; `POLARIS_NOTIFICATIONS_BUS=1` opts in. A missing bus, a name
+  already owned by another daemon, or a bus disconnect is ignored (debug log only), never
+  fatal. Methods:
   `GetCapabilities` -> `["body"]`, `GetServerInformation` -> `("Polaris","Polaris","0.2","1.2")`,
   `Notify(app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout)`
   -> id (parses the `urgency` hint byte, ignores actions/other hints, replaces in place when
@@ -365,3 +373,84 @@ timer, history dismissal) and `src/compositor/notifydbus.c` (session-bus service
   the wallpaper/desktop and below the compositor menu/screenshot overlay as normal
   `layer_overlay` children (raised to top when drawn). Pointer hit-testing uses the same
   work-area coordinates at ui_scale, matching the existing compositor menu.
+
+## Volume, brightness and OSD (Phase C3)
+
+`src/compositor/osd.c` owns the media-key actions, backend probing and the on-screen
+display; `input.c` hands pressed media keys to `osd_handle_media_key()` before normal key
+dispatch and marks both press and release as consumed so apps never see them twice.
+
+- **Audio**: `run_capture()` is a compositor-local fork/pipe/poll/waitpid helper with a
+  400 ms deadline, `execvp` (no shell), `/dev/null` stdin/stderr and
+  `server_close_extra_fds()` in the child. It reads `wpctl get-volume
+  @DEFAULT_AUDIO_SINK@` first (`Volume: 0.50 [MUTED]`), falling back to `pactl
+  get-sink-volume @DEFAULT_SINK@` plus `pactl get-sink-mute @DEFAULT_SINK@`. Writes use
+  the detected backend (`wpctl set-volume`/`set-mute` or `pactl set-sink-volume`/
+  `set-sink-mute`). Volume steps are ±5 percentage points clamped to 0–100; volume up/down
+  while muted also unmutes; `mute` toggles. Missing/failing backends log at debug level and
+  return false.
+- **Brightness**: `brightness_find()` scans `$POLARIS_SYSFS/class/backlight` (default
+  `/sys/class/backlight`) for the first directory with a readable `max_brightness` and
+  `brightness` (regular files, decimal 0..max), picking one device. Steps are ±5% of
+  `max_brightness` rounded to at least 1 raw step, clamped to 1..max (never fully dark via
+  keys or `set 0`). Writing uses logind `org.freedesktop.login1.Session.SetBrightness
+  ("backlight", name, value)` on `/org/freedesktop/login1/session/self` through a
+  short-lived system sd-bus connection (500 ms timeout, no interactive authorization), so
+  no root and no daemon of ours is needed. If the system bus is unavailable or logind
+  refuses, it falls back to opening `<device>/brightness` O_WRONLY (works only if the file
+  is writable). A regular-file fallback is truncated to the written length so test
+  stand-ins do not keep old trailing digits; real sysfs replaces by write count.
+- **Test/sandbox hooks**: if `POLARIS_SYSFS` is set (or
+  `POLARIS_TEST_BRIGHTNESS_BLOCK=1`), logind is never called and only the sysfs file is
+  written; tests point it at a temporary tree with `chmod 0444`/corrupt/missing cases. Audio
+  tests put fake `wpctl`/`pactl` scripts first in `PATH`.
+- **OSD overlay**: `osd_show_volume()`/`osd_show_brightness()` update `struct osd_state`
+  (`visible`, `kind`, `value`, `muted`, last known volume/brightness) and call
+  `osd_render()`. The card is a 340x80 * `ui_scale` cairo ARGB `soft_buffer` on
+  `layer_overlay`, positioned bottom-centre of `server_work_area()` minus 44 px, raised
+  above other overlay children, with rounded background, border, volume/brightness icon,
+  label, percent or `Muted`, and a 100%-width progress bar (filled portion uses
+  `theme.accent`, dim when muted). The buffer is stored on `osd.buffer` (allocated on first
+  use, hidden with `wlr_scene_buffer_set_buffer(NULL)`) and a 1500 ms Wayland event-loop
+  timer hides it. `osd_apply_config()` re-renders on reload if visible. `osd_fini()`
+  removes the timer and scene node before display teardown.
+- **IPC/state**: `polaris-ctl volume up|down|mute|set <0-100>` and `brightness
+  up|down|set <0-100>` parse and validate 0..100, answer `ok` or `err volume unavailable` /
+  `err brightness unavailable`; invalid arguments return usage errors without touching
+  state. `osd_append_state_json()` adds `volume_known`, `volume_pct`, `volume_muted`,
+  `brightness_known`, `brightness_pct`, `osd_visible`, `osd_kind` (`none|volume|brightness`)
+  and `osd_value`; the text `status` shows `volume N%[ muted]`, `brightness N%` and
+  `osd ...` lines. Changes call `server_notify_changed()` so `state.json` and IPC
+  subscribers update.
+
+## Process and session isolation
+
+Polaris should never surprise another desktop or leave anything running after it exits:
+
+- **Single instance per runtime dir**: `main.c` acquires an exclusive non-blocking
+  `flock` on `$XDG_RUNTIME_DIR/polaris/instance.lock` (0600, PID written, O_CLOEXEC) before
+  creating the Wayland display, socket, IPC server or clients. A second launch in the same
+  runtime directory exits non-zero with `Polaris is already running for this runtime
+  directory; refusing to start` and cannot clobber the live instance's IPC socket, cached
+  state or bar/desktop children. The kernel releases the lock on exit or crash; the lock
+  file is left in the runtime directory (tmpfs) for the next launch to reuse. Nested mode
+  uses its own `/tmp/polaris-nested-<uid>` runtime directory.
+- **No installed services/daemons/timers**: the repository contains no systemd units,
+  timers, D-Bus `.service` activation files or autostart installation. All services are
+  modules of the single compositor process; bar/desktop are spawned children reaped and
+  stopped on exit. `polaris-launcher`, `polaris-settings`, `polaris-panel` and
+  `polaris-clock` run only when the user (or a taskbar click) starts them.
+- **D-Bus coexistence**: the only session-bus name Polaris ever requests is
+  `org.freedesktop.Notifications`, only while the session compositor is running, only if
+  unowned, and it is released on exit. Headless and nested runs skip it by default
+  (`POLARIS_NOTIFICATIONS_BUS=1` opts in). The notification vtable ignores activation; no
+  bus name is claimed for anything else.
+- **Per-user file namespaces**: config/themes under `$XDG_CONFIG_HOME/polaris`, state and
+  cache under `$XDG_STATE_HOME/polaris` / `$XDG_CACHE_HOME/polaris`, runtime socket/lock
+  under `$XDG_RUNTIME_DIR/polaris`. Polaris never reads or writes another WM's files.
+- **Safe test sandbox**: tests run with temporary `HOME`/`XDG_*`, never inherit a host
+  `DBUS_SESSION_BUS_ADDRESS` (bench unsets it; notification tests use a private
+  `dbus-daemon` config with no service directories), use fake `wpctl`/`pactl` in `PATH`,
+  `POLARIS_SYSFS` for backlight, `POLARIS_TEST_POWER_BLOCK=1` and
+  `POLARIS_VIRTUAL_INPUT=1` only on headless. `polaris --status`/`polaris-ctl --status`
+  only read the cached JSON and never wake a service or compositor.

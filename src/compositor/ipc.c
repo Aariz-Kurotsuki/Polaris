@@ -206,6 +206,7 @@ char *ipc_state_json(struct polaris_server *s) {
 	strbuf_append_json_string(&sb, s->config.font);
 	strbuf_appendf(&sb, ",\"ui_scale\":%.2f", s->config.ui_scale);
 	services_append_state_json(s, &sb);
+	osd_append_state_json(s, &sb);
 	strbuf_appendf(&sb, ",\"timestamp\":%lld}", (long long)time(NULL));
 	return sb.data;
 }
@@ -452,6 +453,18 @@ static int snap_parse(const char *z) {
 	return -1;
 }
 
+static bool parse_percent(const char *arg, int *out) {
+	if (!arg || !*arg)
+		return false;
+	char *end = NULL;
+	errno = 0;
+	long v = strtol(arg, &end, 10);
+	if (errno || !end || *end || v < 0 || v > 100)
+		return false;
+	*out = (int)v;
+	return true;
+}
+
 static void handle_command(struct ipc_client *c, char *line) {
 	struct polaris_server *s = c->server;
 	char *orig = xstrdup(line);
@@ -496,6 +509,13 @@ static void handle_command(struct ipc_client *c, char *line) {
 				client_reply(c, "panel %s\n", s->panel_open ? "open" : "closed");
 			client_reply(c, "showdesktop %s\n", s->showdesktop ? "on" : "off");
 			client_reply(c, "menu %s\n", wm_menu_is_open(s) ? "open" : "closed");
+			if (s->osd.volume_known)
+				client_reply(c, "volume %d%%%s\n", s->osd.volume_pct,
+					s->osd.volume_muted ? " muted" : "");
+			if (s->osd.brightness_known)
+				client_reply(c, "brightness %d%%\n", s->osd.brightness_pct);
+			client_reply(c, "osd %s\n", s->osd.visible
+				? (s->osd.kind == 0 ? "volume" : "brightness") : "hidden");
 			if (wins) {
 				client_write_raw(c, wins, strlen(wins));
 				free(wins);
@@ -904,6 +924,47 @@ static void handle_command(struct ipc_client *c, char *line) {
 	} else if (strcmp(cmd, "clipboard-clear") == 0) {
 		services_clipboard_clear(s);
 		client_ok(c);
+	} else if (strcmp(cmd, "volume") == 0) {
+		const char *sub = argc > 1 ? argv[1] : NULL;
+		int pct = 0;
+		if (!sub) {
+			client_err(c, "usage: volume up|down|mute|set <0-100>");
+		} else if (strcmp(sub, "up") == 0 || strcmp(sub, "down") == 0) {
+			if (osd_volume_step(s, strcmp(sub, "up") == 0 ? 1 : -1))
+				client_ok(c);
+			else
+				client_err(c, "volume unavailable");
+		} else if (strcmp(sub, "mute") == 0) {
+			if (osd_volume_mute(s))
+				client_ok(c);
+			else
+				client_err(c, "volume unavailable");
+		} else if (strcmp(sub, "set") == 0 && argc > 2 && parse_percent(argv[2], &pct)) {
+			if (osd_volume_set(s, pct))
+				client_ok(c);
+			else
+				client_err(c, "volume unavailable");
+		} else {
+			client_err(c, "usage: volume up|down|mute|set <0-100>");
+		}
+	} else if (strcmp(cmd, "brightness") == 0) {
+		const char *sub = argc > 1 ? argv[1] : NULL;
+		int pct = 0;
+		if (!sub) {
+			client_err(c, "usage: brightness up|down|set <0-100>");
+		} else if (strcmp(sub, "up") == 0 || strcmp(sub, "down") == 0) {
+			if (osd_brightness_step(s, strcmp(sub, "up") == 0 ? 1 : -1))
+				client_ok(c);
+			else
+				client_err(c, "brightness unavailable");
+		} else if (strcmp(sub, "set") == 0 && argc > 2 && parse_percent(argv[2], &pct)) {
+			if (osd_brightness_set(s, pct))
+				client_ok(c);
+			else
+				client_err(c, "brightness unavailable");
+		} else {
+			client_err(c, "usage: brightness up|down|set <0-100>");
+		}
 	} else if (strcmp(cmd, "power") == 0) {
 		const char *act = argc > 1 ? argv[1] : NULL;
 		bool yes = false;

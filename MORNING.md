@@ -6,18 +6,24 @@ _Last updated: 2026-12-28 ~04:55 (+06). Everything is committed and pushed to
 
 ## Current state (short version)
 
-> **Round 2 update (2026-12-28 ~10:55):** the overnight items below are history; the
-> current tree has Round 2 Phases A–B and C1–C2 implemented, committed and pushed:
+> **Round 2 update (2026-12-28 ~11:20):** the overnight items below are history; the
+> current tree has Round 2 Phases A–B and C1–C3 implemented and verified:
 > foundation (foreign-toplevel/screencopy, bar crash retry, bad-config fallback), bottom
 > taskbar + quick settings/calendar panel, start menu (`polaris-launcher --menu`), desktop
-> icons + right-click context menus, area screenshot (`Super+Shift+S`), and the D-Bus
+> icons + right-click context menus, area screenshot (`Super+Shift+S`), the D-Bus
 > notification service (`org.freedesktop.Notifications`) with popup cards, history and
-> do-not-disturb. Headless integration suites for B1/B2/B3/C1/C2 pass on the normal build,
-> B2/B3/C1/C2 also under ASan/UBSan, `make test` passes. Latest measurements (normal,
-> headless pixman): first bar frame 248 ms, launcher median 124 ms (noisy under host load),
-> PSS 28.2 MB with launcher + desktop, idle CPU 0.033% total, 500 cycles clean. See
-> `PROGRESS.md` for per-phase details and `NEXT_PLAN.md` for the remaining Phases C–H and
-> docs.
+> do-not-disturb, and volume/brightness media keys with an auto-hiding OSD plus instance
+> lock + D-Bus/process isolation (headless/nested do not claim the session notification
+> name by default; busy names are never queued or stolen; one Polaris per runtime dir).
+> New `docs/user-guide.md` documents getting started, coexistence, desktop, services,
+> config, IPC and troubleshooting. Headless integration suites for B1/B2/B3/C1/C2/C3 and
+> the isolation test pass on the normal build; B2/B3/C1/C2/C3/isolation also under
+> ASan/UBSan with no sanitizer reports; `make test` passes (ALL TESTS PASSED). Latest
+> measurements (normal, headless pixman, `DBUS_SESSION_BUS_ADDRESS` unset): first bar frame
+> 162.6 ms, launcher median 94.7 ms (noisy under host load), PSS 28.0 MB with launcher +
+> desktop, idle CPU 0.033% total, 500 cycles clean. See `PROGRESS.md` for per-phase
+> details (including C3/isolation NOT-verified items) and `NEXT_PLAN.md` for the remaining
+> Phase C services and Phases D–H.
 
 - M0–M9, `polaris-settings`, services, clock and the overnight follow-ups are implemented,
   committed and pushed. The tree is clean.
