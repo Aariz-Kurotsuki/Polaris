@@ -47,7 +47,8 @@ void pconfig_defaults(struct pconfig *c) {
 	c->ui_scale = 1.0;
 	c->gaps = 6;
 	c->tiling = true;
-	copy_str(c->theme, sizeof(c->theme), "polestar");
+	copy_str(c->theme, sizeof(c->theme), "system");
+	copy_str(c->palette, sizeof(c->palette), "default");
 	c->wallpaper[0] = 0;
 	c->pinned[0] = 0;
 	c->autostart[0] = 0;
@@ -277,8 +278,38 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	} else if (strcmp(key, "tiling") == 0) {
 		c->tiling = parse_bool(value, c->tiling);
 	} else if (strcmp(key, "theme") == 0) {
-		if (*value)
-			copy_str(c->theme, sizeof(c->theme), value);
+		if (strcasecmp(value, "system") == 0 || strcasecmp(value, "white") == 0 ||
+		    strcasecmp(value, "black") == 0) {
+			char low[16];
+			snprintf(low, sizeof(low), "%s", value);
+			for (char *p = low; *p; p++)
+				*p = (char)tolower((unsigned char)*p);
+			copy_str(c->theme, sizeof(c->theme), low);
+		} else if (strcasecmp(value, "polestar") == 0) {
+			/* Legacy default name: Polestar's dark look is the Black base. */
+			copy_str(c->theme, sizeof(c->theme), "system");
+		} else {
+			LOG_WARN("config: invalid theme '%s' (system|white|black)", value);
+			return false;
+		}
+	} else if (strcmp(key, "palette") == 0) {
+		size_t n = strlen(value);
+		bool ok = n > 0 && n < sizeof(c->palette);
+		for (size_t i = 0; ok && i < n; i++) {
+			unsigned char ch = (unsigned char)value[i];
+			if (!(isalnum(ch) || ch == '-' || ch == '_'))
+				ok = false;
+		}
+		if (ok) {
+			char low[32];
+			snprintf(low, sizeof(low), "%s", value);
+			for (char *p = low; *p; p++)
+				*p = (char)tolower((unsigned char)*p);
+			copy_str(c->palette, sizeof(c->palette), low);
+		} else {
+			LOG_WARN("config: invalid palette '%s'", value);
+			return false;
+		}
 	} else if (strcmp(key, "wallpaper") == 0) {
 		copy_str(c->wallpaper, sizeof(c->wallpaper), value);
 	} else if (strcmp(key, "pinned") == 0) {
@@ -409,6 +440,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "gaps") == 0) snprintf(out, cap, "%d", c->gaps);
 	else if (strcmp(key, "tiling") == 0) copy_str(out, cap, c->tiling ? "on" : "off");
 	else if (strcmp(key, "theme") == 0) copy_str(out, cap, c->theme);
+	else if (strcmp(key, "palette") == 0) copy_str(out, cap, c->palette);
 	else if (strcmp(key, "wallpaper") == 0) copy_str(out, cap, c->wallpaper);
 	else if (strcmp(key, "pinned") == 0) copy_str(out, cap, c->pinned);
 	else if (strcmp(key, "autostart") == 0) copy_str(out, cap, c->autostart);

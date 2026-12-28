@@ -69,8 +69,18 @@ clients using reserved app_ids:
   results; Enter jumps to the row, which also refreshes the Night light status line. Edits
   are applied live through `set-config` (or written to the config file when the compositor
   is not running); keybinding rows capture the next key press; power rows need two
-  activations. Themes are discovered from `~/.config/polaris/themes/` plus the built-in
-  `polestar`.
+  activations. Theme lookup is config-driven: `ptheme_load_config` resolves the base
+  (`theme` = `system|white|black`) then the palette (`palette` = `default`, built-in
+  `cobalt`/`bloom`/`ember`/`moss`, or a file in `~/.config/polaris/themes/`). The
+  Appearance page draws its first two rows as custom widgets instead of table rows
+  (row_base 2): **theme cards** (White/Black/System miniature-window previews that follow
+  the active palette, System split light/dark) and **palette pellets** (up to 10 tiles in
+  5 columns, three overlapping dots per tile: bg_alt, fg_dim, accent). Pellets are
+  discovered as built-in palettes first then sorted user theme files; clicking a card or
+  pellet calls `apply_value("theme"|"palette", ...)`, which sends `set-config`, reloads
+  `ptheme_load_config` and recolours Settings immediately. Draw caches the card/pellet
+  rects for hit testing; keyboard Up/Down/Left/Right still reaches the Theme and Palette
+  rows in the table.
 
 Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output clients
 can use the standard protocols directly. Polaris' own IPC still provides window list,
@@ -344,8 +354,17 @@ for the look pass.
 - **Bad config fallback**: on startup and every reload, config is reset to built-in
   defaults before parsing, so an unreadable/missing/oversized/garbage file can never leave
   half-applied state. Invalid values keep the default (and log a warning); lines longer
-  than 1 KiB and unknown keys are ignored. A missing or broken theme (bad name or bad
-  colours) falls back to the built-in `polestar` defaults.
+  than 1 KiB and unknown keys are ignored. Theme loading never fails: `theme` accepts
+  only `system`/`white`/`black` (legacy `polestar` -> `system`, other values logged and
+  ignored), `palette` tokens are `[A-Za-z0-9_-]` lowercased and capped at 31 chars.
+  `ptheme_load_config` resolves the dark base via `ptheme_config_dark` (white -> light,
+  black -> dark, system -> `ptheme_system_base()`), applies `default` as the base copy,
+  then built-in palettes (light/dark sets), then a theme file
+  `themes/<palette>`, else falls back to the base. `ptheme_system_base()` checks
+  `POLARIS_SYSTEM_APPEARANCE`, then the state hint `$XDG_STATE_HOME/polaris/system-appearance`
+  (written by the compositor's one-shot portal read, `src/compositor/systemtheme.c`,
+  300 ms cap, no polling), else Black. A bad colour line logs a warning and keeps the
+  default for that slot, so no theme can break startup or drawing.
 - **Client crashes**: unmapped/destroyed clients have their listeners, workspace links,
   foreign-toplevel handles and scene nodes torn down; SIGCHLD reaps children.
 
@@ -354,7 +373,14 @@ for the look pass.
 - `~/.config/polaris/config` — `key = value` settings. Unknown keys ignored; values clamped;
   files larger than 256 KiB are read only up to the limit and lines longer than 1 KiB are ignored.
   `tiling` sets the startup mode of workspaces; runtime per-workspace toggles are not written back.
-- `~/.config/polaris/themes/<name>` — theme colours and font (built-in `polestar`).
+- `~/.config/polaris/themes/<name>` — custom palette colours, `key = #rrggbb[aa]` lines;
+  White/Black bases and the `default`/`cobalt`/`bloom`/`ember`/`moss` palettes live in
+  `src/common/theme.c`. Built-in palette names win in the config path; low-level
+  `ptheme_load` prefers a same-named user file, then the built-in dark variant.
+  `ptheme_write_file` writes atomically (used by tests and helpers).
+- `~/.local/state/polaris/system-appearance` — `light` or `dark`, the last desktop portal
+  colour-scheme hint sampled at compositor start; read by `theme = system` when
+  `POLARIS_SYSTEM_APPEARANCE` is unset.
 - `~/.local/state/polaris/pinned` — one desktop id per line, written atomically.
 - `~/.local/state/polaris/appearance.json` — published appearance for ATLAS apps.
 - `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells

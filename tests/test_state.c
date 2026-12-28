@@ -16,8 +16,8 @@ int main(void) {
 
 	struct ptheme t;
 	ptheme_defaults(&t);
-	CHECK_STR(t.name, "polestar");
-	CHECK(t.bg == 0x12141aff);
+	CHECK_STR(t.name, "black");
+	CHECK(t.bg == 0x0e1014ff);
 	uint32_t c = 0;
 	CHECK(ptheme_parse_color("#ff8000", 0, &c) && c == 0xff8000ff);
 	CHECK(ptheme_parse_color("#11223344", 0, &c) && c == 0x11223344);
@@ -44,15 +44,17 @@ int main(void) {
 	CHECK_STR(t.name, "night");
 	ptheme_defaults(&t);
 	CHECK(ptheme_load(&t, "does-not-exist") == false);
-	CHECK_STR(t.name, "polestar");
-	CHECK(t.bg == 0x12141aff);
+	CHECK_STR(t.name, "black");
+	CHECK(t.bg == 0x0e1014ff);
 
 	/* Default file round-trips. */
 	char defpath[1024];
-	snprintf(defpath, sizeof(defpath), "%s/polaris/themes/polestar", root);
+	snprintf(defpath, sizeof(defpath), "%s/polaris/themes/example", root);
 	CHECK(ptheme_write_default_file(defpath));
 	CHECK(ptheme_load_file(&t, defpath));
+	CHECK_STR(t.name, "custom");
 	CHECK(t.accent == 0x7aa2f7ff);
+	CHECK(t.bg == 0x0e1014ff);
 
 	/* Appearance JSON. */
 	CHECK(appearance_write(&t, "Sans 10", 1.25));
@@ -60,7 +62,7 @@ int main(void) {
 	char *json = read_file(ap, 4096, NULL);
 	CHECK(json != NULL);
 	if (json) {
-		CHECK(strstr(json, "\"theme\": \"polestar\"") != NULL);
+		CHECK(strstr(json, "\"theme\": \"custom\"") != NULL);
 		CHECK(strstr(json, "\"font\": \"Sans 10\"") != NULL);
 		CHECK(strstr(json, "\"ui_scale\": 1.25") != NULL);
 		free(json);

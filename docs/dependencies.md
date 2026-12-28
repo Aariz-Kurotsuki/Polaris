@@ -18,7 +18,7 @@ under `protocols/` (copyright headers kept): `xdg-shell.xml` from wayland-protoc
 | librsvg-2.0 (`rsvg_handle_render_document`) | bar (shared UI icon cache in `src/ui/icons.c`) | renders themed SVG app icons at the requested pixel size |
 | libinput, libdrm | `polaris` (wlroots) | input and DRM backends |
 | wayland-scanner | build only | generates xdg-shell client glue |
-| libsystemd (`sd-bus`, `libsystemd`) | `polaris` | standard D-Bus client/server for the optional `org.freedesktop.Notifications` session service and logind `Session.SetBrightness` (system bus, best effort) |
+| libsystemd (`sd-bus`, `libsystemd`) | `polaris` | standard D-Bus client/server for the optional `org.freedesktop.Notifications` session service, logind `Session.SetBrightness` (system bus, best effort) and one 300 ms read of the portal `org.freedesktop.appearance` colour-scheme (session bus, best effort, `src/compositor/systemtheme.c`) |
 
 Build-time tools: `wayland-scanner` generates client glue for xdg-shell, foreign-toplevel
 and screencopy, and the layer-shell server glue.
@@ -30,7 +30,11 @@ dependencies and plain POSIX/libc. Missing packages are listed in `MORNING.md`.
 desktop stack) and is linked only into `polaris` for its small `sd-bus` client API. It
 replaces what would otherwise be either a separate notification daemon process or a
 from-scratch D-Bus authentication/marshalling stack; it adds no daemon, no polling and is
-optional at runtime (a missing session bus or owned bus name is ignored).
+optional at runtime (a missing session bus or owned bus name is ignored). The portal
+colour-scheme read reuses the same `sd-bus` client already linked for notifications: a
+single method call at compositor start with a 300 ms timeout, no subscription, no
+polling and no new library; when no portal/session bus answers, System simply stays at
+its previous hint or Black.
 
 `librsvg-2.0` is already installed as part of the GTK/desktop stack (it is the renderer
 `gtk-update-icon-cache` and every GTK app depend on) and is linked only into `polaris-bar`

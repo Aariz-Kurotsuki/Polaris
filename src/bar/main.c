@@ -433,8 +433,7 @@ static void reload_config(struct bar_state *st) {
 	pconfig_defaults(&st->config);
 	if (st->config_path)
 		pconfig_load(&st->config, st->config_path);
-	if (!ptheme_load(&st->theme, st->config.theme))
-		ptheme_load(&st->theme, "polestar");
+	ptheme_load_config(&st->theme, &st->config);
 	if (st->app)
 		pui_app_request_redraw(st->app);
 }

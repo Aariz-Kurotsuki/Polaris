@@ -526,8 +526,7 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, cfgpath);
 	free(cfgpath);
 	free(cdir);
-	if (!ptheme_load(&st->theme, st->config.theme))
-		ptheme_load(&st->theme, "polestar");
+	ptheme_load_config(&st->theme, &st->config);
 
 	find_player(st->player, sizeof(st->player));
 	if (!alarm_wav_ensure(st->wav_path, sizeof(st->wav_path)))

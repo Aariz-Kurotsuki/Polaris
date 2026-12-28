@@ -838,8 +838,7 @@ static void configure_cb(struct pui_app *app, int width, int height, void *user)
 		pconfig_load(&st->config, cfgpath);
 	free(cfgpath);
 	free(dir);
-	if (!ptheme_load(&st->theme, st->config.theme))
-		ptheme_load(&st->theme, "polestar");
+	ptheme_load_config(&st->theme, &st->config);
 	pui_app_request_redraw(app);
 }
 
@@ -885,8 +884,7 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, cfgpath);
 	free(cfgpath);
 	free(dir);
-	if (!ptheme_load(&st->theme, st->config.theme))
-		ptheme_load(&st->theme, "polestar");
+	ptheme_load_config(&st->theme, &st->config);
 	desktop_list_load(&st->desktops);
 	fetch_pins(st);
 	refresh_results(st, true);

@@ -19,7 +19,8 @@ int main(void) {
 	CHECK(c.ui_scale == 1.0);
 	CHECK(c.gaps == 6);
 	CHECK(c.tiling == true);
-	CHECK_STR(c.theme, "polestar");
+	CHECK_STR(c.theme, "system");
+	CHECK_STR(c.palette, "default");
 	CHECK_STR(c.terminal, "foot");
 
 	/* Missing file keeps defaults. */
@@ -36,7 +37,8 @@ int main(void) {
 		"ui_scale = 5.0\n"
 		"gaps = -4\n"
 		"tiling = off\n"
-		"theme = midnight\n"
+		"theme = polestar\n"
+		"palette = Cobalt\n"
 		"pinned = foot.desktop, firefox.desktop\n"
 		"unknown_key = whatever\n"
 		"no_equals_line\n"
@@ -51,11 +53,35 @@ int main(void) {
 	CHECK(c.ui_scale == 2.0);
 	CHECK(c.gaps == 0);
 	CHECK(c.tiling == false);
-	CHECK_STR(c.theme, "midnight");
+	CHECK_STR(c.theme, "system"); /* legacy "polestar" maps to system */
+	CHECK_STR(c.palette, "cobalt"); /* palette tokens are lowercased */
 	CHECK_STR(c.pinned, "foot.desktop, firefox.desktop");
 	CHECK_STR(c.keyboard_layout, "de");
 	CHECK(c.mouse_natural_scroll == true);
 	CHECK(c.touchpad_tap_to_click == true);
+
+	/* Invalid theme and palette values are ignored; other keys still load. */
+	struct pconfig c2;
+	pconfig_defaults(&c2);
+	CHECK(write_file_atomic_str(path, "theme = midnight\npalette = bad value\nbar_height = 33\n"));
+	CHECK(pconfig_load(&c2, path) == true);
+	CHECK_STR(c2.theme, "system");
+	CHECK_STR(c2.palette, "default");
+	CHECK(c2.bar_height == 33);
+	CHECK(write_file_atomic_str(path, "theme = white\npalette = moss\n"));
+	CHECK(pconfig_load(&c2, path) == true);
+	CHECK_STR(c2.theme, "white");
+	CHECK_STR(c2.palette, "moss");
+	char pbuf[32];
+	CHECK(pconfig_format_value(&c2, "palette", pbuf, sizeof(pbuf)) && strcmp(pbuf, "moss") == 0);
+	CHECK(pconfig_format_value(&c2, "theme", pbuf, sizeof(pbuf)) && strcmp(pbuf, "white") == 0);
+	pbuf[0] = 0;
+	CHECK(pconfig_apply_kv(&c2, "theme", "black") && strcmp(c2.theme, "black") == 0);
+	CHECK(pconfig_apply_kv(&c2, "palette", "bloom") && strcmp(c2.palette, "bloom") == 0);
+	CHECK(pconfig_apply_kv(&c2, "theme", "neon") == false);
+	CHECK_STR(c2.theme, "black");
+	CHECK(pconfig_apply_kv(&c2, "palette", "") == false);
+	CHECK_STR(c2.palette, "bloom");
 
 	/* Empty and garbage files never crash and keep defaults. */
 	CHECK(write_file_atomic_str(path, ""));

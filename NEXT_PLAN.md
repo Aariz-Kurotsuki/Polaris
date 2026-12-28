@@ -35,11 +35,17 @@ HOME/XDG under /tmp, then committed and pushed.
 3. ~~**Phase D — settings rebuild**~~ — DONE (core): sidebar + search, nine pages (Desktop,
    Appearance, Display, Input, Keybinds, Apps, Services, Night light, System), Desktop
    layout cards (Windows 11, Plasma, macOS-like, Hyprland presets + live Custom card),
-   live night-light status line, service action rows and power confirm. Still to come:
-   custom theme editor with live preview + built-in cobalt theme (next), and display
+   live night-light status line, service action rows and power confirm. Theme work DONE
+   (after user feedback dropped the custom editor): White/Black/System(default) theme
+   cards with palette-aware miniature previews (System split light/dark, portal
+   colour-scheme sampled once at compositor start, `POLARIS_SYSTEM_APPEARANCE` override),
+   five built-in palettes as "pellets" in Settings (Default/Cobalt/Bloom/Ember/Moss, 3
+   overlapping dots per tile, inspired by the Freecode desktop palette UI, own colours),
+   user theme files discovered as extra pellets, `theme`+`palette` config keys with
+   validation, unit + headless tests and full Themes docs. Still to come in D: display
    changes with Apply / "Keep these changes?" 15 s revert.
-4. **Phase E — look** — dark/light/custom themes, glass from a prepared wallpaper blur,
-   rounded corners, shadows, optional short animations.
+4. **Phase E — look** — glass from a prepared wallpaper blur, rounded corners, shadows,
+   optional short animations; theme bases and palettes are done (D), extend if needed.
 5. **Phase F — wallpaper** — always show one; own built-in default, image picker and fit
    modes; read Mira (`atlas-bg`) interface without editing its repo, fall back gracefully.
 6. **Phase G — clock** — rebuild with clock, alarms, timer and stopwatch; alarms off by

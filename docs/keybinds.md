@@ -103,7 +103,8 @@ and `clipboard-view` previews are not written to disk; `state.json` keeps only
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |
 | `gaps` | `6` | tiling gap in logical pixels before `ui_scale` |
 | `tiling` | `on` | start with tiling enabled |
-| `theme` | `polestar` | theme file name in `~/.config/polaris/themes/` (or `polestar`) |
+| `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` -> `system`) |
+| `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`, or a user theme file name in `~/.config/polaris/themes/` |
 | `wallpaper` | (empty) | background image path |
 | `pinned` | (empty) | comma-separated desktop ids pinned to the bar |
 | `autostart` | (empty) | comma-separated desktop ids or commands started at login |

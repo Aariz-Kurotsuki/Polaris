@@ -20,7 +20,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
 
-#define S_MAX_THEMES 16
+#define S_MAX_PELLETS 10
 #define S_MAX_BINDS 12
 #define S_MAX_RESULTS 48
 #define S_SEARCH_LEN 96
@@ -58,6 +58,10 @@ static const char *const enum_modifier[] = { "auto", "super", "alt" };
 static const char *const enum_xwayland[] = { "auto", "off" };
 static const char *const enum_lid[] = { "ignore", "suspend", "lock" };
 static const char *const enum_night[] = { "off", "on", "auto" };
+static const char *const enum_theme[] = { "white", "black", "system" };
+#define S_TCARDS 3
+static const char *const theme_card_ids[S_TCARDS] = { "white", "black", "system" };
+static const char *const theme_card_labels[S_TCARDS] = { "White", "Black", "System (default)" };
 
 static const struct srow rows_desktop[] = {
 	{ "Bar position", "bar_position", K_ENUM, 0, 0, 1, enum_barpos, 2 },
@@ -67,8 +71,11 @@ static const struct srow rows_desktop[] = {
 	{ "Tiling by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_appearance[] = {
+	/* Rows 0-1 are drawn as theme cards and palette pellets; the rest are
+	 * ordinary settings rows starting at row_base 2. */
+	{ "Theme", "theme", K_ENUM, 0, 0, 1, enum_theme, 3 },
+	{ "Palette", "palette", K_ENUM, 0, 0, 1, NULL, 0 },
 	{ "UI scale", "ui_scale", K_FLOAT, 0.75, 2.0, 0.05, NULL, 0 },
-	{ "Theme", "theme", K_ENUM, 0, 0, 1, NULL, 0 },
 	{ "Font", "font", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Wallpaper path", "wallpaper", K_TEXT, 0, 0, 0, NULL, 0 },
 };
@@ -194,6 +201,8 @@ struct settings_state {
 	int hover_page;   /* hovered sidebar page, or -1 */
 	int hover_card;   /* hovered layout card, or -1 */
 	int hover_result; /* hovered search result, or -1 */
+	int hover_tcard;  /* hovered Appearance theme card, or -1 */
+	int hover_pellet; /* hovered Appearance palette pellet, or -1 */
 	bool hover_search;
 
 	/* Search */
@@ -216,10 +225,16 @@ struct settings_state {
 	/* Key bindings, parallel to bind_actions */
 	char binds[S_MAX_BINDS][64];
 
-	/* Theme discovery */
-	char themes[S_MAX_THEMES][64];
-	const char *theme_ptrs[S_MAX_THEMES];
-	int nthemes;
+	/* Palette pellet discovery: default, built-in presets, user theme files */
+	char pellets[S_MAX_PELLETS][64];
+	const char *pellet_ptrs[S_MAX_PELLETS];
+	int npellets;
+
+	/* Appearance hit-test geometry from the last draw */
+	double tcard_y, tcard_h, tcard_w;
+	double tcard_x[S_TCARDS];
+	double pellet_rect_x[S_MAX_PELLETS], pellet_rect_y[S_MAX_PELLETS];
+	double pellet_rect_w[S_MAX_PELLETS], pellet_rect_h[S_MAX_PELLETS];
 
 	/* Live night-light status line, refreshed on page entry and after changes */
 	char night_status[160];
@@ -293,20 +308,46 @@ static void binds_serialize(const struct settings_state *st, char *out, size_t c
 	}
 }
 
-static void themes_discover(struct settings_state *st) {
-	st->nthemes = 0;
-	snprintf(st->themes[st->nthemes++], sizeof(st->themes[0]), "polestar");
+static bool pellet_is_builtin(const char *name) {
+	int n = ptheme_palette_count();
+	for (int i = 0; i < n; i++) {
+		const char *pn = ptheme_palette_name(i);
+		if (pn && strcasecmp(pn, name) == 0)
+			return true;
+	}
+	return false;
+}
+
+static int pellet_name_cmp(const void *a, const void *b) {
+	return strcmp((const char *)a, (const char *)b);
+}
+
+/* Pellets: "default", built-in palette presets, then user theme files from
+ * $XDG_CONFIG_HOME/polaris/themes/ sorted by name (capped at S_MAX_PELLETS). */
+static void pellets_discover(struct settings_state *st) {
+	st->npellets = 0;
+	int nb = ptheme_palette_count();
+	for (int i = 0; i < nb && st->npellets < S_MAX_PELLETS; i++) {
+		const char *pn = ptheme_palette_name(i);
+		if (pn && *pn)
+			snprintf(st->pellets[st->npellets++], sizeof(st->pellets[0]), "%s", pn);
+	}
 	char *dir = polaris_config_dir();
 	char *tdir = dir ? path_join(dir, "themes") : NULL;
 	free(dir);
+	char extra[S_MAX_PELLETS][64];
+	int nextra = 0;
 	DIR *d = tdir ? opendir(tdir) : NULL;
 	if (d) {
 		struct dirent *de;
-		while ((de = readdir(d)) != NULL && st->nthemes < S_MAX_THEMES) {
+		while ((de = readdir(d)) != NULL && nextra < S_MAX_PELLETS) {
 			const char *n = de->d_name;
 			if (!n || !*n || n[0] == '.')
 				continue;
-			if (strcmp(n, "polestar") == 0)
+			if (pellet_is_builtin(n))
+				continue;
+			if (strcasecmp(n, "white") == 0 || strcasecmp(n, "black") == 0 ||
+			    strcasecmp(n, "system") == 0)
 				continue;
 			char *full = path_join(tdir, n);
 			struct stat sb;
@@ -314,19 +355,54 @@ static void themes_discover(struct settings_state *st) {
 			free(full);
 			if (!reg)
 				continue;
-			snprintf(st->themes[st->nthemes++], sizeof(st->themes[0]), "%.63s", n);
+			snprintf(extra[nextra++], sizeof(extra[0]), "%.63s", n);
 		}
 		closedir(d);
 	}
 	free(tdir);
-	for (int i = 0; i < st->nthemes; i++)
-		st->theme_ptrs[i] = st->themes[i];
+	if (nextra > 1)
+		qsort(extra, (size_t)nextra, sizeof(extra[0]), pellet_name_cmp);
+	for (int i = 0; i < nextra && st->npellets < S_MAX_PELLETS; i++)
+		snprintf(st->pellets[st->npellets++], sizeof(st->pellets[0]), "%.63s", extra[i]);
+	for (int i = 0; i < st->npellets; i++)
+		st->pellet_ptrs[i] = st->pellets[i];
+}
+
+static void pellet_label(const char *name, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return;
+	int n = ptheme_palette_count();
+	for (int i = 0; i < n; i++) {
+		const char *pn = ptheme_palette_name(i);
+		if (pn && strcasecmp(pn, name) == 0) {
+			snprintf(out, cap, "%s", ptheme_palette_label(i));
+			return;
+		}
+	}
+	snprintf(out, cap, "%s", name ? name : "");
+}
+
+/* Colours for a pellet preview: built-in palette (light/dark) or a user file. */
+static void pellet_preview(const struct settings_state *st, const char *name,
+		struct ptheme *p) {
+	bool dark = ptheme_config_dark(&st->config);
+	if (ptheme_palette_apply(p, name, dark))
+		return;
+	char *dir = polaris_config_dir();
+	char *tdir = dir ? path_join(dir, "themes") : NULL;
+	char *file = tdir ? path_join(tdir, name) : NULL;
+	bool ok = file && ptheme_load_file(p, file);
+	free(file);
+	free(tdir);
+	free(dir);
+	if (!ok)
+		ptheme_defaults(p);
 }
 
 static const char *const *row_enums(struct settings_state *st, const struct srow *row, int *n) {
-	if (strcmp(row->key, "theme") == 0) {
-		*n = st->nthemes;
-		return st->theme_ptrs;
+	if (strcmp(row->key, "palette") == 0) {
+		*n = st->npellets;
+		return st->pellet_ptrs;
 	}
 	*n = row->nenums;
 	return row->enums;
@@ -430,10 +506,8 @@ static bool apply_value(struct settings_state *st, const char *key, const char *
 			free(path);
 		}
 	}
-	if (strcmp(key, "theme") == 0) {
-		if (!ptheme_load(&st->theme, st->config.theme))
-			ptheme_load(&st->theme, "polestar");
-	}
+	if (strcmp(key, "theme") == 0 || strcmp(key, "palette") == 0)
+		ptheme_load_config(&st->theme, &st->config);
 	if (st->page == PG_NIGHT) {
 		set_message(st, "ok", "%s = %s", key, formatted);
 		refresh_night_status(st);
@@ -495,6 +569,8 @@ static void goto_page(struct settings_state *st, int page) {
 	st->hover = -1;
 	st->hover_card = -1;
 	st->hover_result = -1;
+	st->hover_tcard = -1;
+	st->hover_pellet = -1;
 	st->editing_key[0] = 0;
 	st->capturing_action[0] = 0;
 	st->confirm_action[0] = 0;
@@ -1021,6 +1097,190 @@ static void draw_search_box(cairo_t *cr, struct settings_state *st, double sc) {
 	}
 }
 
+static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int height, double sc);
+
+/* ------------------------------------------------------------ appearance cards/pellets */
+
+static void draw_mini_window(cairo_t *cr, const struct settings_state *st, double sc,
+		double x, double y, double w, double h, const struct ptheme *p) {
+	(void)st;
+	if (w < 8.0 * sc || h < 8.0 * sc)
+		return;
+	/* Screen background. */
+	pui_rgba(cr, p->bg);
+	pui_rrect(cr, x, y, w, h, 4.0 * sc);
+	cairo_fill(cr);
+	/* Bar strip with accent pill and dots. */
+	double bar_h = 6.0 * sc;
+	pui_rgba(cr, p->bg_alt);
+	pui_rrect(cr, x + 1.0, y + 1.0, w - 2.0, bar_h, 3.0 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, p->accent);
+	pui_rrect(cr, x + w * 0.34, y + 2.2 * sc, w * 0.32, 2.4 * sc, 1.2 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, p->fg_dim);
+	double dy = y + bar_h / 2.0 + 1.0;
+	for (int i = 0; i < 3; i++) {
+		cairo_arc(cr, x + 5.0 * sc + (double)i * 3.2 * sc, dy, 0.9 * sc, 0, 2.0 * S_PI);
+		cairo_fill(cr);
+	}
+	/* Window block: title line, text lines and an accent button. */
+	double wx = x + w * 0.18, wy = y + bar_h + 6.0 * sc;
+	double ww = w * 0.64, wh = h - bar_h - 12.0 * sc;
+	if (ww > 6.0 * sc && wh > 6.0 * sc) {
+		pui_rgba(cr, p->bg_alt);
+		pui_rrect(cr, wx, wy, ww, wh, 3.0 * sc);
+		cairo_fill(cr);
+		pui_rgba(cr, p->border);
+		cairo_set_line_width(cr, 1.0);
+		pui_rrect(cr, wx + 0.5, wy + 0.5, ww - 1.0, wh - 1.0, 3.0 * sc);
+		cairo_stroke(cr);
+		pui_rgba(cr, p->fg);
+		pui_rrect(cr, wx + 4.0 * sc, wy + 4.0 * sc, ww * 0.5, 2.0 * sc, 1.0 * sc);
+		cairo_fill(cr);
+		pui_rgba(cr, p->fg_dim);
+		pui_rrect(cr, wx + 4.0 * sc, wy + 9.0 * sc, ww * 0.72, 1.6 * sc, 0.8 * sc);
+		cairo_fill(cr);
+		pui_rrect(cr, wx + 4.0 * sc, wy + 13.0 * sc, ww * 0.56, 1.6 * sc, 0.8 * sc);
+		cairo_fill(cr);
+		pui_rgba(cr, p->accent);
+		pui_rrect(cr, wx + ww - 4.0 * sc - ww * 0.30, wy + wh - 4.0 * sc - 6.0 * sc,
+			ww * 0.30, 6.0 * sc, 3.0 * sc);
+		cairo_fill(cr);
+	}
+}
+
+/* Theme row: three preview cards (White, Black, System split preview). Returns
+ * the bottom edge of the cards. */
+static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx, double cw,
+		double sc) {
+	double y = 70.0 * sc;
+	pui_draw_text(cr, st->config.font, sc * 0.88, "Theme", cx + 2.0 * sc, y, cw,
+		18.0 * sc, st->theme.fg_dim, 0, true);
+	double gap = 8.0 * sc;
+	double card_w = (cw - gap * (double)(S_TCARDS - 1)) / (double)S_TCARDS;
+	double card_y = 90.0 * sc, card_h = 86.0 * sc;
+	st->tcard_y = card_y;
+	st->tcard_h = card_h;
+	st->tcard_w = card_w;
+	/* Preview the cards with the active palette. */
+	struct ptheme pl, pd;
+	ptheme_load_config(&pl, &st->config);
+	pd = pl;
+	ptheme_palette_apply(&pl, st->config.palette[0] ? st->config.palette : "default", false);
+	ptheme_palette_apply(&pd, st->config.palette[0] ? st->config.palette : "default", true);
+	for (int i = 0; i < S_TCARDS; i++) {
+		double x = cx + (double)i * (card_w + gap);
+		st->tcard_x[i] = x;
+		bool sel = strcasecmp(st->config.theme, theme_card_ids[i]) == 0;
+		bool hov = st->hover_tcard == i && !sel;
+		pui_rgba(cr, sel ? st->theme.selection : (hov ? st->theme.bg_alt : st->theme.bg));
+		pui_rrect(cr, x + 1.0, card_y + 1.0, card_w - 2.0, card_h - 2.0, 8.0 * sc);
+		cairo_fill(cr);
+		if (sel) {
+			pui_rgba(cr, st->theme.accent);
+			cairo_set_line_width(cr, 2.0 * sc);
+		} else {
+			pui_rgba(cr, hov ? st->theme.fg_dim : st->theme.border);
+			cairo_set_line_width(cr, 1.2 * sc);
+		}
+		pui_rrect(cr, x + 1.0, card_y + 1.0, card_w - 2.0, card_h - 2.0, 8.0 * sc);
+		cairo_stroke(cr);
+
+		double px = x + 8.0 * sc, py = card_y + 8.0 * sc;
+		double pw = card_w - 16.0 * sc, ph = card_h - 30.0 * sc;
+		cairo_save(cr);
+		pui_rrect(cr, px, py, pw, ph, 4.0 * sc);
+		cairo_clip(cr);
+		if (i == 2) {
+			/* System: split light/dark preview. */
+			cairo_save(cr);
+			cairo_rectangle(cr, px, py, pw / 2.0, ph);
+			cairo_clip(cr);
+			draw_mini_window(cr, st, sc, px, py, pw, ph, &pl);
+			cairo_restore(cr);
+			cairo_save(cr);
+			cairo_rectangle(cr, px + pw / 2.0, py, pw / 2.0, ph);
+			cairo_clip(cr);
+			draw_mini_window(cr, st, sc, px, py, pw, ph, &pd);
+			cairo_restore(cr);
+		} else {
+			draw_mini_window(cr, st, sc, px, py, pw, ph, i == 0 ? &pl : &pd);
+		}
+		cairo_restore(cr);
+		pui_rgba(cr, st->theme.border);
+		cairo_set_line_width(cr, 1.0);
+		pui_rrect(cr, px + 0.5, py + 0.5, pw - 1.0, ph - 1.0, 4.0 * sc);
+		cairo_stroke(cr);
+		pui_draw_text(cr, st->config.font, sc * 0.9, theme_card_labels[i], x + 4.0 * sc,
+			card_y + card_h - 22.0 * sc, card_w - 8.0 * sc, 20.0 * sc,
+			sel ? st->theme.fg : st->theme.fg_dim, 1, true);
+	}
+	return card_y + card_h;
+}
+
+/* Palette row: up to five tiles per row, each with three overlapping colour
+ * dots (background alt, foreground dim, accent) and its label. Returns the
+ * bottom edge of the tiles. */
+static double draw_pellets(cairo_t *cr, struct settings_state *st, double cx, double cw,
+		double sc, double label_y) {
+	pui_draw_text(cr, st->config.font, sc * 0.88, "Palette", cx + 2.0 * sc, label_y, cw,
+		18.0 * sc, st->theme.fg_dim, 0, true);
+	const int cols = 5;
+	double gap = 6.0 * sc;
+	double tile_w = (cw - gap * (double)(cols - 1)) / (double)cols;
+	double tile_h = 36.0 * sc;
+	double y0 = label_y + 20.0 * sc;
+	double dot = 13.0 * sc, step = 9.0 * sc;
+	for (int i = 0; i < st->npellets && i < S_MAX_PELLETS; i++) {
+		int col = i % cols, row = i / cols;
+		double x = cx + (double)col * (tile_w + gap);
+		double y = y0 + (double)row * (tile_h + gap);
+		st->pellet_rect_x[i] = x;
+		st->pellet_rect_y[i] = y;
+		st->pellet_rect_w[i] = tile_w;
+		st->pellet_rect_h[i] = tile_h;
+		bool sel = strcasecmp(st->config.palette, st->pellets[i]) == 0;
+		bool hov = st->hover_pellet == i && !sel;
+		pui_rgba(cr, sel ? st->theme.selection : (hov ? st->theme.bg_alt : st->theme.bg));
+		pui_rrect(cr, x + 1.0, y + 1.0, tile_w - 2.0, tile_h - 2.0, 8.0 * sc);
+		cairo_fill(cr);
+		if (sel) {
+			pui_rgba(cr, st->theme.accent);
+			cairo_set_line_width(cr, 1.8 * sc);
+		} else {
+			pui_rgba(cr, hov ? st->theme.fg_dim : st->theme.border);
+			cairo_set_line_width(cr, 1.0 * sc);
+		}
+		pui_rrect(cr, x + 1.0, y + 1.0, tile_w - 2.0, tile_h - 2.0, 8.0 * sc);
+		cairo_stroke(cr);
+
+		struct ptheme pv;
+		pellet_preview(st, st->pellets[i], &pv);
+		uint32_t dots[3] = { pv.bg_alt, pv.fg_dim, pv.accent };
+		double dx = x + 8.0 * sc, dy = y + tile_h / 2.0;
+		for (int d = 0; d < 3; d++) {
+			double ddx = dx + (double)d * step;
+			pui_rgba(cr, dots[d]);
+			cairo_arc(cr, ddx, dy, dot / 2.0, 0, 2.0 * S_PI);
+			cairo_fill(cr);
+			pui_rgba(cr, st->theme.border);
+			cairo_set_line_width(cr, 1.0);
+			cairo_arc(cr, ddx, dy, dot / 2.0, 0, 2.0 * S_PI);
+			cairo_stroke(cr);
+		}
+		char label[96];
+		pellet_label(st->pellets[i], label, sizeof(label));
+		double lx = dx + 2.0 * step + dot / 2.0 + 6.0 * sc;
+		pui_draw_text(cr, st->config.font, sc * 0.84, label, lx, y, x + tile_w - 6.0 * sc - lx,
+			tile_h, sel ? st->theme.fg : st->theme.fg_dim, 0, true);
+	}
+	int rows = (st->npellets + cols - 1) / cols;
+	if (rows < 1)
+		rows = 1;
+	return y0 + (double)rows * tile_h + (double)(rows - 1) * gap;
+}
+
 static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int height, double sc) {
 	double footer_h = 30.0 * sc;
 	double fy = height - footer_h;
@@ -1049,6 +1309,8 @@ static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int h
 			hint = "Type to filter   Up/Down choose   Enter open   Esc clear";
 		else if (st->page == PG_DESKTOP)
 			hint = "Up/Down select   Left/Right change   Enter edit   click a layout card";
+		else if (st->page == PG_APPEARANCE)
+			hint = "Up/Down select   Left/Right change   click a theme card or palette";
 		else
 			hint = "Up/Down select   Left/Right change   Enter edit   Tab page   / search";
 		pui_draw_text(cr, st->config.font, sc * 0.82, hint, px, fy, mw,
@@ -1231,6 +1493,10 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 			st->night_status[0] ? st->night_status : "Night light status unavailable",
 			cx, 70.0 * sc, cw, 20.0 * sc, st->theme.accent, 0, true);
 		ry0 = 94.0 * sc;
+	} else if (st->page == PG_APPEARANCE) {
+		double cards_bottom = draw_theme_cards(cr, st, cx, cw, sc);
+		double pellets_bottom = draw_pellets(cr, st, cx, cw, sc, cards_bottom + 10.0 * sc);
+		ry0 = pellets_bottom + 10.0 * sc;
 	} else {
 		ry0 = 74.0 * sc;
 	}
@@ -1245,18 +1511,25 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 	st->rows_h = avail;
 	st->vis_rows = vis;
 
-	if (st->selected < st->scroll_top)
-		st->scroll_top = st->selected;
-	if (st->selected >= st->scroll_top + vis)
-		st->scroll_top = st->selected - vis + 1;
-	int max_top = pg->nrows > vis ? pg->nrows - vis : 0;
+	int row_base = st->page == PG_APPEARANCE ? 2 : 0;
+	int n_draw = pg->nrows - row_base;
+	if (n_draw < 1)
+		n_draw = 1;
+	if (st->selected >= row_base) {
+		int rel = st->selected - row_base;
+		if (rel < st->scroll_top)
+			st->scroll_top = rel;
+		if (rel >= st->scroll_top + vis)
+			st->scroll_top = rel - vis + 1;
+	}
+	int max_top = n_draw > vis ? n_draw - vis : 0;
 	if (st->scroll_top > max_top)
 		st->scroll_top = max_top;
 	if (st->scroll_top < 0)
 		st->scroll_top = 0;
 
 	for (int r = 0; r < vis; r++) {
-		int idx = st->scroll_top + r;
+		int idx = row_base + st->scroll_top + r;
 		if (idx >= pg->nrows)
 			break;
 		const struct srow *row = &pg->rows[idx];
@@ -1274,7 +1547,7 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 		draw_value_cell(cr, st, row, y, row_h, cx + cw * 0.50, cw * 0.50 - 12.0 * sc, sel);
 	}
 
-	if (pg->nrows > vis) {
+	if (n_draw > vis) {
 		double track_x = w - 9.0 * sc;
 		double track_y = ry0 + 2.0 * sc;
 		double track_h = (double)vis * row_h - 4.0 * sc;
@@ -1282,9 +1555,9 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 			pui_rgba(cr, st->theme.bg_alt);
 			pui_rrect(cr, track_x, track_y, 3.0 * sc, track_h, 1.5 * sc);
 			cairo_fill(cr);
-			double thumb_h = track_h * (double)vis / (double)pg->nrows;
+			double thumb_h = track_h * (double)vis / (double)n_draw;
 			if (thumb_h < 10.0 * sc) thumb_h = 10.0 * sc;
-			double denom = pg->nrows > vis ? (double)(pg->nrows - vis) : 1.0;
+			double denom = n_draw > vis ? (double)(n_draw - vis) : 1.0;
 			double thumb_y = track_y + (track_h - thumb_h) *
 				(double)st->scroll_top / denom;
 			pui_rgba(cr, st->theme.accent);
@@ -1602,6 +1875,32 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		}
 		return;
 	}
+	/* Appearance theme cards and palette pellets sit above the settings rows. */
+	if (st->page == PG_APPEARANCE && !st->search[0]) {
+		if (y >= st->tcard_y && y < st->tcard_y + st->tcard_h) {
+			for (int i = 0; i < S_TCARDS; i++) {
+				if (x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w) {
+					st->search_focus = false;
+					st->confirm_action[0] = 0;
+					st->selected = 0;
+					apply_value(st, "theme", theme_card_ids[i]);
+					return;
+				}
+			}
+		}
+		for (int i = 0; i < st->npellets && i < S_MAX_PELLETS; i++) {
+			if (x >= st->pellet_rect_x[i] &&
+			    x <= st->pellet_rect_x[i] + st->pellet_rect_w[i] &&
+			    y >= st->pellet_rect_y[i] &&
+			    y <= st->pellet_rect_y[i] + st->pellet_rect_h[i]) {
+				st->search_focus = false;
+				st->confirm_action[0] = 0;
+				st->selected = 1;
+				apply_value(st, "palette", st->pellets[i]);
+				return;
+			}
+		}
+	}
 	/* Desktop layout cards sit above the settings rows. */
 	if (st->page == PG_DESKTOP && !st->search[0] &&
 	    y >= st->card_y && y < st->card_y + st->card_h) {
@@ -1639,9 +1938,10 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		return;
 	}
 	const struct spage *pg = &pages[st->page];
+	int row_base = st->page == PG_APPEARANCE ? 2 : 0;
 	int r = (int)((y - st->rows_y) / st->row_h);
-	int idx = st->scroll_top + r;
-	if (idx < 0 || idx >= pg->nrows)
+	int idx = row_base + st->scroll_top + r;
+	if (idx < row_base || idx >= pg->nrows)
 		return;
 	if (idx != st->selected)
 		st->confirm_action[0] = 0;
@@ -1669,21 +1969,43 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 static void pointer_motion_cb(struct pui_app *app, double x, double y, void *user) {
 	struct settings_state *st = user;
 	int hov = -1, hov_page = -1, hov_card = -1, hov_res = -1;
+	int hov_tcard = -1, hov_pellet = -1;
 	bool hov_search = x >= st->search_x && x <= st->search_x + st->search_w &&
 		y >= st->search_y && y <= st->search_y + st->search_h;
 	if (x < st->side_w) {
 		int idx = (int)((y - st->pages_y) / st->page_item_h);
 		if (idx >= 0 && idx < PG_COUNT)
 			hov_page = idx;
-	} else if (y >= st->rows_y && y < st->rows_y + st->rows_h) {
+	} else if (st->page == PG_APPEARANCE && !st->search[0]) {
+		if (y >= st->tcard_y && y < st->tcard_y + st->tcard_h) {
+			for (int i = 0; i < S_TCARDS; i++)
+				if (x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w)
+					hov_tcard = i;
+		}
+		for (int i = 0; i < st->npellets && i < S_MAX_PELLETS; i++) {
+			if (x >= st->pellet_rect_x[i] &&
+			    x <= st->pellet_rect_x[i] + st->pellet_rect_w[i] &&
+			    y >= st->pellet_rect_y[i] &&
+			    y <= st->pellet_rect_y[i] + st->pellet_rect_h[i])
+				hov_pellet = i;
+		}
+	}
+	bool in_rows = x >= st->side_w && y >= st->rows_y && y < st->rows_y + st->rows_h;
+	if (in_rows && (st->search[0] || st->page != PG_APPEARANCE)) {
 		int r = (int)((y - st->rows_y) / st->row_h);
-		int idx = st->scroll_top + r;
+		int row_base = st->page == PG_APPEARANCE ? 2 : 0;
+		int idx = row_base + st->scroll_top + r;
 		if (st->search[0]) {
 			if (idx >= 0 && idx < st->nresults)
 				hov_res = idx;
 		} else if (idx >= 0 && idx < pages[st->page].nrows) {
 			hov = idx;
 		}
+	} else if (in_rows && st->page == PG_APPEARANCE) {
+		int r = (int)((y - st->rows_y) / st->row_h);
+		int idx = 2 + st->scroll_top + r;
+		if (idx >= 2 && idx < pages[st->page].nrows)
+			hov = idx;
 	}
 	if (st->page == PG_DESKTOP && !st->search[0] &&
 	    y >= st->card_y && y < st->card_y + st->card_h) {
@@ -1692,12 +2014,15 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 				hov_card = i;
 	}
 	if (hov != st->hover || hov_page != st->hover_page || hov_card != st->hover_card ||
-	    hov_res != st->hover_result || hov_search != st->hover_search) {
+	    hov_res != st->hover_result || hov_search != st->hover_search ||
+	    hov_tcard != st->hover_tcard || hov_pellet != st->hover_pellet) {
 		st->hover = hov;
 		st->hover_page = hov_page;
 		st->hover_card = hov_card;
 		st->hover_result = hov_res;
 		st->hover_search = hov_search;
+		st->hover_tcard = hov_tcard;
+		st->hover_pellet = hov_pellet;
 		(void)app;
 		pui_app_request_redraw(app);
 	}
@@ -1772,6 +2097,8 @@ int main(int argc, char **argv) {
 	st->hover_page = -1;
 	st->hover_card = -1;
 	st->hover_result = -1;
+	st->hover_tcard = -1;
+	st->hover_pellet = -1;
 	char *dir = polaris_config_dir();
 	char *cfgpath = dir ? path_join(dir, "config") : NULL;
 	pconfig_defaults(&st->config);
@@ -1779,9 +2106,8 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, cfgpath);
 	free(cfgpath);
 	free(dir);
-	if (!ptheme_load(&st->theme, st->config.theme))
-		ptheme_load(&st->theme, "polestar");
-	themes_discover(st);
+	ptheme_load_config(&st->theme, &st->config);
+	pellets_discover(st);
 	binds_init(st);
 	st->selected = 0;
 

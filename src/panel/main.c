@@ -1198,8 +1198,7 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, path);
 	free(path);
 	free(dir);
-	if (!ptheme_load(&st->theme, st->config.theme))
-		ptheme_load(&st->theme, "polestar");
+	ptheme_load_config(&st->theme, &st->config);
 
 	time_t tnow = time(NULL);
 	struct tm tmv;

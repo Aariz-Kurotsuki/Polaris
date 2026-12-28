@@ -132,7 +132,7 @@ BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
-COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c
+COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c systemtheme.c
 COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
 
 $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
@@ -173,7 +173,7 @@ $(BUILD)/polaris-ctl: $(BUILD)/obj/ctl/main.o $(BUILD)/libpolaris-common.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(COMMON_LIBS)
 
 # ---------------------------------------------------------------- tests
-TESTS := test_util test_config test_apps test_ipc test_desktop test_state
+TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
 
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libpolaris-common.a

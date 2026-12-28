@@ -119,7 +119,11 @@ Menus are drawn by the compositor above panels and closed with Esc, an outside c
 choosing an item, or Up/Down/Return keyboard navigation.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
-`~/.config/polaris/config`, themes in `~/.config/polaris/themes/` (built-in `polestar`).
+`~/.config/polaris/config`. Appearance has three theme bases — **White**, **Black** and
+**System (default)** (follows the desktop light/dark scheme) — and palette "pellets":
+five built-in palettes (Default, Cobalt, Bloom, Ember, Moss) plus your own colour files in
+`~/.config/polaris/themes/`. Pick them with the Appearance cards and tiles or the `theme`
+and `palette` config keys — see [docs/user-guide.md](docs/user-guide.md#themes).
 
 Run `polaris-settings` inside the session to change settings live. The window has a
 sidebar (Desktop, Appearance, Display, Input, Keybinds, Apps, Services, Night light,

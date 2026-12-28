@@ -10,21 +10,210 @@
 #include <strings.h>
 
 #define THEME_MAX_FILE (64 * 1024)
+#define THEME_MAX_STATE (64)
 
-void ptheme_defaults(struct ptheme *t) {
+struct ptheme_builtin {
+	const char *name;
+	uint32_t bg, bg_alt, fg, fg_dim, accent, urgent, border, selection;
+};
+
+/* Appearance bases. */
+static const struct ptheme_builtin base_white = {
+	"white", 0xf6f7f9ff, 0xeceef2ff, 0x1d2129ff, 0x5c6472ff,
+	0x2f6fedff, 0xd92d4bff, 0xd7dbe3ff, 0xd9e4fbff
+};
+static const struct ptheme_builtin base_black = {
+	"black", 0x0e1014ff, 0x171a21ff, 0xeef0f4ff, 0x949badff,
+	0x7aa2f7ff, 0xf7768eff, 0x262b36ff, 0x232d45ff
+};
+
+/* Palettes ("pellets"). "default" follows the White/Black base; every other
+ * palette carries its own light and dark colour sets. Order is display order. */
+struct ptheme_palette {
+	const char *name;
+	const char *label;
+	struct ptheme_builtin light;
+	struct ptheme_builtin dark;
+};
+
+static const struct ptheme_palette palettes[] = {
+	{ "default", "Default", { NULL }, { NULL } },
+	{ "cobalt", "Cobalt",
+	  { "cobalt", 0xf7f9fdff, 0xe8eef8ff, 0x142033ff, 0x526582ff,
+	    0x1b4ed8ff, 0xd6334fff, 0xcfdcf1ff, 0xd3e2fcff },
+	  { "cobalt", 0x0a1424ff, 0x11223aff, 0xe8f1ffff, 0x8ba6c9ff,
+	    0x3d8bfdff, 0xff6b81ff, 0x1f3a5fff, 0x1b3f6eff } },
+	{ "bloom", "Bloom",
+	  { "bloom", 0xfdf7fdff, 0xf2e1f4ff, 0x3d1545ff, 0x8a5a8fff,
+	    0xdb2777ff, 0xe11d48ff, 0xead2ecff, 0xf6d5e8ff },
+	  { "bloom", 0x1a151fff, 0x251d2cff, 0xf9f5fbff, 0xc3a9c9ff,
+	    0xf472b6ff, 0xfb7185ff, 0x3a2c44ff, 0x452a4fff } },
+	{ "ember", "Ember",
+	  { "ember", 0xfdf9f4ff, 0xf5ebddff, 0x2b2117ff, 0x7a6650ff,
+	    0xd97706ff, 0xdc2626ff, 0xecdcc6ff, 0xfbe3c2ff },
+	  { "ember", 0x17130eff, 0x221c15ff, 0xf7f1e8ff, 0xb3a38fff,
+	    0xf59e0bff, 0xf87171ff, 0x3a2f22ff, 0x45351fff } },
+	{ "moss", "Moss",
+	  { "moss", 0xf6faf5ff, 0xe6f0e4ff, 0x1b2a1cff, 0x5b6f5dff,
+	    0x16803cff, 0xd33a3aff, 0xd3e3d0ff, 0xcfe8d3ff },
+	  { "moss", 0x0d1510ff, 0x15221aff, 0xeef6efff, 0x90a894ff,
+	    0x4ade80ff, 0xf87171ff, 0x23382bff, 0x1f4230ff } },
+};
+#define THEME_NPALETTE ((int)(sizeof(palettes) / sizeof(palettes[0])))
+
+static void builtin_copy(struct ptheme *t, const struct ptheme_builtin *b) {
+	if (!t || !b)
+		return;
 	memset(t, 0, sizeof(*t));
-	snprintf(t->name, sizeof(t->name), "polestar");
-	t->bg = 0x12141aff;
-	t->bg_alt = 0x1b1f2aff;
-	t->fg = 0xe6e9efff;
-	t->fg_dim = 0x8b93a7ff;
-	t->accent = 0x7aa2f7ff;
-	t->urgent = 0xf7768eff;
-	t->border = 0x2a3040ff;
-	t->selection = 0x2b3550ff;
+	snprintf(t->name, sizeof(t->name), "%s", b->name ? b->name : "black");
+	t->bg = b->bg;
+	t->bg_alt = b->bg_alt;
+	t->fg = b->fg;
+	t->fg_dim = b->fg_dim;
+	t->accent = b->accent;
+	t->urgent = b->urgent;
+	t->border = b->border;
+	t->selection = b->selection;
 }
 
+void ptheme_defaults(struct ptheme *t) {
+	/* Black base. */
+	if (t)
+		builtin_copy(t, &base_black);
+}
+
+/* ------------------------------------------------------------ system scheme */
+
+static char *system_appearance_path(void) {
+	char *dir = polaris_state_dir();
+	if (!dir)
+		return NULL;
+	char *p = path_join(dir, "system-appearance");
+	free(dir);
+	return p;
+}
+
+bool ptheme_set_system_appearance(const char *scheme) {
+	if (!scheme)
+		return false;
+	const char *norm = NULL;
+	if (strcasecmp(scheme, "light") == 0 || strcasecmp(scheme, "white") == 0)
+		norm = "light\n";
+	else if (strcasecmp(scheme, "dark") == 0 || strcasecmp(scheme, "black") == 0)
+		norm = "dark\n";
+	if (!norm)
+		return false;
+	char *dir = polaris_state_dir();
+	if (!dir)
+		return false;
+	(void)mkdir_p(dir, 0700);
+	free(dir);
+	char *path = system_appearance_path();
+	if (!path)
+		return false;
+	bool ok = write_file_atomic_str(path, norm);
+	free(path);
+	return ok;
+}
+
+const char *ptheme_system_base(void) {
+	const char *env = getenv("POLARIS_SYSTEM_APPEARANCE");
+	if (env && *env) {
+		if (strcasecmp(env, "light") == 0 || strcasecmp(env, "white") == 0)
+			return "white";
+		if (strcasecmp(env, "dark") == 0 || strcasecmp(env, "black") == 0)
+			return "black";
+	}
+	char *path = system_appearance_path();
+	if (path) {
+		size_t len = 0;
+		char *data = read_file(path, THEME_MAX_STATE, &len);
+		free(path);
+		if (data) {
+			char *v = trim_inplace(data);
+			const char *base = NULL;
+			if (strcasecmp(v, "light") == 0 || strcasecmp(v, "white") == 0)
+				base = "white";
+			else if (strcasecmp(v, "dark") == 0 || strcasecmp(v, "black") == 0)
+				base = "black";
+			free(data);
+			if (base)
+				return base;
+		}
+	}
+	return "black";
+}
+
+/* ------------------------------------------------------------ bases/palettes */
+
+bool ptheme_base(struct ptheme *t, const char *name) {
+	if (!t)
+		return false;
+	if (!name || !*name)
+		name = "system";
+	if (strcasecmp(name, "white") == 0) {
+		builtin_copy(t, &base_white);
+		return true;
+	}
+	if (strcasecmp(name, "black") == 0) {
+		builtin_copy(t, &base_black);
+		return true;
+	}
+	if (strcasecmp(name, "system") == 0) {
+		builtin_copy(t, strcmp(ptheme_system_base(), "white") == 0 ? &base_white : &base_black);
+		return true;
+	}
+	return false;
+}
+
+bool ptheme_config_dark(const struct pconfig *cfg) {
+	if (!cfg)
+		return true;
+	if (strcasecmp(cfg->theme, "white") == 0)
+		return false;
+	if (strcasecmp(cfg->theme, "black") == 0)
+		return true;
+	return strcmp(ptheme_system_base(), "black") == 0;
+}
+
+int ptheme_palette_count(void) {
+	return THEME_NPALETTE;
+}
+
+const char *ptheme_palette_name(int idx) {
+	if (idx < 0 || idx >= THEME_NPALETTE)
+		return NULL;
+	return palettes[idx].name;
+}
+
+const char *ptheme_palette_label(int idx) {
+	if (idx < 0 || idx >= THEME_NPALETTE)
+		return NULL;
+	return palettes[idx].label;
+}
+
+bool ptheme_palette_apply(struct ptheme *t, const char *palette, bool dark) {
+	if (!t)
+		return false;
+	const char *name = (palette && *palette) ? palette : "default";
+	for (int i = 0; i < THEME_NPALETTE; i++) {
+		if (strcasecmp(palettes[i].name, name) != 0)
+			continue;
+		if (i == 0) {
+			/* Default palette follows the base appearance. */
+			builtin_copy(t, dark ? &base_black : &base_white);
+		} else {
+			builtin_copy(t, dark ? &palettes[i].dark : &palettes[i].light);
+		}
+		return true;
+	}
+	return false;
+}
+
+/* ------------------------------------------------------------ files */
+
 bool ptheme_parse_color(const char *s, uint32_t fallback, uint32_t *out) {
+	(void)fallback;
 	if (!s || !out)
 		return false;
 	while (*s && isspace((unsigned char)*s))
@@ -50,7 +239,6 @@ bool ptheme_parse_color(const char *s, uint32_t fallback, uint32_t *out) {
 	if (n == 6)
 		v = (v << 8) | 0xff;
 	*out = v;
-	(void)fallback;
 	return true;
 }
 
@@ -113,53 +301,114 @@ bool ptheme_load_file(struct ptheme *t, const char *path) {
 }
 
 bool ptheme_load(struct ptheme *t, const char *name) {
-	if (!name || !*name || strcmp(name, "polestar") == 0) {
+	if (!t)
+		return false;
+	if (!name || !*name)
+		name = "black";
+	if (strchr(name, '/') != NULL)
+		return ptheme_load_file(t, name);
+	if (strcasecmp(name, "white") == 0 || strcasecmp(name, "black") == 0 ||
+	    strcasecmp(name, "system") == 0)
+		return ptheme_base(t, name);
+	/* A user copy in themes/<name> overrides a built-in palette preset. */
+	char *dir = polaris_config_dir();
+	char *themes = dir ? path_join(dir, "themes") : NULL;
+	char *file = themes ? path_join(themes, name) : NULL;
+	bool ok = file && ptheme_load_file(t, file);
+	free(file);
+	free(themes);
+	free(dir);
+	if (ok) {
+		snprintf(t->name, sizeof(t->name), "%s", name);
+		return true;
+	}
+	/* Built-in palette presets load in their dark variant (a concrete theme
+	 * colour set); ptheme_palette_apply() is the light/dark-aware API. */
+	for (int i = 1; i < THEME_NPALETTE; i++) {
+		if (strcasecmp(palettes[i].name, name) == 0) {
+			builtin_copy(t, &palettes[i].dark);
+			snprintf(t->name, sizeof(t->name), "%s", palettes[i].name);
+			return true;
+		}
+	}
+	if (strcasecmp(name, "default") == 0) {
+		builtin_copy(t, &base_black);
+		return true;
+	}
+	return false;
+}
+
+void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
+	if (!t)
+		return;
+	if (!cfg) {
 		ptheme_defaults(t);
-		/* A user copy of polestar overrides the built-in. */
+		return;
+	}
+	bool dark = ptheme_config_dark(cfg);
+	const char *pal = (cfg->palette[0]) ? cfg->palette : "default";
+	if (strcasecmp(pal, "default") == 0) {
+		builtin_copy(t, dark ? &base_black : &base_white);
+		return;
+	}
+	/* Built-in palettes win over same-named user files (the pellets list only
+	 * offers user files for non-built-in names). */
+	if (ptheme_palette_apply(t, pal, dark))
+		return;
+	if (strchr(pal, '/') == NULL) {
 		char *dir = polaris_config_dir();
-		char *themes = path_join(dir, "themes");
-		char *file = path_join(themes, "polestar");
-		bool ok = ptheme_load_file(t, file);
-		if (ok && !t->name[0])
-			snprintf(t->name, sizeof(t->name), "polestar");
-		if (ok)
-			snprintf(t->name, sizeof(t->name), "polestar");
+		char *themes = dir ? path_join(dir, "themes") : NULL;
+		char *file = themes ? path_join(themes, pal) : NULL;
+		bool ok = file && ptheme_load_file(t, file);
 		free(file);
 		free(themes);
 		free(dir);
-		return ok;
+		if (ok) {
+			snprintf(t->name, sizeof(t->name), "%s", pal);
+			return;
+		}
 	}
-	char *path = NULL;
-	if (strchr(name, '/')) {
-		path = xstrdup(name);
-	} else {
-		char *dir = polaris_config_dir();
-		char *themes = path_join(dir, "themes");
-		path = path_join(themes, name);
-		free(themes);
-		free(dir);
-	}
-	bool ok = ptheme_load_file(t, path);
-	if (ok)
-		snprintf(t->name, sizeof(t->name), "%s", name);
-	free(path);
+	/* Unknown palette: fall back to the base theme. */
+	builtin_copy(t, dark ? &base_black : &base_white);
+}
+
+bool ptheme_write_file(const struct ptheme *t, const char *path) {
+	if (!t || !path || !*path)
+		return false;
+	struct strbuf sb;
+	strbuf_init(&sb);
+	strbuf_append(&sb, "# Polaris theme - one file for bar, launcher, title bars and settings.\n");
+	strbuf_appendf(&sb, "name = %s\n", t->name);
+	strbuf_appendf(&sb, "background = #%08x\n", (unsigned)t->bg);
+	strbuf_appendf(&sb, "background_alt = #%08x\n", (unsigned)t->bg_alt);
+	strbuf_appendf(&sb, "foreground = #%08x\n", (unsigned)t->fg);
+	strbuf_appendf(&sb, "foreground_dim = #%08x\n", (unsigned)t->fg_dim);
+	strbuf_appendf(&sb, "accent = #%08x\n", (unsigned)t->accent);
+	strbuf_appendf(&sb, "urgent = #%08x\n", (unsigned)t->urgent);
+	strbuf_appendf(&sb, "border = #%08x\n", (unsigned)t->border);
+	strbuf_appendf(&sb, "selection = #%08x\n", (unsigned)t->selection);
+	bool ok = write_file_atomic(path, sb.data ? sb.data : "", sb.len);
+	strbuf_free(&sb);
 	return ok;
 }
 
 bool ptheme_write_default_file(const char *path) {
 	static const char *text =
-		"# Polaris theme — one file for bar, launcher, title bars and settings.\n"
-		"name = polestar\n"
-		"background = #12141a\n"
-		"background_alt = #1b1f2a\n"
-		"foreground = #e6e9ef\n"
-		"foreground_dim = #8b93a7\n"
+		"# Example Polaris custom theme. Save as\n"
+		"# $XDG_CONFIG_HOME/polaris/themes/<name> and pick it as a palette.\n"
+		"name = custom\n"
+		"background = #0e1014\n"
+		"background_alt = #171a21\n"
+		"foreground = #eef0f4\n"
+		"foreground_dim = #949bad\n"
 		"accent = #7aa2f7\n"
 		"urgent = #f7768e\n"
-		"border = #2a3040\n"
-		"selection = #2b3550\n";
+		"border = #262b36\n"
+		"selection = #232d45\n";
 	return write_file_atomic_str(path, text);
 }
+
+/* ------------------------------------------------------------ appearance.json */
 
 char *appearance_path(void) {
 	char *dir = polaris_state_dir();

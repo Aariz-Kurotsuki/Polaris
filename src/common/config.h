@@ -24,7 +24,8 @@ struct pconfig {
 	double ui_scale;
 	int gaps;
 	bool tiling;
-	char theme[64];
+	char theme[64];             /* system | white | black */
+	char palette[32];           /* default | cobalt | bloom | ember | moss | <theme file> */
 	char wallpaper[512];
 	char pinned[1024];
 	char autostart[1024];

@@ -843,3 +843,46 @@
   (bar tick only), compositor PSS ~9.6 MB, total PSS ~21.2 MB after 60 cycles, 0
   crash/sanitizer lines, compositor rc 0, first bar frame 3212.7 ms, launcher visible
   180 ms.
+
+- **Round 2 Phase D (themes v2) — White/Black/System bases + palette "pellets" (verified)**:
+  after user feedback dropped the free-form custom theme editor, rebuilt
+  `src/common/theme.h/.c` around bases `white` (light), `black` (dark) and `system`
+  (default) plus palettes `default`, `cobalt`, `bloom`, `ember`, `moss`; each preset has
+  its own light and dark colour set (own Polestar-flavoured values; the Freecode desktop
+  Appearance/Palette UI was consulted for layout inspiration only, no code/assets
+  copied). Config gained `palette` (`[A-Za-z0-9_-]`, lowercased) and `theme` now accepts
+  only `system|white|black` (legacy `polestar` maps to `system`; invalid values are
+  logged and ignored). New API: `ptheme_system_base`, `ptheme_base`,
+  `ptheme_config_dark`, palette count/name/label/apply, `ptheme_load_config`,
+  `ptheme_set_system_appearance`; `ptheme_load` retained (file path / base / palette dark
+  / user file / default). `system` resolves `POLARIS_SYSTEM_APPEARANCE` -> state hint
+  `$XDG_STATE_HOME/polaris/system-appearance` -> Black; new
+  `src/compositor/systemtheme.c` does one best-effort sd-bus read of the XDG portal
+  `org.freedesktop.appearance` colour-scheme at compositor start (300 ms cap, no
+  polling/subscription, previous hint kept on failure). All clients and the compositor
+  now call `ptheme_load_config`. Settings Appearance drops the custom editor (`K_EDITOR`,
+  editor state/draw/key/pointer code removed) and draws theme cards (White, Black,
+  System split light/dark; miniature window previews follow the active palette, selected
+  accent outline) plus palette pellets (up to 10 tiles, 5 columns, 3 overlapping dots
+  bg_alt/fg_dim/accent + label, selected/hover states, sorted user theme files after
+  built-ins); clicking a card/pellet applies `theme`/`palette` via `set-config`; the
+  keyboard rows start at row_base 2. Docs updated: README, user-guide Themes section
+  rewritten (bases, palettes, System resolution, Settings, custom palette files,
+  fallbacks), architecture, keybinds, dependencies (portal read on existing sd-bus),
+  NEXT_PLAN. Tests: `tests/test_theme.c` rewritten for bases/palettes/system hint/config
+  resolution/user-file pellets, `test_config.c` and `test_state.c` updated.
+  Verified: `make -j1` clean (`-Werror`), `make -j1 test` ALL TESTS PASSED; new headless
+  `/tmp/polaris/test-theme2.sh` PASS=51 FAIL=0: default theme system/palette default,
+  env-light System shows White (bg f6f7f9) with a split light/dark System card, Black
+  card (bg 0e1014, config + footer), bar recoloured to 0e1014 within ~2 s after an mtime
+  bump, Cobalt pellet dark (0a1424), White+Cobalt light (f7f9fd), White+Moss (f6faf5),
+  System+Default white, custom `themes/ocean` appears as an extra pellet tile and
+  applies (123456), restart with `env -u POLARIS_SYSTEM_APPEARANCE` gives the Black base
+  (0e1014), no crash lines; screenshots inspected (light/dark Cobalt, 6-pellet two-row
+  layout) for spacing/clipping. NOT verified: the portal colour-scheme read against a
+  real running portal (the headless test has no session bus; only the env and state-hint
+  paths were exercised), real hardware, ASan/UBSan skipped for disk health. Light bench
+  `/tmp/polaris/bench-light.py --out /tmp/polaris/bench-theme.txt` clean: idle CPU 0.000%
+  over 12 s, compositor PSS ~9.9 MB, total PSS ~22.3 MB after 60 client cycles (4.9 s),
+  0 crash/sanitizer lines, compositor rc 0, first bar frame 1199.7 ms, launcher visible
+  median 92.3 ms.

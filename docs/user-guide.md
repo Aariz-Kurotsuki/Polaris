@@ -212,7 +212,7 @@ sidebar switches between nine pages and the search box at the top filters every 
 | Page | What it changes |
 | --- | --- |
 | Desktop | layout cards + `bar_position`, `bar_alignment`, `bar_height`, `gaps`, `tiling` |
-| Appearance | `ui_scale`, `theme` (built-in and custom themes, applied live as a preview), `font`, `wallpaper` |
+| Appearance | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` |
 | Display | `output_scale`, `xwayland`, `modifier` |
 | Input | natural scroll, tap-to-click, `keyboard_layout`, key repeat rate/delay |
 | Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
@@ -233,9 +233,12 @@ sidebar switches between nine pages and the search box at the top filters every 
 - **Search** — press `/` (or click the search box), type one or more words (`night temp`,
   `default browser`); every word must match the page, label or key. `Up`/`Down` choose a
   result, `Enter` jumps to the row on its page, `Esc`/`Backspace` clear the search.
-- **Theme preview** — changing the theme updates the settings window, bar and other live
-  Polaris windows immediately, so the highlighted theme is a live preview. Theme files
-  are described under [Configuration reference](#configuration-reference).
+- **Theme cards and palette pellets** — three cards pick **White**, **Black** or
+  **System (default)** and preview the active palette (System shows a split light/dark
+  preview). Below them, palette tiles ("pellets") — Default, Cobalt, Bloom, Ember, Moss
+  and any theme files you add — each show three overlapping dots (background alt, dim
+  foreground, accent). Click a card or pellet to apply it; changes recolour Settings at
+  once and the rest of Polaris on reload/next open. See [Themes](#themes).
 - **Night light** — the page shows the live state from the compositor
   (`Now: on, active - 3500K - from 19:00 to 07:00`) and refreshes after every change.
 - **Services** — action rows send IPC commands to the compositor (`Clear notifications`,
@@ -464,7 +467,8 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `ui_scale` | `1.0` | UI scale 0.75–2.0; affects bar, launcher, panel, desktop, OSD, settings |
 | `gaps` | `6` | tiling gap in logical pixels |
 | `tiling` | `on` | start with tiling enabled |
-| `theme` | `polestar` | theme name under `$XDG_CONFIG_HOME/polaris/themes/` |
+| `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` maps to `system`) (see [Themes](#themes)) |
+| `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
 | `wallpaper` | empty | background image path |
 | `font` | `Sans 10` | UI font family and size |
 | `notifications_dnd` | `off` | do not disturb |
@@ -478,9 +482,124 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `pinned`, `autostart` | empty | comma-separated ids/commands |
 | `xwayland` | `auto` | lazy XWayland or `off` |
 
-Themes are plain text/color files in `$XDG_CONFIG_HOME/polaris/themes/`; the built-in
-`polestar` dark theme always works as fallback. Unknown or malformed colour values log a
-warning and use defaults.
+### Themes
+
+Polaris separates **appearance** (how light or dark surfaces are) from **palette**
+(which colour family is used).
+
+**Appearance bases** (`theme` key):
+
+| `theme` | Look |
+| --- | --- |
+| `system` (default) | follows the desktop colour scheme: light -> White, dark -> Black |
+| `white` | light neutral surfaces, dark text, blue accent |
+| `black` | dark neutral surfaces, light text, soft periwinkle accent |
+
+**Palettes** (`palette` key, shown as "pellets" in Settings):
+
+| `palette` | Look |
+| --- | --- |
+| `default` (default) | plain White/Black base colours (no tint) |
+| `cobalt` | cool blue surfaces with a cobalt accent |
+| `bloom` | plum/pink surfaces with a magenta accent |
+| `ember` | warm sand/brown surfaces with an amber accent |
+| `moss` | soft green surfaces with a green accent |
+
+Every built-in palette has a light and a dark colour set, so it works with either base:
+`theme = white` + `palette = cobalt` gives light Cobalt, `theme = black` +
+`palette = cobalt` gives dark Cobalt, and `theme = system` picks whichever the desktop
+asks for.
+
+**How System resolves light or dark**
+
+`theme = system` looks for the desktop preference in this order:
+
+1. `POLARIS_SYSTEM_APPEARANCE=light|dark` environment variable (handy for tests or a
+   fixed override).
+2. The hint the compositor stores at start from the XDG desktop portal setting
+   `org.freedesktop.appearance` / `color-scheme` (light -> White, dark or "no preference"
+   -> Black) in `$XDG_STATE_HOME/polaris/system-appearance`.
+3. Black when no hint is available.
+
+The portal is read once at compositor start with a 300 ms cap (no polling, no daemon, no
+error when the portal or session bus is missing). The preference is sampled at start:
+after changing the desktop's light/dark mode, restart Polaris to re-sample it.
+
+**Choosing in Settings**
+
+Open `polaris-settings` -> **Appearance**:
+
+- **Theme cards** — White, Black and System (default), each drawn as a miniature window
+  previewing the active palette; System is split light/dark. The selected card has an
+  accent outline. Click a card (or select the **Theme** row and use `Left`/`Right`) to
+  apply it.
+- **Palette pellets** — five tiles per row, one per palette, each showing three
+  overlapping colour dots (background alt, dim foreground, accent) plus its label. Click
+  a pellet (or select the **Palette** row and use `Left`/`Right`) to apply it.
+- Changes apply live: Settings recolours immediately, the bar within 2 seconds, and the
+  compositor chrome, launcher, panel, desktop, clock and OSD on reload or next open
+  (`Super+Shift+R` reloads at once). The choice is saved to the config file.
+
+**Custom palettes (theme files)**
+
+Your own colour files live in `$XDG_CONFIG_HOME/polaris/themes/<name>` (default
+`~/.config/polaris/themes/<name>`). The file name is the palette name: set
+`palette = ocean` in the config, or click its pellet in Settings. Settings lists the
+built-in palettes first, then user files sorted by name (files starting with `.` are
+ignored, at most 10 pellets are shown). Use a name that is not a built-in palette name
+(`default`, `cobalt`, `bloom`, `ember`, `moss`): built-in names always select the
+built-in palette in the config, and `white`/`black`/`system` are reserved for bases.
+
+**File format**
+
+One `key = value` per line; blank lines and lines starting with `#` are comments;
+unknown keys are ignored; missing keys inherit the Black base colours. Colours are
+`#rrggbb` or `#rrggbbaa` (alpha last).
+
+| Key | What it colours |
+| --- | --- |
+| `name` | display name stored in the file (informational; the file name is what `palette` selects) |
+| `background` | main window/panel background |
+| `background_alt` | sidebar, cards, hover and secondary surfaces |
+| `foreground` | primary text |
+| `foreground_dim` | hints, subtitles and inactive text |
+| `accent` | highlights, active markers, buttons, focus outlines |
+| `urgent` | errors, destructive actions, urgent notifications |
+| `border` | separators and window outlines |
+| `selection` | selected row background |
+
+Example `~/.config/polaris/themes/ocean`:
+
+```
+name = ocean
+background = #123456
+background_alt = #1b4567
+foreground = #f0f8ff
+foreground_dim = #9fb8d0
+accent = #ff00aa
+urgent = #ff6b81
+border = #234b70
+selection = #1d4266
+```
+
+Save the file, then open Settings (or restart the bar/launcher) to pick **Ocean** from
+the palette tiles, or run `polaris-ctl set-config palette ocean`.
+
+**Fallbacks — a broken palette never breaks Polaris**
+
+- `theme` accepts only `white`, `black` or `system` (case-insensitive; the legacy name
+  `polestar` is read as `system`). Any other value logs
+  `config: invalid theme '...' (system|white|black)` and is ignored, keeping the previous
+  or default value.
+- `palette` accepts letters, digits, `-` and `_` (lowercased); invalid values log
+  `config: invalid palette ...` and are ignored.
+- A palette name that matches neither a built-in palette nor a theme file in
+  `$XDG_CONFIG_HOME/polaris/themes/` falls back to the base theme in every Polaris
+  window (compositor titlebars/menus, bar, launcher, panel, desktop, clock, settings).
+- A colour line that is not `#rrggbb` / `#rrggbbaa` logs `theme: bad colour ...` and keeps
+  the base default for that slot; the rest of the file still applies.
+- A missing, unreadable, empty or garbage theme file loads as defaults with no crash.
+- A user file that only sets a few keys inherits the Black base colours for the rest.
 
 ## `polaris-ctl` command line
 
@@ -519,7 +638,8 @@ polaris-ctl quit                     # same as power logout --yes
 | Path | Contents |
 | --- | --- |
 | `$XDG_CONFIG_HOME/polaris/config` | `key = value` config |
-| `$XDG_CONFIG_HOME/polaris/themes/` | theme files (`polestar` built in) |
+| `$XDG_CONFIG_HOME/polaris/themes/` | custom palette colour files (built-in palettes are compiled in) |
+| `$XDG_STATE_HOME/polaris/system-appearance` | last light/dark hint sampled from the desktop portal (`light`/`dark`) |
 | `$XDG_STATE_HOME/polaris/pinned` | pinned desktop IDs (0600, atomic writes) |
 | `$XDG_STATE_HOME/polaris/desktop-icons.tsv` | desktop icon grid cells |
 | `$XDG_STATE_HOME/polaris/appearance.json` | published `theme`, `font`, `ui_scale` for ATLAS apps |
@@ -596,7 +716,8 @@ backlight`; it does not depend on another ATLAS tool and falls back if they are 
   instead of running `systemctl`; `POLARIS_VIRTUAL_INPUT=1` enables virtual keyboard/
   pointer for headless tests; fake `wpctl`/`pactl` first in `PATH` and `POLARIS_SYSFS` to
   a temporary backlight tree avoid touching real audio/backlight; `POLARIS_SCREENSHOT_TINT=1`
-  keeps the night light tint in screenshots for visual tests. Tests use a private
+  keeps the night light tint in screenshots for visual tests; `POLARIS_SYSTEM_APPEARANCE=light|dark`
+  overrides the System theme base. Tests use a private
   D-Bus daemon and never the host session bus.
 - **Logs** — set `POLARIS_LOG=debug` (or `info`/`warn`) for the compositor output. Config
   and theme parse errors name the bad value and fall back; they never crash the session.

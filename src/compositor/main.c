@@ -306,6 +306,7 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
+	system_theme_init();
 	server_init_config(s);
 
 	/* Scene layers bottom to top. */

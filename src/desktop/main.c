@@ -2336,8 +2336,7 @@ static void load_config(struct desktop_state *st) {
 	pconfig_defaults(&st->config);
 	if (st->config_path)
 		pconfig_load(&st->config, st->config_path);
-	if (!ptheme_load(&st->theme, st->config.theme))
-		ptheme_load(&st->theme, "polestar");
+	ptheme_load_config(&st->theme, &st->config);
 	st->config_mtime = mtime_of(st->config_path);
 }
 

@@ -88,7 +88,7 @@ void server_init_config(struct polaris_server *s) {
 	free(dir);
 	pconfig_defaults(&s->config);
 	pconfig_load(&s->config, s->config_path);
-	ptheme_load(&s->theme, s->config.theme);
+	ptheme_load_config(&s->theme, &s->config);
 	pinned_load(&s->pinned);
 	/* If the user pins in config are set and no pinned file exists, use the config list. */
 	if (s->pinned.count == 0 && s->config.pinned[0]) {
@@ -114,8 +114,7 @@ void server_reload(struct polaris_server *s) {
 	LOG_INFO("reloading configuration");
 	pconfig_defaults(&s->config);
 	pconfig_load(&s->config, s->config_path);
-	if (!ptheme_load(&s->theme, s->config.theme))
-		ptheme_load(&s->theme, "polestar");
+	ptheme_load_config(&s->theme, &s->config);
 	s->use_alt = s->nested || strcmp(s->config.modifier, "alt") == 0;
 	pinned_list_free(&s->pinned);
 	if (!pinned_load(&s->pinned) || s->pinned.count == 0) {

@@ -501,6 +501,8 @@ void notifications_emit_closed(struct polaris_server *s, uint64_t id, uint32_t r
 void notifications_dismiss_id(struct polaris_server *s, uint64_t id, uint32_t reason);
 void notifications_dismiss_all(struct polaris_server *s, uint32_t reason);
 bool notifications_ui_click(struct polaris_server *s, double x, double y);
+/* systemtheme.c */
+void system_theme_init(void);
 /* notifydbus.c */
 void notif_dbus_init(struct polaris_server *s);
 void notif_dbus_fini(struct polaris_server *s);
