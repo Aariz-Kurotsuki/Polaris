@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Polaris
+Comment=Polaris Wayland compositor
+Exec=polaris-session
+TryExec=polaris-session

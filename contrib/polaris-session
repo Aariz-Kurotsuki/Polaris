@@ -1,0 +1,50 @@
+#!/bin/sh
+# Polaris session launcher — optional helper for display managers and TTY starts.
+# It installs nothing and copies nothing; put it in PATH next to polaris.
+set -eu
+
+# Wayland needs a per-user runtime directory. Display managers set it; for a
+# bare TTY start, fall back to logind's /run/user/<uid> when it exists.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && command -v id >/dev/null 2>&1; then
+	XDG_RUNTIME_DIR="/run/user/$(id -u)"
+	export XDG_RUNTIME_DIR
+fi
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+	if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+		echo "polaris-session: XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR does not exist" >&2
+		exit 1
+	fi
+	mode=$(stat -c %a "$XDG_RUNTIME_DIR" 2>/dev/null || true)
+	if [ -n "$mode" ] && [ "$mode" != "700" ]; then
+		echo "polaris-session: warning: $XDG_RUNTIME_DIR is mode $mode, expected 700" >&2
+	fi
+fi
+
+# Standard session identification for clients, portals and focus policies.
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=Polaris
+export XDG_SESSION_DESKTOP=polaris
+export DESKTOP_SESSION=polaris
+
+# POLARIS_BIN overrides the compositor path (default: 'polaris' in PATH).
+POLARIS_BIN=${POLARIS_BIN:-polaris}
+case "$POLARIS_BIN" in
+	*/*)
+		if [ ! -x "$POLARIS_BIN" ]; then
+			echo "polaris-session: $POLARIS_BIN is not executable" >&2
+			exit 127
+		fi
+		;;
+	*)
+		if ! command -v "$POLARIS_BIN" >/dev/null 2>&1; then
+			echo "polaris-session: $POLARIS_BIN not found in PATH" >&2
+			exit 127
+		fi
+		;;
+esac
+
+# Display managers provide a session bus; a TTY start gets a private one.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+	exec dbus-run-session -- "$POLARIS_BIN" ${1+"$@"}
+fi
+exec "$POLARIS_BIN" ${1+"$@"}

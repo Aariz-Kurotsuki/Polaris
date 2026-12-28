@@ -1,6 +1,6 @@
 # Polaris next plan
 
-Updated after Round 2 Phase C8 (default apps routing; C1–C7 done).
+Updated after Round 2 Phase C9 (optional login-session helpers; C1–C8 done).
 Ranked by value divided by risk; each item is small, tested headless with isolated
 HOME/XDG under /tmp, then committed and pushed.
 
@@ -26,10 +26,12 @@ HOME/XDG under /tmp, then committed and pushed.
    `default_editor` command lines routed by `open-path` via directory/browser/text
    classification in `src/common/apps.c` with a bounded text sniff for unknown names,
    no-shell argv split, `xdg-open` fallback, warning on missing program, empty value
-   clears via `set-config`). Remaining: password prompt agent; idle/lock only if safely
-   testable; login session entry (not installed); snap assist, Alt+Tab previews,
-   drag-and-drop, multi-monitor, emoji picker. (Autostart exists from M4; extend if
-   needed.)
+   clears via `set-config`); C9 optional login-session helpers in `contrib/`
+   (`polaris.desktop` + `polaris-session` wrapper exporting the session environment,
+   private `dbus-run-session` only when no bus is configured, `POLARIS_BIN` override,
+   runtime-dir checks; not installed by `make`). Remaining: password prompt agent;
+   idle/lock only if safely testable; snap assist, Alt+Tab previews, drag-and-drop,
+   multi-monitor, emoji picker. (Autostart exists from M4; extend if needed.)
 3. **Phase D — settings rebuild** — sidebar + search, page per service, COSMIC-style Desktop
    Layout cards with live previews (Windows, Plasma, macOS-like, Hyprland tiling, Custom);
    display changes with Apply / "Keep these changes?" 15 s revert.

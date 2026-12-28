@@ -45,6 +45,16 @@ make asan       # sanitizer build in build-asan/
   `polaris-ctl` for that instance need `XDG_RUNTIME_DIR` pointing there).
 - On a real session: run `polaris` from a TTY or display manager; it does not stop or change
   the running desktop.
+- As a login session: `contrib/polaris.desktop` and `contrib/polaris-session` are optional
+  helpers (nothing is installed by `make`). The launcher exports `XDG_SESSION_TYPE=wayland`,
+  `XDG_CURRENT_DESKTOP=Polaris`, `XDG_SESSION_DESKTOP`/`DESKTOP_SESSION=polaris`, checks
+  `XDG_RUNTIME_DIR` (falling back to `/run/user/<uid>` with a warning if the mode is not
+  0700), and starts `dbus-run-session -- polaris` only when no session bus is already
+  configured; `POLARIS_BIN` overrides the compositor path. To use it, copy the two files
+  into your own directories, for example
+  `install -Dm644 contrib/polaris.desktop ~/.local/share/wayland-sessions/polaris.desktop`
+  and `install -Dm755 contrib/polaris-session ~/.local/bin/polaris-session` (with
+  `polaris` and `polaris-session` in `PATH`).
 
 - Test-only virtual input: with `POLARIS_VIRTUAL_INPUT=1` (headless tests only) Polaris
   exports the wlroots virtual-keyboard and virtual-pointer protocols, so a test client can

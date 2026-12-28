@@ -38,6 +38,24 @@ It starts `polaris-bar` and `polaris-desktop` automatically, loads your config/t
 starts `autostart` entries once. Configuration is optional: with no files at all Polaris
 uses safe defaults.
 
+**Login session helper (optional, not installed):** `contrib/polaris-session` is a small
+POSIX `sh` wrapper and `contrib/polaris.desktop` is the matching session entry. The
+wrapper exports `XDG_SESSION_TYPE=wayland`, `XDG_CURRENT_DESKTOP=Polaris`,
+`XDG_SESSION_DESKTOP=polaris` and `DESKTOP_SESSION=polaris`, falls back to
+`/run/user/<uid>` when `XDG_RUNTIME_DIR` is unset (warning if the directory is not mode
+0700, refusing a missing directory), and uses `dbus-run-session -- polaris` only when
+`DBUS_SESSION_BUS_ADDRESS` is empty so a display-manager session keeps its existing bus.
+`POLARIS_BIN` overrides the compositor path and extra arguments are passed through. Copy
+them yourself if you want a display-manager entry:
+
+```sh
+install -Dm644 contrib/polaris.desktop ~/.local/share/wayland-sessions/polaris.desktop
+install -Dm755 contrib/polaris-session ~/.local/bin/polaris-session
+```
+
+`polaris` does not need to be installed system-wide: either add `build/` to `PATH` or set
+`POLARIS_BIN=/path/to/build/polaris`.
+
 **Isolated trial run (recommended for trying Polaris without touching your real desktop):**
 
 - Nested inside another Wayland session:

@@ -768,3 +768,29 @@
   crash/sanitizer lines, rc 0. NOT verified: real browser/file-manager/editor binaries
   (tests use fake commands), nested session, real DRM/multi-monitor, ASan/UBSan (skipped
   for HDD), and a dedicated Settings UI for default apps (planned for Phase D).
+
+- **Round 2 Phase C9 — optional login-session helpers (verified)**: added
+  `contrib/polaris-session` (POSIX `sh`, executable) and `contrib/polaris.desktop`
+  (session entry, `Exec=polaris-session`, `TryExec=polaris-session`), never installed by
+  `make`. The wrapper checks/falls back to `/run/user/<uid>` for `XDG_RUNTIME_DIR`
+  (refuses a missing directory, warns when its mode is not 0700), exports
+  `XDG_SESSION_TYPE=wayland`, `XDG_CURRENT_DESKTOP=Polaris`,
+  `XDG_SESSION_DESKTOP=polaris`, `DESKTOP_SESSION=polaris`, resolves the compositor
+  (`POLARIS_BIN` override, executable-path or PATH lookup with clear exit 127 messages),
+  and runs `dbus-run-session -- <polaris> "$@"` only when `DBUS_SESSION_BUS_ADDRESS` is
+  empty, otherwise execs directly; arguments (including spaces/empty) pass through
+  unchanged under `set -eu`, and exit codes propagate. Docs updated: README Run section
+  (copy commands), `docs/user-guide.md` Run Polaris (Login session helper),
+  `docs/architecture.md` (isolation bullet), `NEXT_PLAN.md`. No compositor code or
+  dependency changed.
+  Verified: `sh -n contrib/polaris-session`; `desktop-file-validate contrib/polaris.desktop`
+  clean (dropped `DesktopNames` which the validator rejects for `Type=Application`;
+  `XDG_CURRENT_DESKTOP` is exported by the wrapper instead); new sandboxed
+  `/tmp/polaris/test-session-file.sh` PASS=35 FAIL=0 with a fake `polaris` logging env and
+  args: existing bus → direct exec with all env vars/args and no stderr, no bus → private
+  `dbus-run-session` (DBUS set inside, exit code 7 propagated), zero-arg call under `set -u`,
+  `POLARIS_BIN` absolute override with minimal PATH, missing/non-executable binary exits
+  127 with message, missing runtime dir exits 1 with message, mode 755 runtime dir only
+  warns and still runs. NOT verified: a real display manager/session login (no real
+  session or system files touched), or a real `polaris` run through the wrapper (fake
+  binary only). Light bench not re-run (no compiled code changed).

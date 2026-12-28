@@ -510,7 +510,10 @@ Polaris should never surprise another desktop or leave anything running after it
   file is left in the runtime directory (tmpfs) for the next launch to reuse. Nested mode
   uses its own `/tmp/polaris-nested-<uid>` runtime directory.
 - **No installed services/daemons/timers**: the repository contains no systemd units,
-  timers, D-Bus `.service` activation files or autostart installation. All services are
+  timers, D-Bus `.service` activation files or autostart installation. `contrib/` only
+  holds optional login-session helpers (`polaris.desktop`, `polaris-session`), which
+  `make` never installs; the wrapper just exports the standard session environment and
+  execs `polaris` (through `dbus-run-session` only when no session bus is set). All services are
   modules of the single compositor process; bar/desktop are spawned children reaped and
   stopped on exit. `polaris-launcher`, `polaris-settings`, `polaris-panel`,
   `polaris-clip` and `polaris-clock` run only when the user (or a taskbar click /
