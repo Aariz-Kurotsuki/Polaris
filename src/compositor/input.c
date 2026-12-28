@@ -413,15 +413,15 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 
 enum bind_action {
 	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
-	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_COUNT
+	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_KEYBOARD_LAYOUT, BA_COUNT
 };
 
 static const char *const bind_action_names[BA_COUNT] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
-	"screenshot", "screenshot-area", "clipboard"
+	"screenshot", "screenshot-area", "clipboard", "keyboard-layout"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v"
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space"
 };
 
 static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
@@ -534,6 +534,9 @@ static bool run_binding(struct polaris_server *s, int act) {
 			LOG_WARN("clipboard: failed to start polaris-clip");
 		return true;
 	}
+	case BA_KEYBOARD_LAYOUT:
+		server_keyboard_layout_next(s);
+		return true;
 	default:
 		return false;
 	}
@@ -738,13 +741,50 @@ static void keyboard_destroy(struct wl_listener *listener, void *data) {
 	free(pk);
 }
 
+/* ---------------------------------------------------------------- layouts */
+
+static int kb_layout_count(struct polaris_server *s) {
+	int n = s ? pconfig_layout_count(s->config.keyboard_layout) : 0;
+	return n > 0 ? n : 1;
+}
+
+static int kb_layout_clamped(struct polaris_server *s) {
+	int n = kb_layout_count(s);
+	if (!s || s->keyboard_layout_index < 0 || s->keyboard_layout_index >= n)
+		return 0;
+	return s->keyboard_layout_index;
+}
+
+int server_keyboard_layout_count(struct polaris_server *s) {
+	return kb_layout_count(s);
+}
+
+int server_keyboard_layout_current(struct polaris_server *s) {
+	return kb_layout_clamped(s);
+}
+
+bool server_keyboard_layout_name(struct polaris_server *s, int index, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return false;
+	out[0] = 0;
+	if (!s)
+		return false;
+	if (index < 0 || index >= kb_layout_count(s))
+		return false;
+	if (!pconfig_layout_at(s->config.keyboard_layout, index, out, cap))
+		snprintf(out, cap, "us");
+	return true;
+}
+
 static void setup_keymap(struct polaris_server *s, struct wlr_keyboard *kb) {
 	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	if (!ctx) {
 		LOG_ERR("failed to create xkb context");
 		return;
 	}
-	const char *layout = s->config.keyboard_layout[0] ? s->config.keyboard_layout : "us";
+	char layout[PCONFIG_LAYOUT_LEN];
+	if (!server_keyboard_layout_name(s, kb_layout_clamped(s), layout, sizeof(layout)))
+		snprintf(layout, sizeof(layout), "us");
 	struct xkb_keymap *km = xkb_keymap_new_from_names(ctx, &(struct xkb_rule_names){
 		.rules = NULL, .model = NULL, .layout = layout, .variant = NULL, .options = NULL,
 	}, XKB_KEYMAP_COMPILE_NO_FLAGS);
@@ -771,12 +811,46 @@ static void setup_keymap(struct polaris_server *s, struct wlr_keyboard *kb) {
 void server_apply_keyboard_config(struct polaris_server *s) {
 	if (!s)
 		return;
+	int n = kb_layout_count(s);
+	if (s->keyboard_layout_index < 0 || s->keyboard_layout_index >= n)
+		s->keyboard_layout_index = n > 0 ? n - 1 : 0;
+	if (s->keyboard_layout_index < 0)
+		s->keyboard_layout_index = 0;
 	struct polaris_keyboard *pk;
 	wl_list_for_each(pk, &s->keyboards, link) {
 		if (!pk->wlr_keyboard)
 			continue;
 		setup_keymap(s, pk->wlr_keyboard);
 	}
+}
+
+bool server_keyboard_layout_set(struct polaris_server *s, int index) {
+	if (!s)
+		return false;
+	int n = kb_layout_count(s);
+	if (index < 0 || index >= n)
+		return false;
+	int prev = kb_layout_clamped(s);
+	s->keyboard_layout_index = index;
+	if (index != prev) {
+		char name[PCONFIG_LAYOUT_LEN];
+		if (!server_keyboard_layout_name(s, index, name, sizeof(name)))
+			snprintf(name, sizeof(name), "us");
+		LOG_INFO("keyboard layout: %s (%d/%d)", name, index + 1, n);
+		server_apply_keyboard_config(s);
+	}
+	server_notify_changed(s);
+	return true;
+}
+
+bool server_keyboard_layout_next(struct polaris_server *s) {
+	if (!s)
+		return false;
+	int n = kb_layout_count(s);
+	if (n <= 1)
+		return true;
+	int cur = kb_layout_clamped(s);
+	return server_keyboard_layout_set(s, (cur + 1) % n);
 }
 
 static void apply_pointer_dev(struct polaris_server *s, struct wlr_input_device *dev) {

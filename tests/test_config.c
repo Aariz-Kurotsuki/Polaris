@@ -119,6 +119,26 @@ int main(void) {
 	CHECK(pconfig_format_value(&c, "tiling", val, sizeof(val)) && strcmp(val, "on") == 0);
 	CHECK(pconfig_format_value(&c, "unknown", val, sizeof(val)) == false);
 
+	/* Keyboard layout lists: normalized, validated, capped at 4. */
+	pconfig_defaults(&c);
+	CHECK(pconfig_apply_kv(&c, "keyboard_layout", " US , de ") == true);
+	CHECK_STR(c.keyboard_layout, "us,de");
+	CHECK(pconfig_layout_count(c.keyboard_layout) == 2);
+	char lname[PCONFIG_LAYOUT_LEN];
+	CHECK(pconfig_layout_at(c.keyboard_layout, 0, lname, sizeof(lname)) && strcmp(lname, "us") == 0);
+	CHECK(pconfig_layout_at(c.keyboard_layout, 1, lname, sizeof(lname)) && strcmp(lname, "de") == 0);
+	CHECK(pconfig_layout_at(c.keyboard_layout, 2, lname, sizeof(lname)) == false);
+	CHECK(pconfig_apply_kv(&c, "keyboard_layout", "us,de,fr,gb") == true);
+	CHECK(pconfig_layout_count(c.keyboard_layout) == 4);
+	CHECK(pconfig_apply_kv(&c, "keyboard_layout", "us,de,fr,gb,es") == false);
+	CHECK_STR(c.keyboard_layout, "us,de,fr,gb");
+	CHECK(pconfig_apply_kv(&c, "keyboard_layout", "us;rm -rf /") == false);
+	CHECK(pconfig_apply_kv(&c, "keyboard_layout", "us,") == false);
+	CHECK(pconfig_apply_kv(&c, "keyboard_layout", ",us") == false);
+	CHECK(pconfig_apply_kv(&c, "keyboard_layout", "") == false);
+	CHECK(pconfig_apply_kv(&c, "keyboard_layout", "de") == true);
+	CHECK_STR(c.keyboard_layout, "de");
+
 	unlink(path);
 	rmdir(dir);
 	TEST_MAIN_END();

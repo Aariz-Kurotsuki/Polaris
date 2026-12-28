@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -205,6 +206,14 @@ char *ipc_state_json(struct polaris_server *s) {
 	strbuf_append(&sb, ",\"font\":");
 	strbuf_append_json_string(&sb, s->config.font);
 	strbuf_appendf(&sb, ",\"ui_scale\":%.2f", s->config.ui_scale);
+	char layout_name[PCONFIG_LAYOUT_LEN] = "us";
+	server_keyboard_layout_name(s, server_keyboard_layout_current(s), layout_name,
+		sizeof(layout_name));
+	strbuf_append(&sb, ",\"keyboard_layout\":");
+	strbuf_append_json_string(&sb, layout_name);
+	strbuf_appendf(&sb, ",\"keyboard_layout_index\":%d,\"keyboard_layout_count\":%d,\"keyboard_layouts\":",
+		server_keyboard_layout_current(s) + 1, server_keyboard_layout_count(s));
+	strbuf_append_json_string(&sb, s->config.keyboard_layout);
 	services_append_state_json(s, &sb);
 	osd_append_state_json(s, &sb);
 	strbuf_appendf(&sb, ",\"timestamp\":%lld}", (long long)time(NULL));
@@ -940,6 +949,44 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_ok(c);
 		else
 			client_err(c, "clipboard entry not found");
+	} else if (strcmp(cmd, "keyboard-layout") == 0) {
+		if (argc == 1) {
+			int count = server_keyboard_layout_count(s);
+			int cur = server_keyboard_layout_current(s);
+			char name[PCONFIG_LAYOUT_LEN] = "us";
+			server_keyboard_layout_name(s, cur, name, sizeof(name));
+			client_reply(c, "keyboard-layout %d/%d %s\n", cur + 1, count, name);
+			client_ok(c);
+		} else if (argc == 2 && strcmp(argv[1], "next") == 0) {
+			server_keyboard_layout_next(s);
+			client_ok(c);
+		} else if (argc == 3 && strcmp(argv[1], "set") == 0) {
+			int count = server_keyboard_layout_count(s);
+			int idx = -1;
+			char *end = NULL;
+			long num = strtol(argv[2], &end, 10);
+			if (end && *end == 0) {
+				if (num >= 1 && num <= count)
+					idx = (int)num - 1;
+			} else {
+				for (int i = 0; i < count; i++) {
+					char name[PCONFIG_LAYOUT_LEN];
+					if (server_keyboard_layout_name(s, i, name, sizeof(name)) &&
+						strcasecmp(name, argv[2]) == 0) {
+						idx = i;
+						break;
+					}
+				}
+			}
+			if (idx < 0)
+				client_err(c, "keyboard layout not found");
+			else if (server_keyboard_layout_set(s, idx))
+				client_ok(c);
+			else
+				client_err(c, "keyboard layout not found");
+		} else {
+			client_err(c, "usage: keyboard-layout [next|set <index|name>]");
+		}
 	} else if (strcmp(cmd, "volume") == 0) {
 		const char *sub = argc > 1 ? argv[1] : NULL;
 		int pct = 0;

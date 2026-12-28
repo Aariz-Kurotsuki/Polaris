@@ -20,6 +20,7 @@ key overrides this.
 | `Super+S` | take a screenshot (saved to the pictures directory) |
 | `Super+Shift+S` | take an area screenshot (drag to select, Esc or right-click cancels) |
 | `Super+V` | open the clipboard history window (focus it if already open) |
+| `Super+Space` | switch to the next keyboard layout (when more than one is configured) |
 | `Super+F` | toggle fullscreen |
 | `Super+Shift+R` | reload configuration, theme and pins |
 | `Super+Shift+E` | exit Polaris |
@@ -107,7 +108,7 @@ and `clipboard-view` previews are not written to disk; `state.json` keeps only
 | `mouse_natural_scroll` | `off` | invert mouse wheel |
 | `touchpad_natural_scroll` | `off` | invert touchpad scroll |
 | `touchpad_tap_to_click` | `on` | touchpad tap-to-click |
-| `keyboard_layout` | `us` | xkb layout |
+| `keyboard_layout` | `us` | xkb layout or comma-separated list (`us,de`), up to 4 layouts; spaces/case normalized |
 | `keyboard_repeat_rate` | `25` | key repeat rate (Hz) |
 | `keyboard_repeat_delay` | `600` | key repeat delay (ms) |
 | `xwayland` | `auto` | `auto` (lazy start) or `off` |
@@ -122,14 +123,30 @@ and `clipboard-view` previews are not written to disk; `state.json` keeps only
 The `keybinds` key overrides the key for the configurable actions. Format:
 `action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
 are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit`,
-`screenshot`, `screenshot-area` and `clipboard` (defaults `Return`, `d`, `q`, `t`, `f`,
-`Shift+r`, `Shift+e`, `s`, `Shift+s`, `v`). Example:
+`screenshot`, `screenshot-area`, `clipboard` and `keyboard-layout` (defaults `Return`,
+`d`, `q`, `t`, `f`, `Shift+r`, `Shift+e`, `s`, `Shift+s`, `v`, `space`). Example:
 
     keybinds = launcher=w;quit=Shift+x
 
 The active modifier (`Super` or `Alt`) still applies. Unknown actions or keys fall back
 to the default for that action. The Settings window (Keybinds section) captures keys
 and writes this value through `set-config`.
+
+## Keyboard layouts
+
+`keyboard_layout` accepts one xkb layout (`us`) or a comma-separated list of up to four
+(`us,de,fr`, default `us`). Values are trimmed, lowercased and validated; empty segments,
+invalid characters or more than four layouts are rejected and the previous value stays.
+Switching rebuilds the xkb keymap for every keyboard, so clients immediately see the new
+layout:
+
+- `Super+Space` (action `keyboard-layout`, default `space`) cycles to the next layout.
+- `polaris-ctl keyboard-layout` prints `keyboard-layout <index>/<count> <name>`.
+- `polaris-ctl keyboard-layout next` advances; `keyboard-layout set <index|name>` picks
+  the 1-based index or layout name (case-insensitive).
+- `state.json` carries `keyboard_layout`, `keyboard_layout_index` (1-based),
+  `keyboard_layout_count` and `keyboard_layouts`. Reloading the config keeps the active
+  layout when it is still in the list, otherwise clamps to the last entry.
 
 Mouse and touchpad keys (`mouse_natural_scroll`, `touchpad_natural_scroll`,
 `touchpad_tap_to_click`) and keyboard repeat keys are applied live on reload and via

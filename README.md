@@ -160,6 +160,13 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   [--json]` lists entries, `clipboard-clear` empties them. A selection is captured when
   a focus-serialised Wayland client sets it; a source that exits after its content was
   read does not lose the entry.
+- **Keyboard layouts** — `keyboard_layout` accepts one xkb layout or up to four
+  comma-separated (`us,de`, trimmed and lowercased). `Super+Space` (configurable action
+  `keyboard-layout`) cycles layouts by rebuilding the keymap on every keyboard;
+  `polaris-ctl keyboard-layout` queries, `next` advances, `set <index|name>` selects.
+  State carries `keyboard_layout`, `keyboard_layout_index` (1-based),
+  `keyboard_layout_count` and `keyboard_layouts`; reloads keep the active layout when
+  still present and clamp otherwise.
 - **Idle** — `idle_timeout = seconds` (0 = off). After that many seconds without input
   the compositor sets `"idle": true` in `state.json` (and `false` again on activity or
   when disabled with `idle_timeout = 0`).
@@ -196,8 +203,8 @@ Polaris publishes its state for the other ATLAS projects:
 - `~/.local/state/polaris/appearance.json` — `theme`, `font` and `ui_scale` for apps that
   want to match Polaris. Optional: Polaris works normally if no one reads it.
 - `~/.cache/polaris/state.json` — versioned live state (workspace, active window, windows,
-  bar height, panel/menu state, config values, idle, clipboard_count, notifications_dnd,
-  notifications, volume/brightness/OSD fields). Readable
+  bar height, panel/menu state, config values, idle, clipboard_count, keyboard layout
+  fields, notifications_dnd, notifications, volume/brightness/OSD fields). Readable
   while Polaris is stopped.
 - `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells. Optional; the
   desktop recreates it with defaults when missing or corrupt.

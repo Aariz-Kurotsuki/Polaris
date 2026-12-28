@@ -352,6 +352,7 @@ struct polaris_server {
 	uint32_t grab_edges;
 
 	/* Key state. */
+	int keyboard_layout_index; /* active index into config.keyboard_layout, 0-based */
 	bool super_pressed;
 	bool super_used;
 	bool super_combo;
@@ -532,6 +533,11 @@ void server_cursor_update(struct polaris_server *s);
 bool server_mod_active(struct polaris_server *s, struct wlr_keyboard *kb);
 bool server_shift_active(struct wlr_keyboard *kb);
 void server_apply_keyboard_config(struct polaris_server *s);
+int server_keyboard_layout_count(struct polaris_server *s);
+int server_keyboard_layout_current(struct polaris_server *s);
+bool server_keyboard_layout_name(struct polaris_server *s, int index, char *out, size_t cap);
+bool server_keyboard_layout_set(struct polaris_server *s, int index);
+bool server_keyboard_layout_next(struct polaris_server *s);
 void server_apply_pointer_config(struct polaris_server *s);
 
 /* xdg.c */

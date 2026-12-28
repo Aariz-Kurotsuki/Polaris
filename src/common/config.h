@@ -6,6 +6,8 @@
 
 #define PCONFIG_MAX_FILE (256 * 1024)
 #define PCONFIG_MAX_LINE 1024
+#define PCONFIG_MAX_LAYOUTS 4
+#define PCONFIG_LAYOUT_LEN 16
 
 struct pconfig {
 	char modifier[16];          /* auto | super | alt */
@@ -48,5 +50,9 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 bool pconfig_write_key(const char *path, const char *key, const char *value);
 /* Splits "Sans 10" into family ("Sans") and size (10). Returns default size when absent. */
 void pconfig_parse_font(const char *spec, char *family, size_t family_cap, double *size_out);
+/* Keyboard layout lists: "us" or "us,de" (comma separated, up to PCONFIG_MAX_LAYOUTS).
+ * count returns 0 for an invalid/empty spec; at copies the name at index (0-based). */
+int pconfig_layout_count(const char *spec);
+bool pconfig_layout_at(const char *spec, int index, char *out, size_t cap);
 
 #endif

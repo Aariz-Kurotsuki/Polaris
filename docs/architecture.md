@@ -119,7 +119,8 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `reload`, `quit`,
 `screenshot [path]`, `screenshot-area [path]`, `set-config <key> <value>`, `subscribe`,
 `notify <title>[<TAB>body]`, `notifications [--json]`, `notifications-clear`,
-`clipboard [--json]`, `clipboard-clear`, `power <action> --yes`.
+`clipboard [--json]`, `clipboard-clear`, `keyboard-layout [next|set <index|name>]`,
+`power <action> --yes`.
 
 With `subscribe`, the server pushes a full snapshot whenever windows/workspaces/focus change:
 
@@ -343,6 +344,16 @@ rejects malformed or truncated JSON without touching live state.
 - Keybindings match both the produced keysym and the unshifted keysym of the same keycode,
   so `Shift` combos (`Super+Shift+1..9`, `Super+Shift+R/E/S`) and `Alt+Shift+Tab` work.
   Workspace digits use the unshifted sym.
+- **Keyboard layouts** (`input.c`): `keyboard_layout` is validated/normalized in
+  `config.c` (`pconfig_layout_count`/`pconfig_layout_at`, max 4 names of `[A-Za-z0-9_-]`,
+  lowercased). The active index lives in `server->keyboard_layout_index` (0-based);
+  `setup_keymap()` compiles a single-layout xkb keymap for that index and
+  `server_keyboard_layout_set()` calls `server_apply_keyboard_config()` to replace the
+  keymap on every keyboard, which updates wlroots' xkb state and notifies clients, then
+  broadcasts state. `state.json` exposes `keyboard_layout`, `keyboard_layout_index`
+  (1-based), `keyboard_layout_count` and `keyboard_layouts`. Config reloads preserve the
+  index when valid and clamp to the last layout otherwise; an invalid single layout in the
+  keymap falls back to `us`.
 - Titlebar hit zones use the drawn titlebar width; buttons are the rightmost `3 * th`
   columns (minimize, maximize/restore, close). Titlebar clicks also work while maximized.
 

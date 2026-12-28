@@ -594,3 +594,39 @@
   tested), real desktop apps pasting (verified with test Wayland clients), full
   500-cycle bench / full test-b1 under ASan (skipped to keep disk/CPU load low; prior
   ASan `make asan` unit tests ALL TESTS PASSED).
+
+- **Round 2 Phase C5 — keyboard layout switching (verified)**: `keyboard_layout` now
+  accepts one xkb layout or a comma-separated list of up to 4 (`us,de`; trimmed,
+  lowercased, validated in `config.c` via `pconfig_layout_count`/`pconfig_layout_at`;
+  invalid lists such as empty segments, bad characters, 5 entries or trailing comma are
+  rejected and keep the previous value). Active layout index lives in
+  `server->keyboard_layout_index`; `setup_keymap()` builds a single-layout xkb keymap for
+  that index so clients see the switch, `server_keyboard_layout_set/next` re-apply keymaps
+  on every keyboard, log `keyboard layout: <name> (<i>/<n>)` and broadcast state. New
+  configurable action `keyboard-layout` (default key `space`, i.e. `Super+Space`).
+  New IPC `keyboard-layout` (query prints `keyboard-layout <index>/<count> <name>`),
+  `keyboard-layout next`, `keyboard-layout set <index|name>` (1-based index or
+  case-insensitive name; errors `keyboard layout not found` / `usage: keyboard-layout
+  [next|set <index|name>]`). `state.json` adds `keyboard_layout`,
+  `keyboard_layout_index` (1-based), `keyboard_layout_count`, `keyboard_layouts`.
+  Reloads/set-config preserve the active layout when still valid and clamp to the last
+  entry when the list shrinks; single-layout `next` is a no-op. `polaris-ctl` usage and
+  docs (`keybinds.md`, `user-guide.md`, `architecture.md`, `README.md`) updated; no new
+  library.
+  Verified: build clean `-Werror` (incremental; config.h change rebuilt all objects once);
+  `make test` ALL TESTS PASSED including new layout normalization/validation unit checks
+  in `tests/test_config.c`; `/tmp/polaris/test-layout.sh` (sandboxed headless, new
+  persistent `/tmp/polaris/vkbd` virtual keyboard so the compositor's keymap applies,
+  config `keyboard_layout = US , de`, `keybinds = launcher=z`) PASS=62 FAIL=0: config
+  normalization, initial state fields/query, behavioural US `Super+z` opens launcher,
+  IPC `next` -> de and DE physical `z` no longer opens it while physical `y` does,
+  `Super+Space` cycles both ways, `set` by name/index/case, error paths, reload keeps
+  layout, set-config grow to 3 layouts preserves index, `next` -> fr, shrink clamps to
+  de, invalid list rejected without touching config/state, single-layout no-op, clean
+  shutdown rc=0 with no sanitizer/assert lines and layout switch logged.
+  Housekeeping: `/tmp/polaris/test-b1.sh` temp OCR battery check patched to tolerate
+  tesseract misreading `bat 88` as `bat8g8%` (not rerun after patch).
+  NOT verified: real physical keyboards (virtual keyboard test only), layout variants
+  (`us(intl)` style) or per-device layout groups, Settings UI list editor (Settings still
+  offers the single-layout enum), nested Wayland session, ASan/UBSan on this change
+  (skipped to keep disk/CPU load low per user request; prior ASan unit suite passed).

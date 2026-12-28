@@ -13,10 +13,12 @@ by value divided by risk; each item is small, tested headless with isolated HOME
    select (`Super+Shift+S`), C2 D-Bus notifications (`org.freedesktop.Notifications`) with
    popup cards, memory history and do-not-disturb, C3 volume/brightness media keys with OSD
    (wpctl/pactl, logind SetBrightness with test hooks) plus instance lock and D-Bus/process
-   isolation. Remaining: network/Bluetooth/battery/power profiles where supported; clipboard
-   history window; night light; default apps; password prompt agent; idle/lock only if
-   safely testable; login session entry (not installed); snap assist, Alt+Tab previews,
-   drag-and-drop, multi-monitor, keyboard layout switching, emoji picker. (Autostart exists
+   isolation; C4 clipboard history window (`Super+V`, owned selection, `clipboard-view`/
+   `clipboard-set`); C5 keyboard layout switching (`keyboard_layout = us,de` lists,
+   `Super+Space`, `keyboard-layout` IPC, state fields). Remaining: network/Bluetooth/
+   battery/power profiles where supported; night light; default apps; password prompt
+   agent; idle/lock only if safely testable; login session entry (not installed); snap
+   assist, Alt+Tab previews, drag-and-drop, multi-monitor, emoji picker. (Autostart exists
    from M4; extend if needed.)
 3. **Phase D — settings rebuild** — sidebar + search, page per service, COSMIC-style Desktop
    Layout cards with live previews (Windows, Plasma, macOS-like, Hyprland tiling, Custom);

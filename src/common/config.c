@@ -48,6 +48,100 @@ void pconfig_defaults(struct pconfig *c) {
 	c->notifications_dnd = false;
 }
 
+static bool layout_seg_ok(const char *s, size_t len) {
+	if (len == 0 || len >= PCONFIG_LAYOUT_LEN)
+		return false;
+	for (size_t i = 0; i < len; i++) {
+		unsigned char ch = (unsigned char)s[i];
+		if (!isalnum(ch) && ch != '-' && ch != '_')
+			return false;
+	}
+	return true;
+}
+
+/* Validates a comma-separated layout list and normalizes it to lowercase
+ * without spaces. Returns false for empty/oversized/invalid segments. */
+static bool normalize_layouts(const char *value, char *out, size_t cap) {
+	if (!out || cap == 0 || !value)
+		return false;
+	out[0] = 0;
+	const char *p = value;
+	int count = 0;
+	size_t used = 0;
+	while (*p) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		const char *start = p;
+		while (*p && *p != ',')
+			p++;
+		const char *end = p;
+		while (end > start && (end[-1] == ' ' || end[-1] == '\t'))
+			end--;
+		size_t len = (size_t)(end - start);
+		if (!layout_seg_ok(start, len) || count >= PCONFIG_MAX_LAYOUTS)
+			return false;
+		if (used + len + (count > 0 ? 1 : 0) + 1 > cap)
+			return false;
+		if (count > 0)
+			out[used++] = ',';
+		for (size_t i = 0; i < len; i++)
+			out[used + i] = (char)tolower((unsigned char)start[i]);
+		used += len;
+		out[used] = 0;
+		count++;
+		if (*p == ',') {
+			p++;
+			const char *q = p;
+			while (*q == ' ' || *q == '\t')
+				q++;
+			if (!*q)
+				return false;
+		} else {
+			break;
+		}
+	}
+	return count > 0;
+}
+
+int pconfig_layout_count(const char *spec) {
+	if (!spec || !*spec)
+		return 0;
+	int n = 1;
+	for (const char *p = spec; *p; p++) {
+		if (*p == ',') {
+			if (++n > PCONFIG_MAX_LAYOUTS)
+				return 0;
+		}
+		if (!isalnum((unsigned char)*p) && *p != ',' && *p != '-' && *p != '_')
+			return 0;
+	}
+	return n;
+}
+
+bool pconfig_layout_at(const char *spec, int index, char *out, size_t cap) {
+	if (!spec || !out || cap == 0 || index < 0)
+		return false;
+	const char *p = spec;
+	int cur = 0;
+	while (*p) {
+		const char *start = p;
+		while (*p && *p != ',')
+			p++;
+		size_t len = (size_t)(p - start);
+		if (cur == index) {
+			if (!layout_seg_ok(start, len) || len + 1 > cap)
+				return false;
+			memcpy(out, start, len);
+			out[len] = 0;
+			return true;
+		}
+		cur++;
+		if (*p == ',')
+			p++;
+	}
+	return false;
+}
+
 static bool one_of(const char *v, const char *a, const char *b, const char *c) {
 	return (a && strcasecmp(v, a) == 0) || (b && strcasecmp(v, b) == 0) ||
 		(c && strcasecmp(v, c) == 0);
@@ -111,8 +205,14 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	} else if (strcmp(key, "touchpad_tap_to_click") == 0) {
 		c->touchpad_tap_to_click = parse_bool(value, c->touchpad_tap_to_click);
 	} else if (strcmp(key, "keyboard_layout") == 0) {
-		if (*value)
-			copy_str(c->keyboard_layout, sizeof(c->keyboard_layout), value);
+		char norm[sizeof(c->keyboard_layout)];
+		if (*value && normalize_layouts(value, norm, sizeof(norm)))
+			copy_str(c->keyboard_layout, sizeof(c->keyboard_layout), norm);
+		else {
+			LOG_WARN("config: invalid keyboard_layout '%s' (comma-separated layouts, max %d)",
+				value, PCONFIG_MAX_LAYOUTS);
+			return false;
+		}
 	} else if (strcmp(key, "keyboard_repeat_rate") == 0) {
 		c->keyboard_repeat_rate = parse_int(value, c->keyboard_repeat_rate, 1, 100);
 	} else if (strcmp(key, "keyboard_repeat_delay") == 0) {

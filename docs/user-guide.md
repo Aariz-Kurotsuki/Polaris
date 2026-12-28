@@ -277,6 +277,19 @@ that entry the current selection and newest entry, and `clipboard-clear` empties
 history. Previews collapse whitespace, drop control bytes and cut at 160 bytes without
 splitting a UTF-8 character.
 
+### Keyboard layouts
+
+`keyboard_layout` takes an xkb layout name or a comma-separated list of up to four
+(`keyboard_layout = us,de`; default `us`). Values are trimmed, lowercased and validated;
+invalid lists are rejected with a log warning. `Super+Space` (configurable action
+`keyboard-layout`, default `space`) switches to the next layout; each switch rebuilds the
+keymap for all keyboards. Over IPC: `polaris-ctl keyboard-layout` prints
+`keyboard-layout <index>/<count> <name>`, `polaris-ctl keyboard-layout next` advances and
+`polaris-ctl keyboard-layout set <index|name>` selects the 1-based index or a layout name
+(case-insensitive). `state.json` carries `keyboard_layout`, `keyboard_layout_index`
+(1-based), `keyboard_layout_count` and `keyboard_layouts`. Reloading the config keeps the
+active layout if it is still in the list, else clamps to the last entry.
+
 ### Screenshots
 
 - `Super+S` or `polaris-ctl screenshot [path]` — whole output.
@@ -334,6 +347,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `idle_timeout` | `0` | seconds, 0 = off |
 | `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (disabled) |
 | `keybinds` | defaults | override actions: `action=key;...` |
+| `keyboard_layout` | `us` | one layout or comma list (`us,de`, max 4); `Super+Space` cycles |
 | `pinned`, `autostart` | empty | comma-separated ids/commands |
 | `xwayland` | `auto` | lazy XWayland or `off` |
 
@@ -361,6 +375,7 @@ polaris-ctl volume up|down|mute|set <0-100>
 polaris-ctl brightness up|down|set <0-100>
 polaris-ctl notify "Title" ["Body"] | notifications [--json] | notifications-clear
 polaris-ctl clipboard [--json] | clipboard-view | clipboard-set <index> | clipboard-clear
+polaris-ctl keyboard-layout [next | set <index|name>]
 polaris-ctl screenshot [path] | screenshot-area [path]
 polaris-ctl set-config <key> <value> | reload
 polaris-ctl power logout|suspend|reboot|poweroff --yes
@@ -408,6 +423,7 @@ Polaris exposes:
   want to match Polaris; optional.
 - `~/.cache/polaris/state.json`: versioned live state (`workspace`, active window,
   windows, bar/panel/menu flags, config values, `idle`, `clipboard_count`,
+  `keyboard_layout`/`keyboard_layout_index`/`keyboard_layout_count`/`keyboard_layouts`,
   `notifications_dnd`, `notifications`, volume/brightness/OSD fields). Readable while
   Polaris is stopped.
 - `polaris-ctl --json status` — one-line hook for live state; `polaris-ctl subscribe`
