@@ -273,6 +273,9 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 			ev->state == WL_POINTER_BUTTON_STATE_PRESSED);
 		return;
 	}
+	if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED && ev->button == BTN_LEFT &&
+			notifications_ui_click(s, clx, cly))
+		return;
 	if (wm_menu_is_open(s) || s->menu.grab_release) {
 		bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
 		if (wm_menu_pointer_button(s, clx, cly, ev->button, pressed))

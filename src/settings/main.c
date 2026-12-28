@@ -84,6 +84,7 @@ static const struct srow rows_apps[] = {
 static const struct srow rows_system[] = {
 	{ "Idle timeout (seconds)", "idle_timeout", K_INT, 0, 3600, 30, NULL, 0 },
 	{ "Lid action", "lid_action", K_ENUM, 0, 0, 1, enum_lid, 3 },
+	{ "Do not disturb", "notifications_dnd", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Log out", "logout", K_ACTION, 0, 0, 0, NULL, 0 },
 	{ "Suspend", "suspend", K_ACTION, 0, 0, 0, NULL, 0 },
 	{ "Reboot", "reboot", K_ACTION, 0, 0, 0, NULL, 0 },

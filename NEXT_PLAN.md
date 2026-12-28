@@ -1,6 +1,6 @@
 # Polaris next plan
 
-Updated after Round 2 Phase C1 (area screenshot; B3 desktop/menus done). Ranked by value divided
+Updated after Round 2 Phase C2 (notifications D-Bus/popups/DND; C1 area screenshot done). Ranked by value divided
 by risk; each item is small, tested headless with isolated HOME/XDG under /tmp, then
 committed and pushed.
 
@@ -9,8 +9,8 @@ committed and pushed.
    confirmation, plus right-click context menus on desktop, icons, taskbar, tray, clock,
    pinned/running tiles and title bars. Verified `/tmp/polaris/test-b3.sh` normal + ASan.
 2. **Phase C — own services, started only when needed** — done: C1 screenshot with area
-   select (`Super+Shift+S`). Remaining: notifications via D-Bus
-   (`org.freedesktop.Notifications`) with popups, history, DND; volume/brightness media keys
+   select (`Super+Shift+S`), C2 D-Bus notifications (`org.freedesktop.Notifications`) with
+   popup cards, memory history and do-not-disturb. Remaining: volume/brightness media keys
    and on-screen popup (brightness via logind, test-blocked hooks); network/Bluetooth/battery/
    power profiles where supported; clipboard history window; night light; autostart; default
    apps; password prompt agent; idle/lock only if safely testable; login session entry (not

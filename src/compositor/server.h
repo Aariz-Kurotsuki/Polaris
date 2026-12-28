@@ -45,12 +45,17 @@
 #define POLARIS_CLIP_MAX 8
 
 struct strbuf;
+struct sd_bus;
 
 struct polaris_notification {
 	uint64_t id;
+	char app[64];
 	char title[128];
 	char body[256];
 	long long timestamp;
+	int urgency;
+	bool popup;
+	int64_t popup_deadline_ms;
 };
 
 enum cursor_mode {
@@ -209,6 +214,17 @@ struct polaris_menu {
 	uint32_t grab_button;
 };
 
+struct notification_ui {
+	struct wlr_scene_buffer *buffer;
+	struct wl_event_source *timer;
+	double x, y;
+	int w, h;
+	int count;
+	uint64_t ids[3];
+	double card_y[3];
+	double card_h[3];
+};
+
 struct screenshot_area {
 	bool active;
 	bool dragging;
@@ -329,6 +345,7 @@ struct polaris_server {
 	/* Runtime options. */
 	bool running;
 	bool nested;
+	bool headless;
 	bool use_alt;
 	bool no_bar;
 	bool terminating;
@@ -406,6 +423,12 @@ struct polaris_server {
 	/* Interactive area screenshot selection overlay. */
 	struct screenshot_area area;
 
+	/* Notification popups and optional org.freedesktop.Notifications D-Bus service. */
+	struct notification_ui notif_ui;
+	struct sd_bus *notif_bus;
+	struct wl_event_source *notif_bus_fd;
+	struct wl_event_source *notif_bus_timer;
+
 	/* Cached state.json content to avoid rewriting unchanged data. */
 	char *last_state_json;
 };
@@ -426,6 +449,9 @@ void services_fini(struct polaris_server *s);
 void server_activity(struct polaris_server *s);
 void server_apply_idle_config(struct polaris_server *s);
 bool services_notify(struct polaris_server *s, const char *title, const char *body);
+uint64_t services_notify_ex(struct polaris_server *s, const char *app, const char *title,
+	const char *body, int expire_timeout_ms, int urgency, uint64_t replaces_id);
+struct polaris_notification *services_notification_find(struct polaris_server *s, uint64_t id);
 char *services_notifications_json(struct polaris_server *s);
 char *services_notifications_text(struct polaris_server *s);
 void services_notifications_clear(struct polaris_server *s);
@@ -436,6 +462,19 @@ void services_clipboard_selection(struct polaris_server *s, struct wlr_data_sour
 void services_handle_switch(struct polaris_server *s, struct wlr_input_device *dev);
 bool services_run_power(struct polaris_server *s, const char *action);
 void services_append_state_json(struct polaris_server *s, struct strbuf *sb);
+/* notify.c */
+void notifications_ui_init(struct polaris_server *s);
+void notifications_ui_fini(struct polaris_server *s);
+void notifications_ui_sync(struct polaris_server *s);
+void notifications_ui_apply_config(struct polaris_server *s);
+void notifications_emit_closed(struct polaris_server *s, uint64_t id, uint32_t reason);
+void notifications_dismiss_id(struct polaris_server *s, uint64_t id, uint32_t reason);
+void notifications_dismiss_all(struct polaris_server *s, uint32_t reason);
+bool notifications_ui_click(struct polaris_server *s, double x, double y);
+/* notifydbus.c */
+void notif_dbus_init(struct polaris_server *s);
+void notif_dbus_fini(struct polaris_server *s);
+void notif_dbus_emit_closed(struct polaris_server *s, uint64_t id, uint32_t reason);
 bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out);
 bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_out);
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id);

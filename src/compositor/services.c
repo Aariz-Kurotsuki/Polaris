@@ -51,28 +51,79 @@ static void copy_text(char *dst, size_t cap, const char *src) {
 
 /* ------------------------------------------------------------------ notifications */
 
-bool services_notify(struct polaris_server *s, const char *title, const char *body) {
-	if (!s)
-		return false;
-	if (s->notification_count >= POLARIS_NOTIF_MAX) {
-		memmove(&s->notifications[0], &s->notifications[1],
-			sizeof(s->notifications[0]) * (POLARIS_NOTIF_MAX - 1));
-		s->notification_count = POLARIS_NOTIF_MAX - 1;
+struct polaris_notification *services_notification_find(struct polaris_server *s, uint64_t id) {
+	if (!s || id == 0)
+		return NULL;
+	for (int i = 0; i < s->notification_count; i++) {
+		if (s->notifications[i].id == id)
+			return &s->notifications[i];
 	}
-	struct polaris_notification *n = &s->notifications[s->notification_count++];
-	memset(n, 0, sizeof(*n));
-	n->id = ++s->next_notification_id;
-	n->timestamp = (long long)time(NULL);
-	copy_text(n->title, sizeof(n->title), title && *title ? title : "(notification)");
-	copy_text(n->body, sizeof(n->body), body);
+	return NULL;
+}
+
+uint64_t services_notify_ex(struct polaris_server *s, const char *app, const char *title,
+		const char *body, int expire_timeout_ms, int urgency, uint64_t replaces_id) {
+	if (!s)
+		return 0;
+	struct polaris_notification *n = replaces_id
+		? services_notification_find(s, replaces_id) : NULL;
+	if (n) {
+		copy_text(n->app, sizeof(n->app), app);
+		copy_text(n->title, sizeof(n->title), title && *title ? title : "(notification)");
+		copy_text(n->body, sizeof(n->body), body);
+		if (urgency < 0 || urgency > 2)
+			urgency = 1;
+		n->urgency = urgency;
+		n->timestamp = (long long)time(NULL);
+	} else {
+		if (s->notification_count >= POLARIS_NOTIF_MAX) {
+			struct polaris_notification old = s->notifications[0];
+			memmove(&s->notifications[0], &s->notifications[1],
+				sizeof(s->notifications[0]) * (POLARIS_NOTIF_MAX - 1));
+			s->notification_count = POLARIS_NOTIF_MAX - 1;
+			if (old.popup)
+				notifications_emit_closed(s, old.id, 2);
+		}
+		n = &s->notifications[s->notification_count++];
+		memset(n, 0, sizeof(*n));
+		n->id = ++s->next_notification_id;
+		n->timestamp = (long long)time(NULL);
+		copy_text(n->app, sizeof(n->app), app);
+		copy_text(n->title, sizeof(n->title), title && *title ? title : "(notification)");
+		copy_text(n->body, sizeof(n->body), body);
+		if (urgency < 0 || urgency > 2)
+			urgency = 1;
+		n->urgency = urgency;
+	}
+	n->popup = false;
+	n->popup_deadline_ms = 0;
+	if (!s->config.notifications_dnd) {
+		int timeout = expire_timeout_ms;
+		if (timeout < 0)
+			timeout = 5000;
+		if (timeout > 60000)
+			timeout = 60000;
+		n->popup = true;
+		n->popup_deadline_ms = timeout == 0 ? 0 : mono_ms() + timeout;
+	}
+	notifications_ui_sync(s);
 	server_notify_changed(s);
-	return true;
+	return n->id;
+}
+
+bool services_notify(struct polaris_server *s, const char *title, const char *body) {
+	return services_notify_ex(s, "Polaris", title, body, -1, 1, 0) != 0;
 }
 
 void services_notifications_clear(struct polaris_server *s) {
-	if (!s || s->notification_count == 0)
+	if (!s || s->notification_count == 0) {
+		if (s)
+			notifications_ui_sync(s);
 		return;
+	}
+	notifications_dismiss_all(s, 2);
 	s->notification_count = 0;
+	notifications_ui_sync(s);
 	server_notify_changed(s);
 }
 
@@ -82,7 +133,9 @@ static void append_notif_entry(struct strbuf *sb, const struct polaris_notificat
 	strbuf_append_json_string(sb, n->title);
 	strbuf_append(sb, ",\"body\":");
 	strbuf_append_json_string(sb, n->body);
-	strbuf_append(sb, "}");
+	strbuf_append(sb, ",\"app\":");
+	strbuf_append_json_string(sb, n->app);
+	strbuf_appendf(sb, ",\"urgency\":%d}", n->urgency);
 }
 
 char *services_notifications_json(struct polaris_server *s) {
@@ -449,8 +502,9 @@ bool services_run_power(struct polaris_server *s, const char *action) {
 void services_append_state_json(struct polaris_server *s, struct strbuf *sb) {
 	if (!s || !sb)
 		return;
-	strbuf_appendf(sb, ",\"idle\":%s,\"clipboard_count\":%d,\"notifications\":[",
-		s->idle ? "true" : "false", s->clipboard_count);
+	strbuf_appendf(sb, ",\"idle\":%s,\"clipboard_count\":%d,\"notifications_dnd\":%s,\"notifications\":[",
+		s->idle ? "true" : "false", s->clipboard_count,
+		s->config.notifications_dnd ? "true" : "false");
 	for (int i = 0; i < s->notification_count; i++) {
 		if (i)
 			strbuf_append(sb, ",");
@@ -466,6 +520,8 @@ void services_init(struct polaris_server *s) {
 		return;
 	s->clip_pending_fd = -1;
 	wl_list_init(&s->switches);
+	notifications_ui_init(s);
+	notif_dbus_init(s);
 	server_apply_idle_config(s);
 }
 
@@ -485,6 +541,8 @@ void services_fini(struct polaris_server *s) {
 		free(sw);
 	}
 	services_clipboard_clear(s);
+	notif_dbus_fini(s);
+	notifications_ui_fini(s);
 	for (int i = 0; i < s->notification_count; i++)
 		memset(&s->notifications[i], 0, sizeof(s->notifications[i]));
 	s->notification_count = 0;

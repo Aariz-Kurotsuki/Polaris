@@ -129,6 +129,7 @@ void server_reload(struct polaris_server *s) {
 	server_output_apply_scale(s);
 	server_update_bg(s);
 	wm_apply_theme(s);
+	notifications_ui_apply_config(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	server_publish_appearance(s);

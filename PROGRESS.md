@@ -413,3 +413,43 @@
   lines.
   NOT verified: area selection on real hardware/multi-output, output transforms/scale != 1
   crop mapping beyond the scale formula, Wayland/XWayland clients updating mid-selection.
+
+- **Phase C2 — Notifications service, popups and DND (verified)**: `src/compositor/notify.c`
+  draws up to three stacked notification cards at the top-right of the work area on
+  `layer_overlay` (rounded cards, app label, title/body wrapping with ellipsis, urgency
+  accent strip and urgent colour, only allocated while visible), with a compositor timer
+  for sender expiry (negative default 5 s, capped 60 s, 0 = stay open), click-to-dismiss
+  hit-testing consumed in `input.c`, and `NotificationClosed` signals for expiry (1),
+  dismissal/click/DND (2) and CloseNotification (3). Existing in-memory history keeps
+  entries (now with `app` and `urgency` in list/JSON/state) after popups close, and
+  `notifications-clear` still empties it. `src/compositor/notifydbus.c` implements the
+  standard `org.freedesktop.Notifications` service on the session bus with libsystemd
+  sd-bus driven by the Wayland event loop: GetCapabilities, GetServerInformation, Notify
+  (app/title/body/urgency hint/replaces_id/expire_timeout; ignores actions and other
+  hints), CloseNotification, NotificationClosed; missing/busy bus is quietly skipped and
+  a bus disconnect tears the sources down. New `notifications_dnd` config key (default
+  off) with Settings "Do not disturb" toggle, live `set-config`/reload apply (turning it
+  on immediately hides open popups with reason 2), JSON `notifications_dnd`; popups
+  suppressed while DND is on but history preserved. `scripts/bench.py` now unsets
+  `DBUS_SESSION_BUS_ADDRESS` so benchmarks can never touch the host session bus.
+  Verified with `/tmp/polaris/test-c2.sh` (9 sections, normal build FAIL=0 and ASan/UBSan
+  build FAIL=0 with no sanitizer reports): isolated private dbus-daemon config with no
+  service directories (so no host daemon/portal can be auto-activated), service name and
+  methods, Notify id/log/history/JSON/state, popup overlay pixel diff + OCR of rendered
+  card text, click dismiss with NotificationClosed(id,2) and history retained, stacks and
+  top-card-only click dismiss, CloseNotification reason 3, replaces_id in place,
+  timeout expiry reason 1 auto-hide with history retained, notifications-clear,
+  DND on/off via set-config with persisted config + JSON, live DND closing visible popups
+  with reason 2, IPC notify popup, no leftover windows, compositor alive, no ERR/WARN in
+  log. Screenshots inspected (`/tmp/polaris-test-c2/popup1.png`, `stack2.png`): cards are
+  clean and readable with no clipping/overlap. Also verified `/tmp/polaris/test-services.sh`
+  and `/tmp/polaris/test-c1.sh` and `/tmp/polaris/test-b3.sh` still pass, `/tmp/polaris/
+  test-nobus.sh` confirms compositor starts and IPC notify works without a session bus,
+  and `make test` ALL TESTS PASSED. Benchmark (normal build, headless pixman, host load
+  ~3.6-5; first cold run under load showed 4479 ms first-bar, rerun below): first bar frame
+  247.8 ms, launcher median 124.1 ms, PSS 28.2 MB with launcher+desktop, idle CPU 0.033%
+  total, 500 cycles clean (compositor 10.8 MB / bar 7.1 MB / desktop 3.4 MB), rc=0, no
+  crash/sanitizer lines. NOT verified: live session integration against a real desktop bus
+  with other apps (only an isolated private daemon + gdbus/notify-style calls), actions
+  buttons/ActionInvoked callbacks (capabilities advertise body only), output scale != 1
+  or multi-output popup placement, real hardware pointer clicks.

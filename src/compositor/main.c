@@ -176,6 +176,7 @@ int main(int argc, char **argv) {
 	if (getenv("POLARIS_NESTED"))
 		nested = true;
 	s->nested = nested;
+	s->headless = headless;
 	s->bar_retry_ms = 60000;
 	if (headless) {
 		const char *retry = getenv("POLARIS_TEST_BAR_RETRY_MS");

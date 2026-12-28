@@ -45,6 +45,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->lock_enabled = false;
 	c->idle_timeout = 0;
 	copy_str(c->lid_action, sizeof(c->lid_action), "ignore");
+	c->notifications_dnd = false;
 }
 
 static bool one_of(const char *v, const char *a, const char *b, const char *c) {
@@ -134,6 +135,8 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid lid_action '%s'", value);
 			return false;
 		}
+	} else if (strcmp(key, "notifications_dnd") == 0) {
+		c->notifications_dnd = parse_bool(value, c->notifications_dnd);
 	} else {
 		return false;
 	}

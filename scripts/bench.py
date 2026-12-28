@@ -20,6 +20,7 @@ ENV = dict(os.environ)
 ENV.update(HOME=f"{T}/home", XDG_RUNTIME_DIR=f"{T}/run", XDG_CONFIG_HOME=f"{T}/config",
            XDG_STATE_HOME=f"{T}/state", XDG_CACHE_HOME=f"{T}/cache", PATH="/usr/bin:/bin")
 ENV.pop("WAYLAND_DISPLAY", None); ENV.pop("DISPLAY", None)
+ENV.pop("DBUS_SESSION_BUS_ADDRESS", None)
 SOCK = f"{T}/run/polaris/ipc.sock"
 CTL = BIN + "/polaris-ctl"
 

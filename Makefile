@@ -22,6 +22,7 @@ WLROOTS_LIBS := $(shell $(PKG_CONFIG) --libs wlroots-0.20 wayland-server pixman-
 UI_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UI_PKGS))
 UI_LIBS := $(shell $(PKG_CONFIG) --libs $(UI_PKGS)) -lm
 MATH_LIBS := -lm
+NOTIFY_LIBS := $(shell $(PKG_CONFIG) --libs libsystemd 2>/dev/null)
 
 ALL_CFLAGS := $(WARNINGS) $(CFLAGS) $(CPPFLAGS)
 DEPS :=
@@ -127,11 +128,11 @@ BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-settings pola
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
-COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c foreign.c
+COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c foreign.c
 COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
 
 $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(WLROOTS_LIBS) $(COMMON_LIBS) $(MATH_LIBS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(WLROOTS_LIBS) $(COMMON_LIBS) $(MATH_LIBS) $(NOTIFY_LIBS)
 
 UI_SRCS := ui.c
 UI_OBJS := $(patsubst %.c,$(BUILD)/obj/ui/%.o,$(UI_SRCS))

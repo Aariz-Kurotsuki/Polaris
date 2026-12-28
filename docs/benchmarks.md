@@ -137,3 +137,23 @@ right after rebuild showed 3707 ms first-bar under load, immediate rerun below):
 
 No new runtime library or process was added; the area overlay is only allocated while
 selecting.
+
+### Round 2 Phase C2 (D-Bus notifications, popups, DND)
+
+Re-measured 2026-12-28 after adding the notification popups and optional sd-bus
+`org.freedesktop.Notifications` service (normal build, headless pixman 1280x720,
+`scripts/bench.py` with `DBUS_SESSION_BUS_ADDRESS` unset so the host session bus is never
+touched; host load average ~3.6-5; first cold run right after rebuild showed 4479 ms
+first-bar under load, immediate rerun below):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 247.8 ms |
+| Launcher visible | under 100 ms | median 124.1 ms (139, 148, 124, 116, 100 ms; noisy under load) |
+| Idle CPU (30 s) | about 0% | 0.033% total (compositor 0.000%, bar 0.033%, desktop 0.000%) |
+| Total PSS with launcher | under 200 MB | 28.2 MB (compositor 11.1, bar 6.3, desktop 3.2, launcher 7.5) |
+| Memory after 500 open/close | near start | compositor 10.8 MB, bar 7.1 MB, desktop 3.4 MB (total 21.3 MB) |
+| Unit tests | all pass | ALL TESTS PASSED (normal and ASan/UBSan) |
+
+No new process or daemon was added; `polaris` links the already-installed `libsystemd`
+(sd-bus). The popup buffer is allocated only while notifications are visible.

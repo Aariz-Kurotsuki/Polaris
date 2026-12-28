@@ -33,6 +33,7 @@ struct pconfig {
 	bool lock_enabled;
 	int idle_timeout;
 	char lid_action[16];
+	bool notifications_dnd;
 };
 
 void pconfig_defaults(struct pconfig *c);

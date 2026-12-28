@@ -54,6 +54,7 @@ key overrides this.
 | `lock_enabled` | `off` | lock screen service (off unless explicitly enabled) |
 | `idle_timeout` | `0` | idle seconds before `state.json` reports `"idle": true`; any input clears it (0 = off) |
 | `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (disabled, logged) when the lid closes |
+| `notifications_dnd` | `off` | do not disturb: new notifications stay in history but show no popup; turning it on also hides open popups |
 
 
 ## Configurable actions

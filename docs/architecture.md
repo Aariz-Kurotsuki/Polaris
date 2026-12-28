@@ -220,11 +220,13 @@ keys or invalid values with `unknown config key or invalid value`.
 `src/compositor/services.c` holds the lightweight in-compositor services; none of them
 block the event loop.
 
-- **Notifications**: a ring of the last 8 entries (`title[128]`, `body[256]`, id, timestamp)
-  in memory. They are serialised into `state.json` (`"notifications":[{id,title,body,ts}]`),
-  listed by `notifications [--json]`, cleared by `notifications-clear`, and summarised in
-  the subscribe snapshot as `notif <count> <latest title>`. The bar draws `N  Title` in
-  the accent colour before the status items.
+- **Notifications**: a ring of the last 8 entries (`app`, `title[128]`, `body[256]`, id,
+  urgency 0/1/2, timestamp, popup/deadline) in memory. They are serialised into
+  `state.json` (`"notifications":[{id,timestamp,title,body,app,urgency}]` plus
+  `notifications_dnd`), listed by `notifications [--json]`, cleared by
+  `notifications-clear`, and summarised in the subscribe snapshot as `notif <count>
+  <latest title>`. The bar draws `N  Title` in the accent colour before the status items.
+  See the notification popups/D-Bus section below for the service and overlay.
 - **Clipboard history**: `request_set_selection` checks the seat's accepted
   `selection_source` (wlroots validates the client's serial, so only a genuinely focused
   client can set it). The accepted text source is read asynchronously through a pipe with a
@@ -326,3 +328,40 @@ rejects malformed or truncated JSON without touching live state.
   Workspace digits use the unshifted sym.
 - Titlebar hit zones use the drawn titlebar width; buttons are the rightmost `3 * th`
   columns (minimize, maximize/restore, close). Titlebar clicks also work while maximized.
+
+## Notification popups and D-Bus service (Phase C)
+
+Two compositor modules own the user-facing side: `src/compositor/notify.c` (popup overlay,
+timer, history dismissal) and `src/compositor/notifydbus.c` (session-bus service).
+
+- **D-Bus service**: if `sd_bus_open_user` succeeds, Polaris registers
+  `/org/freedesktop/Notifications` with interface `org.freedesktop.Notifications` and
+  requests the name `org.freedesktop.Notifications` (no replacement). A missing bus or a
+  name already owned by another daemon is ignored (debug log only), never fatal. Methods:
+  `GetCapabilities` -> `["body"]`, `GetServerInformation` -> `("Polaris","Polaris","0.2","1.2")`,
+  `Notify(app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout)`
+  -> id (parses the `urgency` hint byte, ignores actions/other hints, replaces in place when
+  `replaces_id` matches), and `CloseNotification(id)` (dismiss reason 3). Signals:
+  `NotificationClosed(u id, u reason)` and the declared `ActionInvoked`. The sd-bus fd and
+  timeout are driven by the Wayland event loop via `wl_event_source_fd`/timer; if the bus
+  disconnects the sources are torn down and the compositor continues. `libsystemd` (sd-bus)
+  is the only new library, chosen because it is already part of the base system and avoids
+  a hand-written wire parser or spawning a separate daemon; see `docs/dependencies.md`.
+- **History**: `services_notify_ex` appends/replaces entries; when DND is off it marks the
+  entry as a popup (`expire_timeout < 0` -> 5000 ms, capped at 60000 ms, 0 = never auto
+  close). `notifications_dnd` config (with live `set-config`/reload) prevents new popups
+  and, when turned on while popups are visible, closes them with reason 2. History entries
+  survive popup dismissal/expiry until `notifications-clear` (reason 2) or ring eviction
+  (reason 2 if still popup).
+- **Popup overlay**: `notify.c` draws up to the three newest popup entries as stacked
+  rounded cards at the top-right of the primary work area (320 x ui_scale wide, app label,
+  bold title up to 2 lines, body up to 4 lines, accent strip using `theme.accent`, or
+  `theme.urgent` for urgency 2) into a small cairo CPU buffer on `layer_overlay`; the
+  buffer exists only while at least one popup is visible. A single timer armed for the
+  nearest deadline expires popups, emits `NotificationClosed(..., 1)`, re-renders and
+  reschedules. Left clicks are intercepted in `input.c` before menus/windows and hit-test
+  the card under the pointer; dismissing hides just that popup (reason 2). Starting an
+  area screenshot/opening the launcher etc. does not clear notifications; popups sit above
+  the wallpaper/desktop and below the compositor menu/screenshot overlay as normal
+  `layer_overlay` children (raised to top when drawn). Pointer hit-testing uses the same
+  work-area coordinates at ui_scale, matching the existing compositor menu.

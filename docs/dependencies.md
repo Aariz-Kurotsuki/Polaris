@@ -17,12 +17,19 @@ under `protocols/` (copyright headers kept): `xdg-shell.xml` from wayland-protoc
 | cairo, pango, pangocairo | bar, launcher, settings, title bars, screenshot | 2D drawing and text |
 | libinput, libdrm | `polaris` (wlroots) | input and DRM backends |
 | wayland-scanner | build only | generates xdg-shell client glue |
+| libsystemd (`sd-bus`, `libsystemd`) | `polaris` | standard D-Bus client/server for the optional `org.freedesktop.Notifications` session service |
 
 Build-time tools: `wayland-scanner` generates client glue for xdg-shell, foreign-toplevel
 and screencopy, and the layer-shell server glue.
 
 Round 2 policy: every new library must be justified here before use; prefer existing
 dependencies and plain POSIX/libc. Missing packages are listed in `MORNING.md`.
+
+`libsystemd` is already installed on the primary system (`systemd-libs`, part of the base
+desktop stack) and is linked only into `polaris` for its small `sd-bus` client API. It
+replaces what would otherwise be either a separate notification daemon process or a
+from-scratch D-Bus authentication/marshalling stack; it adds no daemon, no polling and is
+optional at runtime (a missing session bus or owned bus name is ignored).
 
 Runtime helpers (optional, detected): `foot` (default terminal), `Xwayland` (X11 apps),
 an audio tool (`wpctl`, `pamixer`, `amixer` or `pactl`) for the volume widget,

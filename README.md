@@ -89,10 +89,22 @@ written to the config file; with no compositor running the file is written direc
 
 Small services live inside the compositor and are driven through `polaris-ctl`:
 
-- **Notifications** — `polaris-ctl notify "Title" "Body"` (body optional) adds to a
-  memory queue of the last 8; the bar shows `N  Title` in the accent colour and
-  `state.json` includes the queue. `polaris-ctl notifications [--json]` lists it,
-  `notifications-clear` empties it.
+- **Notifications** — Polaris implements the standard session-bus service
+  `org.freedesktop.Notifications` (GetCapabilities, GetServerInformation, Notify,
+  CloseNotification, NotificationClosed), so any app or `notify-send` works too. If no
+  session bus is available or another daemon already owns the name, Polaris quietly
+  skips the service and IPC notifications still work. `Notify` and
+  `polaris-ctl notify "Title" "Body"` (body optional) add to a memory queue of the last
+  8 entries (app, title, body, urgency, timestamp); the bar shows `N  Title` in the accent
+  colour, `state.json` includes the queue and `notifications_dnd`, and
+  `polaris-ctl notifications [--json]` lists it; `notifications-clear` empties it. New
+  notifications appear as up to three stacked cards at the top-right of the work area
+  (urgent ones get the urgent accent), auto-dismiss after the sender's timeout (capped at
+  60 s; 0 keeps them open), and left-clicking a card dismisses just that popup while its
+  history entry stays. Dismissals/expiry emit `NotificationClosed` with the standard
+  reason (1 expired, 2 dismissed, 3 closed via CloseNotification). Do not disturb
+  (`notifications_dnd = on`, the Settings toggle, or `polaris-ctl set-config
+  notifications_dnd on`) suppresses popups and hides open ones immediately.
 - **Clipboard history** — the last 8 copied text selections are kept in memory only
   (never written to disk; `state.json` stores just `clipboard_count`), consecutive
   duplicates are ignored, and the history is discarded on exit. `polaris-ctl clipboard
@@ -133,7 +145,8 @@ Polaris publishes its state for the other ATLAS projects:
 - `~/.local/state/polaris/appearance.json` — `theme`, `font` and `ui_scale` for apps that
   want to match Polaris. Optional: Polaris works normally if no one reads it.
 - `~/.cache/polaris/state.json` — versioned live state (workspace, active window, windows,
-  bar height, panel/menu state, config values, idle, clipboard_count, notifications). Readable
+  bar height, panel/menu state, config values, idle, clipboard_count, notifications_dnd,
+  notifications). Readable
   while Polaris is stopped.
 - `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells. Optional; the
   desktop recreates it with defaults when missing or corrupt.
