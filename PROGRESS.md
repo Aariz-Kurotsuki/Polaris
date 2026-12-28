@@ -527,3 +527,33 @@
   45%/55%/0%/50% with no label text); normal run PASS rc=0, screenshots
   `/tmp/polaris-test-c3/vol45.png`, `vol_muted.png`, `bri55.png`, `osd_2x.png` inspected:
   compact card, readable number and level-dependent icons render cleanly.
+
+- **UI feedback pass 2 — taskbar app icons (verified)**: `polaris-bar` now draws real
+  freedesktop app icons for pinned apps and running window tiles instead of letter tiles,
+  falling back to the letter badge when no icon exists. New `src/ui/icons.c/h`: lookup by
+  desktop entry `Icon=`, then `.desktop` basename, then client `app_id`;
+  `POLARIS_ICON_THEME` overrides the theme; searches XDG user/system icon roots (common
+  themes first, then any installed theme, then pixmaps); PNG via cairo, SVG rasterised
+  with librsvg at the button's device-pixel size; per-process cache (256 entries,
+  negative results included). The Makefile links librsvg only into `polaris-bar`
+  (`ICON_PKGS`, `ICON_OBJ`) so the other UI clients do not load it. Items stay dim (55%)
+  when minimised/other workspace; hover tooltips and all click/drag behaviour unchanged.
+  `docs/architecture.md`, `docs/dependencies.md`, `docs/user-guide.md` updated.
+  Verified: build clean `-Werror`; smoke screenshots (`/tmp/polaris-smoke-icons/bar.png`,
+  `/tmp/polaris-asan-icons/bar1_crop.png`, `bar2_crop.png`) show foot, Brave and btop
+  icons, reorder keeps icons, letter badge fallback intact for icon-less apps; `test-b2`
+  FAIL=0, `test-input` FAIL=0 (one XWayland spawn flake on the first run passed on
+  rerun), `test-b1` FAIL=0 after the test's two pre-B3 right-click expectations were
+  updated to the context-menu behaviour and an OCR-before-confirm race in section 9 was
+  removed; ASan/UBSan `make asan` ALL TESTS PASSED + focused icon smoke (pin 3 apps,
+  hover, reorder, open/close start menu) rc=0 with 0 sanitizer lines. `test-b1` under
+  ASan is NOT reliable: ASan slowness breaks several OCR/close timeouts (no sanitizer
+  reports), so this change is regression-tested with the focused ASan smoke + normal
+  test-b1. Benchmark (`/tmp/polaris/bench-icons.txt`, headless pixman, load ~2-4): first
+  bar frame 115.1 ms, launcher median 76.6 ms, PSS with launcher 27.2 MB (compositor
+  10.2, bar 7.3, desktop 3.0, launcher 6.7), idle CPU 0.067% total, 500 cycles clean
+  (compositor 9.7 MB / bar 7.9 MB / desktop 3.0 MB), compositor rc=0, no crash/sanitizer
+  lines. Bar PSS +~1 MB for librsvg; other clients unchanged. NOT verified: icon themes
+  other than the host's, malformed SVG theme files, high-dpi multi-output icon sizing
+  (`pui_app_scale`), and icon appearance when a theme is installed while the bar runs
+  (negative lookups are cached until bar restart).

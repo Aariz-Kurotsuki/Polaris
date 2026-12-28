@@ -15,6 +15,7 @@ under `protocols/` (copyright headers kept): `xdg-shell.xml` from wayland-protoc
 | xkbcommon | `polaris`, `polaris-launcher` | keymaps and key translation |
 | pixman | `polaris` | software rendering path |
 | cairo, pango, pangocairo | bar, launcher, settings, title bars, screenshot | 2D drawing and text |
+| librsvg-2.0 (`rsvg_handle_render_document`) | bar (shared UI icon cache in `src/ui/icons.c`) | renders themed SVG app icons at the requested pixel size |
 | libinput, libdrm | `polaris` (wlroots) | input and DRM backends |
 | wayland-scanner | build only | generates xdg-shell client glue |
 | libsystemd (`sd-bus`, `libsystemd`) | `polaris` | standard D-Bus client/server for the optional `org.freedesktop.Notifications` session service and logind `Session.SetBrightness` (system bus, best effort) |
@@ -30,6 +31,17 @@ desktop stack) and is linked only into `polaris` for its small `sd-bus` client A
 replaces what would otherwise be either a separate notification daemon process or a
 from-scratch D-Bus authentication/marshalling stack; it adds no daemon, no polling and is
 optional at runtime (a missing session bus or owned bus name is ignored).
+
+`librsvg-2.0` is already installed as part of the GTK/desktop stack (it is the renderer
+`gtk-update-icon-cache` and every GTK app depend on) and is linked only into `polaris-bar`
+(the one client drawing app icons today; the Makefile's `ICON_PKGS`/`ICON_OBJ` can be
+attached to another client when it needs icons) for one small call: rasterising an SVG
+icon at the exact device-pixel size into a cairo image surface. PNG icons are read by
+cairo alone; the cache (`src/ui/icons.c`, up to 256 entries, negative results cached too)
+lives inside the client process, does no polling and never touches the network. Missing
+librsvg only disables SVG; the bar falls back to letter badges, so the taskbar never
+depends on an icon theme. Cost measured: bar PSS about +1 MB while every other UI client
+stays free of librsvg.
 
 Runtime helpers (optional, detected): `foot` (default terminal), `Xwayland` (X11 apps),
 an audio tool (`wpctl` with `pactl` fallback for media keys; the bar's widget shows what it

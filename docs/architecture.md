@@ -155,11 +155,16 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
   `vol 42%`, hidden when unavailable; clicked opens quick settings), clock (`HH:MM`, clicked
   opens the calendar), and a slim show-desktop strip at the far right edge.
 - The app cluster holds the start button (2x2 accent tiles; launches `launcher menu`) followed
-  by pinned apps (letter badge tiles; left click launches, middle click also launches, right
-  click unpins) and then unpinned windows of the current workspace (letter badge, active
-  accent outline + pill, dim running dash; left or right click focuses, or minimizes when
-  already focused; middle click closes). Pins can be
+  by pinned apps (left click launches, middle click also launches, right click unpins) and
+  then unpinned windows of the current workspace (active pill, dim running dash; left or
+  right click focuses, or minimizes when already focused; middle click closes). Pins can be
   dragged with the pointer to reorder (`pin-order`); an accent insertion bar previews the drop.
+- App buttons draw the app's real icon from the installed freedesktop icon theme (looked up
+  by the desktop entry's `Icon=`, then the `.desktop` basename, then the client `app_id`;
+  `POLARIS_ICON_THEME` overrides the theme). PNGs are loaded and SVGs rasterised at the
+  button's device-pixel size by the per-process cache in `src/ui/icons.c`; a letter badge
+  tile is the fallback when no icon exists, so the taskbar never depends on an icon theme.
+  Minimised or other-workspace buttons are painted at 55% opacity. Tooltips still show names.
 - Hovering an item shows a pill tooltip in a transparent strip above/below the bar (window
   title, or `Name — Title` for an active pin). The extra strip has no pointer input.
 - Config/theme changes are picked up live (mtime poll every 2 s).

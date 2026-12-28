@@ -5,6 +5,7 @@
 #include "theme.h"
 #include "ipc.h"
 #include "desktop.h"
+#include "icons.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -64,6 +65,7 @@ struct bar_item {
 	double x, y, w, h;
 	char label[192];   /* tooltip text */
 	char badge[8];     /* letter(s) drawn in the icon tile */
+	char icon[160];    /* freedesktop icon name or path; empty = badge only */
 	bool running;
 	bool active;
 	bool minimized;
@@ -75,6 +77,7 @@ struct bar_state {
 	struct pconfig config;
 	struct ptheme theme;
 	char *config_path;
+	struct pui_icon_cache *icons;
 
 	struct desktop_list desktops;
 	char desktop_sig[2048];
@@ -755,8 +758,40 @@ static void join_label(char *dst, size_t cap, const char *a, const char *sep, co
 	dst[used] = 0;
 }
 
+/* Picks the icon name for an item: the desktop entry's Icon= when there is one,
+ * otherwise the desktop file's own name (many icon themes ship app icons named
+ * after the .desktop file), and finally the client's app_id. */
+static void item_icon_name(struct bar_state *st, const char *desktop_id,
+		const char *app_id, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return;
+	out[0] = 0;
+	const char *did = (desktop_id && *desktop_id) ? desktop_id : NULL;
+	if (!did && app_id && *app_id) {
+		for (int i = 0; i < st->desktops.count; i++) {
+			struct desktop_entry *e = &st->desktops.items[i];
+			if (e->id && app_matches_desktop(e->id, app_id)) {
+				did = e->id;
+				break;
+			}
+		}
+	}
+	if (did) {
+		struct desktop_entry *e = desktop_list_find(&st->desktops, did);
+		if (e && e->icon && *e->icon) {
+			copy_label(out, cap, e->icon);
+			return;
+		}
+		strip_desktop_ext(did, out, cap);
+		if (out[0])
+			return;
+	}
+	if (app_id && *app_id)
+		copy_label(out, cap, app_id);
+}
+
 /* Collects pinned apps (in pin order) followed by unpinned windows on the current
- * workspace. Fills tooltip labels, badge letters and running/active state. */
+ * workspace. Fills tooltip labels, badge letters, icon names and running/active state. */
 static void collect_items(struct bar_state *st) {
 	int max = BAR_MAX_PINS + BAR_MAX_WINDOWS;
 	st->nitems = 0;
@@ -769,6 +804,7 @@ static void collect_items(struct bar_state *st) {
 		pin_label(st, st->pins[i], name, sizeof(name));
 		copy_label(it->label, sizeof(it->label), name);
 		first_badge_char(name, it->badge, sizeof(it->badge));
+		item_icon_name(st, st->pins[i], NULL, it->icon, sizeof(it->icon));
 		bool any = false, any_unmin = false, active = false;
 		char active_title[BAR_TITLE_LEN];
 		active_title[0] = 0;
@@ -818,12 +854,12 @@ static void collect_items(struct bar_state *st) {
 		else
 			copy_label(it->label, sizeof(it->label), "(untitled)");
 		first_badge_char(w->app_id[0] ? w->app_id : it->label, it->badge, sizeof(it->badge));
+		item_icon_name(st, NULL, w->app_id, it->icon, sizeof(it->icon));
 		st->nitems++;
 	}
 }
 
 static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
-	(void)app;
 	struct bar_state *st = user;
 	st->nhits = 0;
 	st->npin_slots = 0;
@@ -1025,26 +1061,52 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 			pui_rrect(cr, bx, by, bw, bh, 6.0 * sc);
 			cairo_fill(cr);
 		}
-		/* Letter badge tile. */
-		double tile = fmin(bh * 0.62, bw * 0.62);
-		double tx = bx + (bw - tile) / 2.0;
-		double ty = cy - tile / 2.0;
 		double dim = (it->minimized || it->other_ws) ? 0.55 : (dragging ? 0.4 : 1.0);
-		uint32_t bcol = it->active ? st->theme.accent : st->theme.border;
-		double br, bg, bb, ba;
-		ptheme_rgba(bcol, &br, &bg, &bb, &ba);
-		cairo_set_source_rgba(cr, br, bg, bb, ba * (it->active ? 0.30 : 0.75) * dim);
-		pui_rrect(cr, tx, ty, tile, tile, tile * 0.24);
-		cairo_fill(cr);
-		if (it->active) {
-			ptheme_rgba(st->theme.accent, &br, &bg, &bb, &ba);
-			cairo_set_source_rgba(cr, br, bg, bb, 0.9 * dim);
-			cairo_set_line_width(cr, 1.2 * sc);
-			pui_rrect(cr, tx, ty, tile, tile, tile * 0.24);
-			cairo_stroke(cr);
+		/* Real app icon from the icon theme when one is available, cached per
+		 * process; a letter badge tile is the fallback. */
+		cairo_surface_t *icon = NULL;
+		if (st->icons && it->icon[0]) {
+			double want = fmin(bh * 0.74, bw * 0.74) * pui_app_scale(app);
+			int ipx = (int)ceil(want - 0.5);
+			if (ipx < 8)
+				ipx = 8;
+			icon = pui_icon_cache_get(st->icons, it->icon, ipx);
 		}
-		uint32_t fcol = it->active ? st->theme.accent : (it->minimized || it->other_ws ? st->theme.fg_dim : st->theme.fg);
-		pui_draw_text(cr, font, sc, it->badge, tx, ty, tile, tile, fcol, 2, false);
+		if (icon) {
+			int iw = cairo_image_surface_get_width(icon);
+			int ih = cairo_image_surface_get_height(icon);
+			double isz = fmin(bh * 0.76, bw * 0.76);
+			if (iw > 0 && ih > 0) {
+				double k = isz / (double)(iw > ih ? iw : ih);
+				double dw = iw * k, dh = ih * k;
+				cairo_save(cr);
+				cairo_translate(cr, bx + (bw - dw) / 2.0, cy - dh / 2.0);
+				cairo_scale(cr, k, k);
+				cairo_set_source_surface(cr, icon, 0, 0);
+				cairo_paint_with_alpha(cr, dim);
+				cairo_restore(cr);
+			}
+		} else {
+			/* Letter badge tile. */
+			double tile = fmin(bh * 0.62, bw * 0.62);
+			double tx = bx + (bw - tile) / 2.0;
+			double ty = cy - tile / 2.0;
+			uint32_t bcol = it->active ? st->theme.accent : st->theme.border;
+			double br, bg, bb, ba;
+			ptheme_rgba(bcol, &br, &bg, &bb, &ba);
+			cairo_set_source_rgba(cr, br, bg, bb, ba * (it->active ? 0.30 : 0.75) * dim);
+			pui_rrect(cr, tx, ty, tile, tile, tile * 0.24);
+			cairo_fill(cr);
+			if (it->active) {
+				ptheme_rgba(st->theme.accent, &br, &bg, &bb, &ba);
+				cairo_set_source_rgba(cr, br, bg, bb, 0.9 * dim);
+				cairo_set_line_width(cr, 1.2 * sc);
+				pui_rrect(cr, tx, ty, tile, tile, tile * 0.24);
+				cairo_stroke(cr);
+			}
+			uint32_t fcol = it->active ? st->theme.accent : (it->minimized || it->other_ws ? st->theme.fg_dim : st->theme.fg);
+			pui_draw_text(cr, font, sc, it->badge, tx, ty, tile, tile, fcol, 2, false);
+		}
 
 		/* Running indicator: accent pill when active, small dim dash otherwise. */
 		if (it->running) {
@@ -1398,11 +1460,13 @@ int main(int argc, char **argv) {
 	clock_update(st);
 	status_refresh(st);
 	st->next_status_at = now_ms() + 5000;
+	st->icons = pui_icon_cache_create();
 	int pref_h = (st->config.bar_height > 0 ? st->config.bar_height : 32) + bar_tip_px(st);
 	st->app = pui_app_create("polaris-bar", "Polaris Bar", 1024, pref_h,
 		&bar_callbacks, st);
 	if (!st->app) {
 		LOG_ERR("polaris-bar: cannot create Wayland window");
+		pui_icon_cache_destroy(st->icons);
 		free(st->config_path);
 		free(st);
 		return 1;
@@ -1448,6 +1512,7 @@ int main(int argc, char **argv) {
 		close(st->ipc_fd);
 	if (st->app)
 		pui_app_destroy(st->app);
+	pui_icon_cache_destroy(st->icons);
 	desktop_list_free(&st->desktops);
 	free(st->config_path);
 	free(st);

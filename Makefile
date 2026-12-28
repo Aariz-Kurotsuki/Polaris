@@ -14,6 +14,7 @@ LDFLAGS ?=
 COMMON_PKGS := wayland-client cairo xkbcommon
 WLROOTS_PKGS := wlroots-0.20 wayland-server pixman-1 xkbcommon cairo pangocairo libinput libdrm
 UI_PKGS := cairo pangocairo pango wayland-client xkbcommon
+ICON_PKGS := librsvg-2.0
 
 COMMON_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(COMMON_PKGS))
 COMMON_LIBS := $(shell $(PKG_CONFIG) --libs $(COMMON_PKGS))
@@ -21,6 +22,8 @@ WLROOTS_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(WLROOTS_PKGS) 2>/dev/null)
 WLROOTS_LIBS := $(shell $(PKG_CONFIG) --libs wlroots-0.20 wayland-server pixman-1 xkbcommon cairo pangocairo libinput libdrm 2>/dev/null) -lwayland-server -lm
 UI_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UI_PKGS))
 UI_LIBS := $(shell $(PKG_CONFIG) --libs $(UI_PKGS)) -lm
+ICON_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(ICON_PKGS))
+ICON_LIBS := $(shell $(PKG_CONFIG) --libs $(ICON_PKGS))
 MATH_LIBS := -lm
 NOTIFY_LIBS := $(shell $(PKG_CONFIG) --libs libsystemd 2>/dev/null)
 
@@ -136,10 +139,16 @@ $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(
 
 UI_SRCS := ui.c
 UI_OBJS := $(patsubst %.c,$(BUILD)/obj/ui/%.o,$(UI_SRCS))
+# Icon lookup/rendering (librsvg) is linked only into clients that draw app icons,
+# so the other UI clients stay free of the extra library and its memory footprint.
+ICON_OBJ := $(BUILD)/obj/ui/icons.o
+$(ICON_OBJ): src/ui/icons.c $(BUILD)/generated/xdg-shell-client-protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) $(ICON_CFLAGS) -MMD -MP -c $< -o $@
 XDG_CLIENT_OBJS := $(BUILD)/obj/generated/xdg-shell-protocol.o
 
-$(BUILD)/polaris-bar: $(BUILD)/obj/bar/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+$(BUILD)/polaris-bar: $(BUILD)/obj/bar/main.o $(UI_OBJS) $(ICON_OBJ) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(ICON_LIBS)
 
 $(BUILD)/polaris-launcher: $(BUILD)/obj/launcher/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)

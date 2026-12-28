@@ -124,11 +124,13 @@ Lives along the bottom edge by default (`bar_height = 32 * ui_scale`):
 
 - **Start button** (accent 2×2 tiles left of the apps): opens the start menu
   (`polaris-launcher --menu`).
-- **Pinned apps**: click to launch, drag to reorder (`pin-order`), right-click to unpin,
-  middle-click to spawn another instance. Pin/unpin with `polaris-ctl pin|unpin <desktop-id>`.
-- **Window tiles**: current-workspace windows with active highlight; click to focus,
-  click the active tile again to minimize, right-click for actions (focus/restore,
-  minimize, maximize, fullscreen, float/tile, close).
+- **Pinned apps**: show the app's real icon from the installed icon theme (a letter tile
+  when no icon exists); click to launch, drag to reorder (`pin-order`), right-click for
+  the Open / Unpin from taskbar menu, middle-click to spawn another instance. Pin/unpin
+  with `polaris-ctl pin|unpin <desktop-id>`.
+- **Window tiles**: current-workspace windows with the app's icon and active highlight;
+  click to focus, click the active tile again to minimize, right-click for actions
+  (focus/restore, minimize, maximize, fullscreen, float/tile, close).
 - **Notification pill** (`N  Title` in accent) when unread notifications exist.
 - **Tray items** (volume, network, battery, clock) -> click opens Quick Settings; clock
   opens the calendar. Sources that are missing are hidden rather than showing fake data.
