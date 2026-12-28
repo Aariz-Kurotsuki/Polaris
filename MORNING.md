@@ -17,8 +17,9 @@ _Last updated: 2026-12-28 ~04:55 (+06). Everything is committed and pushed to
 > exit 0, no stale processes). **Real display-manager/TTY login was NOT tested** (would
 > require ending the live Mango session) — that is the one remaining UNVERIFIED item for
 > login. `make install`/`make uninstall` targets and a self-locating `polaris-session`
-> wrapper were added for this. Phase H (constellation mesh/sync), square taskbar polish and
-> notification appearance settings are still open.
+> wrapper were added for this. The square taskbar is modernized (pill-shaped start/app/clock/tray surfaces,
+> accent ring on the active app; committed 98b66d2 and reinstalled; bench clean).
+> Still open: Phase H (constellation mesh/sync) and notification appearance settings.
 
 > **Round 2 update (2026-12-28 ~11:20):** the overnight items below are history; the
 > current tree has Round 2 Phases A–B and C1–C3 implemented and verified:
