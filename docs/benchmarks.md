@@ -81,3 +81,22 @@ Re-measured 2026-12-28 after adding the bottom taskbar, quick settings/calendar 
 
 No new runtime library was added (`polaris-panel` uses the existing cairo/pango/wl_shm UI
 toolkit).
+
+### Round 2 Phase B2 (start menu)
+
+Re-measured 2026-12-28 after rebuilding `polaris-launcher --menu` as the start menu
+(pinned tile grid, all-apps list, search, power footer with click-to-confirm; same normal
+build, headless pixman 1280x720, `scripts/bench.py`; host load average ~5 from unrelated
+activity, numbers noisier than B1):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 133 ms (cold run 261 ms, first run after rebuild 2226 ms under load) |
+| Launcher visible | under 100 ms | median 99.6 ms (102, 110, 94, 100, 94 ms) |
+| Idle CPU (30 s) | about 0% | 0.067% total (compositor 0.000%, bar 0.067%) |
+| Total PSS with launcher | under 200 MB | 23.6 MB (compositor 9.1, bar 6.7, launcher 7.8) |
+| Memory after 500 open/close | near start | compositor 8.7 MB, bar 8.2 MB |
+| Unit tests | all pass | ALL TESTS PASSED (normal and ASan/UBSan builds) |
+
+All targets still met; no new runtime library or process was added (start menu is the
+same `polaris-launcher` binary in `--menu` mode).

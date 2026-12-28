@@ -217,8 +217,10 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 		sc = 0.75;
 	if (sc > 2.0)
 		sc = 2.0;
+	/* The start menu (--menu) gets a little more height for its pinned grid,
+	 * all-apps list and power footer; the apps launcher keeps 620x400. */
 	int w = (int)lround(620.0 * sc);
-	int h = (int)lround(400.0 * sc);
+	int h = (int)lround((s->launcher_menu ? 480.0 : 400.0) * sc);
 	struct polaris_output *po = server_primary_output(s);
 	struct wlr_box ob = po ? server_output_box(s, po->wlr_output)
 		: (struct wlr_box){0, 0, 1280, 800};
@@ -549,8 +551,10 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 		wlr_scene_node_destroy(&t->frame_tree->node);
 	if (s->bar_toplevel == t)
 		s->bar_toplevel = NULL;
-	if (t->is_launcher)
+	if (t->is_launcher) {
 		s->launcher_open = false;
+		s->launcher_menu = false;
+	}
 	if (s->panel_prev_focus == t)
 		s->panel_prev_focus = NULL;
 	free(t);
@@ -579,6 +583,7 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	}
 	if (t->is_launcher) {
 		s->launcher_open = false;
+		s->launcher_menu = false;
 		server_close_launcher(s);
 		if (s->focused == t) {
 			s->focused = NULL;

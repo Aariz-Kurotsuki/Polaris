@@ -311,6 +311,7 @@ struct polaris_server {
 	bool bar_mapped;
 	struct polaris_toplevel *bar_toplevel;
 	bool launcher_open;
+	bool launcher_menu;
 	int bar_height_px;
 	char *bar_path;
 	char *launcher_path;

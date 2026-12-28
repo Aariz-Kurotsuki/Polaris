@@ -59,17 +59,28 @@ focus and screenshot functionality for its own clients.
 `polaris-launcher [--menu|--apps]` (default `--apps`):
 
 - Geometry is owned by the compositor: `round(620 * ui_scale) x round(400 * ui_scale)`
-  with `ui_scale` clamped to 0.75..2.0, clamped to the primary output minus 20 px, minimum
+  for `--apps` and `round(620 * ui_scale) x round(480 * ui_scale)` for `--menu`, with
+  `ui_scale` clamped to 0.75..2.0, clamped to the primary output minus 20 px, minimum
   200x120 and centred on the primary output. It follows output and `ui_scale` changes,
   including while open; on configure the client reloads config/theme so its padding and
-  fonts scale with the window.
+  fonts scale with the window. The compositor records the launcher mode
+  (`launcher_menu`) when it starts the client.
 - Loads the same config/theme and scans XDG `.desktop` entries. Rows show a letter badge,
   the application name and a dim desktop id; Up/Down/PageUp/PageDown/Home/End move the
   selection, the wheel scrolls, Enter or a left click on a row launches it, BackSpace
   edits the query and Esc closes the window. A scrollbar appears when there are more
   results than fit; the footer shows `selected / total`, or an error.
-- `--menu` additionally fetches the pinned list and draws clickable chips above the list;
-  left click launches the pin.
+- Start menu (`--menu`) layout: search field at the top, a "Pinned" section with a 5-column
+  tile grid (up to 10 pins, each drawing a letter badge + name; hover highlights, click
+  launches), an "All apps" header and the scrollable application list, a status strip
+  (hints/counter, or a red confirmation prompt), and a bottom Power footer with four
+  buttons: Log out, Suspend, Reboot, Power off. Typing filters the list and hides the
+  Pinned/All apps sections. A power button arms on the first click (red outline +
+  `Click "<action>" again to confirm`), any other click, key, wheel or a 5 s timeout
+  cancels the arm, and a second consecutive click sends `power <action> --yes` over IPC
+  and closes the menu on `ok`. While armed, Esc only cancels the arm; the next Esc closes
+  the menu. On headless tests `POLARIS_TEST_POWER_BLOCK=1` logs the dispatch instead of
+  running systemctl.
 - Launching sends `spawn-desktop <id>` over IPC and closes the launcher on `ok`
   (the compositor runs the entry via fork/exec without a shell).
 

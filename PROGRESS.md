@@ -293,3 +293,40 @@
   launcher, idle CPU 0.033%, 500 cycles stable.
   NOT verified: multi-output bar/panel placement, real touch/mouse hover on hardware, panel
   on a real desktop session with live audio/network/battery.
+
+- **Phase B2 — Start menu (verified)**: `polaris-launcher --menu` is now a full start menu
+  and the taskbar start button / `Super` tap opens it. The compositor records the launcher
+  mode (`launcher_menu`) and sizes the menu at `620x480 * ui_scale` (apps mode stays
+  `620x400 * ui_scale`). Menu layout: search field at the top; when the query is empty, a
+  "Pinned" section with a 5-column tile grid (up to 10 pins, letter badge + name, hover
+  highlight, left click launches) and an "All apps" header; a scrollable application list
+  (typing filters it and hides Pinned/All apps; "No applications match" when empty);
+  a status strip with hints/counter, error text or the red confirmation prompt; and a
+  bottom Power footer with Log out / Suspend / Reboot / Power off buttons. A power button
+  arms on the first click (red outline + `Click "<action>" again to confirm`); any other
+  click, key, wheel, selection move or a 5 s timeout cancels the arm, Esc only disarms
+  while armed and closes the menu otherwise, and a second consecutive click sends
+  `power <action> --yes` over IPC and closes the menu on `ok`. The earlier compositor-side
+  Esc shortcut for the launcher was removed so the launcher itself can disarm first.
+  Verified with `/tmp/polaris/test-b2.sh` (7 sections, normal build FAIL=0 rc=0 and
+  ASan/UBSan build FAIL=0 with no sanitizer reports): menu geometry 620x480 centred in
+  the work area (620x400 unchanged for `launcher open`), OCR of placeholder/Pinned/Foo
+  App/Bar App/Zed Editor/All apps/Power/Log out/Suspend/Reboot/Power off, search filters
+  and hides headers, Enter launches the selected app tiled, no-match message, BackSpace
+  editing/placeholder return, Esc close, pinned tile hover highlight + click launch for
+  three pins, power arm/switch/disarm by click/key/Esc/5 s expiry/confirm with
+  `POLARIS_TEST_POWER_BLOCK=1` (exactly two test-block dispatches, no real power lines),
+  start button opens `--menu`, compositor rc=0, no Pango warnings, no launcher process
+  left. Screenshots (`menu1`, `arm_po`, `search_zed`, `nomatch`) inspected: rows, tiles,
+  prompt and footer render cleanly without clipping. Regression: `make test` ALL TESTS
+  PASSED (normal + ASan/UBSan), test-input normal + ASan, test-m6, test-b1 normal,
+  test-foundation normal all FAIL=0. (test-b1 under ASan is timing-flaky on fixed sleeps:
+  panel/launcher startup occasionally exceeds 0.9-1.75 s under ASan; normal build passes.
+  The test script was given longer waits, not the product.) Benchmark (normal build,
+  headless pixman, host load average ~5 from other activity): first bar frame 133 ms,
+  launcher median 99.6 ms (102, 110, 94, 100, 94 ms), PSS with launcher 23.6 MB
+  (compositor 9.1, bar 6.7, launcher 7.8), idle CPU 0.067% total (bar status timers),
+  500 open/close cycles clean with compositor 8.7 MB / bar 8.2 MB, compositor rc=0, no
+  crash/sanitizer lines.
+  NOT verified: real keyboard/mouse on hardware, multi-output placement, menu with >10
+  pins / long app names beyond ellipsis, live power actions (test-blocked on headless).

@@ -612,10 +612,6 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 				handled = true;
 			}
 		}
-		if (!handled && sym == XKB_KEY_Escape && s->focused && s->focused->is_launcher) {
-			server_close_launcher(s);
-			handled = true;
-		}
 		if (!handled && sym == XKB_KEY_Escape && s->focused && s->focused->is_panel) {
 			server_close_panel(s);
 			handled = true;

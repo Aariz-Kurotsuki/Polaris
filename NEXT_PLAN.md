@@ -1,34 +1,42 @@
 # Polaris next plan
 
-Updated after the services milestone (M0–M9, clock, settings, services done). Ranked by
-value divided by risk; each item is small, tested headless with isolated HOME/XDG under
-/tmp, then committed and pushed.
+Updated after Round 2 Phase B1 (taskbar/panel) and B2 (start menu). Ranked by value divided
+by risk; each item is small, tested headless with isolated HOME/XDG under /tmp, then
+committed and pushed.
 
-1. **Clock alarm follow-through** — closed: the user cancelled the alarm in the clock UI
-   (~04:40, `alarm_enabled: false`, live process gone) and the transient fallback timer
-   `polaris-wake-fallback.timer` was stopped at 04:41; no clock/alarm processes or timers
-   remain. Real 05:00 firing was not observed; +2s firing/WAV/ringing/SIGTERM are verified
-   in test-clock.sh.
-2. **Input verification tooling** — done: `POLARIS_VIRTUAL_INPUT=1` exposes wlroots virtual
-   keyboard/pointer managers for headless tests; test-input.sh verifies keybinds, titlebar
-   buttons/drag/resize, bar-start click and launcher toggle; found and fixed Shift keybinds
-   and titlebar hit zones. XWayland pointer drag/click/close, launcher row click and
-   settings sidebar/row clicks are now verified with the virtual pointer too.
-3. **Power menu UI** — done: Settings -> System has Log out / Suspend / Reboot / Power off
-   rows that arm on first activation and dispatch `power <action> --yes` only on a second
-   consecutive activation; cancelled by any other key, move, click or section change.
-   `POLARIS_TEST_POWER_BLOCK=1` (headless only) logs instead of running systemctl for safe
-   UI tests (verified in probe-power-ui.sh).
-4. **Idle actions** — optionally blank/dim the output after `idle_timeout` (needs a safe
-   test path) and a real lock screen only if it can be verified without locking the user
-   out. Medium risk.
-5. **Polish** — tray/notification history view, brightness, multi-monitor output config,
-   theme presets, and further memory/CPU measurements on real hardware.
-6. **Integration tests in repo** — the headless/virtual-input test scripts live under
-   /tmp/polaris (not in git); ask the user before copying them into tests/integration.
-7. **Hardware verification** — real keyboard/pointer/touchpad, lid switch, XWayland resize,
-   multi-output, live-session nested run; see MORNING.md UNVERIFIED.
+1. **Phase B remaining — desktop surface** — `~/Desktop` icon view (multi-select, grid snap,
+   drag, open, rename, copy/paste, new folder, Trash with confirmation) and right-click
+   context menus everywhere: desktop, icons, taskbar items/tiles, apps, title bars. Medium
+   risk (new compositor paths for desktop icons and context-menu popups); split into small
+   tested steps.
+2. **Phase C — own services, started only when needed** — notifications via D-Bus
+   (`org.freedesktop.Notifications`) with popups, history, DND; volume/brightness media keys
+   and on-screen popup (brightness via logind, test-blocked hooks); network/Bluetooth/battery/
+   power profiles where supported; screenshot area select; clipboard history window; night
+   light; autostart; default apps; password prompt agent; idle/lock only if safely testable;
+   login session entry (not installed); snap assist, Alt+Tab previews, drag-and-drop,
+   multi-monitor, keyboard layout switching, emoji picker.
+3. **Phase D — settings rebuild** — sidebar + search, page per service, COSMIC-style Desktop
+   Layout cards with live previews (Windows, Plasma, macOS-like, Hyprland tiling, Custom);
+   display changes with Apply / "Keep these changes?" 15 s revert.
+4. **Phase E — look** — dark/light/custom themes, glass from a prepared wallpaper blur,
+   rounded corners, shadows, optional short animations.
+5. **Phase F — wallpaper** — always show one; own built-in default, image picker and fit
+   modes; read Mira (`atlas-bg`) interface without editing its repo, fall back gracefully.
+6. **Phase G — clock** — rebuild with clock, alarms, timer and stopwatch; alarms off by
+   default, tests create no system timers or alarms.
+7. **Phase H — constellation mesh and sync** — status mesh across ATLAS apps and sync with
+   them.
+8. **User docs** — `docs/user-guide.md` and updated README: getting started, running Polaris,
+   desktop/taskbar/start menu/context menus, keybinds, settings pages, services,
+   themes/wallpaper/glass, clock, configuration reference, integration, troubleshooting.
+9. **Integration tests in repo** — the headless/virtual-input scripts live under /tmp/polaris
+   (not in git); ask the user before copying them into tests/integration.
+10. **Hardware verification** — real keyboard/pointer/touchpad, lid switch, XWayland resize,
+    multi-output, live-session nested run; see MORNING.md UNVERIFIED.
 
 Safety and testing rules stay as in `AGENTS.md`: no sudo, no package installs, no writes
 outside the repo and /tmp, never touch mango, headless first, every test under `timeout`,
-one heavy build at a time, sanitizer build for correctness.
+one heavy build at a time, sanitizer build for correctness. Never run real suspend, reboot,
+poweroff or logout in tests; never change real brightness, volume, network or Bluetooth in
+tests; `POLARIS_TEST_POWER_BLOCK=1` on headless logs power actions instead.

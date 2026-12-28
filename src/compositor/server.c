@@ -379,6 +379,7 @@ void server_ensure_launcher(struct polaris_server *s, bool menu_mode) {
 		LOG_WARN("launcher binary not available at %s", s->launcher_path ? s->launcher_path : "?");
 		return;
 	}
+	s->launcher_menu = menu_mode;
 	char *argv[] = { s->launcher_path, menu_mode ? (char *)"--menu" : (char *)"--apps", NULL };
 	server_spawn_argv(s, argv, &s->launcher_pid);
 }
@@ -405,6 +406,7 @@ void server_close_launcher(struct polaris_server *s) {
 			wm_toplevel_close(iter);
 	}
 	s->launcher_open = false;
+	s->launcher_menu = false;
 	server_notify_changed(s);
 }
 

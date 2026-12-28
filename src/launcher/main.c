@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -26,6 +27,11 @@
 struct pin_hit {
 	double x, y, w, h;
 	int index;
+};
+
+struct power_hit {
+	double x, y, w, h;
+	int action;
 };
 
 struct launcher_state {
@@ -45,6 +51,14 @@ struct launcher_state {
 	int npins;
 	struct pin_hit pin_hits[L_MAX_PINS];
 	int npin_hits;
+	struct power_hit power_hits[4];
+	int npower_hits;
+	int hover_pin;
+	int hover_power;
+
+	/* Power footer: -1 when idle, else action index awaiting confirmation. */
+	int armed_power;
+	long armed_ms;
 
 	/* Layout of the last painted frame, in logical pixels. */
 	double list_x, list_y, list_w, row_h;
@@ -201,6 +215,63 @@ static void launch_desktop(struct launcher_state *st, const char *id) {
 	pui_app_request_redraw(st->app);
 }
 
+/* ------------------------------------------------------------------ power footer */
+
+static const char *const power_action_ids[4] = { "logout", "suspend", "reboot", "poweroff" };
+static const char *const power_action_labels[4] = { "Log out", "Suspend", "Reboot", "Power off" };
+
+static long now_ms(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0;
+	return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+static void run_power(struct launcher_state *st, int action) {
+	if (!st || action < 0 || action >= 4)
+		return;
+	st->armed_power = -1;
+	st->message[0] = 0;
+	int fd = ipc_connect();
+	if (fd < 0) {
+		snprintf(st->message, sizeof(st->message), "Cannot reach Polaris");
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	bool ok = false;
+	if (ipc_send_line(fd, "power %s --yes", power_action_ids[action])) {
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+		int pr = poll(&pfd, 1, 800);
+		if (pr > 0) {
+			struct ipc_reader r;
+			ipc_reader_init(&r, fd);
+			char line[1024];
+			for (;;) {
+				int n = ipc_reader_line(&r, line, sizeof(line));
+				if (n <= 0)
+					break;
+				if (strcmp(line, "ok") == 0) {
+					ok = true;
+					break;
+				}
+				if (strncmp(line, "err", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
+					const char *m = line[4] ? line + 4 : "power action failed";
+					snprintf(st->message, sizeof(st->message), "%.150s", m);
+					break;
+				}
+			}
+		}
+	}
+	close(fd);
+	if (ok) {
+		pui_app_quit(st->app);
+		return;
+	}
+	if (!st->message[0])
+		snprintf(st->message, sizeof(st->message), "Could not run power action");
+	pui_app_request_redraw(st->app);
+}
+
 /* ------------------------------------------------------------------ drawing */
 
 static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
@@ -251,53 +322,136 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	}
 
 	double y = sy + sh + 10.0 * sc;
-
-	/* Pinned chips (menu mode). */
 	st->npin_hits = 0;
-	if (st->menu && st->npins > 0) {
-		double chip_h = 28.0 * sc;
-		double gap = 6.0 * sc;
-		double cx = pad;
-		for (int i = 0; i < st->npins; i++) {
-			struct desktop_entry *e = desktop_list_find(&st->desktops, st->pins[i]);
-			const char *label = entry_name(e);
-			char idbuf[L_ID_LEN];
-			if (!e || !label[0]) {
-				id_display(st->pins[i], idbuf, sizeof(idbuf));
-				label = idbuf;
-			}
-			double maxw = 130.0 * sc;
-			double lw = pui_text_width(cr, font, sc, label);
-			if (lw > maxw)
-				lw = maxw;
-			double chip_w = lw + 28.0 * sc;
-			if (cx + chip_w > width - pad)
-				break;
-			pui_rgba(cr, st->theme.bg_alt);
-			pui_rrect(cr, cx, y, chip_w, chip_h, 6.0 * sc);
+	st->npower_hits = 0;
+
+	double foot_h = 26.0 * sc;
+	double foot_y = height - foot_h - 6.0 * sc;
+	double list_end = foot_y - 6.0 * sc;
+	double status_y = 0.0;
+	double status_h = 0.0;
+
+	if (st->menu) {
+		/* Start menu layout: reserved status strip + power footer at the bottom. */
+		double btn_h = 32.0 * sc;
+		double footer_y = height - pad - btn_h;
+		status_h = 18.0 * sc;
+		status_y = footer_y - 4.0 * sc - status_h;
+		list_end = status_y - 6.0 * sc;
+
+		double pgap = 8.0 * sc;
+		double label_w = 46.0 * sc;
+		double bx0 = pad + label_w + pgap;
+		double avail = (width - pad) - bx0;
+		double bw = (avail - 3.0 * pgap) / 4.0;
+		pui_draw_text(cr, font, sc * 0.85, "Power", pad, footer_y, label_w, btn_h,
+			st->theme.fg_dim, 0, true);
+		for (int a = 0; a < 4 && bw >= 8.0 * sc; a++) {
+			double rx = bx0 + (double)a * (bw + pgap);
+			bool armed = st->armed_power == a;
+			bool hov = st->hover_power == a && !armed;
+			pui_rgba(cr, armed || hov ? st->theme.selection : st->theme.bg_alt);
+			pui_rrect(cr, rx, footer_y, bw, btn_h, 6.0 * sc);
 			cairo_fill(cr);
-			pui_rgba(cr, st->theme.accent);
-			cairo_arc(cr, cx + 11.0 * sc, y + chip_h / 2.0, 3.0 * sc, 0, 6.283185307179586);
-			cairo_fill(cr);
-			pui_draw_text(cr, font, sc, label, cx + 19.0 * sc, y, lw, chip_h,
-				st->theme.fg, 0, true);
-			if (st->npin_hits < L_MAX_PINS) {
-				struct pin_hit *h = &st->pin_hits[st->npin_hits++];
-				h->x = cx;
-				h->y = y;
-				h->w = chip_w;
-				h->h = chip_h;
-				h->index = i;
+			if (armed) {
+				pui_rgba(cr, st->theme.urgent);
+				cairo_set_line_width(cr, 1.2 * sc);
+				pui_rrect(cr, rx + 0.6 * sc, footer_y + 0.6 * sc, bw - 1.2 * sc,
+					btn_h - 1.2 * sc, 6.0 * sc);
+				cairo_stroke(cr);
 			}
-			cx += chip_w + gap;
+			pui_draw_text(cr, font, sc * 0.86, power_action_labels[a], rx, footer_y, bw, btn_h,
+				armed ? st->theme.urgent : st->theme.fg, 1, true);
+			if (st->npower_hits < 4) {
+				struct power_hit *ph = &st->power_hits[st->npower_hits++];
+				ph->x = rx;
+				ph->y = footer_y;
+				ph->w = bw;
+				ph->h = btn_h;
+				ph->action = a;
+			}
 		}
-		y += chip_h + 10.0 * sc;
+
+		/* Pinned section + All apps header only while the search box is empty. */
+		if (!has_query) {
+			char hdr[64];
+			if (st->npins > 10)
+				snprintf(hdr, sizeof(hdr), "Pinned (%d)", st->npins);
+			else
+				snprintf(hdr, sizeof(hdr), "Pinned");
+			pui_draw_text(cr, font, sc * 0.82, hdr, pad + 2.0 * sc, y,
+				width - pad * 2.0, 16.0 * sc, st->theme.fg_dim, 0, true);
+			y += 18.0 * sc;
+
+			int cols = 5;
+			double tgap = 8.0 * sc;
+			double th = 54.0 * sc;
+			double tw = (width - pad * 2.0 - (double)(cols - 1) * tgap) / (double)cols;
+			int shown = st->npins > 10 ? 10 : st->npins;
+			if (shown == 0) {
+				pui_draw_text(cr, font, sc * 0.82, "No pinned applications",
+					pad + 2.0 * sc, y, width - pad * 2.0 - 4.0 * sc, th * 0.6,
+					st->theme.fg_dim, 0, true);
+				y += th * 0.6 + 8.0 * sc;
+			} else {
+				int rows = (shown + cols - 1) / cols;
+				for (int i = 0; i < shown && tw >= 20.0 * sc; i++) {
+					int rr = i / cols;
+					int cc = i % cols;
+					double px = pad + (double)cc * (tw + tgap);
+					double py = y + (double)rr * (th + 6.0 * sc);
+					struct desktop_entry *e = desktop_list_find(&st->desktops, st->pins[i]);
+					const char *label = entry_name(e);
+					char idbuf[L_ID_LEN];
+					if (!e || !label[0]) {
+						id_display(st->pins[i], idbuf, sizeof(idbuf));
+						label = idbuf;
+					}
+					bool hov = st->hover_pin == i;
+					pui_rgba(cr, hov ? st->theme.selection : st->theme.bg_alt);
+					pui_rrect(cr, px, py, tw, th, 7.0 * sc);
+					cairo_fill(cr);
+					double badge = 22.0 * sc;
+					double bx = px + (tw - badge) / 2.0;
+					double by = py + 7.0 * sc;
+					pui_rgba(cr, st->theme.accent);
+					pui_rrect(cr, bx, by, badge, badge, 5.0 * sc);
+					cairo_fill(cr);
+					char letter[8] = "?";
+					if (label && *label) {
+						unsigned char c0 = (unsigned char)label[0];
+						size_t cl = c0 < 0x80 ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
+						if (cl <= strlen(label)) {
+							memcpy(letter, label, cl);
+							letter[cl] = 0;
+						}
+						if (c0 >= 'a' && c0 <= 'z')
+							letter[0] = (char)(c0 - 'a' + 'A');
+					}
+					pui_draw_text(cr, font, sc * 0.85, letter, bx, by, badge, badge,
+						st->theme.bg, 1, false);
+					pui_draw_text(cr, font, sc * 0.78, label, px + 4.0 * sc, py + 31.0 * sc,
+						tw - 8.0 * sc, 17.0 * sc, st->theme.fg, 1, true);
+					if (st->npin_hits < L_MAX_PINS) {
+						struct pin_hit *h = &st->pin_hits[st->npin_hits++];
+						h->x = px;
+						h->y = py;
+						h->w = tw;
+						h->h = th;
+						h->index = i;
+					}
+				}
+				y += (double)rows * (th + 6.0 * sc) - 6.0 * sc;
+			}
+			y += 10.0 * sc;
+			pui_draw_text(cr, font, sc * 0.82, "All apps", pad + 2.0 * sc, y,
+				width - pad * 2.0, 16.0 * sc, st->theme.fg_dim, 0, true);
+			y += 18.0 * sc;
+		}
 	}
 
 	/* Results list. */
-	double foot_h = 26.0 * sc;
-	double foot_y = height - foot_h - 6.0 * sc;
-	double list_h = foot_y - 6.0 * sc - y;
+	double list_h = list_end - y;
 	if (list_h < 20.0 * sc)
 		list_h = 20.0 * sc;
 	double row_h = 42.0 * sc;
@@ -400,7 +554,37 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 		}
 	}
 
-	/* Footer: hints on the left, counter or error on the right. */
+	if (st->menu) {
+		/* Status strip: confirmation text, error, or hints + counter. */
+		if (st->armed_power >= 0 && st->armed_power < 4) {
+			char conf[96];
+			snprintf(conf, sizeof(conf), "Click \"%s\" again to confirm",
+				power_action_labels[st->armed_power]);
+			pui_rgba(cr, st->theme.urgent);
+			pui_draw_text(cr, font, sc * 0.82, conf, pad, status_y, width - pad * 2.0,
+				status_h, st->theme.urgent, 0, true);
+		} else if (st->message[0]) {
+			pui_rgba(cr, st->theme.urgent);
+			pui_draw_text(cr, font, sc * 0.82, st->message, pad, status_y,
+				width - pad * 2.0, status_h, st->theme.urgent, 0, true);
+		} else {
+			char count[48] = "";
+			if (st->nresults > 0)
+				snprintf(count, sizeof(count), "%d / %d", st->selected + 1, st->nresults);
+			double count_w = count[0] ? pui_text_width(cr, font, sc * 0.82, count) : 0.0;
+			if (count[0])
+				pui_draw_text(cr, font, sc * 0.82, count, width - pad - count_w, status_y,
+					count_w, status_h, st->theme.fg_dim, 2, false);
+			double hint_w = width - pad * 2.0 - count_w - 10.0 * sc;
+			if (hint_w > 20.0 * sc)
+				pui_draw_text(cr, font, sc * 0.82,
+					"\xe2\x86\x91\xe2\x86\x93 move   Enter open   Esc close",
+					pad, status_y, hint_w, status_h, st->theme.fg_dim, 0, true);
+		}
+		return;
+	}
+
+	/* Apps launcher footer: hints on the left, counter or error on the right. */
 	char count[48] = "";
 	if (st->nresults > 0)
 		snprintf(count, sizeof(count), "%d / %d", st->selected + 1, st->nresults);
@@ -421,7 +605,6 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 			pad, foot_y, hint_w, foot_h, st->theme.fg_dim, 0, true);
 	}
 }
-
 /* ------------------------------------------------------------------ input */
 
 static void trim_utf8(char *s) {
@@ -441,6 +624,13 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 	if (!pressed)
 		return;
 	st->message[0] = 0;
+	if (st->armed_power >= 0) {
+		/* Any key cancels an armed power action; Esc just cancels it here. */
+		st->armed_power = -1;
+		pui_app_request_redraw(app);
+		if (sym == XKB_KEY_Escape)
+			return;
+	}
 	switch (sym) {
 	case XKB_KEY_Escape:
 		pui_app_quit(app);
@@ -531,6 +721,15 @@ static int hit_pin(struct launcher_state *st, double x, double y) {
 	return -1;
 }
 
+static int hit_power(struct launcher_state *st, double x, double y) {
+	for (int i = 0; i < st->npower_hits; i++) {
+		struct power_hit *h = &st->power_hits[i];
+		if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h)
+			return h->action;
+	}
+	return -1;
+}
+
 static int hit_row(struct launcher_state *st, double x, double y) {
 	if (st->row_h <= 0 || st->vis_rows <= 0 || st->nresults <= 0)
 		return -1;
@@ -550,8 +749,12 @@ static int hit_row(struct launcher_state *st, double x, double y) {
 static void pointer_motion_cb(struct pui_app *app, double x, double y, void *user) {
 	struct launcher_state *st = user;
 	int idx = hit_row(st, x, y);
-	if (idx != st->hover) {
+	int pin = st->menu ? hit_pin(st, x, y) : -1;
+	int pw = st->menu ? hit_power(st, x, y) : -1;
+	if (idx != st->hover || pin != st->hover_pin || pw != st->hover_power) {
 		st->hover = idx;
+		st->hover_pin = pin;
+		st->hover_power = pw;
 		pui_app_request_redraw(app);
 	}
 }
@@ -562,10 +765,29 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	struct launcher_state *st = user;
 	if (!pressed || button != BTN_LEFT)
 		return;
-	int pin = hit_pin(st, x, y);
-	if (pin >= 0 && pin < st->npins) {
-		launch_desktop(st, st->pins[pin]);
-		return;
+	if (st->menu) {
+		int pw = hit_power(st, x, y);
+		if (pw >= 0) {
+			if (st->armed_power == pw) {
+				run_power(st, pw);
+			} else {
+				st->armed_power = pw;
+				st->armed_ms = now_ms();
+				st->message[0] = 0;
+				pui_app_request_redraw(app);
+			}
+			return;
+		}
+		if (st->armed_power >= 0) {
+			/* Clicking anywhere else cancels the pending confirmation. */
+			st->armed_power = -1;
+			pui_app_request_redraw(app);
+		}
+		int pin = hit_pin(st, x, y);
+		if (pin >= 0 && pin < st->npins) {
+			launch_desktop(st, st->pins[pin]);
+			return;
+		}
 	}
 	int idx = hit_row(st, x, y);
 	if (idx >= 0) {
@@ -583,6 +805,10 @@ static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t ax
 	if (axis != 0)
 		return;
 	struct launcher_state *st = user;
+	if (st->armed_power >= 0) {
+		st->armed_power = -1;
+		pui_app_request_redraw(app);
+	}
 	if (st->nresults <= 0)
 		return;
 	int step = value > 0 ? 1 : -1;
@@ -648,6 +874,10 @@ int main(int argc, char **argv) {
 	st->menu = menu;
 	st->selected = -1;
 	st->hover = -1;
+	st->hover_pin = -1;
+	st->hover_power = -1;
+	st->armed_power = -1;
+	st->armed_ms = 0;
 	char *dir = polaris_config_dir();
 	char *cfgpath = dir ? path_join(dir, "config") : NULL;
 	pconfig_defaults(&st->config);
@@ -678,7 +908,19 @@ int main(int argc, char **argv) {
 	}
 	pui_app_request_redraw(st->app);
 	while (!pui_app_should_quit(st->app)) {
-		if (pui_app_iterate(st->app, -1) < 0)
+		int timeout = -1;
+		if (st->armed_power >= 0) {
+			long elapsed = now_ms() - st->armed_ms;
+			if (elapsed < 0 || elapsed >= 5000) {
+				st->armed_power = -1;
+				pui_app_request_redraw(st->app);
+			} else {
+				timeout = (int)(5000 - elapsed);
+				if (timeout > 250)
+					timeout = 250;
+			}
+		}
+		if (pui_app_iterate(st->app, timeout) < 0)
 			break;
 	}
 	pui_app_destroy(st->app);

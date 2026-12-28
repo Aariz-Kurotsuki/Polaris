@@ -5,8 +5,9 @@ lightweight service set for the ATLAS constellation. It is built to be fast, saf
 no Electron, no GTK in the core, small dependencies, and a plain-text configuration.
 
 - `polaris` — the compositor/window manager (wlroots scene graph).
-- `polaris-bar` — the top bar (start menu, pinned apps, window list, clock, status).
-- `polaris-launcher` — application menu and type-to-find launcher.
+- `polaris-bar` — the bottom taskbar (start button, pinned apps, window tiles, tray, clock, show-desktop strip).
+- `polaris-panel` — quick settings and calendar popup card opened from the taskbar.
+- `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
 - `polaris-settings` — settings window for appearance, display, input, keybinds, apps and system (live edits; `--print`, `--section NAME`).
 - `polaris-clock` — clock and alarm app (default 05:00, loud alarm, `--alarm HH:MM[:SS]`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client.
