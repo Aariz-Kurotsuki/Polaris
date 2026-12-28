@@ -323,6 +323,10 @@ static char *default_screenshot_path(void) {
 	return path;
 }
 
+char *ipc_screenshot_default_path(void) {
+	return default_screenshot_path();
+}
+
 bool ipc_screenshot_default(struct polaris_server *s, char *err, size_t errcap) {
 	char *path = default_screenshot_path();
 	bool ok = ipc_screenshot(s, path, err, errcap);
@@ -769,6 +773,13 @@ static void handle_command(struct ipc_client *c, char *line) {
 		else
 			client_err(c, err[0] ? err : "screenshot failed");
 		free(path);
+	} else if (strcmp(cmd, "screenshot-area") == 0) {
+		const char *tail = argc > 1 ? ipc_tail(orig, 1) : NULL;
+		char err[128] = "";
+		if (screenshot_area_begin(s, tail, err, sizeof(err)))
+			client_ok(c);
+		else
+			client_err(c, err[0] ? err : "screenshot area failed");
 	} else if (strcmp(cmd, "set-config") == 0) {
 		if (argc < 3) {
 			client_err(c, "usage: set-config <key> <value>");

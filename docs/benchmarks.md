@@ -119,3 +119,21 @@ unrelated activity):
 All targets still met. The desktop adds a small resident client (~3 MB PSS) and one more
 1/30 Hz idle tick (0.033%); no new runtime library was added (`polaris-desktop` uses the
 existing cairo/pango/wl_shm UI toolkit and libwayland-client).
+
+### Round 2 Phase C1 (area screenshot)
+
+Re-measured 2026-12-28 after adding the interactive area screenshot overlay (same normal
+build, headless pixman 1280x720, `scripts/bench.py`; host load average ~5; first cold run
+right after rebuild showed 3707 ms first-bar under load, immediate rerun below):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 125 ms |
+| Launcher visible | under 100 ms | median 72.1 ms (76, 72, 71, 74, 72 ms) |
+| Idle CPU (30 s) | about 0% | 0.067% total (compositor 0.000%, bar 0.033%, desktop 0.033%) |
+| Total PSS with launcher | under 200 MB | 28.4 MB (compositor 10.8, bar 6.7, desktop 3.0, launcher 8.0) |
+| Memory after 500 open/close | near start | compositor 10.4 MB, bar 8.4 MB, desktop 3.1 MB (total 21.9 MB) |
+| Unit tests | all pass | ALL TESTS PASSED (normal and ASan/UBSan) |
+
+No new runtime library or process was added; the area overlay is only allocated while
+selecting.

@@ -374,6 +374,7 @@ int main(int argc, char **argv) {
 	server_stop_bar(s);
 	server_stop_desktop(s);
 	wm_menu_fini(s);
+	screenshot_area_fini(s);
 	if (s->bar_retry_timer) {
 		wl_event_source_remove(s->bar_retry_timer);
 		s->bar_retry_timer = NULL;

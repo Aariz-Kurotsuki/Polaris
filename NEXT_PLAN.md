@@ -1,6 +1,6 @@
 # Polaris next plan
 
-Updated after Round 2 Phase B3 (desktop surface + context menus). Ranked by value divided
+Updated after Round 2 Phase C1 (area screenshot; B3 desktop/menus done). Ranked by value divided
 by risk; each item is small, tested headless with isolated HOME/XDG under /tmp, then
 committed and pushed.
 
@@ -8,13 +8,14 @@ committed and pushed.
    multi-select, drag/grid snap, open, rename, copy/paste, new folder, Trash/delete with
    confirmation, plus right-click context menus on desktop, icons, taskbar, tray, clock,
    pinned/running tiles and title bars. Verified `/tmp/polaris/test-b3.sh` normal + ASan.
-2. **Phase C — own services, started only when needed** — notifications via D-Bus
+2. **Phase C — own services, started only when needed** — done: C1 screenshot with area
+   select (`Super+Shift+S`). Remaining: notifications via D-Bus
    (`org.freedesktop.Notifications`) with popups, history, DND; volume/brightness media keys
    and on-screen popup (brightness via logind, test-blocked hooks); network/Bluetooth/battery/
-   power profiles where supported; screenshot area select; clipboard history window; night
-   light; autostart; default apps; password prompt agent; idle/lock only if safely testable;
-   login session entry (not installed); snap assist, Alt+Tab previews, drag-and-drop,
-   multi-monitor, keyboard layout switching, emoji picker.
+   power profiles where supported; clipboard history window; night light; autostart; default
+   apps; password prompt agent; idle/lock only if safely testable; login session entry (not
+   installed); snap assist, Alt+Tab previews, drag-and-drop, multi-monitor, keyboard layout
+   switching, emoji picker.
 3. **Phase D — settings rebuild** — sidebar + search, page per service, COSMIC-style Desktop
    Layout cards with live previews (Windows, Plasma, macOS-like, Hyprland tiling, Custom);
    display changes with Apply / "Keep these changes?" 15 s revert.

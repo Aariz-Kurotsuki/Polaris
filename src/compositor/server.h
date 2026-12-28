@@ -209,6 +209,14 @@ struct polaris_menu {
 	uint32_t grab_button;
 };
 
+struct screenshot_area {
+	bool active;
+	bool dragging;
+	double x0, y0, x1, y1;
+	char *path;
+	struct wlr_scene_buffer *buffer;
+};
+
 struct polaris_keyboard {
 	struct wl_list link;
 	struct polaris_server *server;
@@ -395,6 +403,9 @@ struct polaris_server {
 	/* Compositor-drawn right-click context menu. */
 	struct polaris_menu menu;
 
+	/* Interactive area screenshot selection overlay. */
+	struct screenshot_area area;
+
 	/* Cached state.json content to avoid rewriting unchanged data. */
 	char *last_state_json;
 };
@@ -541,6 +552,16 @@ void ipc_broadcast_snapshot(struct polaris_server *s);
 void ipc_client_close(struct ipc_client *client);
 bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap);
 bool ipc_screenshot_default(struct polaris_server *s, char *err, size_t errcap);
+char *ipc_screenshot_default_path(void);
+
+/* area.c */
+bool screenshot_area_begin(struct polaris_server *s, const char *path, char *err,
+	size_t errcap);
+bool screenshot_area_active(const struct polaris_server *s);
+void screenshot_area_motion(struct polaris_server *s, double x, double y);
+bool screenshot_area_pointer_button(struct polaris_server *s, uint32_t button, bool pressed);
+void screenshot_area_cancel(struct polaris_server *s);
+void screenshot_area_fini(struct polaris_server *s);
 
 /* state.c */
 bool server_state_write(struct polaris_server *s, const char *json);

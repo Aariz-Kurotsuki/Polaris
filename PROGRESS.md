@@ -389,3 +389,27 @@
   NOT verified: real keyboard/mouse on hardware, multi-output desktop/menu placement,
   moving files across filesystems into Trash, desktop icons at ui_scale != 1,
   menus with very long window titles beyond ellipsis, live power actions.
+
+- **Phase C1 — Area screenshot (verified)**: new `screenshot-area [path]` IPC command and
+  `screenshot-area` keybind action (default `Shift+s`, i.e. `Super+Shift+S`), also added to
+  the Settings Keybinds list. Starting it closes the compositor menu/launcher/panel, clears
+  pointer focus and puts a modal selection overlay on `layer_overlay`: the output is dimmed,
+  a left-button drag punches the selection clear with an accent border, corner ticks and a
+  live `W × H` size badge, all pointer/keyboard input is intercepted while active, right
+  click or Esc cancels, clicks/small drags under 4x4 are ignored, and the selection is
+  clipped to the output. On release the overlay is disabled, the scene is rendered once,
+  and the selected rectangle is cropped at full resolution and saved to the explicit path
+  or the default pictures path. Verified with `/tmp/polaris/test-c1.sh` (7 sections, normal
+  build FAIL=0 and ASan/UBSan build FAIL=0 with no sanitizer reports; `make test` ALL TESTS
+  PASSED): baseline screenshot, dim overlay luminance check and compositor responsiveness,
+  Esc cancel (overlay removed, no file), right-click/single-click/tiny-drag cancel, 180x140
+  drag crop byte-for-pixel identical to the full-scene crop, default path in
+  `XDG_PICTURES_DIR`, output-edge clipping (130x120), `Super+Shift+S` keybind starts and
+  closes an open panel, Esc cancel, no window leaks, compositor alive, no ERR/WARN in log.
+  Screenshot (`/tmp/polaris-test-c1/dim.png`) inspected: dimmed desktop/icons/taskbar render
+  cleanly. Benchmark (normal build, headless pixman, host load ~5): first bar frame 125 ms,
+  launcher median 72.1 ms, PSS 28.4 MB with launcher+desktop, idle CPU 0.067% total, 500
+  cycles clean (compositor 10.4 MB / bar 8.4 MB / desktop 3.1 MB), rc=0, no crash/sanitizer
+  lines.
+  NOT verified: area selection on real hardware/multi-output, output transforms/scale != 1
+  crop mapping beyond the scale formula, Wayland/XWayland clients updating mid-selection.

@@ -168,6 +168,12 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	}
 	double lx = s->cursor->x;
 	double ly = s->cursor->y;
+	if (screenshot_area_active(s)) {
+		screenshot_area_motion(s, lx, ly);
+		wlr_seat_pointer_notify_clear_focus(s->seat);
+		server_cursor_update(s);
+		return;
+	}
 	if (wm_menu_is_open(s)) {
 		wm_menu_pointer_motion(s, lx, ly);
 		server_cursor_update(s);
@@ -262,6 +268,11 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	server_activity(s);
 	double clx = s->cursor->x;
 	double cly = s->cursor->y;
+	if (screenshot_area_active(s)) {
+		screenshot_area_pointer_button(s, ev->button,
+			ev->state == WL_POINTER_BUTTON_STATE_PRESSED);
+		return;
+	}
 	if (wm_menu_is_open(s) || s->menu.grab_release) {
 		bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
 		if (wm_menu_pointer_button(s, clx, cly, ev->button, pressed))
@@ -395,15 +406,15 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 
 enum bind_action {
 	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
-	BA_SCREENSHOT, BA_COUNT
+	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_COUNT
 };
 
 static const char *const bind_action_names[BA_COUNT] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
-	"screenshot"
+	"screenshot", "screenshot-area"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s"
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s"
 };
 
 static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
@@ -488,6 +499,12 @@ static bool run_binding(struct polaris_server *s, int act) {
 		char err[128] = "";
 		if (!ipc_screenshot_default(s, err, sizeof(err)))
 			LOG_WARN("screenshot: %s", err[0] ? err : "failed");
+		return true;
+	}
+	case BA_SCREENSHOT_AREA: {
+		char err[128] = "";
+		if (!screenshot_area_begin(s, NULL, err, sizeof(err)))
+			LOG_WARN("screenshot-area: %s", err[0] ? err : "failed");
 		return true;
 	}
 	default:
@@ -600,6 +617,15 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	if (!pressed) {
 		if (consumed_remove(s, ev->keycode))
 			return;
+	}
+
+	if (screenshot_area_active(s)) {
+		if (pressed) {
+			if (sym == XKB_KEY_Escape)
+				screenshot_area_cancel(s);
+			consumed_add(s, ev->keycode);
+		}
+		return;
 	}
 
 	if (wm_menu_is_open(s)) {

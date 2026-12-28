@@ -110,7 +110,7 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `move <id> <x> <y>`, `resize <id> <w> <h>`, `workspace <1-9>`,
 `movetoworkspace <id> <1-9>`, `tiling [on|off]`, `switch [prev]`, `launcher [open|close|menu|toggle]`,
 `pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `reload`, `quit`,
-`screenshot [path]`, `set-config <key> <value>`, `subscribe`,
+`screenshot [path]`, `screenshot-area [path]`, `set-config <key> <value>`, `subscribe`,
 `notify <title>[<TAB>body]`, `notifications [--json]`, `notifications-clear`,
 `clipboard [--json]`, `clipboard-clear`, `power <action> --yes`.
 
@@ -241,9 +241,22 @@ block the event loop.
 - **Power**: `power <logout|suspend|reboot|poweroff> --yes`. The trailing `--yes` is
   mandatory; `logout` quits the compositor, the others fork/exec
   `systemctl --no-ask-password <action>` without a shell or sudo.
-- **Screenshot default path**: without an explicit path, `screenshot` picks the first
-  existing directory of `$XDG_PICTURES_DIR`, `$HOME/Pictures`, `$HOME` and writes
-  `polaris-YYYYMMDD-HHMMSS.png`.
+- **Screenshot default path**: without an explicit path, `screenshot` and `screenshot-area`
+  pick the first existing directory of `$XDG_PICTURES_DIR`, `$HOME/Pictures`, `$HOME` and
+  write `polaris-YYYYMMDD-HHMMSS.png`.
+
+## Area screenshot (Phase C)
+
+`screenshot-area [path]` (default key `Super+Shift+S`, action `screenshot-area`) starts a
+modal selection on the overlay layer: `src/compositor/area.c` draws a dimmed buffer with
+the selected rectangle punched clear, accent border/corner ticks and a live `W × H` badge.
+While active, pointer motion/buttons and all keys are intercepted before normal dispatch
+(`input.c`); left press+drag+release selects, right click or Esc cancels, and selections
+smaller than 4x4 logical pixels are dropped. On release the overlay node is disabled and
+the output scene is rendered once through `wlr_scene_output_build_state`; the selected
+region (clipped to the output and mapped through output scale) is cropped via cairo and
+written to PNG. Starting area select closes the compositor menu, launcher and panel and
+clears pointer focus.
 
 ## Crash recovery and bad input
 

@@ -18,6 +18,7 @@ key overrides this.
 | `Super+1..9` | go to workspace 1..9 |
 | `Super+Shift+1..9` | move focused window to workspace 1..9 |
 | `Super+S` | take a screenshot (saved to the pictures directory) |
+| `Super+Shift+S` | take an area screenshot (drag to select, Esc or right-click cancels) |
 | `Super+F` | toggle fullscreen |
 | `Super+Shift+R` | reload configuration, theme and pins |
 | `Super+Shift+E` | exit Polaris |
@@ -33,7 +34,7 @@ key overrides this.
 | `keybinds` | defaults | override action keys: `action=key;...` (see below) |
 | `modifier` | `super` (nested: `alt`) | modifier for key bindings |
 | `terminal` | `foot` | terminal command for `Super+Enter` |
-| `bar_height` | `28` | bar height in logical pixels before `ui_scale` |
+| `bar_height` | `32` | bar height in logical pixels before `ui_scale` |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |
 | `gaps` | `6` | tiling gap in logical pixels before `ui_scale` |
@@ -59,8 +60,9 @@ key overrides this.
 
 The `keybinds` key overrides the key for the configurable actions. Format:
 `action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
-are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit` and
-`screenshot` (defaults `Return`, `d`, `q`, `t`, `f`, `Shift+r`, `Shift+e`, `s`). Example:
+are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit`,
+`screenshot` and `screenshot-area` (defaults `Return`, `d`, `q`, `t`, `f`, `Shift+r`,
+`Shift+e`, `s`, `Shift+s`). Example:
 
     keybinds = launcher=w;quit=Shift+x
 

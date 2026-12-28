@@ -74,6 +74,7 @@ static const struct srow rows_keybinds[] = {
 	{ "Reload config", "reload", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Quit Polaris", "quit", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Screenshot", "screenshot", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Screenshot area", "screenshot-area", K_KEYBIND, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_apps[] = {
 	{ "Pinned apps (CSV ids)", "pinned", K_TEXT, 0, 0, 0, NULL, 0 },
@@ -101,10 +102,10 @@ static const struct ssection sections[] = {
 
 static const char *const bind_actions[S_MAX_BINDS] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
-	"screenshot", NULL
+	"screenshot", "screenshot-area", NULL
 };
 static const char *const bind_defaults[S_MAX_BINDS] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", NULL
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", NULL
 };
 
 struct settings_state {
