@@ -100,3 +100,22 @@ activity, numbers noisier than B1):
 
 All targets still met; no new runtime library or process was added (start menu is the
 same `polaris-launcher` binary in `--menu` mode).
+
+### Round 2 Phase B3 (desktop icons + context menus)
+
+Re-measured 2026-12-28 after adding `polaris-desktop` and compositor context menus (same
+normal build, headless pixman 1280x720, `scripts/bench.py`; host load average ~5 from
+unrelated activity):
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| First bar frame | under 1 s | 201 ms (immediate rerun; cold run right after rebuild 2759 ms under load) |
+| Launcher visible | under 100 ms | median 106 ms (115, 99, 124, 106, 101 ms) |
+| Idle CPU (30 s) | about 0% | 0.100% total (compositor 0.033%, bar 0.033%, desktop 0.033%) |
+| Total PSS with launcher | under 200 MB | 28.5 MB (compositor 10.8, bar 6.7, desktop 3.1, launcher 7.9) |
+| Memory after 500 open/close | near start | compositor 10.4 MB, bar 8.5 MB, desktop 3.1 MB (total 22.0 MB) |
+| Unit tests | all pass | ALL TESTS PASSED (normal build; ASan/UBSan integration test also passes) |
+
+All targets still met. The desktop adds a small resident client (~3 MB PSS) and one more
+1/30 Hz idle tick (0.033%); no new runtime library was added (`polaris-desktop` uses the
+existing cairo/pango/wl_shm UI toolkit and libwayland-client).

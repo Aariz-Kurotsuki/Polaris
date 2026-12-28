@@ -330,3 +330,62 @@
   crash/sanitizer lines.
   NOT verified: real keyboard/mouse on hardware, multi-output placement, menu with >10
   pins / long app names beyond ellipsis, live power actions (test-blocked on headless).
+
+- **Phase B3 — Desktop icons and context menus (verified)**: new `polaris-desktop`
+  (xdg-shell client, app_id `polaris-desktop`, transparent ARGB surface over the work area)
+  is started by the compositor and reparented to a new `layer_desktop` scene layer below
+  windows; it has no decorations, is excluded from the window list/tiling/Alt+Tab and never
+  takes initial focus. `~/Desktop` (respecting `XDG_DESKTOP_DIR`) is shown in a 96x104 grid
+  (column-major, folders first then case-insensitive name) with icons/labels, hover and
+  selection highlights, type-ahead selection, rubberband multi-select, Shift/Ctrl click
+  ranges, double-click/Return to open (`.desktop` entries run their Exec argv through
+  compositor `open-path`, other paths go to `xdg-open`), drag to move with nearest-free-cell
+  grid snap, and persistent cell positions in
+  `$XDG_STATE_HOME/polaris/desktop-icons.tsv`. Directory changes are picked up by a watcher
+  (inotify + periodic rescan); reloads merge with previous positions so new/copied items fill
+  the first free cell without reshuffling existing icons, and rename keeps its cell.
+  Desktop context menu (right-click): New Folder, New File, Paste, Select All, Sort Icons,
+  Open Terminal, Settings. Icon context menu: Open, Rename (inline edit, F2), Copy/Cut,
+  Move to Trash, Delete Permanently. Keyboard shortcuts: Ctrl+A/C/X/V, F2, Delete, Shift+Delete,
+  Return, Esc. Copy/paste duplicates files and folders recursively with "(copy)" names.
+  Trash follows the freedesktop Trash spec (`$XDG_DATA_HOME/Trash` or
+  `~/.local/share/Trash`, `files/` + `info/<name>.trashinfo` with `Path` and `DeletionDate`),
+  handling collisions and cross-filesystem moves; both Move to Trash and Delete Permanently
+  require confirmation with an in-surface dialog (Cancel / Move to Trash or Delete), Esc or
+  outside click cancels, and a toast reports the result. Compositor-native right-click
+  context menu (`src/compositor/menu.c`) on layer overlay (cairo/pango `soft_buffer`, raised
+  above panels, clamped to the work area, closes launcher/panel when opened, hover + click +
+  Up/Down/Return/Esc navigation): taskbar empty/start/show-desktop menu (Start Menu, Quick
+  Settings, Calendar, Show Desktop/Restore Windows, Settings, Open Terminal), pinned tile
+  menu (Open, Unpin from taskbar), running window/taskbar tile menu (Focus/Restore & Focus,
+  Minimize/Restore Window, Maximize/Restore Size, Fullscreen, Float/Tile, Close), tray menu
+  (Quick Settings, Calendar, Clear Notifications, Settings), clock menu (Calendar, Quick
+  Settings, Settings), and title bar right-click menu (same window actions minus Focus).
+  The bar now sends `menu-pin/window/taskbar/tray/clock` IPC on right-click; left clicks and
+  middle clicks keep their B1/B2 behavior (the old direct right-click unpin/minimize was
+  replaced by the menu). New IPC: `menu-pin/window/taskbar/tray/clock/close`,
+  `open-path <path>`, `terminal`, and status/JSON `menu open|closed` / `menu_open`.
+  Verified with `/tmp/polaris/test-b3.sh` (14 sections, normal build FAIL=0 rc=0 and
+  ASan/UBSan build FAIL=0 with no sanitizer reports; `make test` ALL TESTS PASSED): desktop
+  process/layer startup and icon OCR, drag + grid snap + layout persistence and cell
+  stability, double-click `.desktop` launch marker and folder `xdg-open`, icon menu OCR,
+  inline rename (content + cell preserved), desktop menu via keyboard nav (New Folder) and
+  click (New File) placing new items in free cells, rubberband multi-select + Ctrl+C/V
+  recursive folder copy + confirmed Trash of two items with `.trashinfo`, Shift+Delete
+  permanent-delete dialog cancel/confirm (not added to Trash), single icon Move to Trash
+  cancel/confirm with spec-compliant `.trashinfo`, Open Terminal (configured fake) and
+  Settings launch, title bar menu Maximize/Restore/Minimize/Close, taskbar window menu
+  Restore & Focus, taskbar menu OCR/Esc/outside click/keyboard nav/panel replacement/Show
+  Desktop toggle, clock menu -> Calendar, tray menu OCR/-> Quick Settings, pinned tile
+  launch + unpin menu, compositor rc=0, no ERR/WARN in log. Screenshots (`icons_initial`,
+  `icons_moved`, `icon_menu`, `desk_menu`, `trash_multi`, `perm_dialog`, `title_menu`,
+  `bar_menu`, `winbar_menu`, `clock_menu`, `tray_menu`, `pin_menu`) inspected: icons,
+  dialogs (word-wrapped body), menus and highlights render cleanly without clipping.
+  Benchmark (normal build, headless pixman, host load average ~5): first bar frame 201 ms,
+  launcher median 106 ms, PSS with launcher 28.5 MB (compositor 10.8, bar 6.7, desktop 3.1,
+  launcher 7.9), idle CPU 0.100% total (compositor 0.033, bar 0.033, desktop 0.033), 500
+  open/close cycles clean with compositor 10.4 MB / bar 8.5 MB / desktop 3.1 MB,
+  compositor rc=0, no crash/sanitizer lines.
+  NOT verified: real keyboard/mouse on hardware, multi-output desktop/menu placement,
+  moving files across filesystems into Trash, desktop icons at ui_scale != 1,
+  menus with very long window titles beyond ellipsis, live power actions.

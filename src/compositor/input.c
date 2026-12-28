@@ -168,6 +168,11 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	}
 	double lx = s->cursor->x;
 	double ly = s->cursor->y;
+	if (wm_menu_is_open(s)) {
+		wm_menu_pointer_motion(s, lx, ly);
+		server_cursor_update(s);
+		return;
+	}
 	struct wlr_surface *surface = NULL;
 	double sx = 0, sy = 0;
 	struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
@@ -255,6 +260,13 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	if (!ev || !s->seat || !s->cursor)
 		return;
 	server_activity(s);
+	double clx = s->cursor->x;
+	double cly = s->cursor->y;
+	if (wm_menu_is_open(s) || s->menu.grab_release) {
+		bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
+		if (wm_menu_pointer_button(s, clx, cly, ev->button, pressed))
+			return;
+	}
 	wlr_seat_pointer_notify_button(s->seat, ev->time_msec, ev->button, ev->state);
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (s->cursor_mode != CUR_NORMAL && ev->button == BTN_LEFT)
@@ -285,11 +297,26 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 		wm_focus(s, t);
 		return;
 	}
+	if (t->is_desktop) {
+		wm_focus(s, t);
+		return;
+	}
 	if (t->is_launcher) {
 		wm_focus(s, t);
 		return;
 	}
 	wm_focus(s, t);
+	if (ev->button == BTN_RIGHT && ev->state == WL_POINTER_BUTTON_STATE_PRESSED &&
+			t->title_offset > 0 && !t->fullscreen && (t->floating || t->maximized) &&
+			t->frame_tree) {
+		double fx = t->frame_tree->node.x;
+		double fy = t->frame_tree->node.y;
+		int tw = t->title_w > 0 ? t->title_w : t->last_pw;
+		if (lx >= fx && lx < fx + tw && ly >= fy && ly < fy + t->title_offset) {
+			wm_menu_open_titlebar(s, t);
+			return;
+		}
+	}
 	if (ev->button != BTN_LEFT)
 		return;
 	if (t->title_offset > 0 && !t->fullscreen && (t->floating || t->maximized)) {
@@ -573,6 +600,14 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	if (!pressed) {
 		if (consumed_remove(s, ev->keycode))
 			return;
+	}
+
+	if (wm_menu_is_open(s)) {
+		if (pressed) {
+			wm_menu_key(s, (uint32_t)sym);
+			consumed_add(s, ev->keycode);
+		}
+		return;
 	}
 
 	bool is_mod = false;

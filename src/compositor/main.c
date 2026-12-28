@@ -66,6 +66,19 @@ static int sigchld_handler(int signal, void *data) {
 			}
 		} else if (pid == s->settings_pid) {
 			s->settings_pid = 0;
+		} else if (pid == s->desktop_pid) {
+			LOG_WARN("desktop process %d exited (status %d)", (int)pid, status);
+			s->desktop_pid = 0;
+			s->desktop_toplevel = NULL;
+			time_t now = time(NULL);
+			if (now - s->desktop_restart_window > 60) {
+				s->desktop_restart_window = now;
+				s->desktop_restarts = 0;
+			}
+			if (!s->no_desktop && s->desktop_restarts < 5 && s->running && !s->terminating) {
+				s->desktop_restarts++;
+				server_start_desktop(s);
+			}
 		}
 	}
 	return 0;
@@ -83,6 +96,7 @@ static void usage(void) {
 		"  --headless      run with the headless backend (for tests)\n"
 		"  --nested        run as a Wayland client inside another compositor (Alt modifier)\n"
 		"  --no-bar        do not start polaris-bar\n"
+		"  --no-desktop    do not start desktop icons (polaris-desktop)\n"
 		"  --status        print cached state from ~/.cache/polaris/state.json and exit\n"
 		"  --json          with --status, print the cached state as JSON\n"
 		"  --version       print version\n"
@@ -117,6 +131,8 @@ int main(int argc, char **argv) {
 			nested = true;
 		} else if (strcmp(argv[i], "--no-bar") == 0) {
 			s->no_bar = true;
+		} else if (strcmp(argv[i], "--no-desktop") == 0) {
+			s->no_desktop = true;
 		} else {
 			fprintf(stderr, "polaris: unknown option '%s'\n", argv[i]);
 			usage();
@@ -183,6 +199,7 @@ int main(int argc, char **argv) {
 	s->launcher_path = path_join(s->exe_dir, "polaris-launcher");
 	s->settings_path = path_join(s->exe_dir, "polaris-settings");
 	s->panel_path = path_join(s->exe_dir, "polaris-panel");
+	s->desktop_path = path_join(s->exe_dir, "polaris-desktop");
 
 	char *parent_display = NULL;
 	if (s->nested) {
@@ -251,6 +268,7 @@ int main(int argc, char **argv) {
 	struct wlr_scene_tree *root = &s->scene->tree;
 	s->layer_bg = wlr_scene_tree_create(root);
 	s->layer_bottom = wlr_scene_tree_create(root);
+	s->layer_desktop = wlr_scene_tree_create(root);
 	s->layer_windows = wlr_scene_tree_create(root);
 	s->layer_top = wlr_scene_tree_create(root);
 	s->layer_fullscreen = wlr_scene_tree_create(root);
@@ -347,11 +365,15 @@ int main(int argc, char **argv) {
 	/* Spawn bar and autostart apps after backend start so an output exists. */
 	if (!s->no_bar)
 		server_start_bar(s);
+	if (!s->no_desktop)
+		server_start_desktop(s);
 	server_startup_apps(s);
 
 	wl_display_run(s->display);
 	LOG_INFO("Polaris exiting");
 	server_stop_bar(s);
+	server_stop_desktop(s);
+	wm_menu_fini(s);
 	if (s->bar_retry_timer) {
 		wl_event_source_remove(s->bar_retry_timer);
 		s->bar_retry_timer = NULL;

@@ -5,6 +5,7 @@ lightweight service set for the ATLAS constellation. It is built to be fast, saf
 no Electron, no GTK in the core, small dependencies, and a plain-text configuration.
 
 - `polaris` — the compositor/window manager (wlroots scene graph).
+- `polaris-desktop` — `~/Desktop` icon layer (grid snap, drag, multi-select, rename, copy/paste, Trash with confirmation).
 - `polaris-bar` — the bottom taskbar (start button, pinned apps, window tiles, tray, clock, show-desktop strip).
 - `polaris-panel` — quick settings and calendar popup card opened from the taskbar.
 - `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
@@ -14,9 +15,11 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 
 ## Status
 
-Milestones M0–M9 plus settings, services and clock are implemented and tested. See
-`PROGRESS.md` for the verified feature list, `docs/benchmarks.md` for measurements and
-`MORNING.md` for open notes and unverified hardware items.
+Milestones M0–M9, settings, services, clock and Round 2 Phases A–B (taskbar, quick
+settings/calendar panel, start menu, desktop icons and right-click context menus) are
+implemented and tested. See `PROGRESS.md` for the verified feature list,
+`docs/benchmarks.md` for measurements and `MORNING.md` for open notes and unverified
+hardware items.
 
 ## Build
 
@@ -44,6 +47,34 @@ make asan       # sanitizer build in build-asan/
   inject real key combos and pointer moves/clicks/drags. Off by default.
   With `POLARIS_TEST_POWER_BLOCK=1` on the headless backend only, suspend/reboot/poweroff
   requests are logged instead of run with `systemctl`, so UI tests cannot touch the machine.
+
+## Desktop and context menus
+
+`polaris-desktop` is started automatically by the compositor and covers the work area below
+windows. It shows the files and folders of `~/Desktop` in a grid:
+
+- Double-click or Return opens an item (`.desktop` entries run their `Exec` line; folders and
+  other files go through `xdg-open`).
+- Drag an icon to move it; icons snap to the nearest free grid cell and their positions are
+  saved in `$XDG_STATE_HOME/polaris/desktop-icons.tsv`. New items fill the first free cell
+  without reshuffling existing icons.
+- Click selects; drag on empty space draws a rubberband; Shift/Ctrl clicks extend the
+  selection; type letters to jump to an icon. Ctrl+A selects all, Ctrl+C/X/V copy/cut/paste
+  (folders recursively, with `(copy)` names), F2 renames, Delete moves to Trash, Shift+Delete
+  deletes permanently; both destructive actions ask for confirmation first, Esc cancels.
+- Right-click an icon for Open, Rename, Copy, Cut, Move to Trash and Delete Permanently…
+  Right-click empty desktop space for New Folder, New File, Paste, Select All, Sort Icons,
+  Open Terminal and Settings. Move to Trash follows the freedesktop Trash specification
+  (`~/.local/share/Trash/{files,info}` with `.trashinfo`), including name collisions.
+
+Right-click context menus also work across the rest of Polaris: taskbar empty space /
+start button / show-desktop strip (Start Menu, Quick Settings, Calendar, Show Desktop,
+Settings, Open Terminal), pinned app tiles (Open, Unpin from taskbar), running window tiles
+(Focus/Restore & Focus, Minimize/Restore Window, Maximize/Restore Size, Fullscreen,
+Float/Tile, Close), tray items (Quick Settings, Calendar, Clear Notifications, Settings),
+the clock (Calendar, Quick Settings, Settings) and window title bars (the window actions).
+Menus are drawn by the compositor above panels and closed with Esc, an outside click,
+choosing an item, or Up/Down/Return keyboard navigation.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
 `~/.config/polaris/config`, themes in `~/.config/polaris/themes/` (built-in `polestar`).
@@ -98,8 +129,10 @@ Polaris publishes its state for the other ATLAS projects:
 - `~/.local/state/polaris/appearance.json` — `theme`, `font` and `ui_scale` for apps that
   want to match Polaris. Optional: Polaris works normally if no one reads it.
 - `~/.cache/polaris/state.json` — versioned live state (workspace, active window, windows,
-  bar height, config values, idle, clipboard_count, notifications). Readable while Polaris is
-  stopped.
+  bar height, panel/menu state, config values, idle, clipboard_count, notifications). Readable
+  while Polaris is stopped.
+- `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells. Optional; the
+  desktop recreates it with defaults when missing or corrupt.
 - `$XDG_RUNTIME_DIR/polaris/ipc.sock` — line-oriented control and event socket
   (`polaris-ctl status --json` is the easy hook; `polaris-ctl subscribe` gives live events).
 

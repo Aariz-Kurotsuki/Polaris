@@ -8,13 +8,15 @@
 | `polaris-bar` | Taskbar (start button, pinned apps, window buttons, tray, clock, show-desktop strip) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-launcher` | Application menu and search launcher | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-panel` | Quick settings and calendar popup card (`--mode quicksettings|calendar`) | xdg-shell client, cairo + pango + wl_shm |
+| `polaris-desktop` | Desktop icon layer over the work area (auto-started by the compositor) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-settings` | Settings window | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-ctl` | Command-line control client | none |
 
 ## Scene layers (bottom to top)
 
-`background`, `bottom`, `windows`, `top` (bar), `fullscreen`, `overlay` (launcher and
-screenshot flash). Each is a `wlr_scene_tree` child of the scene root.
+`background`, `bottom`, `desktop` (transparent desktop icon layer), `windows`, `top` (bar),
+`fullscreen`, `overlay` (launcher, panel and the compositor context menu). Each is a
+`wlr_scene_tree` child of the scene root.
 
 ## Protocols
 
@@ -39,6 +41,9 @@ clients using reserved app_ids:
   full width, with height `bar_height * ui_scale`. Its pointer input is limited to the
   bar strip so the transparent tooltip strip above it stays click-through. Its area is
   excluded from the tiling work area.
+- `polaris-desktop`: app_id `polaris-desktop`, transparent ARGB surface sized to the work
+  area and reparented to the `desktop` layer below all windows; borderless, never focused at
+  startup, excluded from tiling, Alt+Tab, the window list and show-desktop.
 - `polaris-panel`: borderless card opened from the bar clock (calendar) or tray
   (quick settings), placed at the bottom/top right of the work area on layer overlay,
   excluded from tiling, Alt+Tab and the window list.
@@ -96,6 +101,9 @@ err <message>
 
 Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cmd...>`,
 `panel [quicksettings|calendar|close]`, `showdesktop [on|off|toggle]`,
+`open-path <path>`, `terminal`,
+`menu-pin <desktop-id>`, `menu-window <id>`, `menu-taskbar`, `menu-tray`, `menu-clock`,
+`menu-close`,
 `pin-order <desktop-id>...`,
 `spawn-desktop <desktop-id>`, `snap <id> left|right|top|bottom|tl|tr|bl|br`, `maximize <id>`,
 `fullscreen <id>`, `minimize <id>`, `restore <id>`, `float <id>`, `tile <id>`,
@@ -179,6 +187,34 @@ brings windows back. Status/JSON expose `bar.position`, `bar.alignment`, `panel_
 `focus <id>` restores a minimized window before focusing it. `set-config` rejects unknown
 keys or invalid values with `unknown config key or invalid value`.
 
+## Desktop icons and context menus (Phase B3)
+
+- `polaris-desktop` renders `~/Desktop` (or `$XDG_DESKTOP_DIR`) as icons on a 96x104 logical
+  grid scaled by `ui_scale`, sorted folders-first then case-insensitive name. It loads/saves
+  cell positions in `$XDG_STATE_HOME/polaris/desktop-icons.tsv`; on reload it merges the
+  previous positions with the saved map so existing icons keep their cells and new items
+  take the first free cell. A directory watch (inotify) plus periodic rescan refreshes the
+  view; an inline rename updates the entry before reload so the renamed icon stays put.
+- Interaction: single click + double click (<480 ms) opens; drag moves and snaps to the
+  nearest free grid cell; rubberband, Shift/Ctrl click selection; type-ahead; Ctrl+A/C/X/V,
+  F2, Delete, Shift+Delete, Return, Esc. Copy/paste duplicates files and folders recursively
+  with ` (copy)` names. Opening sends `open-path <path>` to the compositor: `.desktop` files
+  are parsed and run via fork/exec (Terminal=true wraps the configured terminal with `-e`),
+  everything else runs `xdg-open`. Trash implements the freedesktop Trash specification
+  (`.trashinfo` with `Path`/`DeletionDate`, collision-safe names, cross-filesystem move);
+  delete and permanent delete open an in-surface confirmation dialog; results show in a
+  toast. The desktop right-click menu is drawn in the desktop surface.
+- Compositor context menu (`src/compositor/menu.c`) is a cairo/pango buffer on the overlay
+  layer, raised to the top, positioned at the cursor and clamped to the primary work area.
+  Opening one closes the launcher and panel and clears pointer focus. While open it consumes
+  pointer motion/buttons and Up/Down/Return/Esc keys. Builders: `menu-pin` (Open, Unpin from
+  taskbar), `menu-window` (Focus/Restore & Focus, Minimize/Restore Window, Maximize/Restore
+  Size, Fullscreen, Float/Tile, Close), title-bar right-click (same without Focus),
+  `menu-taskbar` (Start Menu, Quick Settings, Calendar, Show Desktop/Restore Windows,
+  Settings, Open Terminal), `menu-tray` (Quick Settings, Calendar, Clear Notifications,
+  Settings) and `menu-clock` (Calendar, Quick Settings, Settings). The bar's right-click
+  sends these IPC commands; status exposes `menu open|closed` and JSON `menu_open`.
+
 ## Services
 
 `src/compositor/services.c` holds the lightweight in-compositor services; none of them
@@ -236,6 +272,8 @@ block the event loop.
 - `~/.config/polaris/themes/<name>` — theme colours and font (built-in `polestar`).
 - `~/.local/state/polaris/pinned` — one desktop id per line, written atomically.
 - `~/.local/state/polaris/appearance.json` — published appearance for ATLAS apps.
+- `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells
+  (`col<TAB>row<TAB>name`, atomic write, rebuilt with defaults when missing/corrupt).
 - `~/.cache/polaris/state.json` — versioned state, written only when it changes.
 
 ## XWayland (lazy)

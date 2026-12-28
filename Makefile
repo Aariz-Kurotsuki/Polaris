@@ -102,6 +102,10 @@ $(BUILD)/obj/panel/%.o: src/panel/%.c $(BUILD)/generated/xdg-shell-client-protoc
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD)/obj/desktop/%.o: src/desktop/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD)/obj/ui/%.o: src/ui/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
@@ -119,11 +123,11 @@ $(BUILD)/libpolaris-common.a: $(COMMON_OBJS)
 	$(AR) rcs $@ $^
 
 # ---------------------------------------------------------------- binaries
-BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-settings polaris-ctl polaris-clock
+BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-settings polaris-ctl polaris-clock polaris-desktop
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
-COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c services.c foreign.c
+COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c services.c foreign.c
 COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
 
 $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
@@ -143,6 +147,9 @@ $(BUILD)/polaris-settings: $(BUILD)/obj/settings/main.o $(UI_OBJS) $(BUILD)/libp
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
 $(BUILD)/polaris-panel: $(BUILD)/obj/panel/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+
+$(BUILD)/polaris-desktop: $(BUILD)/obj/desktop/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
 $(BUILD)/polaris-clock: $(BUILD)/obj/clock/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
@@ -176,6 +183,6 @@ clean:
 	rm -rf $(BUILD) $(BUILD)-asan
 
 -include $(COMMON_OBJS:.o=.d)
--include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/settings/% src/ctl/% src/ui/% src/clock/%,$(wildcard src/*/*.c)))
+-include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/desktop/% src/settings/% src/ctl/% src/ui/% src/clock/%,$(wildcard src/*/*.c)))
 
 .PHONY: all test asan clean

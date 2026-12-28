@@ -41,6 +41,9 @@ char *polaris_runtime_dir(void);
 char *path_join(const char *a, const char *b);
 char *path_dirname(const char *path);
 bool mkdir_p(const char *path, mode_t mode);
+/* Desktop directory from $XDG_CONFIG_HOME/user-dirs.dirs (XDG_DESKTOP_DIR),
+ * falling back to $HOME/Desktop. Always heap-allocated and absolute when HOME is. */
+char *user_desktop_dir(void);
 
 /* Read a whole file, limited to max_bytes (0 = default 1 MiB).
  * Returns NULL on any error. Result is NUL-terminated. */

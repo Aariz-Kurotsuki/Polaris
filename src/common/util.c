@@ -195,6 +195,65 @@ bool mkdir_p(const char *path, mode_t mode) {
 	return ok;
 }
 
+char *user_desktop_dir(void) {
+	const char *home = getenv("HOME");
+	if (!home || home[0] != '/')
+		home = "/tmp";
+	const char *cfg = getenv("XDG_CONFIG_HOME");
+	char *cfgdir = (cfg && cfg[0] == '/') ? xstrdup(cfg) : path_join(home, ".config");
+	char *path = path_join(cfgdir, "user-dirs.dirs");
+	free(cfgdir);
+	char *data = read_file(path, 64 * 1024, NULL);
+	free(path);
+	if (data) {
+		char *p = data;
+		while (p && *p) {
+			char *nl = strchr(p, '\n');
+			if (nl)
+				*nl = 0;
+			char *line = p;
+			while (*line == ' ' || *line == '\t')
+				line++;
+			if (strncmp(line, "XDG_DESKTOP_DIR=", 16) == 0) {
+				char *v = line + 16;
+				while (*v == ' ' || *v == '\t')
+					v++;
+				size_t vl = strlen(v);
+				if (vl >= 2 && v[0] == '"' && v[vl - 1] == '"') {
+					v[vl - 1] = 0;
+					v++;
+				} else if (vl >= 2 && v[0] == '\'' && v[vl - 1] == '\'') {
+					v[vl - 1] = 0;
+					v++;
+				}
+				/* Expand a leading $HOME or ${HOME}. */
+				const char *rest = NULL;
+				if (strncmp(v, "$HOME/", 6) == 0)
+					rest = v + 5;
+				else if (strncmp(v, "${HOME}/", 8) == 0)
+					rest = v + 7;
+				else if (strcmp(v, "$HOME") == 0 || strcmp(v, "${HOME}") == 0)
+					rest = "";
+				if (rest) {
+					char *out = *rest ? path_join(home, rest + 1) : xstrdup(home);
+					free(data);
+					return out;
+				}
+				if (v[0] == '/') {
+					char *out = xstrdup(v);
+					free(data);
+					return out;
+				}
+			}
+			if (!nl)
+				break;
+			p = nl + 1;
+		}
+		free(data);
+	}
+	return path_join(home, "Desktop");
+}
+
 static char *xdg_dir(const char *env, const char *fallback_rel, const char *name) {
 	const char *base = getenv(env);
 	if (base && base[0] == '/')

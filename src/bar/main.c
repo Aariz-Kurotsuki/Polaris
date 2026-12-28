@@ -1265,8 +1265,11 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 		return;
 	}
 	int idx = hit_at(st, px, py);
-	if (idx < 0)
+	if (idx < 0) {
+		if (button == BTN_RIGHT)
+			bar_ipc_cmd("menu-taskbar");
 		return;
+	}
 	struct bar_hit *h = &st->hits[idx];
 	if (h->type == HIT_APP) {
 		if (h->index < 0 || h->index >= st->nitems)
@@ -1280,7 +1283,7 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 				st->drag_start_x = px;
 				st->drag_x = px;
 			} else if (button == BTN_RIGHT) {
-				bar_ipc_cmd_fmt("unpin %s", st->pins[it->index]);
+				bar_ipc_cmd_fmt("menu-pin %s", st->pins[it->index]);
 			} else if (button == BTN_MIDDLE) {
 				bar_ipc_cmd_fmt("spawn-desktop %s", st->pins[it->index]);
 			}
@@ -1288,14 +1291,25 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 			if (it->index < 0 || it->index >= st->nwindows)
 				return;
 			struct bar_window *w = &st->windows[it->index];
-			if (button == BTN_LEFT || button == BTN_RIGHT) {
+			if (button == BTN_LEFT) {
 				if (w->active)
 					bar_ipc_cmd_fmt("minimize %d", w->id);
 				else
 					bar_ipc_cmd_fmt("focus %d", w->id);
+			} else if (button == BTN_RIGHT) {
+				bar_ipc_cmd_fmt("menu-window %d", w->id);
 			} else if (button == BTN_MIDDLE) {
 				bar_ipc_cmd_fmt("close %d", w->id);
 			}
+		}
+		return;
+	}
+	if (button == BTN_RIGHT) {
+		switch (h->type) {
+		case HIT_CLOCK: bar_ipc_cmd("menu-clock"); break;
+		case HIT_TRAY:
+		case HIT_NOTIF: bar_ipc_cmd("menu-tray"); break;
+		default: bar_ipc_cmd("menu-taskbar"); break;
 		}
 		return;
 	}

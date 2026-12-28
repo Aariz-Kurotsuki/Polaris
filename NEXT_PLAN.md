@@ -1,14 +1,13 @@
 # Polaris next plan
 
-Updated after Round 2 Phase B1 (taskbar/panel) and B2 (start menu). Ranked by value divided
+Updated after Round 2 Phase B3 (desktop surface + context menus). Ranked by value divided
 by risk; each item is small, tested headless with isolated HOME/XDG under /tmp, then
 committed and pushed.
 
-1. **Phase B remaining — desktop surface** — `~/Desktop` icon view (multi-select, grid snap,
-   drag, open, rename, copy/paste, new folder, Trash with confirmation) and right-click
-   context menus everywhere: desktop, icons, taskbar items/tiles, apps, title bars. Medium
-   risk (new compositor paths for desktop icons and context-menu popups); split into small
-   tested steps.
+1. ~~**Phase B remaining — desktop surface**~~ — DONE (B3): `polaris-desktop` icon layer with
+   multi-select, drag/grid snap, open, rename, copy/paste, new folder, Trash/delete with
+   confirmation, plus right-click context menus on desktop, icons, taskbar, tray, clock,
+   pinned/running tiles and title bars. Verified `/tmp/polaris/test-b3.sh` normal + ASan.
 2. **Phase C — own services, started only when needed** — notifications via D-Bus
    (`org.freedesktop.Notifications`) with popups, history, DND; volume/brightness media keys
    and on-screen popup (brightness via logind, test-blocked hooks); network/Bluetooth/battery/

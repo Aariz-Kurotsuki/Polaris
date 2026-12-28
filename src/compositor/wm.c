@@ -274,10 +274,17 @@ static struct wlr_box panel_geometry(struct polaris_server *s, struct wlr_box fr
 	return (struct wlr_box){ .x = x, .y = y, .width = w, .height = h };
 }
 
+static struct wlr_box desktop_geometry(struct polaris_server *s) {
+	struct polaris_output *po = s ? server_primary_output(s) : NULL;
+	if (po && po->wlr_output)
+		return server_work_area(s, po->wlr_output);
+	return (struct wlr_box){0, 0, 1280, 800};
+}
+
 void wm_apply_geometry(struct polaris_toplevel *t) {
 	if (!t || (!t->xdg && !t->is_x11))
 		return;
-	if (!t->mapped && !(t->is_bar || t->is_launcher || t->is_panel))
+	if (!t->mapped && !(t->is_bar || t->is_launcher || t->is_panel || t->is_desktop))
 		return;
 	struct polaris_server *s = t->server;
 
@@ -319,6 +326,21 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 			t->last_pw = ob.width;
 			t->last_ph = sh;
 			toplevel_set_size_g(t, ob.width, sh);
+		}
+		return;
+	}
+
+	if (t->is_desktop) {
+		struct wlr_box b = desktop_geometry(s);
+		wlr_scene_node_set_position(&t->frame_tree->node, b.x, b.y);
+		wlr_scene_node_set_position(&t->scene_tree->node, 0, 0);
+		wlr_scene_node_set_enabled(&t->titlebar->node, false);
+		t->title_offset = 0;
+		t->title_w = t->title_h = 0;
+		if (b.width > 0 && b.height > 0 && (b.width != t->last_pw || b.height != t->last_ph)) {
+			t->last_pw = b.width;
+			t->last_ph = b.height;
+			toplevel_set_size_g(t, b.width, b.height);
 		}
 		return;
 	}
@@ -551,6 +573,8 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 		wlr_scene_node_destroy(&t->frame_tree->node);
 	if (s->bar_toplevel == t)
 		s->bar_toplevel = NULL;
+	if (s->desktop_toplevel == t)
+		s->desktop_toplevel = NULL;
 	if (t->is_launcher) {
 		s->launcher_open = false;
 		s->launcher_menu = false;
@@ -575,6 +599,13 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 		s->bar_mapped = false;
 		s->bar_toplevel = NULL;
 		wm_update_bar(s);
+		return;
+	}
+	if (t->is_desktop) {
+		s->desktop_toplevel = NULL;
+		if (s->focused == t)
+			wm_focus(s, NULL);
+		server_notify_changed(s);
 		return;
 	}
 	if (t->is_panel) {
@@ -938,6 +969,26 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		t->workspace = -1;
 		t->last_pw = t->last_ph = 0;
 		wm_update_bar(s);
+		server_notify_changed(s);
+		return;
+	}
+
+	if (t->is_desktop) {
+		wlr_scene_node_reparent(&t->frame_tree->node, s->layer_desktop);
+		t->visible = true;
+		wlr_scene_node_set_enabled(&t->frame_tree->node, true);
+		t->workspace = -1;
+		t->floating = false;
+		t->tiled = false;
+		t->geom = desktop_geometry(s);
+		t->last_pw = t->last_ph = 0;
+		struct polaris_toplevel *old_desktop = s->desktop_toplevel;
+		if (old_desktop && old_desktop != t) {
+			s->desktop_toplevel = NULL;
+			wm_toplevel_close(old_desktop);
+		}
+		s->desktop_toplevel = t;
+		wm_apply_geometry(t);
 		server_notify_changed(s);
 		return;
 	}
@@ -1743,6 +1794,7 @@ void wm_update_bar(struct polaris_server *s) {
 		wm_update_launcher(s);
 	}
 	wm_update_panel(s);
+	wm_update_desktop(s);
 }
 
 void wm_update_launcher(struct polaris_server *s) {
@@ -1764,6 +1816,16 @@ void wm_update_panel(struct polaris_server *s) {
 	if (!t || !t->mapped)
 		return;
 	t->geom = panel_geometry(s, t->geom);
+	wm_apply_geometry(t);
+}
+
+void wm_update_desktop(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t = s->desktop_toplevel;
+	if (!t || !t->mapped)
+		return;
+	t->geom = desktop_geometry(s);
 	wm_apply_geometry(t);
 }
 

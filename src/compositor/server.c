@@ -327,6 +327,86 @@ bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
 	return ok;
 }
 
+bool server_open_path(struct polaris_server *s, const char *path) {
+	if (!s || !path || !*path)
+		return false;
+	char clean[4096];
+	while (*path == ' ' || *path == '\t')
+		path++;
+	snprintf(clean, sizeof(clean), "%s", path);
+	size_t cl = strlen(clean);
+	while (cl > 0 && (clean[cl - 1] == ' ' || clean[cl - 1] == '\t' || clean[cl - 1] == '\n'))
+		clean[--cl] = 0;
+	if (!clean[0])
+		return false;
+	struct stat st;
+	if (stat(clean, &st) != 0)
+		return false;
+	size_t len = strlen(clean);
+	if (S_ISREG(st.st_mode) && len > 8 && strcmp(clean + len - 8, ".desktop") == 0) {
+		const char *base = strrchr(clean, '/');
+		base = base ? base + 1 : clean;
+		struct desktop_entry e;
+		memset(&e, 0, sizeof(e));
+		if (desktop_parse_file(clean, base, &e)) {
+			char **argv = NULL;
+			int argc = 0;
+			bool ok = false;
+			if (desktop_build_argv(&e, &argv, &argc) && argc > 0) {
+				if (e.terminal) {
+					char *term = server_default_terminal(s);
+					if (term) {
+						char **targv = xcalloc((size_t)argc + 4, sizeof(char *));
+						int ti = 0;
+						targv[ti++] = term;
+						targv[ti++] = "-e";
+						for (int i = 0; i < argc; i++)
+							targv[ti++] = argv[i];
+						targv[ti] = NULL;
+						ok = server_spawn_argv(s, targv, NULL);
+						free(targv);
+					}
+				} else {
+					ok = server_spawn_argv(s, argv, NULL);
+				}
+				desktop_argv_free(argv, argc);
+			}
+			desktop_entry_free(&e);
+			if (ok)
+				return true;
+		}
+	}
+	char *argv[] = { (char *)"xdg-open", clean, NULL };
+	if (server_spawn_argv(s, argv, NULL))
+		return true;
+	LOG_WARN("open-path: cannot launch xdg-open for %s", clean);
+	return false;
+}
+
+void server_start_desktop(struct polaris_server *s) {
+	if (!s || s->no_desktop || s->desktop_pid > 0 || s->desktop_toplevel)
+		return;
+	if (!s->desktop_path || access(s->desktop_path, X_OK) != 0) {
+		LOG_WARN("desktop binary not available at %s", s->desktop_path ? s->desktop_path : "?");
+		return;
+	}
+	char *argv[] = { s->desktop_path, NULL };
+	if (server_spawn_argv(s, argv, &s->desktop_pid)) {
+		LOG_INFO("started desktop (pid %d)", (int)s->desktop_pid);
+	} else {
+		s->desktop_pid = 0;
+	}
+}
+
+void server_stop_desktop(struct polaris_server *s) {
+	if (!s)
+		return;
+	if (s->desktop_pid > 0)
+		kill(s->desktop_pid, SIGTERM);
+	s->desktop_pid = 0;
+	s->desktop_toplevel = NULL;
+}
+
 char *server_default_terminal(struct polaris_server *s) {
 	if (s && s->config.terminal[0])
 		return xstrdup(s->config.terminal);

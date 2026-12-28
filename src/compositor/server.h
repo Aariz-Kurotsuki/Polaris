@@ -186,6 +186,29 @@ struct polaris_toplevel {
 	struct wl_listener foreign_destroy;
 };
 
+struct polaris_menu_item {
+	char label[160];
+	int action;
+	bool enabled;
+	bool danger;
+	bool sep;
+	bool header;
+};
+
+struct polaris_menu {
+	bool open;
+	double x, y;
+	int width, height;
+	struct polaris_menu_item items[16];
+	int count;
+	int hover;
+	int target_id;
+	char arg[200];
+	struct wlr_scene_buffer *buffer;
+	bool grab_release;
+	uint32_t grab_button;
+};
+
 struct polaris_keyboard {
 	struct wl_list link;
 	struct polaris_server *server;
@@ -224,6 +247,7 @@ struct polaris_server {
 	struct wlr_scene *scene;
 	struct wlr_scene_tree *layer_bg;
 	struct wlr_scene_tree *layer_bottom;
+	struct wlr_scene_tree *layer_desktop;
 	struct wlr_scene_tree *layer_windows;
 	struct wlr_scene_tree *layer_top;
 	struct wlr_scene_tree *layer_fullscreen;
@@ -324,6 +348,12 @@ struct polaris_server {
 	struct polaris_toplevel *panel_toplevel;
 	struct polaris_toplevel *panel_prev_focus;
 	char panel_mode[24];
+	char *desktop_path;
+	pid_t desktop_pid;
+	struct polaris_toplevel *desktop_toplevel;
+	bool no_desktop;
+	int desktop_restarts;
+	time_t desktop_restart_window;
 	/* Show desktop: windows minimized by the toggle, restored on toggle off. */
 	bool showdesktop;
 	int showdesk_ids[128];
@@ -362,6 +392,9 @@ struct polaris_server {
 	struct wl_event_source *ipc_source;
 	struct wl_list ipc_clients;
 
+	/* Compositor-drawn right-click context menu. */
+	struct polaris_menu menu;
+
 	/* Cached state.json content to avoid rewriting unchanged data. */
 	char *last_state_json;
 };
@@ -395,6 +428,9 @@ void services_append_state_json(struct polaris_server *s, struct strbuf *sb);
 bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out);
 bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_out);
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id);
+bool server_open_path(struct polaris_server *s, const char *path);
+void server_start_desktop(struct polaris_server *s);
+void server_stop_desktop(struct polaris_server *s);
 void server_ensure_launcher(struct polaris_server *s, bool menu_mode);
 void server_toggle_launcher(struct polaris_server *s, bool menu_mode);
 void server_close_launcher(struct polaris_server *s);
@@ -432,6 +468,20 @@ void server_decoration_handle(struct wl_listener *listener, void *data);
 void foreign_toplevel_map(struct polaris_toplevel *t);
 void foreign_toplevel_unmap(struct polaris_toplevel *t);
 void foreign_toplevel_sync(struct polaris_toplevel *t);
+
+/* menu.c */
+bool wm_menu_is_open(struct polaris_server *s);
+void wm_menu_close(struct polaris_server *s);
+void wm_menu_fini(struct polaris_server *s);
+void wm_menu_open_pin(struct polaris_server *s, const char *id);
+void wm_menu_open_window(struct polaris_server *s, struct polaris_toplevel *t);
+void wm_menu_open_titlebar(struct polaris_server *s, struct polaris_toplevel *t);
+void wm_menu_open_taskbar(struct polaris_server *s);
+void wm_menu_open_tray(struct polaris_server *s, bool clock);
+bool wm_menu_pointer_motion(struct polaris_server *s, double lx, double ly);
+bool wm_menu_pointer_button(struct polaris_server *s, double lx, double ly,
+	uint32_t button, bool pressed);
+bool wm_menu_key(struct polaris_server *s, uint32_t sym);
 
 /* titlebar.c */
 void titlebar_update(struct polaris_toplevel *t, int w, int h);
@@ -471,6 +521,7 @@ void wm_apply_activation(struct polaris_server *s);
 void wm_update_bar(struct polaris_server *s);
 void wm_update_launcher(struct polaris_server *s);
 void wm_update_panel(struct polaris_server *s);
+void wm_update_desktop(struct polaris_server *s);
 void wm_focus_panel_return(struct polaris_server *s, struct polaris_toplevel *prev);
 void wm_show_desktop(struct polaris_server *s, bool on);
 bool server_bar_is_top(struct polaris_server *s);

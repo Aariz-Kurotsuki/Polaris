@@ -66,7 +66,7 @@ def pids():
         except Exception:
             continue
         if f"{BIN}/polaris" in cmd and T in open(f"/proc/{p}/environ", "rb").read().decode(errors="ignore"):
-            for name in ("polaris", "polaris-bar", "polaris-launcher"):
+            for name in ("polaris", "polaris-bar", "polaris-launcher", "polaris-desktop"):
                 if cmd.split()[0] == f"{BIN}/{name}":
                     res.setdefault(name, []).append(int(p))
     return res
@@ -135,7 +135,7 @@ report("pss_kb_with_launcher", total, rows)
 p_before = total
 try_ipc("launcher close"); time.sleep(0.4)
 
-# 4. idle CPU over 30s (compositor + bar; launcher closed)
+# 4. idle CPU over 30s (compositor + bar + desktop; launcher closed)
 time.sleep(1.0)
 pr = pids()
 ids = [(n, p) for n, ps in pr.items() if n != "polaris-launcher" for p in ps]

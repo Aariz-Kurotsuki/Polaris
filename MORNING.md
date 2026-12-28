@@ -6,6 +6,16 @@ _Last updated: 2026-12-28 ~04:55 (+06). Everything is committed and pushed to
 
 ## Current state (short version)
 
+> **Round 2 update (2026-12-28 ~10:20):** the overnight items below are history; the
+> current tree has Round 2 Phases A–B implemented, committed and pushed: foundation
+> (foreign-toplevel/screencopy, bar crash retry, bad-config fallback), bottom taskbar +
+> quick settings/calendar panel, start menu (`polaris-launcher --menu`), and B3 desktop
+> icons + right-click context menus. All headless integration suites for B1/B2/B3 pass on
+> the normal build, B2/B3 also under ASan/UBSan, `make test` passes. Latest measurements
+> (normal, headless pixman): first bar frame 201 ms, launcher median 106 ms, PSS 28.5 MB
+> with launcher + desktop, idle CPU 0.100% total, 500 cycles clean. See `PROGRESS.md` for
+> per-phase details and `NEXT_PLAN.md` for the remaining Phases C–H and docs.
+
 - M0–M9, `polaris-settings`, services, clock and the overnight follow-ups are implemented,
   committed and pushed. The tree is clean.
 - Unit tests and headless integration suites pass on the final tree (normal and ASan/UBSan

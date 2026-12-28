@@ -191,9 +191,9 @@ char *ipc_state_json(struct polaris_server *s) {
 		s->config.bar_position, s->config.bar_alignment);
 	strbuf_append(&sb, "\"launcher_open\":");
 	strbuf_append(&sb, s->launcher_open ? "true" : "false");
-	strbuf_appendf(&sb, ",\"panel_open\":%s,\"panel_mode\":\"%s\",\"showdesktop\":%s",
+	strbuf_appendf(&sb, ",\"panel_open\":%s,\"panel_mode\":\"%s\",\"showdesktop\":%s,\"menu_open\":%s",
 		s->panel_open ? "true" : "false", s->panel_mode,
-		s->showdesktop ? "true" : "false");
+		s->showdesktop ? "true" : "false", wm_menu_is_open(s) ? "true" : "false");
 	strbuf_append(&sb, ",\"pinned\":[");
 	for (int i = 0; i < s->pinned.count; i++) {
 		if (i)
@@ -491,6 +491,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 			else
 				client_reply(c, "panel %s\n", s->panel_open ? "open" : "closed");
 			client_reply(c, "showdesktop %s\n", s->showdesktop ? "on" : "off");
+			client_reply(c, "menu %s\n", wm_menu_is_open(s) ? "open" : "closed");
 			if (wins) {
 				client_write_raw(c, wins, strlen(wins));
 				free(wins);
@@ -563,6 +564,55 @@ static void handle_command(struct ipc_client *c, char *line) {
 		} else {
 			client_err(c, "desktop entry not found");
 		}
+	} else if (strcmp(cmd, "menu-pin") == 0) {
+		if (argc < 2 || !argv[1][0] || strlen(argv[1]) > 200) {
+			client_err(c, "usage: menu-pin <desktop-id>");
+		} else {
+			wm_menu_open_pin(s, argv[1]);
+			client_ok(c);
+		}
+	} else if (strcmp(cmd, "menu-window") == 0) {
+		struct polaris_toplevel *t = find_target(s, argc > 1 ? argv[1] : NULL);
+		if (!t || !t->mapped || t->is_bar || t->is_launcher || t->is_panel ||
+				t->is_desktop || t->override_redirect) {
+			client_err(c, "no such window");
+		} else {
+			wm_menu_open_window(s, t);
+			client_ok(c);
+		}
+	} else if (strcmp(cmd, "menu-taskbar") == 0) {
+		wm_menu_open_taskbar(s);
+		client_ok(c);
+	} else if (strcmp(cmd, "menu-tray") == 0) {
+		wm_menu_open_tray(s, false);
+		client_ok(c);
+	} else if (strcmp(cmd, "menu-clock") == 0) {
+		wm_menu_open_tray(s, true);
+		client_ok(c);
+	} else if (strcmp(cmd, "menu-close") == 0) {
+		wm_menu_close(s);
+		client_ok(c);
+	} else if (strcmp(cmd, "open-path") == 0) {
+		const char *tail = ipc_tail(orig, 1);
+		if (!tail || !*tail) {
+			client_err(c, "open-path needs a path");
+		} else if (strchr(tail, '\n') || strlen(tail) > 4000) {
+			client_err(c, "invalid path");
+		} else if (server_open_path(s, tail)) {
+			client_ok(c);
+		} else {
+			client_err(c, "cannot open path");
+		}
+	} else if (strcmp(cmd, "terminal") == 0) {
+		char *term = server_default_terminal(s);
+		if (!term) {
+			client_err(c, "no terminal found");
+		} else if (server_spawn_line(s, term, NULL)) {
+			client_ok(c);
+		} else {
+			client_err(c, "cannot start terminal");
+		}
+		free(term);
 	} else if (strcmp(cmd, "snap") == 0) {
 		struct polaris_toplevel *t = find_target(s, argc > 1 ? argv[1] : NULL);
 		int z = (argc > 2) ? snap_parse(argv[2]) : -1;
