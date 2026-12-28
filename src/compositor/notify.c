@@ -142,26 +142,33 @@ static double measure_layout(cairo_t *cr, const char *text, const char *font,
 }
 
 #define NOTIF_CARD_W 336.0
+#define NOTIF_COMPACT_W 264.0
 #define NOTIF_SLIDE_MS 150
 #define NOTIF_SLIDE_PX 22.0
 
+static double card_width_for(bool compact, double sc) {
+	return (compact ? NOTIF_COMPACT_W : NOTIF_CARD_W) * sc;
+}
+
 static double card_height(cairo_t *cr, const struct card_text *ct,
-		const char *font, double sc) {
-	double pad = 12.0 * sc;
-	double badge = 28.0 * sc;
-	double twidth = NOTIF_CARD_W * sc - pad * 2.0 - badge - 10.0 * sc;
+		const char *font, double sc, bool compact) {
+	double pad = (compact ? 9.0 : 12.0) * sc;
+	double badge = compact ? 0.0 : 28.0 * sc;
+	double gap_x = (compact ? 6.0 : 10.0) * sc;
+	double twidth = card_width_for(compact, sc) - pad * 2.0 - badge - gap_x;
 	double h = pad;
 	double ah = measure_layout(cr, ct->app, font, PANGO_WEIGHT_MEDIUM, 8.0 * sc, twidth, 1);
-	double th = measure_layout(cr, ct->title, font, PANGO_WEIGHT_BOLD, 10.5 * sc, twidth, 2);
-	double bh = measure_layout(cr, ct->body, font, PANGO_WEIGHT_NORMAL, 9.5 * sc, twidth, 4);
+	double th = measure_layout(cr, ct->title, font, PANGO_WEIGHT_BOLD, 10.5 * sc, twidth, compact ? 1 : 2);
+	double bh = measure_layout(cr, ct->body, font, PANGO_WEIGHT_NORMAL, 9.5 * sc, twidth, compact ? 2 : 4);
 	if (ah > 0)
 		h += ah + 1.0 * sc;
 	h += th;
 	if (bh > 0)
 		h += 2.0 * sc + bh;
 	h += pad;
-	if (h < 52.0 * sc)
-		h = 52.0 * sc;
+	double minh = (compact ? 40.0 : 52.0) * sc;
+	if (h < minh)
+		h = minh;
 	return h;
 }
 
@@ -257,11 +264,11 @@ static int notif_anim_cb(void *data) {
 	/* New cards fade in while sliding a short distance into place. */
 	double inv = 1.0 - t;
 	double ease = 1.0 - inv * inv * inv;
-	double sc = ui_scale(s);
 	wlr_scene_buffer_set_opacity(ui->buffer, (float)ease);
-	double dx = inv * inv * NOTIF_SLIDE_PX * sc;
+	double dx = inv * inv * ui->slide_x;
+	double dy = inv * inv * ui->slide_y;
 	wlr_scene_node_set_position(&ui->buffer->node, (int)round(ui->x + dx),
-		(int)round(ui->y));
+		(int)round(ui->y + dy));
 	wl_event_source_timer_update(ui->anim_timer, 16);
 	return 0;
 }
@@ -297,6 +304,10 @@ static void notify_ui_render(struct polaris_server *s) {
 	}
 	double sc = ui_scale(s);
 	const char *font = s->config.font[0] ? s->config.font : "Sans 10";
+	bool compact = strcmp(s->config.notifications_style, "compact") == 0;
+	const char *pos = s->config.notifications_position;
+	bool pos_left = strcmp(pos, "top-left") == 0 || strcmp(pos, "bottom-left") == 0;
+	bool pos_bottom = strcmp(pos, "bottom-right") == 0 || strcmp(pos, "bottom-left") == 0;
 
 	uint64_t old_ids[NOTIF_VISIBLE] = {0};
 	int old_count = ui->count;
@@ -310,7 +321,7 @@ static void notify_ui_render(struct polaris_server *s) {
 	int nc = 0;
 	for (int i = s->notification_count - 1; i >= 0 && nc < NOTIF_VISIBLE; i--) {
 		const struct polaris_notification *n = &s->notifications[i];
-		if (!n->popup)
+		if (!n->popup || !pconfig_notification_shown(&s->config, n->urgency))
 			continue;
 		struct card_text *ct = &cards[nc];
 		memset(ct, 0, sizeof(*ct));
@@ -325,14 +336,15 @@ static void notify_ui_render(struct polaris_server *s) {
 		return;
 	}
 
-	int card_w = (int)lround(NOTIF_CARD_W * sc);
+	double card_wd = card_width_for(compact, sc);
+	int card_w = (int)lround(card_wd);
 	double gap = 8.0 * sc;
 	cairo_surface_t *scratch = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t *scr = cairo_create(scratch);
 	double heights[NOTIF_VISIBLE];
 	double total = 0;
 	for (int i = 0; i < nc; i++) {
-		heights[i] = card_height(scr, &cards[i], font, sc);
+		heights[i] = card_height(scr, &cards[i], font, sc, compact);
 		total += heights[i] + (i ? gap : 0);
 	}
 	cairo_destroy(scr);
@@ -342,12 +354,18 @@ static void notify_ui_render(struct polaris_server *s) {
 	int buf_h = (int)lround(total);
 	if (buf_h < 1)
 		buf_h = 1;
-	double x = wa.x + wa.width - card_w - 12.0 * sc;
-	double y = wa.y + 12.0 * sc;
+	double x = pos_left ? wa.x + 12.0 * sc
+		: wa.x + wa.width - card_wd - 12.0 * sc;
+	double y = pos_bottom ? wa.y + wa.height - buf_h - 12.0 * sc
+		: wa.y + 12.0 * sc;
 	if (x < wa.x + 4.0)
 		x = wa.x + 4.0;
+	if (x + card_wd > wa.x + wa.width - 4.0)
+		x = wa.x + wa.width - card_wd - 4.0;
 	if (y < wa.y + 4.0)
 		y = wa.y + 4.0;
+	if (y + buf_h > wa.y + wa.height - 4.0)
+		y = wa.y + wa.height - buf_h - 4.0;
 	struct soft_buffer *sb = soft_buffer_create(buf_w, buf_h);
 	cairo_surface_t *surf = cairo_image_surface_create_for_data(sb->data,
 		CAIRO_FORMAT_ARGB32, buf_w, buf_h, (int)sb->stride);
@@ -363,15 +381,15 @@ static void notify_ui_render(struct polaris_server *s) {
 		cairo_set_source_rgba(cr, 0, 0, 0, 0);
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-		double pad = 12.0 * sc;
-		double badge = 28.0 * sc;
-		double gap_x = 10.0 * sc;
+		double pad = (compact ? 9.0 : 12.0) * sc;
+		double badge = compact ? 0.0 : 28.0 * sc;
+		double gap_x = (compact ? 6.0 : 10.0) * sc;
 		double twidth = card_w - pad * 2.0 - badge - gap_x;
 		double cy = 0;
 		for (int i = 0; i < nc; i++) {
 			struct card_text *ct = &cards[i];
 			double ch = heights[i];
-			double rad = 12.0 * sc;
+			double rad = (compact ? 9.0 : 12.0) * sc;
 			uint32_t accent = s->theme.accent;
 			const struct polaris_notification *n =
 				services_notification_find(s, (uint64_t)ids[i]);
@@ -398,36 +416,47 @@ static void notify_ui_render(struct polaris_server *s) {
 			cairo_set_line_width(cr, 1.0);
 			cairo_stroke(cr);
 
-			/* App badge: rounded accent-tinted tile with the first letter. */
-			double bx = pad;
-			double by = cy + pad;
-			double brad = 8.0 * sc;
-			rounded_rect(cr, bx, by, badge, badge, brad);
-			set_source_hex(cr, accent, 0.20);
-			cairo_fill_preserve(cr);
-			set_source_hex(cr, accent, 0.55);
-			cairo_set_line_width(cr, 1.0);
-			cairo_stroke(cr);
-			char glyph[8] = "!";
-			for (const char *p = ct->app[0] ? ct->app : ct->title; p && *p; p++) {
-				unsigned char gch = (unsigned char)*p;
-				if (gch > 0x20 && gch < 0x7f && isalnum(gch)) {
-					glyph[0] = (char)toupper(gch);
-					glyph[1] = 0;
-					break;
+			double tx = pad;
+			if (compact) {
+				/* Slim accent rail instead of the app badge. */
+				double bar_w = 2.5 * sc;
+				rounded_rect(cr, pad * 0.45, cy + pad, bar_w,
+					ch - pad * 2.0, bar_w * 0.5);
+				set_source_hex(cr, accent, 0.9);
+				cairo_fill(cr);
+				tx = pad + 6.0 * sc;
+			} else {
+				/* App badge: rounded accent-tinted tile with the first letter. */
+				double bx = pad;
+				double by = cy + pad;
+				double brad = 8.0 * sc;
+				rounded_rect(cr, bx, by, badge, badge, brad);
+				set_source_hex(cr, accent, 0.20);
+				cairo_fill_preserve(cr);
+				set_source_hex(cr, accent, 0.55);
+				cairo_set_line_width(cr, 1.0);
+				cairo_stroke(cr);
+				char glyph[8] = "!";
+				for (const char *p = ct->app[0] ? ct->app : ct->title; p && *p; p++) {
+					unsigned char gch = (unsigned char)*p;
+					if (gch > 0x20 && gch < 0x7f && isalnum(gch)) {
+						glyph[0] = (char)toupper(gch);
+						glyph[1] = 0;
+						break;
+					}
 				}
+				PangoLayout *bl = make_layout(cr, font, PANGO_WEIGHT_BOLD, 10.5 * sc,
+					badge, 1);
+				pango_layout_set_text(bl, glyph, -1);
+				int gw = 0, gh = 0;
+				pango_layout_get_pixel_size(bl, &gw, &gh);
+				set_source_hex(cr, accent, 1.0);
+				cairo_move_to(cr, bx + (badge - gw) / 2.0, by + (badge - gh) / 2.0);
+				pango_cairo_show_layout(cr, bl);
+				g_object_unref(bl);
+				tx = pad + badge + gap_x;
 			}
-			PangoLayout *bl = make_layout(cr, font, PANGO_WEIGHT_BOLD, 10.5 * sc,
-				badge, 1);
-			pango_layout_set_text(bl, glyph, -1);
-			int gw = 0, gh = 0;
-			pango_layout_get_pixel_size(bl, &gw, &gh);
-			set_source_hex(cr, accent, 1.0);
-			cairo_move_to(cr, bx + (badge - gw) / 2.0, by + (badge - gh) / 2.0);
-			pango_cairo_show_layout(cr, bl);
-			g_object_unref(bl);
 
-			double tx = pad + badge + gap_x;
 			double ty = cy + pad;
 			double oh = measure_layout(cr, ct->app, font, PANGO_WEIGHT_MEDIUM,
 				8.0 * sc, twidth, 1);
@@ -436,15 +465,17 @@ static void notify_ui_render(struct polaris_server *s) {
 					tx, ty, twidth, 1, s->theme.fg_dim, 0.95);
 				ty += oh + 1.0 * sc;
 			}
+			int tlines = compact ? 1 : 2;
+			int blines = compact ? 2 : 4;
 			double th = measure_layout(cr, ct->title, font, PANGO_WEIGHT_BOLD,
-				10.5 * sc, twidth, 2);
+				10.5 * sc, twidth, tlines);
 			draw_text(cr, ct->title, font, PANGO_WEIGHT_BOLD, 10.5 * sc,
-				tx, ty, twidth, 2, s->theme.fg, 1.0);
+				tx, ty, twidth, tlines, s->theme.fg, 1.0);
 			ty += th;
 			if (ct->body[0]) {
 				ty += 2.0 * sc;
 				draw_text(cr, ct->body, font, PANGO_WEIGHT_NORMAL, 9.5 * sc,
-					tx, ty, twidth, 4, s->theme.fg_dim, 1.0);
+					tx, ty, twidth, blines, s->theme.fg_dim, 1.0);
 			}
 			ui->ids[i] = (uint64_t)ids[i];
 			ui->card_y[i] = cy;
@@ -482,12 +513,14 @@ static void notify_ui_render(struct polaris_server *s) {
 		if (!found)
 			has_new = true;
 	}
+	ui->slide_x = pos_left ? -NOTIF_SLIDE_PX * sc : (pos_bottom ? 0.0 : NOTIF_SLIDE_PX * sc);
+	ui->slide_y = pos_bottom ? NOTIF_SLIDE_PX * sc : 0.0;
 	if (s->config.animations && has_new && ui->anim_timer) {
 		ui->animating = true;
 		ui->anim_start_ms = mono_ms();
 		wlr_scene_buffer_set_opacity(ui->buffer, 0.0f);
 		wlr_scene_node_set_position(&ui->buffer->node,
-			(int)round(x) + (int)lround(NOTIF_SLIDE_PX * sc), (int)round(y));
+			(int)round(x + ui->slide_x), (int)round(y + ui->slide_y));
 		wl_event_source_timer_update(ui->anim_timer, 16);
 	} else {
 		ui->animating = false;
@@ -536,10 +569,11 @@ void notifications_ui_sync(struct polaris_server *s) {
 void notifications_ui_apply_config(struct polaris_server *s) {
 	if (!s)
 		return;
-	if (s->config.notifications_dnd) {
+	if (s->config.notifications_dnd || strcmp(s->config.notifications_urgency, "all") != 0) {
 		for (int i = 0; i < s->notification_count; i++) {
 			struct polaris_notification *n = &s->notifications[i];
-			if (n->popup) {
+			if (n->popup && (s->config.notifications_dnd ||
+					!pconfig_notification_shown(&s->config, n->urgency))) {
 				n->popup = false;
 				n->popup_deadline_ms = 0;
 				notifications_emit_closed(s, n->id, 2);

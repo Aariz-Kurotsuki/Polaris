@@ -62,6 +62,9 @@ static const char *const enum_lid[] = { "ignore", "suspend", "lock" };
 static const char *const enum_night[] = { "off", "on", "auto" };
 static const char *const enum_theme[] = { "white", "black", "system" };
 static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
+static const char *const enum_notif_pos[] = { "top-right", "top-left", "bottom-right", "bottom-left" };
+static const char *const enum_notif_style[] = { "card", "compact" };
+static const char *const enum_notif_urgency[] = { "all", "normal", "critical" };
 #define S_TCARDS 3
 static const char *const theme_card_ids[S_TCARDS] = { "white", "black", "system" };
 static const char *const theme_card_labels[S_TCARDS] = { "White", "Black", "System (default)" };
@@ -122,6 +125,10 @@ static const struct srow rows_apps[] = {
 };
 static const struct srow rows_services[] = {
 	{ "Do not disturb", "notifications_dnd", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Notification timeout (s)", "notifications_timeout", K_INT, 0, 60, 1, NULL, 0 },
+	{ "Notification position", "notifications_position", K_ENUM, 0, 0, 1, enum_notif_pos, 4 },
+	{ "Notification style", "notifications_style", K_ENUM, 0, 0, 1, enum_notif_style, 2 },
+	{ "Show by urgency", "notifications_urgency", K_ENUM, 0, 0, 1, enum_notif_urgency, 3 },
 	{ "Clear notifications", "notifications-clear", K_IPC, 0, 0, 0, NULL, 0 },
 	{ "Show clipboard history", "clipboard-view", K_IPC, 0, 0, 0, NULL, 0 },
 	{ "Clear clipboard history", "clipboard-clear", K_IPC, 0, 0, 0, NULL, 0 },

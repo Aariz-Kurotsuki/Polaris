@@ -68,6 +68,10 @@ void pconfig_defaults(struct pconfig *c) {
 	c->idle_timeout = 0;
 	copy_str(c->lid_action, sizeof(c->lid_action), "ignore");
 	c->notifications_dnd = false;
+	c->notifications_timeout = 5;
+	copy_str(c->notifications_position, sizeof(c->notifications_position), "top-right");
+	copy_str(c->notifications_style, sizeof(c->notifications_style), "card");
+	copy_str(c->notifications_urgency, sizeof(c->notifications_urgency), "all");
 	c->glass = true;
 	c->animations = true;
 	copy_str(c->night_light, sizeof(c->night_light), "off");
@@ -98,6 +102,16 @@ bool pconfig_parse_time(const char *spec, int *minutes_out) {
 		return false;
 	if (minutes_out)
 		*minutes_out = hh * 60 + mm;
+	return true;
+}
+
+bool pconfig_notification_shown(const struct pconfig *c, int urgency) {
+	if (!c)
+		return true;
+	if (strcmp(c->notifications_urgency, "critical") == 0)
+		return urgency >= 2;
+	if (strcmp(c->notifications_urgency, "normal") == 0)
+		return urgency >= 1;
 	return true;
 }
 
@@ -385,6 +399,33 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		}
 	} else if (strcmp(key, "notifications_dnd") == 0) {
 		c->notifications_dnd = parse_bool(value, c->notifications_dnd);
+	} else if (strcmp(key, "notifications_timeout") == 0) {
+		c->notifications_timeout = parse_int(value, c->notifications_timeout, 0, 60);
+	} else if (strcmp(key, "notifications_position") == 0) {
+		if (one_of(value, "top-right", "top-left", "bottom-right")) {
+			copy_str(c->notifications_position, sizeof(c->notifications_position), value);
+			for (char *p = c->notifications_position; *p; p++) *p = (char)tolower((unsigned char)*p);
+		} else if (strcasecmp(value, "bottom-left") == 0) {
+			copy_str(c->notifications_position, sizeof(c->notifications_position), "bottom-left");
+		} else {
+			LOG_WARN("config: invalid notifications_position '%s' (top-right|top-left|bottom-right|bottom-left)", value);
+			return false;
+		}
+	} else if (strcmp(key, "notifications_style") == 0) {
+		if (one_of(value, "card", "compact", NULL))
+			copy_str(c->notifications_style, sizeof(c->notifications_style), strcasecmp(value, "compact") == 0 ? "compact" : "card");
+		else {
+			LOG_WARN("config: invalid notifications_style '%s' (card|compact)", value);
+			return false;
+		}
+	} else if (strcmp(key, "notifications_urgency") == 0) {
+		if (one_of(value, "all", "normal", "critical")) {
+			copy_str(c->notifications_urgency, sizeof(c->notifications_urgency), value);
+			for (char *p = c->notifications_urgency; *p; p++) *p = (char)tolower((unsigned char)*p);
+		} else {
+			LOG_WARN("config: invalid notifications_urgency '%s' (all|normal|critical)", value);
+			return false;
+		}
 	} else if (strcmp(key, "glass") == 0) {
 		c->glass = parse_bool(value, c->glass);
 	} else if (strcmp(key, "animations") == 0) {
@@ -489,6 +530,10 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "idle_timeout") == 0) snprintf(out, cap, "%d", c->idle_timeout);
 	else if (strcmp(key, "lid_action") == 0) copy_str(out, cap, c->lid_action);
 	else if (strcmp(key, "notifications_dnd") == 0) copy_str(out, cap, c->notifications_dnd ? "on" : "off");
+	else if (strcmp(key, "notifications_timeout") == 0) snprintf(out, cap, "%d", c->notifications_timeout);
+	else if (strcmp(key, "notifications_position") == 0) copy_str(out, cap, c->notifications_position);
+	else if (strcmp(key, "notifications_style") == 0) copy_str(out, cap, c->notifications_style);
+	else if (strcmp(key, "notifications_urgency") == 0) copy_str(out, cap, c->notifications_urgency);
 	else if (strcmp(key, "glass") == 0) copy_str(out, cap, c->glass ? "on" : "off");
 	else if (strcmp(key, "animations") == 0) copy_str(out, cap, c->animations ? "on" : "off");
 	else if (strcmp(key, "night_light") == 0) copy_str(out, cap, c->night_light);

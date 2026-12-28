@@ -1321,3 +1321,27 @@
   - **UNVERIFIED:** real-session hover smoothness/tooltips by hand, real PipeWire volume
     probe in the bar, real installed icon theme behaviour beyond headless lookups, and
     `src/panel/main.c` still uses synchronous volume capture (follow-up).
+
+- **Notification settings: timeout, position, style, urgency (2026-12-29, verified headless)**:
+  - `src/common/config.{c,h}`: added `notifications_timeout` (seconds, 0..60, default 5,
+    0 = stay open), `notifications_position` (`top-right` default, `top-left`,
+    `bottom-right`, `bottom-left`), `notifications_style` (`card` default, `compact`),
+    `notifications_urgency` (`all` default, `normal` = urgency >= 1, `critical` = 2),
+    with validation/normalisation, `pconfig_format_value` and `pconfig_notification_shown()`.
+    `tests/test_config.c` covers defaults, clamping, case-normalised enums, invalid values
+    and the urgency predicate; `make -j1 test` ALL TESTS PASSED.
+  - `src/compositor/services.c`: `services_notify_ex()` uses the configured timeout when
+    the sender passes -1 and skips popups filtered by `notifications_urgency`, while still
+    keeping the history entry. `src/compositor/notify.c`: corner anchoring with clamping,
+    compact layout (narrower card, accent rail, 1-line title, 2-line body), directional
+    slide-in (from left/right/bottom), render-side urgency filter, and
+    `notifications_ui_apply_config()` closes popups that DND or the urgency filter now hide.
+  - `src/settings/main.c`: Services page rows for timeout (step 1), position/style/urgency
+    enums.
+  - Headless `/tmp/opencode/notif.sh` + inspected crops: card top-right, compact at
+    bottom-left and bottom-right above/below the bar, `notifications_urgency = critical`
+    hides a normal popup (history still lists it), and `notifications_timeout = 1` removes
+    the popup between screenshots.
+  - Docs updated (user guide notifications section/Settings table/config table, keybinds).
+  - **UNVERIFIED:** real D-Bus urgency values from desktop apps, multi-monitor corner
+    placement, bottom-left/right slide feel by hand.

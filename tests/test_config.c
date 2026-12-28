@@ -85,6 +85,44 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&c2, "palette", "") == false);
 	CHECK_STR(c2.palette, "bloom");
 
+	/* Notification appearance settings: defaults, validation, formatting. */
+	struct pconfig nc;
+	pconfig_defaults(&nc);
+	CHECK(nc.notifications_timeout == 5);
+	CHECK_STR(nc.notifications_position, "top-right");
+	CHECK_STR(nc.notifications_style, "card");
+	CHECK_STR(nc.notifications_urgency, "all");
+	CHECK(pconfig_notification_shown(&nc, 0));
+	CHECK(pconfig_apply_kv(&nc, "notifications_timeout", "12"));
+	CHECK(nc.notifications_timeout == 12);
+	CHECK(pconfig_apply_kv(&nc, "notifications_timeout", "99"));
+	CHECK(nc.notifications_timeout == 60);
+	CHECK(pconfig_apply_kv(&nc, "notifications_timeout", "0"));
+	CHECK(nc.notifications_timeout == 0);
+	CHECK(pconfig_apply_kv(&nc, "notifications_position", "Bottom-Left"));
+	CHECK_STR(nc.notifications_position, "bottom-left");
+	CHECK(pconfig_apply_kv(&nc, "notifications_position", "middle") == false);
+	CHECK_STR(nc.notifications_position, "bottom-left");
+	CHECK(pconfig_apply_kv(&nc, "notifications_style", "Compact"));
+	CHECK_STR(nc.notifications_style, "compact");
+	CHECK(pconfig_apply_kv(&nc, "notifications_style", "fancy") == false);
+	CHECK_STR(nc.notifications_style, "compact");
+	CHECK(pconfig_apply_kv(&nc, "notifications_urgency", "normal"));
+	CHECK_STR(nc.notifications_urgency, "normal");
+	CHECK(!pconfig_notification_shown(&nc, 0));
+	CHECK(pconfig_notification_shown(&nc, 1));
+	CHECK(pconfig_notification_shown(&nc, 2));
+	CHECK(pconfig_apply_kv(&nc, "notifications_urgency", "critical"));
+	CHECK(!pconfig_notification_shown(&nc, 1));
+	CHECK(pconfig_notification_shown(&nc, 2));
+	CHECK(pconfig_apply_kv(&nc, "notifications_urgency", "loud") == false);
+	CHECK_STR(nc.notifications_urgency, "critical");
+	pbuf[0] = 0;
+	CHECK(pconfig_format_value(&nc, "notifications_timeout", pbuf, sizeof(pbuf)) && strcmp(pbuf, "0") == 0);
+	CHECK(pconfig_format_value(&nc, "notifications_position", pbuf, sizeof(pbuf)) && strcmp(pbuf, "bottom-left") == 0);
+	CHECK(pconfig_format_value(&nc, "notifications_style", pbuf, sizeof(pbuf)) && strcmp(pbuf, "compact") == 0);
+	CHECK(pconfig_format_value(&nc, "notifications_urgency", pbuf, sizeof(pbuf)) && strcmp(pbuf, "critical") == 0);
+
 	/* Empty and garbage files never crash and keep defaults. */
 	CHECK(write_file_atomic_str(path, ""));
 	CHECK(pconfig_load(&c, path) == true);

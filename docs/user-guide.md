@@ -235,7 +235,7 @@ sidebar switches between nine pages and the search box at the top filters every 
 | Input | natural scroll, tap-to-click, `keyboard_layout`, key repeat rate/delay |
 | Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
 | Apps | `pinned`, `autostart`, `terminal`, `default_browser`, `default_file_manager`, `default_editor` |
-| Services (alias Notifications) | do not disturb, clear notifications, clipboard history view/clear, screenshot, screenshot area |
+| Services (alias Notifications) | do not disturb, notification timeout/position/style/urgency, clear notifications, clipboard history view/clear, screenshot, screenshot area |
 | Night light | `night_light` mode, temperature, from/to schedule + live status line |
 | System | `idle_timeout`, `lid_action`, log out, suspend, reboot, power off |
 
@@ -350,10 +350,18 @@ running (when the name is free), so `notify-send` and desktop apps work. It supp
 `GetCapabilities` (body only), `GetServerInformation`, `Notify`, `CloseNotification` and
 emits `NotificationClosed`.
 
-- New notifications appear as up to three stacked glass cards at the top right of the
-  work area (rounded accent badge with the first letter, app name, title, body, urgency
-  accent, soft shadow; new cards slide in when animations are on). Sender expiry defaults to 5 seconds when
-  unspecified and is capped at 60 seconds; `0` keeps a card open until dismissed.
+- New notifications appear as up to three stacked glass cards in the corner chosen by
+  `notifications_position` (`top-right` default, `top-left`, `bottom-right`,
+  `bottom-left`). The default `notifications_style = card` has a rounded accent badge with
+  the first letter, app name, title and body; `compact` is a narrower card with a slim
+  accent rail and shorter text. Urgency level 2 uses the urgent accent; new cards slide in
+  from their edge when animations are on.
+- Sender expiry is capped at 60 seconds. When a sender does not specify a timeout,
+  `notifications_timeout` applies (seconds, default `5`; `0` keeps the card open until
+  dismissed). Apps that send their own timeout keep it.
+- `notifications_urgency` filters popups: `all` (default), `normal` (skip low-urgency
+  notification popups) or `critical` (only urgency-2 popups). Filtered notifications still
+  enter history and are not sent a closed signal until dismissed.
 - Click a card to dismiss just that popup; its history entry stays. `Esc`/outside clicks
   do not dismiss popups.
 - History keeps the last 8 notifications in memory (`state.json` records timestamps, app,
@@ -575,6 +583,10 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `animations` | `on` | short menu fade, notification slide and OSD fade; `off` = instant |
 | `font` | `Sans 10` | UI font family and size |
 | `notifications_dnd` | `off` | do not disturb |
+| `notifications_timeout` | `5` | popup seconds when the sender gives no timeout (0–60; 0 = stay until dismissed) |
+| `notifications_position` | `top-right` | `top-right`, `top-left`, `bottom-right` or `bottom-left` |
+| `notifications_style` | `card` | `card` (badge, full text) or `compact` (narrower card, accent rail) |
+| `notifications_urgency` | `all` | popup filter: `all`, `normal` (hide low) or `critical` (urgency 2 only) |
 | `night_light` | `off` | `off`, `on` or `auto` (scheduled warm tint) |
 | `night_light_temp` | `3500` | Kelvin 1500–6500 (lower is warmer; 6500 neutral) |
 | `night_light_from` / `night_light_to` | `19:00` / `07:00` | `HH:MM` `auto` window; may wrap midnight |

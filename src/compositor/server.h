@@ -231,6 +231,7 @@ struct notification_ui {
 	uint64_t ids[3];
 	double card_y[3];
 	double card_h[3];
+	double slide_x, slide_y;
 };
 
 /* Wallpaper + glass backdrop cache (look.c). */

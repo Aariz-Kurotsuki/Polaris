@@ -44,6 +44,10 @@ struct pconfig {
 	int idle_timeout;
 	char lid_action[16];
 	bool notifications_dnd;
+	int notifications_timeout;          /* seconds, 0 = never, 5 default */
+	char notifications_position[16];    /* top-right | top-left | bottom-right | bottom-left */
+	char notifications_style[16];       /* card | compact */
+	char notifications_urgency[16];     /* all | normal | critical */
 	/* Look: blurred-wallpaper glass cards and short UI animations (both on by default). */
 	bool glass;
 	bool animations;
@@ -75,6 +79,9 @@ bool pconfig_parse_time(const char *spec, int *minutes_out);
 /* Auto-schedule helpers. from/to/now are minutes since midnight (0..1439).
  * The window wraps midnight when from > to; from == to never activates. */
 bool pconfig_night_active(int from_min, int to_min, int now_min);
+/* Whether a notification popup of this urgency (0 low, 1 normal, 2 critical)
+ * should be shown under notifications_urgency. */
+bool pconfig_notification_shown(const struct pconfig *c, int urgency);
 /* Seconds from now (now_min:now_sec) until the next schedule boundary, or -1
  * when there is no boundary (from == to). Always >= 1. */
 int pconfig_night_next_change(int from_min, int to_min, int now_min, int now_sec);

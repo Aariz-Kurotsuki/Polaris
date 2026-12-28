@@ -97,10 +97,10 @@ uint64_t services_notify_ex(struct polaris_server *s, const char *app, const cha
 	}
 	n->popup = false;
 	n->popup_deadline_ms = 0;
-	if (!s->config.notifications_dnd) {
+	if (!s->config.notifications_dnd && pconfig_notification_shown(&s->config, n->urgency)) {
 		int timeout = expire_timeout_ms;
 		if (timeout < 0)
-			timeout = 5000;
+			timeout = s->config.notifications_timeout * 1000;
 		if (timeout > 60000)
 			timeout = 60000;
 		n->popup = true;

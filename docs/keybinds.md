@@ -142,6 +142,10 @@ scheduled outside the `polaris-clock` process.
 | `idle_timeout` | `0` | idle seconds before `state.json` reports `"idle": true`; any input clears it (0 = off) |
 | `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (disabled, logged) when the lid closes |
 | `notifications_dnd` | `off` | do not disturb: new notifications stay in history but show no popup; turning it on also hides open popups |
+| `notifications_timeout` | `5` | popup seconds when the sender gives no timeout, clamped to 0–60 (`0` = stay open) |
+| `notifications_position` | `top-right` | `top-right`, `top-left`, `bottom-right`, `bottom-left` |
+| `notifications_style` | `card` | `card` (badge and full text) or `compact` (narrower card with accent rail) |
+| `notifications_urgency` | `all` | which popups appear: `all`, `normal` (urgency ≥ 1) or `critical` (urgency 2 only) |
 | `night_light` | `off` | `off`, `on` (always) or `auto` (between from and to) |
 | `night_light_temp` | `3500` | colour temperature in Kelvin, clamped to 1500–6500 (lower is warmer; 6500 is neutral) |
 | `night_light_from` | `19:00` | start of the `auto` window, `HH:MM` local time (normalized to two-digit hour) |
