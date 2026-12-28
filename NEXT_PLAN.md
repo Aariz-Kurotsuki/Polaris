@@ -84,8 +84,8 @@ HOME/XDG under /tmp, then committed and pushed.
    `--alarm`, `--timer`, `--timer-run`, `--ring-now`, `--no-window`; pure `clockcore`
    module with `tests/test_clock`. Loaded-host-safe alarm window check; **no system
    timers/alarms of any kind**. Unit tests ALL PASSED; `/tmp/polaris/test-clock.sh`
-   PASS=115 FAIL=0; screenshots inspected light+dark; bench compositor PSS 18.3 MB,
-   idle CPU 0.000%.
+   PASS=115 FAIL=0; screenshots inspected light+dark; bench compositor PSS 18.3 MB, total
+   37.3 MB with launcher, idle CPU 0.000%.
 7. **Phase H — constellation mesh and sync** — status mesh across ATLAS apps and sync with
    them.
 8. ~~**User docs**~~ — DONE: `docs/user-guide.md` added and README/docs/keybinds/dependencies/

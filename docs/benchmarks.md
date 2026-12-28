@@ -217,8 +217,8 @@ HDD constraint so 60 client cycles instead of 500):
 | Memory after 60 open/close | near start | compositor 18.3 MB, bar 8.8 MB, desktop 3.1 MB (total 30.3 MB) |
 | Unit tests | all pass | ALL TESTS PASSED (including new `test_clock`) |
 
-The clock is an on-demand client process (about 12 MB while open) that exits on Esc or
-Ctrl+Q. It adds no compositor work at idle: when not visible it does not run, and when
+The clock is an on-demand client process that exits on Esc or Ctrl+Q; it was not
+running during this bench, so its memory is not included in the table above. It adds no compositor work at idle: when not visible it does not run, and when
 open it wakes once per second (100 ms while a timer runs, 40 ms on a running stopwatch,
 80 ms while ringing). `clockcore` is part of the existing static common library; no new
 dependency was added.
