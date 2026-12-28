@@ -630,3 +630,42 @@
   (`us(intl)` style) or per-device layout groups, Settings UI list editor (Settings still
   offers the single-layout enum), nested Wayland session, ASan/UBSan on this change
   (skipped to keep disk/CPU load low per user request; prior ASan unit suite passed).
+
+- **Round 2 Phase C6 — panel Wi-Fi/Bluetooth/power-mode toggle cards (verified)**:
+  `polaris-panel --mode quicksettings` now has a row of three toggle cards between the
+  status tiles and the quick action buttons (panel height 368→420 × `ui_scale`):
+  **Wi-Fi** (`nmcli radio wifi` read; toggle `nmcli radio wifi on|off`; shows the
+  active SSID from `nmcli -t -f ACTIVE,SSID dev wifi` with terse escaping unescaped),
+  **Bluetooth** (`bluetoothctl show` `Powered:`; toggle `bluetoothctl power on|off`;
+  ANSI escapes stripped) and **Power mode** (`powerprofilesctl list` parsed for the
+  active `* name:` and available profiles, `get` fallback; clicking cycles to the next
+  profile with `powerprofilesctl set <name>`; single-profile fallback reports "Only one
+  power mode available"). Active cards use the accent border + selection tint; icons
+  (Wi-Fi arcs, Bluetooth rune, power gauge whose needle follows the profile) are drawn
+  with cairo (no new library/theme dependency). All tool calls go through new
+  `run_cmd()` → `pui_run_capture` with `env LC_ALL=C` (no shell) and 1.5–3 s
+  timeouts; failures keep the previous state and show a footer message; missing tools
+  show `Unavailable` and clicking explains what is missing. Status is refreshed once
+  before the first frame, after each action and every 30 s only while the quick-settings
+  panel stays open (calendar mode spawns nothing). No compositor/config/IPC/state changes
+  and no shared headers touched (only `src/panel/main.c` rebuilt incrementally).
+  Docs updated: README, `docs/user-guide.md` (quick settings + troubleshooting),
+  `docs/architecture.md` (panel geometry/toggle polling), `docs/dependencies.md`
+  (optional runtime CLIs).
+  Verified: incremental `make -j1` clean `-Werror`; `make test` ALL TESTS PASSED;
+  new `/tmp/polaris/test-quick.sh` (sandboxed headless, fake `nmcli`/`bluetoothctl`/
+  `powerprofilesctl` first in PATH with call log/state files, real hardware never
+  touched) PASS=61 FAIL=0: initial read-only refresh (1 call each, no toggle calls, no
+  extra calls for 2.2 s), Wi-Fi toggle on/off via clicks with SSID + footer messages
+  (OCR, text normalized for OCR hyphen/space errors), Wi-Fi failure path, Bluetooth
+  on/off + failure, power profile cycle balanced→performance→power-saver→balanced +
+  failure, all three `Unavailable` cards + click messages with no toggle calls, list
+  failure fallback to `get` (single profile message, no `set` call), calendar mode
+  spawns zero toggle tools, clean shutdown rc=0, no sanitizer/assert/segmentation lines.
+  Screenshot visually inspected: cards aligned, no clipping, icons crisp.
+  NOT verified: real NetworkManager/BlueZ/power-profiles-daemon and physical
+  Wi-Fi/Bluetooth adapters (fake tools only, per safety rules); connected Bluetooth
+  device names; `ui_scale` > 1 or multi-monitor screenshots (layout is scale-driven
+  like the rest of the panel); nested Wayland session; ASan/UBSan on this change (skipped
+  to keep disk/CPU load low per user request; no compositor/shared code changed); light
+  bench not re-run (compositor idle path untouched; panel only spawns tools while open).

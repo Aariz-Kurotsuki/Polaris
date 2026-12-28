@@ -167,6 +167,13 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   State carries `keyboard_layout`, `keyboard_layout_index` (1-based),
   `keyboard_layout_count` and `keyboard_layouts`; reloads keep the active layout when
   still present and clamp otherwise.
+- **Quick settings toggles** — the panel's Wi-Fi, Bluetooth and Power mode cards run
+  `nmcli radio wifi on|off`, `bluetoothctl power on|off` and
+  `powerprofilesctl set <profile>` (cycling available profiles). State is read when the
+  panel opens, right after an action and at most every 30 s while it stays open, always
+  in the C locale with hard timeouts, so no daemon or polling is added. Missing tools,
+  no adapter or a failing command show `Unavailable` or an error message in the footer
+  and never crash the panel; an enabled Wi-Fi card shows the connected SSID.
 - **Idle** — `idle_timeout = seconds` (0 = off). After that many seconds without input
   the compositor sets `"idle": true` in `state.json` (and `false` again on activity or
   when disabled with `idle_timeout = 0`).

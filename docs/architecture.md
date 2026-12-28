@@ -180,11 +180,21 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 `polaris-panel --mode quicksettings|calendar` is a borderless popup card placed at the
 bottom-right (or top-right for a top bar) of the work area on the overlay layer:
 
-- Quick settings: header with date/time, three live tiles (Volume from wpctl/pactl, Network
-  from sysfs, Battery from sysfs — refreshed every 5 s), quick buttons Show desktop, Calendar,
+- Quick settings (380x420 * ui_scale): header with date/time, three live tiles (Volume
+  from wpctl/pactl, Network from sysfs, Battery from sysfs — refreshed every 5 s), three
+  toggle cards (Wi-Fi via `nmcli radio wifi` / `nmcli -t -f ACTIVE,SSID dev wifi`,
+  Bluetooth via `bluetoothctl show`, Power mode via `powerprofilesctl list` with a
+  `get` fallback, cycling the listed profiles), quick buttons Show desktop, Calendar,
   Settings, and four power buttons (Log out, Suspend, Reboot, Power off) that arm on first
   click and dispatch `power <action> --yes` only on a second consecutive click within 5 s
   (any other button or outside click disarms; `Esc` closes).
+- Toggle cards are only polled in quick-settings mode: once before the first frame, after
+  each toggle action and every 30 s while the panel stays open (calendar mode spawns
+  nothing). Each call goes through `pui_run_capture` with `env LC_ALL=C` (no shell) and
+  a 1.5–3 s timeout; the parsers tolerate missing tools, empty output, ANSI escapes from
+  `bluetoothctl` and terse-mode escaping in SSIDs. Active cards get an accent border and
+  tinted background; icons (Wi-Fi arcs, Bluetooth rune, power gauge) are drawn with cairo,
+  so no icon library or theme is needed.
 - Calendar: month title + live `HH:MM`, `<` / Today / `>` navigation, Monday-first 6-week
   grid with today highlighted, and footer buttons to switch to Quick settings or open Settings.
 - `panel quicksettings` and `panel calendar` toggle closed when the same mode is already

@@ -45,7 +45,12 @@ stays free of librsvg.
 
 Runtime helpers (optional, detected): `foot` (default terminal), `Xwayland` (X11 apps),
 an audio tool (`wpctl` with `pactl` fallback for media keys; the bar's widget shows what it
-can find) and `loginctl`/`systemctl` for power actions. Brightness uses
+can find), `nmcli` (NetworkManager), `bluetoothctl` (BlueZ) and `powerprofilesctl`
+(power-profiles-daemon) for the panel's Wi-Fi/Bluetooth/power-mode toggle cards, and
+`loginctl`/`systemctl` for power actions. The panel spawns those three only when the
+quick-settings panel opens, after a click, or every 30 s while it stays open; each run
+uses `env LC_ALL=C` without a shell and a hard timeout, and a missing tool just shows
+`Unavailable`. Brightness uses
 `/sys/class/backlight` for reading and logind `Session.SetBrightness` over sd-bus for
 writing without root (sysfs fallback only when writable). No new dependency was added for
 Phase C3, and the audio tools are optional runtime helpers: a missing tool or device is

@@ -21,6 +21,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #define P_MAX_BTNS 16
+#define PANEL_PI 3.14159265358979323846
 
 enum {
 	PB_NONE = 0,
@@ -32,6 +33,9 @@ enum {
 	PB_PREV,
 	PB_NEXT,
 	PB_TODAY,
+	PB_WIFI,
+	PB_BT,
+	PB_POWERPROF,
 };
 
 struct panel_btn {
@@ -77,6 +81,20 @@ struct panel_state {
 	bool net_up;
 	bool net_known;
 	int64_t next_status_at;
+
+	/* Wi-Fi, Bluetooth and power-profile toggles. Backed by nmcli,
+	 * bluetoothctl and powerprofilesctl; refreshed lazily (on open, after
+	 * an action and every 30 s) so the panel stays light. */
+	bool wifi_known;
+	bool wifi_enabled;
+	char wifi_ssid[64];
+	bool bt_known;
+	bool bt_enabled;
+	bool pp_known;
+	char pp_cur[24];
+	char pp_list[3][24];
+	int pp_count;
+	int64_t next_toggle_at;
 
 	/* Buttons of the last painted frame. */
 	struct panel_btn btns[P_MAX_BTNS];
@@ -285,6 +303,167 @@ static void refresh_status(struct panel_state *st) {
 	refresh_network(st);
 }
 
+/* ------------------------------------------------------------------ toggles */
+
+/* Runs a tool with a fixed C locale (so output is parseable regardless of the
+ * user's locale), no shell and a hard timeout. */
+static bool run_cmd(char *out, size_t cap, int timeout_ms, const char *prog, ...) {
+	char *argv[16];
+	int n = 0;
+	argv[n++] = "env";
+	argv[n++] = "LC_ALL=C";
+	argv[n++] = (char *)prog;
+	va_list ap;
+	va_start(ap, prog);
+	const char *a;
+	while (n < 15 && (a = va_arg(ap, const char *)) != NULL)
+		argv[n++] = (char *)a;
+	va_end(ap);
+	argv[n] = NULL;
+	return pui_run_capture(argv, out, cap, timeout_ms);
+}
+
+/* Strips ANSI CSI escape sequences in place (bluetoothctl colours its output
+ * even on a pipe in some versions). */
+static void strip_ansi(char *s) {
+	char *w = s;
+	for (char *p = s; *p; p++) {
+		if (*p == 0x1b && p[1] == '[') {
+			p += 2;
+			while (*p && !((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')))
+				p++;
+			if (!*p)
+				break;
+		} else {
+			*w++ = *p;
+		}
+	}
+	*w = 0;
+}
+
+static void refresh_wifi(struct panel_state *st) {
+	st->wifi_known = false;
+	st->wifi_enabled = false;
+	st->wifi_ssid[0] = 0;
+	char out[1024];
+	if (!run_cmd(out, sizeof(out), 1500, "nmcli", "radio", "wifi", NULL))
+		return;
+	if (strcmp(out, "enabled") == 0) {
+		st->wifi_known = true;
+		st->wifi_enabled = true;
+	} else if (strcmp(out, "disabled") == 0) {
+		st->wifi_known = true;
+		return;
+	} else {
+		return;
+	}
+	/* Terse output: "yes:<ssid>" for the active network (':' and '\\' escaped). */
+	char nets[2048];
+	if (!run_cmd(nets, sizeof(nets), 1500, "nmcli", "-t", "-f", "ACTIVE,SSID",
+			"dev", "wifi", NULL))
+		return;
+	char *save = NULL;
+	for (char *line = strtok_r(nets, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+		if (strncmp(line, "yes:", 4) != 0)
+			continue;
+		size_t j = 0;
+		for (const char *p = line + 4; *p && j + 1 < sizeof(st->wifi_ssid); p++) {
+			if (*p == '\\' && p[1])
+				p++;
+			st->wifi_ssid[j++] = *p;
+		}
+		st->wifi_ssid[j] = 0;
+		break;
+	}
+}
+
+static void refresh_bluetooth(struct panel_state *st) {
+	st->bt_known = false;
+	st->bt_enabled = false;
+	char out[4096];
+	if (!run_cmd(out, sizeof(out), 1500, "bluetoothctl", "show", NULL))
+		return;
+	strip_ansi(out);
+	char *save = NULL;
+	for (char *line = strtok_r(out, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+		while (*line == ' ' || *line == '\t')
+			line++;
+		if (strncmp(line, "Powered:", 8) != 0)
+			continue;
+		char *v = line + 8;
+		while (*v == ' ' || *v == '\t')
+			v++;
+		st->bt_known = true;
+		st->bt_enabled = strncmp(v, "yes", 3) == 0;
+		break;
+	}
+}
+
+static void refresh_powerprof(struct panel_state *st) {
+	st->pp_known = false;
+	st->pp_cur[0] = 0;
+	st->pp_count = 0;
+	char out[2048];
+	if (run_cmd(out, sizeof(out), 1500, "powerprofilesctl", "list", NULL)) {
+		char *save = NULL;
+		for (char *line = strtok_r(out, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+			while (*line == ' ' || *line == '\t')
+				line++;
+			bool active = false;
+			if (line[0] == '*') {
+				active = true;
+				line++;
+				while (*line == ' ' || *line == '\t')
+					line++;
+			}
+			char name[24];
+			size_t j = 0;
+			bool ok = true;
+			const char *p = line;
+			for (; *p && *p != ':'; p++) {
+				if (!((*p >= 'a' && *p <= 'z') || *p == '-') || j + 1 >= sizeof(name)) {
+					ok = false;
+					break;
+				}
+				name[j++] = *p;
+			}
+			name[j] = 0;
+			if (!ok || j == 0 || *p != ':')
+				continue;
+			if (st->pp_count < 3)
+				snprintf(st->pp_list[st->pp_count++], sizeof(st->pp_list[0]), "%s", name);
+			if (active)
+				snprintf(st->pp_cur, sizeof(st->pp_cur), "%s", name);
+		}
+	}
+	if (st->pp_count == 0) {
+		/* Older power-profiles-daemon without "list": fall back to "get". */
+		char cur[64];
+		if (run_cmd(cur, sizeof(cur), 1200, "powerprofilesctl", "get", NULL) && cur[0]) {
+			snprintf(st->pp_cur, sizeof(st->pp_cur), "%.23s", cur);
+			snprintf(st->pp_list[0], sizeof(st->pp_list[0]), "%.23s", cur);
+			st->pp_count = 1;
+		}
+	}
+	st->pp_known = st->pp_count > 0 && st->pp_cur[0] != 0;
+}
+
+static void refresh_toggles(struct panel_state *st) {
+	refresh_wifi(st);
+	refresh_bluetooth(st);
+	refresh_powerprof(st);
+}
+
+static const char *power_profile_label(const char *id) {
+	if (strcmp(id, "power-saver") == 0)
+		return "Power saver";
+	if (strcmp(id, "balanced") == 0)
+		return "Balanced";
+	if (strcmp(id, "performance") == 0)
+		return "Performance";
+	return id;
+}
+
 /* ------------------------------------------------------------------ drawing */
 
 static void add_button(struct panel_state *st, int kind, int arg,
@@ -355,6 +534,81 @@ static void draw_tile(cairo_t *cr, const struct panel_state *st, const char *fon
 		st->theme.fg, 0, true);
 	pui_draw_text(cr, font, sc * 0.8, sub, x + pad, y + h - 26.0 * sc, w - 2.0 * pad, 18.0 * sc,
 		st->theme.fg_dim, 0, true);
+}
+
+/* Small vector glyphs for the toggle cards: Wi-Fi arcs, Bluetooth rune and a
+ * power-profile gauge whose needle moves from power saver to performance. */
+static void draw_toggle_icon(cairo_t *cr, double cx, double cy, double s, uint32_t color,
+		int icon, int pp_idx) {
+	double r, g, b, a;
+	ptheme_rgba(color, &r, &g, &b, &a);
+	cairo_set_source_rgba(cr, r, g, b, a);
+	cairo_set_line_width(cr, 1.5);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	if (icon == 0) {
+		double by = cy + s * 0.38;
+		cairo_arc(cr, cx, by, s * 0.11, 0, 2.0 * PANEL_PI);
+		cairo_fill(cr);
+		for (int i = 0; i < 2; i++) {
+			cairo_new_path(cr);
+			cairo_arc(cr, cx, by, s * (0.42 + 0.24 * i), -PANEL_PI * 0.75, -PANEL_PI * 0.25);
+			cairo_stroke(cr);
+		}
+	} else if (icon == 1) {
+		double h = s * 0.5, w = s * 0.3;
+		cairo_move_to(cr, cx, cy - h);
+		cairo_line_to(cr, cx, cy + h);
+		cairo_stroke(cr);
+		cairo_move_to(cr, cx - w, cy - h * 0.5);
+		cairo_line_to(cr, cx + w, cy + h * 0.5);
+		cairo_line_to(cr, cx, cy + h);
+		cairo_line_to(cr, cx, cy - h);
+		cairo_line_to(cr, cx + w, cy - h * 0.5);
+		cairo_stroke(cr);
+	} else {
+		double gy = cy + s * 0.2;
+		cairo_arc(cr, cx, gy, s * 0.46, PANEL_PI * 1.12, PANEL_PI * 1.88);
+		cairo_stroke(cr);
+		double ang = pp_idx <= 0 ? PANEL_PI * 1.2 : (pp_idx >= 2 ? PANEL_PI * 1.8 : PANEL_PI * 1.5);
+		cairo_move_to(cr, cx + cos(ang) * s * 0.08, gy + sin(ang) * s * 0.08);
+		cairo_line_to(cr, cx + cos(ang) * s * 0.36, gy + sin(ang) * s * 0.36);
+		cairo_stroke(cr);
+		cairo_arc(cr, cx, gy, s * 0.09, 0, 2.0 * PANEL_PI);
+		cairo_fill(cr);
+	}
+}
+
+static void draw_toggle_card(cairo_t *cr, const struct panel_state *st, const char *font,
+		double sc, int idx, double x, double y, double w, double h, const char *title,
+		const char *value, bool active, bool known, int icon, int pp_idx) {
+	bool hover = st->hover == idx;
+	double radius = 10.0 * sc;
+	if (active) {
+		fill_tinted(cr, st->theme.selection, hover ? 1.0 : 0.85);
+	} else {
+		double r, g, b, a;
+		ptheme_rgba(hover ? st->theme.selection : st->theme.bg_alt, &r, &g, &b, &a);
+		cairo_set_source_rgba(cr, r, g, b, a);
+	}
+	pui_rrect(cr, x, y, w, h, radius);
+	cairo_fill(cr);
+	if (active || hover)
+		pui_rgba(cr, st->theme.accent);
+	else
+		pui_rgba(cr, st->theme.border);
+	cairo_set_line_width(cr, (active || hover ? 1.5 : 1.0) * sc);
+	pui_rrect(cr, x + 0.5 * sc, y + 0.5 * sc, w - sc, h - sc, radius);
+	cairo_stroke(cr);
+	double pad = 10.0 * sc;
+	double icon_s = 12.0 * sc;
+	double tx = x + pad + icon_s * 1.45;
+	draw_toggle_icon(cr, x + pad + icon_s * 0.5, y + 15.0 * sc, icon_s,
+		active ? st->theme.accent : st->theme.fg_dim, icon, pp_idx);
+	pui_draw_text(cr, font, sc * 0.8, title, tx, y + 4.0 * sc, w - pad - (tx - x), 22.0 * sc,
+		active ? st->theme.fg : st->theme.fg_dim, 0, true);
+	pui_draw_text(cr, font, sc * 0.98, value, x + pad, y + 25.0 * sc, w - 2.0 * pad, 22.0 * sc,
+		!known ? st->theme.fg_dim : st->theme.fg, 0, true);
 }
 
 static void draw_footer(struct panel_state *st, cairo_t *cr, const char *font, double sc,
@@ -428,8 +682,49 @@ static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, i
 	}
 	draw_tile(cr, st, font, sc, pad + 2.0 * (tile_w + gap), ty, tile_w, tile_h, "Battery", vbuf, sbuf);
 
+	/* Toggle cards: Wi-Fi, Bluetooth, power mode. */
+	double oy = ty + tile_h + 10.0 * sc;
+	double oh = 52.0 * sc;
+	double ow = (inner - 2.0 * gap) / 3.0;
+	char wval[80], bval[32], pval[32];
+	if (!st->wifi_known)
+		snprintf(wval, sizeof(wval), "Unavailable");
+	else if (!st->wifi_enabled)
+		snprintf(wval, sizeof(wval), "Off");
+	else if (st->wifi_ssid[0])
+		snprintf(wval, sizeof(wval), "%s", st->wifi_ssid);
+	else
+		snprintf(wval, sizeof(wval), "On");
+	if (!st->bt_known)
+		snprintf(bval, sizeof(bval), "Unavailable");
+	else
+		snprintf(bval, sizeof(bval), "%s", st->bt_enabled ? "On" : "Off");
+	if (!st->pp_known)
+		snprintf(pval, sizeof(pval), "Unavailable");
+	else
+		snprintf(pval, sizeof(pval), "%s", power_profile_label(st->pp_cur));
+	int pp_idx = 1;
+	if (st->pp_known) {
+		if (strcmp(st->pp_cur, "power-saver") == 0)
+			pp_idx = 0;
+		else if (strcmp(st->pp_cur, "performance") == 0)
+			pp_idx = 2;
+	}
+	struct { int kind; const char *title; const char *value; bool active, known; int icon; } tog[3] = {
+		{ PB_WIFI, "Wi-Fi", wval, st->wifi_known && st->wifi_enabled, st->wifi_known, 0 },
+		{ PB_BT, "Bluetooth", bval, st->bt_known && st->bt_enabled, st->bt_known, 1 },
+		{ PB_POWERPROF, "Power mode", pval, st->pp_known, st->pp_known, 2 },
+	};
+	for (int i = 0; i < 3; i++) {
+		int idx = st->nbtns;
+		double bx = pad + i * (ow + gap);
+		add_button(st, tog[i].kind, i, bx, oy, ow, oh);
+		draw_toggle_card(cr, st, font, sc, idx, bx, oy, ow, oh, tog[i].title, tog[i].value,
+			tog[i].active, tog[i].known, tog[i].icon, pp_idx);
+	}
+
 	/* Quick action buttons. */
-	double qy = ty + tile_h + 14.0 * sc;
+	double qy = oy + oh + 12.0 * sc;
 	double qh = 42.0 * sc;
 	double qgap = 8.0 * sc;
 	double qw = (inner - 2.0 * qgap) / 3.0;
@@ -667,6 +962,76 @@ static void shift_month(struct panel_state *st, int delta) {
 	st->view_year = y;
 }
 
+static void toggle_wifi(struct panel_state *st) {
+	if (!st->wifi_known) {
+		set_msg(st, 1, "Wi-Fi unavailable (nmcli / NetworkManager)");
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	const char *arg = st->wifi_enabled ? "off" : "on";
+	char out[1024];
+	bool ok = run_cmd(out, sizeof(out), 3000, "nmcli", "radio", "wifi", arg, NULL);
+	refresh_wifi(st);
+	st->next_toggle_at = now_ms() + 30000;
+	if (ok)
+		set_msg(st, 0, st->wifi_known && st->wifi_enabled ? "Wi-Fi on" : "Wi-Fi off");
+	else
+		set_msg(st, 1, "Wi-Fi toggle failed");
+	pui_app_request_redraw(st->app);
+}
+
+static void toggle_bluetooth(struct panel_state *st) {
+	if (!st->bt_known) {
+		set_msg(st, 1, "Bluetooth unavailable (bluetoothctl / BlueZ)");
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	const char *arg = st->bt_enabled ? "off" : "on";
+	char out[1024];
+	bool ok = run_cmd(out, sizeof(out), 3000, "bluetoothctl", "power", arg, NULL);
+	refresh_bluetooth(st);
+	st->next_toggle_at = now_ms() + 30000;
+	if (ok)
+		set_msg(st, 0, st->bt_known && st->bt_enabled ? "Bluetooth on" : "Bluetooth off");
+	else
+		set_msg(st, 1, "Bluetooth toggle failed");
+	pui_app_request_redraw(st->app);
+}
+
+static void cycle_powerprof(struct panel_state *st) {
+	if (!st->pp_known) {
+		set_msg(st, 1, "Power profiles unavailable (powerprofilesctl)");
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	if (st->pp_count <= 1) {
+		set_msg(st, 0, "Only one power mode available");
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	int cur = 0;
+	for (int i = 0; i < st->pp_count; i++) {
+		if (strcmp(st->pp_list[i], st->pp_cur) == 0) {
+			cur = i;
+			break;
+		}
+	}
+	const char *next = st->pp_list[(cur + 1) % st->pp_count];
+	char out[1024];
+	bool ok = run_cmd(out, sizeof(out), 3000, "powerprofilesctl", "set", next, NULL);
+	refresh_powerprof(st);
+	st->next_toggle_at = now_ms() + 30000;
+	if (ok) {
+		char msg[64];
+		snprintf(msg, sizeof(msg), "Power mode: %s",
+			power_profile_label(st->pp_cur[0] ? st->pp_cur : next));
+		set_msg(st, 0, "%s", msg);
+	} else {
+		set_msg(st, 1, "Power mode change failed");
+	}
+	pui_app_request_redraw(st->app);
+}
+
 static void activate_button(struct panel_state *st, int idx) {
 	if (idx < 0 || idx >= st->nbtns)
 		return;
@@ -697,6 +1062,18 @@ static void activate_button(struct panel_state *st, int idx) {
 		break;
 	case PB_POWER:
 		power_press(st, b.arg);
+		break;
+	case PB_WIFI:
+		clear_confirm(st);
+		toggle_wifi(st);
+		break;
+	case PB_BT:
+		clear_confirm(st);
+		toggle_bluetooth(st);
+		break;
+	case PB_POWERPROF:
+		clear_confirm(st);
+		cycle_powerprof(st);
 		break;
 	case PB_PREV:
 		clear_confirm(st);
@@ -831,10 +1208,16 @@ int main(int argc, char **argv) {
 	st->view_month = tmv.tm_mon;
 	refresh_status(st);
 	st->next_status_at = now_ms() + 5000;
+	if (!st->calendar) {
+		refresh_toggles(st);
+		st->next_toggle_at = now_ms() + 30000;
+	} else {
+		st->next_toggle_at = INT64_MAX;
+	}
 
 	double sc = ui_scale_of(st);
 	st->pref_w = (int)lround(380.0 * sc);
-	st->pref_h = (int)lround((st->calendar ? 430.0 : 368.0) * sc);
+	st->pref_h = (int)lround((st->calendar ? 430.0 : 420.0) * sc);
 	st->app = pui_app_create("polaris-panel",
 		st->calendar ? "Polaris Calendar" : "Polaris Quick Settings",
 		st->pref_w, st->pref_h, &panel_callbacks, st);
@@ -865,6 +1248,11 @@ int main(int argc, char **argv) {
 			st->next_status_at = now + 5000;
 			redraw = true;
 		}
+		if (!st->calendar && now >= st->next_toggle_at) {
+			refresh_toggles(st);
+			st->next_toggle_at = now + 30000;
+			redraw = true;
+		}
 		if (redraw)
 			pui_app_request_redraw(st->app);
 		now = now_ms();
@@ -872,6 +1260,9 @@ int main(int argc, char **argv) {
 		int64_t status_in = st->next_status_at - now;
 		if (status_in < timeout)
 			timeout = status_in;
+		int64_t toggle_in = st->next_toggle_at - now;
+		if (toggle_in < timeout)
+			timeout = toggle_in;
 		if (timeout < 0)
 			timeout = 0;
 		if (timeout > 1000)

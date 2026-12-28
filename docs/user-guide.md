@@ -165,11 +165,22 @@ the same search and list, sized `620×400 * ui_scale` (menu is `620×480 * ui_sc
 Opened from the taskbar tray/clock or the context menu:
 
 - **Quick settings** (`polaris-panel --mode quicksettings`): date/time, Volume/Network/
-  Battery tiles (refreshed every 5 seconds, showing unknown/unavailable cleanly), Show
-  Desktop, Calendar, Settings buttons, and Log out / Suspend / Reboot / Power off buttons.
-  Power buttons arm for 5 seconds and require a second click to confirm.
+  Battery tiles (refreshed every 5 seconds, showing unknown/unavailable cleanly), three
+  toggle cards — **Wi-Fi** (on/off, shows the connected SSID when on), **Bluetooth**
+  (on/off) and **Power mode** (cycles the available power profiles) — Show Desktop,
+  Calendar, Settings buttons, and Log out / Suspend / Reboot / Power off buttons. Power
+  buttons arm for 5 seconds and require a second click to confirm.
 - **Calendar** (`--mode calendar`): month title, time, `< Today >` navigation, a
   Monday-first month grid, and footer buttons for Quick settings/Settings.
+
+The Wi-Fi, Bluetooth and Power mode cards use `nmcli` (NetworkManager),
+`bluetoothctl` (BlueZ) and `powerprofilesctl` (power-profiles-daemon) when installed
+and only run a changing command when you click a card. Their state is read once when the
+panel opens, right after each action and at most every 30 s while the panel stays open,
+with a short timeout and fixed English (`LC_ALL=C`) parsing so a slow or stuck tool
+never blocks the panel for long. Without these tools the card shows `Unavailable` and
+clicking it tells you what is missing; a failed toggle keeps the old state and reports
+the error in the footer. The Calendar panel does not run any of these tools.
 
 Outside click or `Esc` closes the panel and returns focus; `polaris-ctl panel
 [quicksettings|calendar|close]` works too.
@@ -452,6 +463,9 @@ backlight`; it does not depend on another ATLAS tool and falls back if they are 
 - **Brightness keys do nothing / `brightness unavailable`** — check
   `/sys/class/backlight/*/{max_brightness,brightness}` exists and is readable; writing
   needs logind `Session.SetBrightness` on the system bus or a writable sysfs file.
+- **Quick settings card says `Unavailable`** — install/start NetworkManager (`nmcli`),
+  BlueZ (`bluetoothctl`) or power-profiles-daemon (`powerprofilesctl`). The card is
+  read again the next time the panel is opened (or after clicking another toggle).
 - **A second launch did not show a window** — check
   `$XDG_RUNTIME_DIR/polaris` logs (`POLARIS_LOG=debug` for debug output) and `polaris-ctl
   status`; inspect the JSON/state files listed above. Nested instances live under
