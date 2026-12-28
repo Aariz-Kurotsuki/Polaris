@@ -1167,3 +1167,46 @@
   (ring timeout 600 s not waited out in tests; logic reviewed only).
 - Next: Phase H constellation mesh/sync; modernize the square taskbar; notification
   appearance settings; install to system and verify login session (user request).
+
+- **System install and login-session verification (2026-12-28, verified headless)**:
+  - Improved `contrib/polaris-session` to resolve its own directory (including
+    symlinks via `readlink -f`) and prepend it to `PATH` when missing; the default
+    compositor is now the sibling `polaris` binary when executable (else `polaris`
+    in `PATH`), with `POLARIS_BIN` still overriding. This lets a display manager
+    start it with a minimal `PATH` and still find `polaris-*` clients.
+  - Added `make install` / `make uninstall` to the Makefile (`PREFIX ?= /usr/local`,
+    `BINDIR`, `SESSIONDIR ?= $(PREFIX)/share/wayland-sessions`, `DESTDIR`): installs
+    the ten `polaris*` binaries + `polaris-session`, and generates
+    `polaris.desktop` with absolute `Exec`/`TryExec` from
+    `contrib/polaris.desktop`. Verified dry-run into a DESTDIR (desktop file
+    `desktop-file-validate` clean) and uninstall removes exactly those files.
+  - Installed system-wide on this machine: all binaries + `polaris-session` in
+    `/usr/local/bin` (root-owned 0755), session entry
+    `/usr/share/wayland-sessions/polaris.desktop` with
+    `Exec=/usr/local/bin/polaris-session` (validated). nwg-hello's own
+    `list_sessions` with `/etc/nwg-hello/nwg-hello.json` now lists `Polaris`
+    among 9 sessions. All ten binaries print their `0.1.0` version.
+  - Wrapper tests (stub compositor): minimal PATH with no session bus starts a private
+    `dbus-run-session` and exports all session vars; existing bus is kept; missing
+    runtime dir exits 1; mode 755 warns and runs; `POLARIS_BIN` override works;
+    PATH-resolved invocation works; args pass through.
+  - Headless login-session smoke test `/tmp/polaris/test-login.sh` launching
+    `env -i HOME=<tmp> XDG_RUNTIME_DIR=<tmp 0700> PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/polaris-session --headless`
+    (private bus, headless backend): PASS=19 FAIL=0 — Wayland + IPC sockets, compositor
+    env `XDG_SESSION_TYPE=wayland`, `XDG_CURRENT_DESKTOP=Polaris`,
+    `XDG_SESSION_DESKTOP=polaris`, `DESKTOP_SESSION=polaris`, private bus address
+    (not the live `/run/user/1000/bus`), `polaris-bar` + `polaris-desktop` children,
+    `polaris-ctl --status`/windows, `polaris-ctl spawn polaris-clock` and
+    `polaris-settings` by name (PATH lookup in the compositor env), clock.json created
+    in session HOME, clean client close, SIGTERM exit 0, no stale session processes, no
+    error/fatal/crash lines in the polaris log. (Portal services activated on the
+    private bus logged harmless GTK/display warnings in the log; they exit with the
+    private bus.) Live Mango session untouched throughout; the only system change is
+    the installed binaries/session entry.
+  - Docs updated: README Run, `docs/user-guide.md` login helper + isolation bullet,
+    `docs/architecture.md` isolation bullet, this file and `MORNING.md`.
+  - **NOT verified:** a real login through greetd/nwg-hello (would end the live Mango
+    session; not done), real DRM/GPU/libseat session start, real audio/login sound,
+    other display managers, and multi-user system installs. `make -j1 test` not
+    re-run for this step (no compiled code or common lib changed since Phase G's
+    ALL TESTS PASSED).

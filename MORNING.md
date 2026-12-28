@@ -6,6 +6,20 @@ _Last updated: 2026-12-28 ~04:55 (+06). Everything is committed and pushed to
 
 ## Current state (short version)
 
+> **Round 2 update (2026-12-28 late):** Phases A–G are implemented, verified, committed and
+> pushed (HEAD includes Phase G clock rebuild and the bench wording fix). **Installed to the
+> system**: all ten `polaris*` binaries and `polaris-session` are in `/usr/local/bin`, and
+> `/usr/share/wayland-sessions/polaris.desktop` (absolute Exec/TryExec, validated; nwg-hello
+> lists the session as **Polaris**). The headless login-session smoke test through
+> `/usr/local/bin/polaris-session` with a minimal display-manager PATH and temporary
+> HOME/XDG passed 19/19 (session env vars, private dbus-run-session, bar + desktop children,
+> polaris-ctl, spawning `polaris-clock` and `polaris-settings` by name, clock.json, clean
+> exit 0, no stale processes). **Real display-manager/TTY login was NOT tested** (would
+> require ending the live Mango session) — that is the one remaining UNVERIFIED item for
+> login. `make install`/`make uninstall` targets and a self-locating `polaris-session`
+> wrapper were added for this. Phase H (constellation mesh/sync), square taskbar polish and
+> notification appearance settings are still open.
+
 > **Round 2 update (2026-12-28 ~11:20):** the overnight items below are history; the
 > current tree has Round 2 Phases A–B and C1–C3 implemented and verified:
 > foundation (foreign-toplevel/screencopy, bar crash retry, bad-config fallback), bottom

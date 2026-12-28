@@ -211,10 +211,29 @@ asan:
 		CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
 		LDFLAGS="-fsanitize=address,undefined" all test
 
+# ---------------------------------------------------------------- install
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
+SESSIONDIR ?= $(PREFIX)/share/wayland-sessions
+DESTDIR ?=
+
+install: all
+	@for b in $(BINS); do install -Dm755 "$(BUILD)/$$b" "$(DESTDIR)$(BINDIR)/$$b" || exit 1; done
+	install -Dm755 contrib/polaris-session "$(DESTDIR)$(BINDIR)/polaris-session"
+	@mkdir -p "$(DESTDIR)$(SESSIONDIR)"
+	@sed -e 's|^Exec=.*|Exec=$(BINDIR)/polaris-session|' 		-e 's|^TryExec=.*|TryExec=$(BINDIR)/polaris-session|' 		contrib/polaris.desktop > "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
+	@chmod 644 "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
+	@echo "installed $(BINS) and polaris-session in $(DESTDIR)$(BINDIR)"
+	@echo "installed session entry $(DESTDIR)$(SESSIONDIR)/polaris.desktop"
+
+uninstall:
+	@for b in $(BINS) polaris-session; do rm -f "$(DESTDIR)$(BINDIR)/$$b"; done
+	rm -f "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
+
 clean:
 	rm -rf $(BUILD) $(BUILD)-asan
 
 -include $(COMMON_OBJS:.o=.d) $(WALLPAPER_PIX_OBJ:.o=.d)
 -include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/clip/% src/desktop/% src/settings/% src/ctl/% src/ui/% src/clock/% src/wallpaper/%,$(wildcard src/*/*.c)))
 
-.PHONY: all test asan clean
+.PHONY: all test asan clean install uninstall

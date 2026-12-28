@@ -713,9 +713,11 @@ Polaris should never surprise another desktop or leave anything running after it
   uses its own `/tmp/polaris-nested-<uid>` runtime directory.
 - **No installed services/daemons/timers**: the repository contains no systemd units,
   timers, D-Bus `.service` activation files or autostart installation. `contrib/` only
-  holds optional login-session helpers (`polaris.desktop`, `polaris-session`), which
-  `make` never installs; the wrapper just exports the standard session environment and
-  execs `polaris` (through `dbus-run-session` only when no session bus is set). All services are
+  holds the login-session helpers (`polaris.desktop`, `polaris-session`): only the
+  explicit `make install` copies them (with generated absolute `Exec`/`TryExec`; the
+  wrapper prepends its own directory to `PATH`), `make`/`make test` never install
+  anything; the wrapper just exports the standard session environment and execs
+  `polaris` (through `dbus-run-session` only when no session bus is set). All services are
   modules of the single compositor process; bar/desktop are spawned children reaped and
   stopped on exit. `polaris-launcher`, `polaris-settings`, `polaris-panel`,
   `polaris-clip` and `polaris-clock` run only when the user (or a taskbar click /
