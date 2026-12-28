@@ -11,11 +11,39 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wlr/xwayland.h>
+
+#define POLARIS_SETTINGS_DESKTOP_ID "polaris-settings.desktop"
+#define POLARIS_SETTINGS_BIN "polaris-settings"
+
+static bool desktop_id_is_settings(const char *id) {
+	if (!id || !*id)
+		return false;
+	return strcasecmp(id, POLARIS_SETTINGS_DESKTOP_ID) == 0 ||
+		strcasecmp(id, POLARIS_SETTINGS_BIN) == 0;
+}
+
+/* Seed the default taskbar pin with Settings on first run. An existing pinned
+ * file (even an empty one after the user unpinned everything) and an explicit
+ * `pinned =` config key both win, so the default never fights the user. */
+static void pinned_apply_defaults(struct polaris_server *s) {
+	if (!s || s->pinned.count > 0)
+		return;
+	if (s->config.pinned[0]) {
+		pinned_parse_csv(s->config.pinned, &s->pinned);
+		return;
+	}
+	char *path = pinned_path();
+	bool has_file = path && access(path, F_OK) == 0;
+	free(path);
+	if (!has_file)
+		pinned_add(&s->pinned, POLARIS_SETTINGS_DESKTOP_ID);
+}
 
 /* ------------------------------------------------------------------ config and reload */
 
@@ -90,10 +118,8 @@ void server_init_config(struct polaris_server *s) {
 	pconfig_load(&s->config, s->config_path);
 	ptheme_load_config(&s->theme, &s->config);
 	pinned_load(&s->pinned);
-	/* If the user pins in config are set and no pinned file exists, use the config list. */
-	if (s->pinned.count == 0 && s->config.pinned[0]) {
-		pinned_parse_csv(s->config.pinned, &s->pinned);
-	}
+	/* Pinned file wins; otherwise config `pinned`, otherwise the Settings default. */
+	pinned_apply_defaults(s);
 	setup_config_watch(s);
 }
 
@@ -117,12 +143,8 @@ void server_reload(struct polaris_server *s) {
 	ptheme_load_config(&s->theme, &s->config);
 	s->use_alt = s->nested || strcmp(s->config.modifier, "alt") == 0;
 	pinned_list_free(&s->pinned);
-	if (!pinned_load(&s->pinned) || s->pinned.count == 0) {
-		if (s->pinned.count == 0 && s->config.pinned[0]) {
-			pinned_list_free(&s->pinned);
-			pinned_parse_csv(s->config.pinned, &s->pinned);
-		}
-	}
+	pinned_load(&s->pinned);
+	pinned_apply_defaults(s);
 	server_apply_keyboard_config(s);
 	server_apply_pointer_config(s);
 	server_apply_idle_config(s);
@@ -284,6 +306,16 @@ bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_ou
 	return ok;
 }
 
+bool server_spawn_settings(struct polaris_server *s) {
+	if (!s)
+		return false;
+	if (s->settings_path && access(s->settings_path, X_OK) == 0) {
+		char *argv[] = { s->settings_path, NULL };
+		return server_spawn_argv(s, argv, NULL);
+	}
+	return server_spawn_line(s, POLARIS_SETTINGS_BIN, NULL);
+}
+
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
 	if (!desktop_id || !*desktop_id)
 		return false;
@@ -297,6 +329,13 @@ bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
 		e = desktop_list_find(&list, with_suffix);
 	}
 	if (!e) {
+		/* Settings is built in; launch it even when no desktop entry is
+		 * installed yet (source checkout, custom prefix, minimal distro). */
+		if (desktop_id_is_settings(desktop_id)) {
+			free(with_suffix);
+			desktop_list_free(&list);
+			return server_spawn_settings(s);
+		}
 		LOG_WARN("spawn: desktop entry '%s' not found", desktop_id);
 		free(with_suffix);
 		desktop_list_free(&list);

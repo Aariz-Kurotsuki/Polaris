@@ -421,7 +421,9 @@ void server_look_init(struct polaris_server *s) {
 		if (s->look.poll_timer)
 			wl_event_source_timer_update(s->look.poll_timer, 2000);
 	}
-	look_refresh(s);
+	/* The first wallpaper/glass load is deferred by main.c until after the
+	 * backend starts, so the desktop and bar appear without waiting for a
+	 * large image decode. */
 }
 
 void server_look_reload(struct polaris_server *s) {

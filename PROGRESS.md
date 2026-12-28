@@ -1261,3 +1261,35 @@
   - Headless launcher timings after change (`/tmp/opencode/tstart.py`): first open
     339 ms (cold preload), steady open median ~74 ms (73.6/75.1). Desktop list/icon
     filtering is UNVERIFIED against a full real `/usr/share/applications` session.
+
+- **Faster startup, async media-key OSD, Settings discoverability (2026-12-29, verified headless)**:
+  - Startup: removed the synchronous portal/theme probe and D-Bus notification init from
+    before `wl_display_run()`; wallpaper/glass (`server_look_reload`), `notif_dbus_init`
+    and a helper child running `system_theme_init()` now run from a 90 ms startup timer
+    after the backend/bar/autostart spawns, and a 450 ms timer reloads the theme only if
+    `ptheme_system_base()` changed. Headless timings with `/tmp/opencode/tstart.py`:
+    IPC socket 273.8 -> 24.7 ms, output ready 414.7 -> 157.6 ms, bar mapped
+    1315.1 -> 326.4 ms (bar binary from previous build in this measurement).
+  - Smoothness: media keys (`XF86AudioRaiseVolume/LowerVolume/Mute`) now run
+    `wpctl`/`pactl` reads and writes in a non-blocking event-loop child state machine
+    with coalesced pending requests and optimistic OSD/cache updates; `logind`
+    brightness writes run in a detached child on real sessions while `POLARIS_SYSFS`
+    tests stay synchronous. Verified with a fake 400 ms `wpctl`: key press dispatched,
+    `polaris-ctl --json status` answered in 6 ms while the backend call was in flight,
+    OSD optimistically showed 50%, and the backend file settled at 0.50 after the read.
+    IPC `volume`/`brightness` commands remain synchronous (test contract); headless
+    `/tmp/polaris/test-c3.sh`: all functional checks pass, only two OCR string checks
+    in the harness flaked (muted `0%`, brightness `55%`) while the saved crops visibly
+    render both values correctly.
+  - Settings: `Settings` now has a default taskbar pin `polaris-settings.desktop`
+    (only when no pinned file exists and `pinned =` is empty; an empty pinned file after
+    the user unpins is respected), a built-in `server_spawn_settings()` fallback used by
+    `spawn-desktop polaris-settings[.desktop]`, the right-click/taskbar/menu paths and
+    the launcher entry, plus an installed app entry `contrib/polaris-settings.desktop`
+    (`Name=Settings`, `Icon=preferences-system`, `Exec=polaris-settings`) with new
+    Makefile `APPDIR ?= $(PREFIX)/share/applications` install/uninstall rules.
+  - `make -j1` clean for compositor/launcher/settings/ctl; `make -j1 test` ALL TESTS
+    PASSED. Bar still needs its Settings pin label/icon fallback (handled with the
+    taskbar work). **UNVERIFIED:** real login/DRM startup, real PipeWire/logind
+    latency, installed desktop entry in the live session (install command in
+    MORNING.md), and bar fallback visuals.

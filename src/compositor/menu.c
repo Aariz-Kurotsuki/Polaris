@@ -534,12 +534,8 @@ void wm_menu_open_tray(struct polaris_server *s, bool clock) {
 static void start_settings(struct polaris_server *s) {
 	if (!s)
 		return;
-	if (s->settings_path && access(s->settings_path, X_OK) == 0) {
-		char *argv[] = { s->settings_path, NULL };
-		server_spawn_argv(s, argv, NULL);
-		return;
-	}
-	server_spawn_line(s, "polaris-settings", NULL);
+	if (!server_spawn_settings(s))
+		LOG_WARN("menu: could not launch Settings");
 }
 
 static void menu_run(struct polaris_server *s, int action, int target_id, const char *arg) {

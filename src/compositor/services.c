@@ -686,7 +686,7 @@ void services_init(struct polaris_server *s) {
 	s->clip_pending_fd = -1;
 	wl_list_init(&s->switches);
 	notifications_ui_init(s);
-	notif_dbus_init(s);
+	/* notif_dbus_init() is deferred until after the first frame by main.c. */
 	server_apply_idle_config(s);
 }
 

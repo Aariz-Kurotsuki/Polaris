@@ -308,6 +308,397 @@ static bool volume_write_mute(enum audio_backend backend, bool muted) {
 	return false;
 }
 
+/* ------------------------------------------------------------------ async audio */
+
+/* Media keys must never block the compositor. Backend commands run in a small
+ * child process watched by the event loop; key presses that arrive while a
+ * command is in flight are coalesced into req_* and applied as soon as the
+ * backend state is known. The OSD and cached state update immediately so the
+ * feedback feels instant even if PipeWire/PulseAudio is slow to answer. */
+
+enum audio_stage {
+	AUDIO_STAGE_IDLE = 0,
+	AUDIO_STAGE_READ_WPCTL,
+	AUDIO_STAGE_READ_PACTL_VOL,
+	AUDIO_STAGE_READ_PACTL_MUTE,
+	AUDIO_STAGE_WRITE,
+};
+
+static void audio_cleanup(struct osd_state *o) {
+	if (o->audio_fd_src) {
+		wl_event_source_remove(o->audio_fd_src);
+		o->audio_fd_src = NULL;
+	}
+	if (o->audio_timer) {
+		wl_event_source_remove(o->audio_timer);
+		o->audio_timer = NULL;
+	}
+	if (o->audio_fd >= 0) {
+		close(o->audio_fd);
+		o->audio_fd = -1;
+	}
+	o->audio_pid = 0;
+}
+
+static void show_volume(struct polaris_server *s, int pct, bool muted);
+static void audio_stage_done(struct polaris_server *s);
+static void audio_start_read(struct polaris_server *s);
+static void audio_commit(struct polaris_server *s, bool from_read, int pct_in, bool muted_in);
+static void audio_write_next(struct polaris_server *s);
+
+static void audio_job_end(struct polaris_server *s, bool eof) {
+	(void)eof;
+	struct osd_state *o = &s->osd;
+	audio_cleanup(o);
+	if (o->audio_outlen >= sizeof(o->audio_out))
+		o->audio_outlen = sizeof(o->audio_out) - 1;
+	o->audio_out[o->audio_outlen] = 0;
+	audio_stage_done(s);
+}
+
+static int audio_fd_cb(int fd, uint32_t mask, void *data) {
+	struct polaris_server *s = data;
+	struct osd_state *o = &s->osd;
+	if (!s || !o)
+		return 0;
+	if (mask & WL_EVENT_READABLE) {
+		for (;;) {
+			char chunk[128];
+			ssize_t n = read(fd, chunk, sizeof(chunk));
+			if (n > 0) {
+				if (o->audio_outlen + 1 < sizeof(o->audio_out)) {
+					size_t space = sizeof(o->audio_out) - 1 - o->audio_outlen;
+					size_t take = (size_t)n < space ? (size_t)n : space;
+					memcpy(o->audio_out + o->audio_outlen, chunk, take);
+					o->audio_outlen += take;
+				}
+				continue;
+			}
+			if (n == 0) {
+				audio_job_end(s, true);
+				return 0;
+			}
+			if (errno == EINTR)
+				continue;
+			if (errno == EAGAIN || errno == EWOULDBLOCK)
+				break;
+			audio_job_end(s, false);
+			return 0;
+		}
+	}
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))
+		audio_job_end(s, false);
+	return 0;
+}
+
+static int audio_timeout_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s)
+		return 0;
+	struct osd_state *o = &s->osd;
+	if (o->audio_stage == AUDIO_STAGE_IDLE)
+		return 0;
+	if (o->audio_pid > 0) {
+		kill(o->audio_pid, SIGKILL);
+		o->audio_pid = 0;
+	}
+	audio_job_end(s, false);
+	return 0;
+}
+
+static bool audio_spawn(struct polaris_server *s, char *const argv[], int stage) {
+	struct osd_state *o = &s->osd;
+	if (!s || !s->loop || !argv || !argv[0] || o->audio_fd >= 0 || o->audio_fd_src)
+		return false;
+	int pfd[2];
+	if (pipe(pfd) < 0)
+		return false;
+	(void)set_cloexec(pfd[0]);
+	(void)set_cloexec(pfd[1]);
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(pfd[0]);
+		close(pfd[1]);
+		return false;
+	}
+	if (pid == 0) {
+		close(pfd[0]);
+		int devnull = open("/dev/null", O_RDWR);
+		if (devnull >= 0) {
+			dup2(devnull, STDIN_FILENO);
+			dup2(devnull, STDERR_FILENO);
+			if (devnull > 2)
+				close(devnull);
+		}
+		dup2(pfd[1], STDOUT_FILENO);
+		if (pfd[1] > 2)
+			close(pfd[1]);
+		server_close_extra_fds();
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		sigset_t empty;
+		sigemptyset(&empty);
+		sigprocmask(SIG_SETMASK, &empty, NULL);
+		execvp(argv[0], argv);
+		_exit(127);
+	}
+	close(pfd[1]);
+	(void)set_nonblock(pfd[0]);
+	o->audio_fd = pfd[0];
+	o->audio_pid = pid;
+	o->audio_outlen = 0;
+	o->audio_out[0] = 0;
+	o->audio_stage = stage;
+	o->audio_fd_src = wl_event_loop_add_fd(s->loop, pfd[0], WL_EVENT_READABLE,
+		audio_fd_cb, s);
+	o->audio_timer = wl_event_loop_add_timer(s->loop, audio_timeout_cb, s);
+	if (!o->audio_fd_src || !o->audio_timer) {
+		audio_cleanup(o);
+		o->audio_stage = AUDIO_STAGE_IDLE;
+		return false;
+	}
+	wl_event_source_timer_update(o->audio_timer, 700);
+	return true;
+}
+
+static bool audio_parse_wpctl(const char *out, int *pct, bool *muted) {
+	if (!out || !pct || !muted)
+		return false;
+	const char *vp = strstr(out, "Volume:");
+	if (!vp)
+		return false;
+	double v = strtod(vp + 7, NULL);
+	if (v < 0)
+		v = 0;
+	if (v > 1)
+		v = 1;
+	*pct = clamp_int((int)lround(v * 100.0), 0, 100);
+	*muted = strstr(out, "MUTED") != NULL;
+	return true;
+}
+
+static bool audio_parse_pactl_vol(const char *out, int *pct) {
+	if (!out || !pct)
+		return false;
+	const char *pctp = strchr(out, '%');
+	if (!pctp)
+		return false;
+	const char *d = pctp;
+	while (d > out && d[-1] >= '0' && d[-1] <= '9')
+		d--;
+	*pct = clamp_int(atoi(d), 0, 100);
+	return true;
+}
+
+static void audio_no_backend(struct polaris_server *s) {
+	struct osd_state *o = &s->osd;
+	o->audio_stage = AUDIO_STAGE_IDLE;
+	o->req_delta = 0;
+	o->req_set_valid = false;
+	o->req_mute = false;
+	o->need_level_write = false;
+	o->need_mute_write = false;
+	LOG_DEBUG("volume: no audio backend available");
+}
+
+static void audio_start_read(struct polaris_server *s) {
+	struct osd_state *o = &s->osd;
+	if (o->audio_stage != AUDIO_STAGE_IDLE || o->audio_fd >= 0)
+		return;
+	char *wp[] = { "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", NULL };
+	if (audio_spawn(s, wp, AUDIO_STAGE_READ_WPCTL))
+		return;
+	char *pa[] = { "pactl", "get-sink-volume", "@DEFAULT_SINK@", NULL };
+	if (audio_spawn(s, pa, AUDIO_STAGE_READ_PACTL_VOL))
+		return;
+	audio_no_backend(s);
+}
+
+static void audio_write_next(struct polaris_server *s) {
+	struct osd_state *o = &s->osd;
+	o->audio_stage = AUDIO_STAGE_IDLE;
+	while (o->need_level_write || o->need_mute_write) {
+		char val[32];
+		bool spawned = false;
+		if (o->need_level_write) {
+			o->need_level_write = false;
+			if (o->audio_backend == AUDIO_WPCTL) {
+				snprintf(val, sizeof(val), "%.2f", o->target_pct / 100.0);
+				char *a[] = { "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", val, NULL };
+				spawned = audio_spawn(s, a, AUDIO_STAGE_WRITE);
+			} else if (o->audio_backend == AUDIO_PACTL) {
+				snprintf(val, sizeof(val), "%d%%", o->target_pct);
+				char *a[] = { "pactl", "set-sink-volume", "@DEFAULT_SINK@", val, NULL };
+				spawned = audio_spawn(s, a, AUDIO_STAGE_WRITE);
+			}
+			if (spawned)
+				return;
+			continue;
+		}
+		if (o->need_mute_write) {
+			o->need_mute_write = false;
+			if (o->audio_backend == AUDIO_WPCTL) {
+				char *a[] = { "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@",
+					o->target_muted ? "1" : "0", NULL };
+				spawned = audio_spawn(s, a, AUDIO_STAGE_WRITE);
+			} else if (o->audio_backend == AUDIO_PACTL) {
+				char *a[] = { "pactl", "set-sink-mute", "@DEFAULT_SINK@",
+					o->target_muted ? "1" : "0", NULL };
+				spawned = audio_spawn(s, a, AUDIO_STAGE_WRITE);
+			}
+			if (spawned)
+				return;
+		}
+	}
+	o->audio_stage = AUDIO_STAGE_IDLE;
+	if (o->req_delta != 0 || o->req_set_valid || o->req_mute)
+		audio_commit(s, false, 0, false);
+}
+
+static void audio_commit(struct polaris_server *s, bool from_read, int pct_in, bool muted_in) {
+	struct osd_state *o = &s->osd;
+	int base_pct = from_read ? pct_in : o->volume_pct;
+	bool base_muted = from_read ? muted_in : o->volume_muted;
+	int delta = o->req_delta;
+	bool have_set = o->req_set_valid;
+	int setv = o->req_set;
+	bool mtoggle = o->req_mute;
+	o->req_delta = 0;
+	o->req_set = 0;
+	o->req_set_valid = false;
+	o->req_mute = false;
+
+	int new_pct = base_pct;
+	bool new_muted = base_muted;
+	bool level_needed = false, mute_needed = false;
+	if (have_set) {
+		if (setv != base_pct) {
+			new_pct = setv;
+			level_needed = true;
+		}
+	} else {
+		if (delta != 0) {
+			int target = clamp_int(base_pct + delta * OSD_VOLUME_STEP, 0, 100);
+			if (target != base_pct) {
+				new_pct = target;
+				level_needed = true;
+			}
+			if (base_muted) {
+				new_muted = false;
+				mute_needed = true;
+			}
+		}
+		if (mtoggle) {
+			new_muted = !new_muted;
+			mute_needed = true;
+		}
+	}
+	o->target_pct = new_pct;
+	o->target_muted = new_muted;
+	o->need_level_write = level_needed;
+	o->need_mute_write = mute_needed;
+	o->audio_stage = AUDIO_STAGE_IDLE;
+	show_volume(s, new_pct, new_muted);
+	if (level_needed || mute_needed)
+		audio_write_next(s);
+}
+
+static void audio_stage_done(struct polaris_server *s) {
+	struct osd_state *o = &s->osd;
+	int stage = o->audio_stage;
+	o->audio_stage = AUDIO_STAGE_IDLE;
+	if (stage == AUDIO_STAGE_READ_WPCTL) {
+		int pct = 0;
+		bool muted = false;
+		if (audio_parse_wpctl(o->audio_out, &pct, &muted)) {
+			o->audio_backend = AUDIO_WPCTL;
+			audio_commit(s, true, pct, muted);
+			return;
+		}
+		char *a[] = { "pactl", "get-sink-volume", "@DEFAULT_SINK@", NULL };
+		if (!audio_spawn(s, a, AUDIO_STAGE_READ_PACTL_VOL))
+			audio_no_backend(s);
+		return;
+	}
+	if (stage == AUDIO_STAGE_READ_PACTL_VOL) {
+		int pct = 0;
+		if (!audio_parse_pactl_vol(o->audio_out, &pct)) {
+			audio_no_backend(s);
+			return;
+		}
+		o->audio_read_pct = pct;
+		char *a[] = { "pactl", "get-sink-mute", "@DEFAULT_SINK@", NULL };
+		if (!audio_spawn(s, a, AUDIO_STAGE_READ_PACTL_MUTE)) {
+			o->audio_backend = AUDIO_PACTL;
+			audio_commit(s, true, o->audio_read_pct, false);
+		}
+		return;
+	}
+	if (stage == AUDIO_STAGE_READ_PACTL_MUTE) {
+		bool muted = strstr(o->audio_out, "yes") != NULL;
+		o->audio_backend = AUDIO_PACTL;
+		audio_commit(s, true, o->audio_read_pct, muted);
+		return;
+	}
+	if (stage == AUDIO_STAGE_WRITE) {
+		if (o->need_level_write || o->need_mute_write) {
+			audio_write_next(s);
+			return;
+		}
+		if (o->req_delta != 0 || o->req_set_valid || o->req_mute)
+			audio_commit(s, false, 0, false);
+	}
+}
+
+static void audio_optimistic_show(struct polaris_server *s) {
+	struct osd_state *o = &s->osd;
+	if (!o->volume_known)
+		return;
+	int pct = o->volume_pct;
+	bool muted = o->volume_muted;
+	if (o->req_set_valid) {
+		pct = o->req_set;
+	} else if (o->req_delta != 0) {
+		pct = clamp_int(pct + o->req_delta * OSD_VOLUME_STEP, 0, 100);
+		if (muted)
+			muted = false;
+	}
+	if (o->req_mute)
+		muted = !muted;
+	osd_show_volume(s, pct, muted);
+}
+
+static void audio_request(struct polaris_server *s, int delta, bool have_set, int set_pct,
+		bool mute_toggle) {
+	struct osd_state *o = &s->osd;
+	if (have_set) {
+		o->req_set = clamp_int(set_pct, 0, 100);
+		o->req_set_valid = true;
+		o->req_delta = 0;
+	} else if (delta != 0 && !o->req_set_valid) {
+		o->req_delta += delta;
+	}
+	if (mute_toggle)
+		o->req_mute = !o->req_mute;
+	audio_optimistic_show(s);
+	if (o->audio_stage == AUDIO_STAGE_IDLE && o->audio_fd < 0)
+		audio_start_read(s);
+}
+
+static void volume_step_async(struct polaris_server *s, int delta) {
+	if (!s || delta == 0)
+		return;
+	audio_request(s, delta, false, 0, false);
+}
+
+static void volume_mute_async(struct polaris_server *s) {
+	if (!s)
+		return;
+	audio_request(s, 0, false, 0, true);
+}
+
 static void show_volume(struct polaris_server *s, int pct, bool muted) {
 	s->osd.volume_known = true;
 	s->osd.volume_pct = pct;
@@ -506,6 +897,36 @@ static bool brightness_write_sysfs(const char *dir, long value) {
 	return ok;
 }
 
+/* logind SetBrightness can wait on the system bus; run it in a short-lived child
+ * so a media key never stalls compositing. The child falls back to sysfs when
+ * logind refuses, preserving the synchronous behaviour. */
+static void brightness_logind_async(const char *dir, const char *name, long value) {
+	pid_t pid = fork();
+	if (pid < 0)
+		return;
+	if (pid == 0) {
+		int devnull = open("/dev/null", O_RDWR);
+		if (devnull >= 0) {
+			dup2(devnull, STDIN_FILENO);
+			dup2(devnull, STDOUT_FILENO);
+			dup2(devnull, STDERR_FILENO);
+			if (devnull > 2)
+				close(devnull);
+		}
+		server_close_extra_fds();
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		sigset_t empty;
+		sigemptyset(&empty);
+		sigprocmask(SIG_SETMASK, &empty, NULL);
+		if (!brightness_logind(name, value))
+			(void)brightness_write_sysfs(dir, value);
+		_exit(0);
+	}
+}
+
 static bool brightness_write(const char *dir, const char *name, long value) {
 	const char *override = getenv("POLARIS_SYSFS");
 	bool have_override = override && *override;
@@ -514,8 +935,12 @@ static bool brightness_write(const char *dir, const char *name, long value) {
 		have_override = true;
 	/* A custom sysfs root is a test/sandbox override: never ask logind about a
 	 * real device while reading a fake tree. */
-	if (!have_override && brightness_logind(name, value))
+	if (!have_override) {
+		/* Real session: sysfs is typically root-only, so ask logind off the
+		 * event loop. The write is optimistic; failures are logged in the child. */
+		brightness_logind_async(dir, name, value);
 		return true;
+	}
 	return brightness_write_sysfs(dir, value);
 }
 
@@ -893,6 +1318,7 @@ void osd_init(struct polaris_server *s) {
 	if (!s)
 		return;
 	memset(&s->osd, 0, sizeof(s->osd));
+	s->osd.audio_fd = -1;
 	if (s->loop) {
 		s->osd.timer = wl_event_loop_add_timer(s->loop, osd_timeout_cb, s);
 		s->osd.fade_timer = wl_event_loop_add_timer(s->loop, osd_fade_cb, s);
@@ -903,6 +1329,9 @@ void osd_fini(struct polaris_server *s) {
 	if (!s)
 		return;
 	struct osd_state *o = &s->osd;
+	if (o->audio_pid > 0)
+		kill(o->audio_pid, SIGKILL);
+	audio_cleanup(o);
 	if (o->timer) {
 		wl_event_source_remove(o->timer);
 		o->timer = NULL;
@@ -924,13 +1353,13 @@ bool osd_handle_media_key(struct polaris_server *s, uint32_t keysym) {
 		return false;
 	switch (keysym) {
 	case XKB_KEY_XF86AudioRaiseVolume:
-		(void)osd_volume_step(s, 1);
+		volume_step_async(s, 1);
 		return true;
 	case XKB_KEY_XF86AudioLowerVolume:
-		(void)osd_volume_step(s, -1);
+		volume_step_async(s, -1);
 		return true;
 	case XKB_KEY_XF86AudioMute:
-		(void)osd_volume_mute(s);
+		volume_mute_async(s);
 		return true;
 	case XKB_KEY_XF86MonBrightnessUp:
 		(void)osd_brightness_step(s, 1);

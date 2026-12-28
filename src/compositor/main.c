@@ -68,6 +68,48 @@ static int bar_retry_cb(void *data) {
 	return 0;
 }
 
+static int startup_theme_check_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->running || s->terminating)
+		return 0;
+	const char *now = ptheme_system_base();
+	if (now && strcmp(now, s->applied_system_base) != 0) {
+		LOG_INFO("system appearance is now %s; reloading theme", now);
+		snprintf(s->applied_system_base, sizeof(s->applied_system_base), "%s", now);
+		server_reload(s);
+	}
+	return 0;
+}
+
+static int startup_deferred_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->running || s->terminating)
+		return 0;
+	/* Wallpaper and glass come first, then D-Bus-backed services. */
+	server_look_reload(s);
+	/* Fetch the portal colour-scheme in a helper child so a slow or missing
+	 * session bus can never stall input or rendering. The helper writes the
+	 * same hint file system_theme_init() always used; startup_theme_check_cb
+	 * reloads the theme if it changed. */
+	pid_t pid = fork();
+	if (pid == 0) {
+		server_close_extra_fds();
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		sigset_t empty;
+		sigemptyset(&empty);
+		sigprocmask(SIG_SETMASK, &empty, NULL);
+		system_theme_init();
+		_exit(0);
+	}
+	notif_dbus_init(s);
+	if (s->theme_timer)
+		wl_event_source_timer_update(s->theme_timer, 450);
+	return 0;
+}
+
 static int sigchld_handler(int signal, void *data) {
 	(void)signal;
 	struct polaris_server *s = data;
@@ -309,8 +351,9 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
-	system_theme_init();
 	server_init_config(s);
+	snprintf(s->applied_system_base, sizeof(s->applied_system_base), "%s",
+		ptheme_system_base());
 
 	/* Scene layers bottom to top. */
 	s->scene = wlr_scene_create();
@@ -426,6 +469,12 @@ int main(int argc, char **argv) {
 	if (!s->no_desktop)
 		server_start_desktop(s);
 	server_startup_apps(s);
+	/* Heavy startup work (wallpaper decode, D-Bus services, portal query) is
+	 * deferred a moment so the first frames and the bar go up immediately. */
+	s->startup_timer = wl_event_loop_add_timer(s->loop, startup_deferred_cb, s);
+	s->theme_timer = wl_event_loop_add_timer(s->loop, startup_theme_check_cb, s);
+	if (s->startup_timer)
+		wl_event_source_timer_update(s->startup_timer, 90);
 
 	wl_display_run(s->display);
 	LOG_INFO("Polaris exiting");
@@ -435,6 +484,14 @@ int main(int argc, char **argv) {
 	wm_menu_fini(s);
 	screenshot_area_fini(s);
 	osd_fini(s);
+	if (s->startup_timer) {
+		wl_event_source_remove(s->startup_timer);
+		s->startup_timer = NULL;
+	}
+	if (s->theme_timer) {
+		wl_event_source_remove(s->theme_timer);
+		s->theme_timer = NULL;
+	}
 	if (s->bar_retry_timer) {
 		wl_event_source_remove(s->bar_retry_timer);
 		s->bar_retry_timer = NULL;

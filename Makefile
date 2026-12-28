@@ -215,6 +215,7 @@ asan:
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 SESSIONDIR ?= $(PREFIX)/share/wayland-sessions
+APPDIR ?= $(PREFIX)/share/applications
 DESTDIR ?=
 
 install: all
@@ -223,12 +224,15 @@ install: all
 	@mkdir -p "$(DESTDIR)$(SESSIONDIR)"
 	@sed -e 's|^Exec=.*|Exec=$(BINDIR)/polaris-session|' 		-e 's|^TryExec=.*|TryExec=$(BINDIR)/polaris-session|' 		contrib/polaris.desktop > "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	@chmod 644 "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
+	install -Dm644 contrib/polaris-settings.desktop "$(DESTDIR)$(APPDIR)/polaris-settings.desktop"
 	@echo "installed $(BINS) and polaris-session in $(DESTDIR)$(BINDIR)"
 	@echo "installed session entry $(DESTDIR)$(SESSIONDIR)/polaris.desktop"
+	@echo "installed app entry $(DESTDIR)$(APPDIR)/polaris-settings.desktop"
 
 uninstall:
 	@for b in $(BINS) polaris-session; do rm -f "$(DESTDIR)$(BINDIR)/$$b"; done
 	rm -f "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
+	rm -f "$(DESTDIR)$(APPDIR)/polaris-settings.desktop"
 
 clean:
 	rm -rf $(BUILD) $(BUILD)-asan

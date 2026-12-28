@@ -288,6 +288,24 @@ struct osd_state {
 	int64_t hide_deadline_ms;
 	struct wl_event_source *timer;
 	struct wl_event_source *fade_timer;
+	/* Non-blocking audio work for media keys (one child at a time). */
+	struct wl_event_source *audio_fd_src;
+	struct wl_event_source *audio_timer;
+	int audio_fd;
+	pid_t audio_pid;
+	int audio_stage;
+	int audio_backend;
+	char audio_out[512];
+	size_t audio_outlen;
+	int audio_read_pct;
+	int req_delta;
+	int req_set;
+	bool req_set_valid;
+	bool req_mute;
+	int target_pct;
+	bool target_muted;
+	bool need_level_write;
+	bool need_mute_write;
 	int64_t fade_start_ms;
 	bool fading_in;
 	struct wlr_scene_buffer *buffer;
@@ -415,6 +433,10 @@ struct polaris_server {
 	char *exe_dir;
 	struct wl_event_source *sigchld_source;
 	struct wl_event_source *bar_retry_timer;
+	/* Deferred startup work so the first frame and bar appear immediately. */
+	struct wl_event_source *startup_timer;
+	struct wl_event_source *theme_timer;
+	char applied_system_base[8];
 	int bar_retry_ms;
 	pid_t bar_pid;
 	time_t bar_restart_window;
@@ -559,6 +581,8 @@ void notif_dbus_emit_closed(struct polaris_server *s, uint64_t id, uint32_t reas
 bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out);
 bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_out);
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id);
+/* Launches the built-in settings app from the sibling binary or PATH. */
+bool server_spawn_settings(struct polaris_server *s);
 bool server_open_path(struct polaris_server *s, const char *path);
 void server_start_desktop(struct polaris_server *s);
 bool server_start_wallpaper_picker(struct polaris_server *s);
