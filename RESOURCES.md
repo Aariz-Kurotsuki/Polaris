@@ -401,3 +401,48 @@ decorations (commit `c203618`). After that `make asan` completed and
 - Throttle X11 configure requests during drag (medium risk to X11 feel).
 - Do not hack transparent blending/pre-blended buffers without stronger visual
   tests; `performance_mode` covers the user-facing need safely.
+
+## Crash fix: client cursor disconnect / compositor teardown
+
+### Root cause (reproduced, not guessed)
+
+Decoded core dumps from `/usr/local/bin/polaris` showed the shutdown crash:
+
+- `core...1385029`: SIGABRT in `wl_display_destroy_clients`, assertion
+  `types/wlr_compositor.c:736 surface_handle_resource_destroy:
+  wl_list_empty(&surface->events.destroy.listener_list)`.
+- Reading the still-linked listener from that core resolved it to
+  `cursor_surface_destroy` in Polaris.
+
+`seat_request_set_cursor()` attached `cursor_surface_destroy` to the client
+cursor surface's `events.destroy`, but `cursor_surface_destroy()` cleared
+`cursor_surface_listener_set` without removing the listener link. When the
+client disconnected before the compositor cleared its cursor, the destroyed
+surface kept a live destroy listener and wlroots aborted inside
+`wl_display_destroy_clients()` (or hit stale state during teardown).
+
+A headless reproducer (`cursor_client` sets a wlr virtual-pointer cursor while
+a second window/keyboard has focus, then disconnects) reproduced the identical
+assertion and abort on the unpatched build.
+
+### Fix
+
+- Remove `&s->cursor_surface_destroy.link` in the destroy callback itself.
+- Detach the cursor-surface listener before `wl_display_destroy_clients()` on
+  compositor shutdown and clear `client_cursor_active`.
+- Spawn user apps/bar/desktop in their own session/process group (`setsid()` in
+  the child) with a clean signal mask and default SIGHUP, so signals sent to a
+  process group (Ctrl-C, `kill -- -PGID`, terminal hangup) cannot hit the
+  compositor or sibling children.
+
+### Verification
+
+- Unpatched headless reproducer: compositor exit `-6` (SIGABRT) with the same
+  wlroots assertion. Patched normal build: disconnect case and
+  "SIGTERM while cursor client is alive" both exit `0`.
+- Same targeted tests under `build-asan/polaris` (ASan/UBSan,
+  `detect_leaks=0`): both exit `0`, no sanitizer findings.
+- `polaris-ctl spawn "sleep 20"` child observed with its own PGID and SID
+  (1691695), different from the compositor's PGID/SID; still alive when the
+  compositor exits.
+- `make test` and `make asan`: ALL TESTS PASSED.

@@ -555,6 +555,13 @@ int main(int argc, char **argv) {
 	if (s->virtual_pointer_mgr)
 		wl_list_remove(&s->new_virtual_pointer.link);
 	if (s->display) {
+		/* Detach our cursor-surface listener before clients/surfaces are torn
+		 * down; wlroots requires surface destroy listener lists to be empty. */
+		if (s->cursor_surface_listener_set) {
+			wl_list_remove(&s->cursor_surface_destroy.link);
+			s->cursor_surface_listener_set = false;
+		}
+		s->client_cursor_active = false;
 		wl_list_remove(&s->new_xdg_toplevel.link);
 		wl_list_remove(&s->new_layer_surface.link);
 		if (s->decoration_mgr)

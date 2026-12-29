@@ -93,7 +93,10 @@ static void cursor_surface_destroy(struct wl_listener *listener, void *data) {
 	struct polaris_server *s = wl_container_of(listener, s, cursor_surface_destroy);
 	if (!s)
 		return;
-	s->cursor_surface_listener_set = false;
+	if (s->cursor_surface_listener_set) {
+		wl_list_remove(&s->cursor_surface_destroy.link);
+		s->cursor_surface_listener_set = false;
+	}
 	s->client_cursor_active = false;
 	s->cursor_name[0] = 0;
 	server_cursor_update(s);

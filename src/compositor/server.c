@@ -264,11 +264,19 @@ bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_
 		return false;
 	}
 	if (pid == 0) {
+		/* Give every spawned app its own session and process group so signals
+		 * aimed at a process group (Ctrl-C, kill -- -PGID, terminal hangup) can
+		 * never reach the compositor or its other children. */
+		(void)setsid();
 		server_close_extra_fds();
 		signal(SIGPIPE, SIG_DFL);
 		signal(SIGCHLD, SIG_DFL);
 		signal(SIGTERM, SIG_DFL);
 		signal(SIGINT, SIG_DFL);
+		signal(SIGHUP, SIG_DFL);
+		sigset_t empty;
+		sigemptyset(&empty);
+		sigprocmask(SIG_SETMASK, &empty, NULL);
 		/* Children talk to our XWayland only; never leak an outer DISPLAY. */
 		if (s && s->xwayland && s->xwayland->display_name && s->xwayland->display_name[0])
 			setenv("DISPLAY", s->xwayland->display_name, 1);
