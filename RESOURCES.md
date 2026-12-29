@@ -321,3 +321,83 @@ with the caveat that a live full-size DRM Polaris measurement was not
 possible. `performance_mode` provides an explicit way to run without
 transparency and blur when needed. Measurements before/after each implemented
 fix are recorded below as they are completed.
+
+---
+
+## Implemented low-risk fixes and before/after measurements
+
+All commits are on `main`. Before/after measurements used the same headless
+pixman 1280x720 harness and isolated HOME/XDG unless noted.
+
+### 1. `performance_mode` setting (commit `2180a86`)
+
+Adds `performance_mode = on|off` (default `off`) to config, a **Performance
+mode** row in Settings, and gates all glass/blur painting and publishing plus
+window opacity in the compositor and every Polaris UI client. When on:
+- `pconfig_glass_active()` returns false, so the wallpaper's blurred glass
+  cache is not published, no UI samples it, and the bar/launcher/panel/clock/
+  picker fall back to opaque theme backgrounds.
+- `wm_toplevel_apply_opacity()` forces opacity 1.0, ignoring both
+  `window_transparency` and per-window `opacity=` rules.
+- Turning it back off restores the user's existing glass/transparency values.
+
+Before (headless, glass on):
+
+| Drag mode | CPU | Time |
+| --- | --- | --- |
+| opaque | 2.7% | 0.06 s / 2.18 s |
+| transparent 40 | 4.6% | 0.10 s / 2.20 s |
+
+After (headless, `performance_mode = on`, `glass = on` still in config):
+
+| Drag mode | CPU | Time |
+| --- | --- | --- |
+| opaque | 2.7% | 0.06 s / 2.18 s |
+| transparent 40 | 2.3% | 0.05 s / 2.18 s |
+
+Transparent drag CPU dropped from 4.6% to 2.3% (the transparency config value
+is still stored but no longer blended), and the isolated runtime directory
+contained no `glass.raw`/`glass.meta` files after startup. Idle stayed 0.0%;
+PSS was 16.2 MB for compositor+bar. `make test` passed (normal build).
+
+### 2. Desktop exact-timeout poll (commit `8671c5c`)
+
+`polaris-desktop` now sleeps until the next config check or message expiry
+instead of a fixed 500 ms poll; Wayland and inotify events still wake it
+immediately.
+
+| Process (6 s idle sample) | Before | After |
+| --- | --- | --- |
+| `polaris-desktop` voluntary wakeups | 12 | 4 |
+| `polaris-desktop` CPU | 0.0% | 0.0% |
+| `polaris-bar` wakeups | 21 | 22 |
+| `polaris` wakeups | 3 | 3 |
+
+No visual latency change: message expiry and config reload wakeups are
+scheduled exactly at their deadlines. `make test` passed.
+
+### 3. Skip duplicate drag coordinates (commit `e1b266b`)
+
+`wm_toplevel_move_to()` now returns early when the requested x/y equals the
+toplevel's current geometry, avoiding redundant scene position updates (and
+X11 configure requests) for repeated motion coordinates. Headless drag after
+this change: opaque 3.2% (0.07 s / 2.19 s), transparent 4.6% (0.10 s / 2.18 s)
+— within run-to-run noise and no regression; coordinates still updated to the
+final drag position. `make test` passed.
+
+### Sanitizer build
+
+`make asan` initially failed on an unrelated `-Werror=format-truncation`
+warning in Settings; fixed by sizing the shown-value buffer for enum
+decorations (commit `c203618`). After that `make asan` completed and
+**ALL TESTS PASSED** (all unit tests under ASan/UBSan).
+
+### Remaining proposals (not implemented)
+
+- Coalesce pointer motion to output frames during drag (medium risk, potential
+  gain for very high-rate pointers).
+- Use inotify instead of mtime polling for bar/desktop config checks (small
+  idle wakeup gain, more watch state).
+- Throttle X11 configure requests during drag (medium risk to X11 feel).
+- Do not hack transparent blending/pre-blended buffers without stronger visual
+  tests; `performance_mode` covers the user-facing need safely.
