@@ -1417,3 +1417,34 @@
     `loop dispatch` >16 ms during idle or IPC commands. **UNVERIFIED on real hardware:**
     pointer stutter disappearance under daily apps, real DRM hardware cursor plane use,
     cursor restoration feel after closing Wayland/X11/Electron apps.
+
+- **Window drag/resize fixes: tiled/maximized drag, edges, Super+drag (2026-12-29, verified headless)**:
+  - `src/compositor/wm.c`: added `wm_toplevel_edges_at()` (8 px grabbable borders on floating
+    windows; top border only without a titlebar and right border not stolen inside the titlebar,
+    so titlebar drag/buttons keep priority) and `wm_toplevel_frame_at()` (titlebar/border hit test
+    plus topmost current-workspace box fallback when no client surface is under the pointer).
+  - Rewrote `wm_begin_interactive()`: any normal window can now be moved/resized, including
+    tiled, maximized, snapped and fullscreen. Such a window converts to floating, restoring saved
+    free geometry (or capping a tile to 3/4 of the work area) and keeping the cursor at the same
+    relative position in the new frame; grab offsets are computed from the final box (no jump).
+    Starts `wlr_xdg_toplevel_set_resizing(true)` while resizing, sets a default grab button, and
+    clears all state in `wm_end_interactive()`, which applies the final geometry and resets the
+    cursor. `handle_request_move/resize` and `handle_x11_request_move/resize` no longer require
+    an already-floating window.
+  - `src/compositor/input.c`: cursor shapes now use the shared edge helper; left-click border
+    resize runs before titlebar handling; titlebar click/menu works for any window with a titlebar;
+    modifier (Super, or configured Alt) + left drag moves any normal window and modifier + right
+    drag resizes it from the nearest x/y edges. A modifier drag marks the Super press as used so
+    releasing Super after dragging does not open the launcher. Release ends the grab only for the
+    button that started it (`s->grab_button`).
+  - Titlebar redraw during resize is throttled to ~24 px width changes and redrawn at exact size on
+    release.
+  - Headless verification (virtual pointer + keyboard client, `--headless --no-desktop`):
+    titlebar drag moved a floating 800x652 window from (184,0) to (264,60) for a +80,+60 pointer
+    delta; right-edge drag changed width 800→860 for +60; left-edge drag moved x 264→224 while
+    width grew 860→900 for -40; Super+left drag on a single 1268x676 tiled window converted it to
+    a floating 960x516 window at (250,126) keeping the cursor-relative point with +100,+50 motion
+    and left the launcher closed; Super+right drag on a tiled window resized it to 860x436 at
+    (250,156) for +100,+80; dragging a maximized 1280x688 titlebar restored the saved 860x436
+    window at (290,64). `make -j1 test` ALL TESTS PASSED. **UNVERIFIED on real hardware:**
+    perceived drag/resize smoothness with real GTK/Qt/browser clients and real mouse movement.

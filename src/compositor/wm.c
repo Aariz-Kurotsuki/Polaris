@@ -2,6 +2,7 @@
 #include "util.h"
 #include "log.h"
 
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -167,6 +168,66 @@ struct wlr_box wm_toplevel_box(struct polaris_toplevel *t) {
 	if (t->tiled && !t->floating)
 		return t->tile_geom;
 	return t->geom;
+}
+
+/* Resize borders for a normal floating window at output coordinates lx/ly.
+ * The top edge belongs to the titlebar when one is shown (so dragging the bar
+ * moves the window), the right border is left to the titlebar buttons while
+ * inside the titlebar, and the other borders are always grabbable. */
+uint32_t wm_toplevel_edges_at(struct polaris_toplevel *t, double lx, double ly) {
+	if (!t || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop ||
+		t->override_redirect || !t->floating || t->fullscreen)
+		return 0;
+	struct wlr_box b = wm_toplevel_box(t);
+	if (b.width <= 0 || b.height <= 0)
+		return 0;
+	if (lx < b.x || lx >= b.x + b.width || ly < b.y || ly >= b.y + b.height)
+		return 0;
+	int bd = POLARIS_BORDER_GRAB;
+	bool in_title = t->title_offset > 0 && ly < b.y + t->title_offset;
+	uint32_t edges = 0;
+	if (lx < b.x + bd)
+		edges |= WLR_EDGE_LEFT;
+	else if (!in_title && lx >= b.x + b.width - bd)
+		edges |= WLR_EDGE_RIGHT;
+	if (!in_title && ly < b.y + bd)
+		edges |= WLR_EDGE_TOP;
+	if (ly >= b.y + b.height - bd)
+		edges |= WLR_EDGE_BOTTOM;
+	return edges;
+}
+
+/* Hit-test a window frame (including titlebar and borders that have no client
+ * surface under the pointer). Falls back to the topmost visible window on the
+ * current workspace whose outer box contains the point. */
+struct polaris_toplevel *wm_toplevel_frame_at(struct polaris_server *s, double lx, double ly,
+		uint32_t *edges_out) {
+	if (edges_out)
+		*edges_out = 0;
+	if (!s)
+		return NULL;
+	struct wlr_surface *surface = NULL;
+	double sx = 0, sy = 0;
+	struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
+	if (t && (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop))
+		return t;
+	if (!t) {
+		struct polaris_workspace *ws = &s->workspaces[s->current_workspace];
+		struct polaris_toplevel *it;
+		wl_list_for_each_reverse(it, &ws->windows, ws_link) {
+			if (!it->mapped || !it->visible || it->minimized || it->is_bar ||
+				it->is_launcher || it->is_panel || it->is_desktop)
+				continue;
+			struct wlr_box b = wm_toplevel_box(it);
+			if (lx >= b.x && lx < b.x + b.width && ly >= b.y && ly < b.y + b.height) {
+				t = it;
+				break;
+			}
+		}
+	}
+	if (t && edges_out)
+		*edges_out = wm_toplevel_edges_at(t, lx, ly);
+	return t;
 }
 
 static void cascade_geom(struct polaris_server *s, struct polaris_toplevel *t) {
@@ -424,7 +485,12 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 	if (show_title) {
 		wlr_scene_node_set_enabled(&t->titlebar->node, true);
 		wlr_scene_node_set_position(&t->titlebar->node, 0, 0);
-		titlebar_update(t, box.width, th);
+		/* Resizing redraws the titlebar only every ~24 px of width change;
+		 * wm_end_interactive() draws the exact final size. */
+		bool throttle = s->cursor_mode == CUR_RESIZE && s->grabbed == t &&
+			t->title_w > 0 && abs(box.width - t->title_w) < 24;
+		if (!throttle)
+			titlebar_update(t, box.width, th);
 	} else {
 		wlr_scene_node_set_enabled(&t->titlebar->node, false);
 		wlr_scene_buffer_set_buffer(t->titlebar, NULL);
@@ -717,7 +783,7 @@ static void handle_request_move(struct wl_listener *listener, void *data) {
 		LOG_DEBUG("invalid move serial");
 		return;
 	}
-	if (t->floating && !t->maximized && !t->fullscreen)
+	if (!t->override_redirect)
 		wm_begin_interactive(t, CUR_MOVE, 0);
 }
 
@@ -731,7 +797,7 @@ static void handle_request_resize(struct wl_listener *listener, void *data) {
 		LOG_DEBUG("invalid resize serial");
 		return;
 	}
-	if (t->floating && !t->maximized && !t->fullscreen)
+	if (!t->override_redirect)
 		wm_begin_interactive(t, CUR_RESIZE, ev->edges);
 }
 
@@ -1912,42 +1978,124 @@ void wm_show_desktop(struct polaris_server *s, bool on) {
 /* ------------------------------------------------------------------ interactive move/resize */
 
 void wm_begin_interactive(struct polaris_toplevel *t, enum cursor_mode mode, uint32_t edges) {
-	if (!t || !t->mapped)
+	if (!t || !t->mapped || (mode != CUR_MOVE && mode != CUR_RESIZE))
+		return;
+	if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop || t->override_redirect)
 		return;
 	struct polaris_server *s = t->server;
-	if (mode == CUR_MOVE && (!t->floating || t->maximized || t->fullscreen))
-		return;
-	if (mode == CUR_RESIZE && (!t->floating || t->maximized || t->fullscreen || t->snap_zone))
-		return;
+
+	struct wlr_box before = wm_toplevel_box(t);
+	double cx = s->cursor ? s->cursor->x : before.x + before.width / 2.0;
+	double cy = s->cursor ? s->cursor->y : before.y + before.height / 2.0;
+	double rel_x = before.width > 0 ? (cx - before.x) / before.width : 0.5;
+	double rel_y = before.height > 0 ? (cy - before.y) / before.height : 0.5;
+	if (rel_x < 0)
+		rel_x = 0;
+	if (rel_x > 1)
+		rel_x = 1;
+	if (rel_y < 0)
+		rel_y = 0;
+	if (rel_y > 1)
+		rel_y = 1;
+
+	bool special = t->fullscreen || t->maximized || t->snap_zone || (t->tiled && !t->floating);
+	if (special) {
+		/* Dragging a tiled/maximized/snapped/fullscreen window turns it into a
+		 * floating window; the cursor keeps its relative position in the frame. */
+		struct wlr_box freeb = before;
+		bool have_saved = t->has_saved && t->saved_geom.width >= 160 && t->saved_geom.height >= 100;
+		if (have_saved)
+			freeb = t->saved_geom;
+		struct polaris_output *po = toplevel_output(t);
+		struct wlr_box wa = po ? server_work_area(s, po->wlr_output)
+			: (struct wlr_box){0, 0, 1280, 800};
+		if (!have_saved && t->tiled && !t->floating) {
+			if (freeb.width > wa.width * 3 / 4)
+				freeb.width = wa.width * 3 / 4;
+			if (freeb.height > wa.height * 3 / 4)
+				freeb.height = wa.height * 3 / 4;
+		}
+		if (freeb.width > wa.width)
+			freeb.width = wa.width;
+		if (freeb.height > wa.height)
+			freeb.height = wa.height;
+		if (freeb.width < 160)
+			freeb.width = 160;
+		if (freeb.height < 100)
+			freeb.height = 100;
+		if (t->fullscreen) {
+			t->fullscreen = false;
+			toplevel_set_fullscreen_g(t, false);
+			if (t->frame_tree) {
+				wlr_scene_node_reparent(&t->frame_tree->node, s->layer_windows);
+				if (t->in_ws_list)
+					wlr_scene_node_raise_to_top(&t->frame_tree->node);
+			}
+		}
+		if (t->maximized) {
+			t->maximized = false;
+			toplevel_set_maximized_g(t, false);
+		}
+		t->snap_zone = SNAP_NONE;
+		if (t->tiled && !t->floating) {
+			t->tiled = false;
+			if (t->xdg)
+				toplevel_set_tiled_g(t, 0);
+			t->last_tiled_edges = 0;
+		}
+		t->floating = true;
+		t->has_saved = false;
+		t->geom = freeb;
+		t->geom.x = (int)lround(cx - rel_x * t->geom.width);
+		t->geom.y = (int)lround(cy - rel_y * t->geom.height);
+		wm_apply_geometry(t);
+		foreign_toplevel_sync(t);
+	}
+
+	struct wlr_box b = wm_toplevel_box(t);
+	if (mode == CUR_RESIZE && edges == 0)
+		edges = WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM;
 	wm_focus(s, t);
 	s->grabbed = t;
 	s->cursor_mode = mode;
 	s->grab_edges = edges;
-	struct wlr_box b = wm_toplevel_box(t);
+	if (s->grab_button == 0)
+		s->grab_button = BTN_LEFT;
+	s->grab_geobox = b;
 	if (mode == CUR_MOVE) {
-		s->grab_x = s->cursor ? s->cursor->x - t->geom.x : 0;
-		s->grab_y = s->cursor ? s->cursor->y - t->geom.y : 0;
-		s->grab_geobox = b;
+		s->grab_x = cx - b.x;
+		s->grab_y = cy - b.y;
 	} else {
-		s->grab_geobox = b;
-		s->grab_x = s->cursor ? s->cursor->x : b.x;
-		s->grab_y = s->cursor ? s->cursor->y : b.y;
+		s->grab_x = cx;
+		s->grab_y = cy;
 	}
+	if (t->xdg && t->mapped)
+		toplevel_set_resizing_g(t, mode == CUR_RESIZE);
+	if (special)
+		server_notify_changed(s);
 }
 
 void wm_end_interactive(struct polaris_server *s) {
 	if (!s)
 		return;
 	struct polaris_toplevel *t = s->grabbed;
+	enum cursor_mode mode = s->cursor_mode;
 	s->cursor_mode = CUR_NORMAL;
 	s->grabbed = NULL;
 	s->grab_edges = 0;
+	s->grab_button = 0;
 	if (t && t->xdg && t->mapped)
 		toplevel_set_resizing_g(t, false);
+	if (t && mode == CUR_RESIZE && t->mapped)
+		wm_apply_geometry(t);
 	if (t && toplevel_x11(t) && t->mapped)
 		wm_apply_geometry(t);
 	if (s->cursor)
 		server_cursor_reset(s);
+	if (t && t->mapped) {
+		foreign_toplevel_sync(t);
+		server_notify_changed(s);
+	}
 }
 
 /* ------------------------------------------------------------------ theme */
@@ -2093,7 +2241,7 @@ static void handle_x11_request_configure(struct wl_listener *listener, void *dat
 static void handle_x11_request_move(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_move);
-	if (!t->xsurface || !t->floating || t->maximized || t->fullscreen || t->override_redirect)
+	if (!t->xsurface || t->override_redirect)
 		return;
 	wm_begin_interactive(t, CUR_MOVE, 0);
 }
@@ -2101,7 +2249,7 @@ static void handle_x11_request_move(struct wl_listener *listener, void *data) {
 static void handle_x11_request_resize(struct wl_listener *listener, void *data) {
 	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_resize);
 	struct wlr_xwayland_resize_event *ev = data;
-	if (!t->xsurface || !t->floating || t->maximized || t->fullscreen || t->override_redirect)
+	if (!t->xsurface || t->override_redirect)
 		return;
 	wm_begin_interactive(t, CUR_RESIZE, ev ? ev->edges : 0);
 }

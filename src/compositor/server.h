@@ -418,6 +418,7 @@ struct polaris_server {
 	struct wlr_box grab_geobox;
 	double grab_x, grab_y;
 	uint32_t grab_edges;
+	uint32_t grab_button;
 
 	/* Key state. */
 	int keyboard_layout_index; /* active index into config.keyboard_layout, 0-based */
@@ -724,6 +725,9 @@ int server_bar_tip_px(struct polaris_server *s);
 void wm_begin_interactive(struct polaris_toplevel *t, enum cursor_mode mode, uint32_t edges);
 void wm_end_interactive(struct polaris_server *s);
 struct wlr_box wm_toplevel_box(struct polaris_toplevel *t);
+uint32_t wm_toplevel_edges_at(struct polaris_toplevel *t, double lx, double ly);
+struct polaris_toplevel *wm_toplevel_frame_at(struct polaris_server *s, double lx, double ly,
+	uint32_t *edges_out);
 void wm_apply_theme(struct polaris_server *s);
 
 /* ipc.c */

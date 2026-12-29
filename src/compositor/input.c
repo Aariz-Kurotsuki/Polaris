@@ -93,6 +93,26 @@ static void cursor_surface_destroy(struct wl_listener *listener, void *data) {
 	server_cursor_update(s);
 }
 
+static const char *cursor_name_for_edges(uint32_t e) {
+	if ((e & WLR_EDGE_LEFT) && (e & WLR_EDGE_TOP))
+		return "top_left_corner";
+	if ((e & WLR_EDGE_RIGHT) && (e & WLR_EDGE_TOP))
+		return "top_right_corner";
+	if ((e & WLR_EDGE_LEFT) && (e & WLR_EDGE_BOTTOM))
+		return "bottom_left_corner";
+	if ((e & WLR_EDGE_RIGHT) && (e & WLR_EDGE_BOTTOM))
+		return "bottom_right_corner";
+	if (e & WLR_EDGE_LEFT)
+		return "left_side";
+	if (e & WLR_EDGE_RIGHT)
+		return "right_side";
+	if (e & WLR_EDGE_TOP)
+		return "top_side";
+	if (e & WLR_EDGE_BOTTOM)
+		return "bottom_side";
+	return "left_ptr";
+}
+
 void server_cursor_update(struct polaris_server *s) {
 	if (!s || !s->cursor || !s->cursor_mgr)
 		return;
@@ -102,45 +122,19 @@ void server_cursor_update(struct polaris_server *s) {
 	if (s->cursor_mode == CUR_MOVE) {
 		name = "grabbing";
 	} else if (s->cursor_mode == CUR_RESIZE) {
-		uint32_t e = s->grab_edges;
-		if ((e & WLR_EDGE_LEFT) && (e & WLR_EDGE_TOP))
-			name = "top_left_corner";
-		else if ((e & WLR_EDGE_RIGHT) && (e & WLR_EDGE_TOP))
-			name = "top_right_corner";
-		else if ((e & WLR_EDGE_LEFT) && (e & WLR_EDGE_BOTTOM))
-			name = "bottom_left_corner";
-		else if ((e & WLR_EDGE_RIGHT) && (e & WLR_EDGE_BOTTOM))
-			name = "bottom_right_corner";
-		else if (e & WLR_EDGE_LEFT)
-			name = "left_side";
-		else if (e & WLR_EDGE_RIGHT)
-			name = "right_side";
-		else if (e & WLR_EDGE_TOP)
-			name = "top_side";
-		else if (e & WLR_EDGE_BOTTOM)
-			name = "bottom_side";
+		name = cursor_name_for_edges(s->grab_edges);
 	} else if (s->cursor) {
 		double lx = s->cursor->x, ly = s->cursor->y;
-		struct wlr_surface *surface = NULL;
-		double sx = 0, sy = 0;
-		struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
-		if (t && !t->is_bar && !t->is_launcher && !t->is_panel && !t->is_desktop &&
-			t->floating && !t->maximized && !t->fullscreen) {
-			double fx = t->frame_tree->node.x, fy = t->frame_tree->node.y;
-			int b = POLARIS_BORDER_GRAB;
-			bool left = lx < fx + b;
-			bool right = lx >= fx + t->last_pw + t->title_offset - b;
-			bool top = ly < fy + (t->title_offset > 0 ? 0 : b);
-			bool bottom = ly >= fy + t->title_offset + t->last_ph - b;
-			if (left && top) name = "top_left_corner";
-			else if (right && top) name = "top_right_corner";
-			else if (left && bottom) name = "bottom_left_corner";
-			else if (right && bottom) name = "bottom_right_corner";
-			else if (left) name = "left_side";
-			else if (right) name = "right_side";
-			else if (bottom) name = "bottom_side";
-			else if (ly < fy + t->title_offset) name = "default";
-			else name = "left_ptr";
+		uint32_t edges = 0;
+		struct polaris_toplevel *t = wm_toplevel_frame_at(s, lx, ly, &edges);
+		if (t && !t->is_bar && !t->is_launcher && !t->is_panel && !t->is_desktop) {
+			if (edges)
+				name = cursor_name_for_edges(edges);
+			else if (t->title_offset > 0 && !t->fullscreen &&
+					ly < t->frame_tree->node.y + t->title_offset)
+				name = "default";
+			else
+				name = "left_ptr";
 		}
 	}
 	if (strcmp(s->cursor_name, name) != 0) {
@@ -317,15 +311,16 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	}
 	wlr_seat_pointer_notify_button(s->seat, ev->time_msec, ev->button, ev->state);
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
-		if (s->cursor_mode != CUR_NORMAL && ev->button == BTN_LEFT)
+		if (s->cursor_mode != CUR_NORMAL && ev->button == s->grab_button)
 			wm_end_interactive(s);
 		return;
 	}
+	if (s->cursor_mode != CUR_NORMAL)
+		return; /* already dragging/resizing */
 	double lx = s->cursor->x;
 	double ly = s->cursor->y;
-	struct wlr_surface *surface = NULL;
-	double sx = 0, sy = 0;
-	struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
+	uint32_t hit_edges = 0;
+	struct polaris_toplevel *t = wm_toplevel_frame_at(s, lx, ly, &hit_edges);
 	/* Clicking outside the launcher dismisses it. */
 	if (s->launcher_open && (!t || !t->is_launcher)) {
 		server_close_launcher(s);
@@ -353,10 +348,36 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 		wm_focus(s, t);
 		return;
 	}
+	/* Modifier + drag works on any normal window, including tiled/maximized ones:
+	 * modifier+left moves, modifier+right resizes from the nearest corner. */
+	struct wlr_keyboard *mod_kb = wlr_seat_get_keyboard(s->seat);
+	bool mod_drag = mod_kb && server_mod_active(s, mod_kb);
+	if (mod_drag && (ev->button == BTN_LEFT || ev->button == BTN_RIGHT)) {
+		if (!s->use_alt && s->super_pressed)
+			s->super_used = true;
+		wm_focus(s, t);
+		s->grab_button = ev->button;
+		if (ev->button == BTN_LEFT) {
+			wm_begin_interactive(t, CUR_MOVE, 0);
+		} else {
+			struct wlr_box b = wm_toplevel_box(t);
+			uint32_t edges = 0;
+			if (lx < b.x + b.width / 2.0)
+				edges |= WLR_EDGE_LEFT;
+			else
+				edges |= WLR_EDGE_RIGHT;
+			if (ly < b.y + b.height / 2.0)
+				edges |= WLR_EDGE_TOP;
+			else
+				edges |= WLR_EDGE_BOTTOM;
+			wm_begin_interactive(t, CUR_RESIZE, edges);
+		}
+		server_cursor_update(s);
+		return;
+	}
 	wm_focus(s, t);
 	if (ev->button == BTN_RIGHT && ev->state == WL_POINTER_BUTTON_STATE_PRESSED &&
-			t->title_offset > 0 && !t->fullscreen && (t->floating || t->maximized) &&
-			t->frame_tree) {
+			t->title_offset > 0 && !t->fullscreen && t->frame_tree) {
 		double fx = t->frame_tree->node.x;
 		double fy = t->frame_tree->node.y;
 		int tw = t->title_w > 0 ? t->title_w : t->last_pw;
@@ -367,31 +388,15 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	}
 	if (ev->button != BTN_LEFT)
 		return;
-	if (t->title_offset > 0 && !t->fullscreen && (t->floating || t->maximized)) {
-		if (titlebar_click(t, lx, ly))
-			return;
+	if (hit_edges) {
+		wm_begin_interactive(t, CUR_RESIZE, hit_edges);
+		server_cursor_update(s);
+		return;
 	}
-	if (t->floating && !t->maximized && !t->fullscreen) {
-		double fx = t->frame_tree->node.x;
-		double fy = t->frame_tree->node.y;
-		int tw = t->last_pw;
-		int th = t->last_ph;
-		int b = POLARIS_BORDER_GRAB;
-		if (lx >= fx && lx < fx + tw && ly >= fy + t->title_offset && ly < fy + t->title_offset + th) {
-			bool left = lx < fx + b;
-			bool right = lx >= fx + tw - b;
-			bool top = ly < fy + t->title_offset + b;
-			bool bottom = ly >= fy + t->title_offset + th - b;
-			uint32_t edges = 0;
-			if (left) edges |= WLR_EDGE_LEFT;
-			if (right) edges |= WLR_EDGE_RIGHT;
-			if (top) edges |= WLR_EDGE_TOP;
-			if (bottom) edges |= WLR_EDGE_BOTTOM;
-			if (edges && !t->snap_zone) {
-				wm_begin_interactive(t, CUR_RESIZE, edges);
-				server_cursor_update(s);
-				return;
-			}
+	if (t->title_offset > 0 && !t->fullscreen) {
+		if (titlebar_click(t, lx, ly)) {
+			server_cursor_update(s);
+			return;
 		}
 	}
 	server_cursor_update(s);
