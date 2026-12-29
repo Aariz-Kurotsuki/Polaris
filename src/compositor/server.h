@@ -132,6 +132,8 @@ struct polaris_toplevel {
 	struct wlr_scene_blur *fx_blur;
 	struct wlr_scene_buffer *fx_mask;
 	bool fx_glass;             /* shell UI card that draws transparent glass */
+	/* Theme-coloured 1 px frame edges (top, bottom, left, right). */
+	struct wlr_scene_rect *fx_border[4];
 	int title_w, title_h;      /* current title bar buffer size (0 = hidden) */
 	int title_offset;          /* vertical content offset (title height when shown) */
 	uint32_t title_hash;
@@ -196,6 +198,12 @@ struct polaris_toplevel {
 	uint32_t last_tiled_edges;
 	bool last_activated;
 	char title[256];
+
+	/* Short open fade driven by config.window_animation_ms. */
+	struct wl_event_source *anim_timer;
+	int64_t anim_start_ms;
+	int anim_ms;
+	bool animating;
 
 	/* wlr-foreign-toplevel-management handle (normal windows only). */
 	struct wlr_foreign_toplevel_handle_v1 *foreign;
@@ -744,8 +752,10 @@ bool wm_menu_pointer_button(struct polaris_server *s, double lx, double ly,
 bool wm_menu_key(struct polaris_server *s, uint32_t sym);
 
 /* titlebar.c */
+enum titlebar_button { TITLEBAR_BTN_MIN = 0, TITLEBAR_BTN_MAX, TITLEBAR_BTN_CLOSE };
 void titlebar_update(struct polaris_toplevel *t, int w, int h);
 int titlebar_height(struct polaris_server *s);
+int titlebar_button_order(const struct pconfig *c, int out[3]);
 void titlebar_handle_click(struct polaris_toplevel *t, double lx, double ly);
 
 /* wm.c */
@@ -757,6 +767,7 @@ void wm_toplevel_destroy(struct polaris_toplevel *t);
 void wm_toplevel_map(struct polaris_toplevel *t);
 void wm_toplevel_apply_opacity(struct polaris_toplevel *t);
 void wm_apply_window_transparency(struct polaris_server *s);
+void wm_apply_window_style(struct polaris_server *s);
 void wm_window_rules_refresh(struct polaris_server *s);
 void wm_toplevel_unmap(struct polaris_toplevel *t);
 void wm_toplevel_commit(struct polaris_toplevel *t);

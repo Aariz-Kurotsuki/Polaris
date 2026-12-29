@@ -165,6 +165,7 @@ void server_reload(struct polaris_server *s) {
 	nightlight_apply(s);
 	wm_apply_theme(s);
 	wm_window_rules_refresh(s);
+	wm_apply_window_style(s);
 	wm_apply_window_transparency(s);
 	notifications_ui_apply_config(s);
 	osd_apply_config(s);

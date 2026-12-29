@@ -1765,3 +1765,32 @@
     persistence across compositor/Settings restart. `make -j1` clean with `-Werror`; no
     crash/assert lines. **UNVERIFIED:** real DRM/HD 3000 session and real desktop feel;
     remaining window/desktop/bar key wiring is next.
+
+- **Polaris UI Round 1c — window appearance keys wired (2026-12-29, headless verified)**:
+  - `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`,
+    `window_borders`, `window_animation_ms` and `focus_policy` now drive real compositor
+    behaviour. `wm_apply_window_style()` re-applies the style keys to open windows on
+    every `server_reload` / `set-config`.
+  - Title bar: `window_titlebar = off` hides it and lets the client fill the frame
+    (widget rect moves from `y 155 h 276` to `y 131 h 300`; restored on).
+    `window_button_order` is parsed left-to-right and shared by draw and hit-testing:
+    default `min,max,close` renders `− □ ×` on the right; `close,max,min` renders
+    `× □ −` (rightmost minimized, leftmost closed the Settings window cleanly).
+  - `window_radius` 0–32 scales with `ui_scale` (0 = square corners; 24 = clearly cut
+    corners by pixel sampling); `window_borders` draws four 1 px theme-coloured,
+    input-disabled scene rects on the frame edges, inset by the corner radius, and
+    `window_shadows` toggles the existing SceneFX shadow (~14.5k outside-frame pixels
+    change when off).
+  - `window_animation_ms` fades a newly mapped window in once with a quadratic ease-out
+    (single 16 ms timer, cancelled on unmap/destroy; off when `animations = off` or 0).
+    Early capture of a 600 ms fade was still translucent vs. the settled frame.
+  - `focus_policy = follow` focuses normal windows on pointer enter; `click` does not
+    steal focus on hover, and switching back to `click` stops hover focusing.
+  - Screenshots inspected for default/ordered title bars, title bar on/off, borders
+    on/off, radius 0/24, shadows on/off and mid-fade vs settled. `make -j1` clean with
+    `-Werror`; `make -j1 test` ALL TESTS PASSED; no crash/assert lines in the compositor
+    log. Test helper `wdrag` ignores the configure resize, so its 300 px buffer
+    overflows a 276 px client area by 24 px — a harness artifact, not a compositor
+    bug (the frame border sits at the correct frame edge). Docs updated
+    (`docs/keybinds.md`, `docs/user-guide.md`). **UNVERIFIED:** real DRM/HD 3000
+    session and drag feel; desktop and bar key wiring is next.

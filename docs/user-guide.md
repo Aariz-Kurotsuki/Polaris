@@ -233,11 +233,17 @@ Outside click or `Esc` closes the panel and returns focus; `polaris-ctl panel
 Settings is pinned on the taskbar by default, appears in the launcher/start menu, and is
 available from the desktop, taskbar and tray right-click menus. Run `polaris-settings`
 inside the Polaris session for a graphical settings window. A
-sidebar switches between ten pages and the search box at the top filters every setting:
+sidebar switches between twelve pages and the search box at the top filters settings by
+page name or config key. The `Normal` / `Advanced` switch in the content header (keyboard
+`m`; persisted as `settings_advanced`) controls how many rows are shown: Normal keeps the
+common options and every taskbar item toggle, while Advanced shows every key on the page.
+Search only matches rows visible in the current mode.
 
 | Page | What it changes |
 | --- | --- |
-| Desktop | layout cards + `bar_position`, `bar_alignment`, `bar_height`, `gaps`, `tiling` |
+| Desktop | layout cards (Nova, Orbit, Custom) + `tiling`, `gaps`, `desktop_icons`, `desktop_icon_size`, `desktop_auto_arrange` |
+| Bar (alias Taskbar) | `bar_floating`, `bar_position`, `bar_height`, `bar_length`, `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_blur`, `bar_autohide`, `bar_icon_size`, `bar_spacing`, `bar_labels`, `bar_grouping`, `bar_per_screen`, `taskbar_style`, `bar_arrangement` and every `bar_show_*` item toggle |
+| Windows | `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`, `window_borders`, `window_transparency`, `window_animation_ms`, `focus_policy` |
 | Window rules (alias Rules) | `window_rules` — per-window matching and placement/size/opacity rules |
 | Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations` |
 | Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |

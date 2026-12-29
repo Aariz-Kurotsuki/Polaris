@@ -229,6 +229,10 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 		server_cursor_update(s);
 		return;
 	}
+	if (strcmp(s->config.focus_policy, "follow") == 0 && t != s->focused &&
+			!t->is_bar && !t->is_launcher && !t->is_panel && !t->is_desktop &&
+			!t->override_redirect && !s->launcher_open && !s->panel_open)
+		wm_focus(s, t);
 	wlr_seat_pointer_notify_enter(s->seat, surface, sx, sy);
 	wlr_seat_pointer_notify_motion(s->seat, time, sx, sy);
 	server_cursor_update(s);
@@ -299,16 +303,21 @@ static bool titlebar_click(struct polaris_toplevel *t, double lx, double ly) {
 	if (tw <= 0 || ly < fy || ly >= fy + th || lx < fx || lx >= fx + tw)
 		return false;
 	double bx = lx - fx;
-	if (bx >= tw - th) {
-		wm_toplevel_close(t);
-		return true;
-	}
-	if (bx >= tw - 2 * th) {
-		wm_toplevel_set_maximized(t, !t->maximized);
-		return true;
-	}
-	if (bx >= tw - 3 * th) {
-		wm_toplevel_minimize(t, true);
+	int order[3];
+	int nbtn = titlebar_button_order(t->server ? &t->server->config : NULL, order);
+	if (nbtn > 0 && bx >= tw - nbtn * th) {
+		int slot = (int)((tw - bx) / th);
+		if (slot < 0)
+			slot = 0;
+		if (slot >= nbtn)
+			slot = nbtn - 1;
+		int kind = order[nbtn - 1 - slot];
+		if (kind == TITLEBAR_BTN_CLOSE)
+			wm_toplevel_close(t);
+		else if (kind == TITLEBAR_BTN_MAX)
+			wm_toplevel_set_maximized(t, !t->maximized);
+		else
+			wm_toplevel_minimize(t, true);
 		return true;
 	}
 	wm_begin_interactive(t, CUR_MOVE, 0);

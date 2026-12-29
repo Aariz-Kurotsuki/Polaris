@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 /* A tiny CPU-backed buffer handed to the scene graph. wlroots uploads it through
  * the data-pointer access path, so it works with every renderer. */
@@ -63,6 +64,39 @@ static struct soft_buffer *soft_buffer_create(int w, int h) {
 	return sb;
 }
 
+int titlebar_button_order(const struct pconfig *c, int out[3]) {
+	if (!out)
+		return 0;
+	int n = 0;
+	const char *p = c && c->window_button_order[0] ? c->window_button_order
+		: "min,max,close";
+	unsigned seen = 0;
+	while (*p && n < 3) {
+		const char *comma = strchr(p, ',');
+		size_t len = comma ? (size_t)(comma - p) : strlen(p);
+		int kind = -1;
+		unsigned bit = 0;
+		if (len == 3 && strncasecmp(p, "min", 3) == 0) {
+			kind = TITLEBAR_BTN_MIN;
+			bit = 1u;
+		} else if (len == 3 && strncasecmp(p, "max", 3) == 0) {
+			kind = TITLEBAR_BTN_MAX;
+			bit = 2u;
+		} else if (len == 5 && strncasecmp(p, "close", 5) == 0) {
+			kind = TITLEBAR_BTN_CLOSE;
+			bit = 4u;
+		}
+		if (kind >= 0 && !(seen & bit)) {
+			seen |= bit;
+			out[n++] = kind;
+		}
+		if (!comma)
+			break;
+		p = comma + 1;
+	}
+	return n;
+}
+
 int titlebar_height(struct polaris_server *s) {
 	if (!s)
 		return POLARIS_TITLE_BASE_H;
@@ -90,7 +124,11 @@ static uint32_t title_hash(const struct polaris_toplevel *t, bool focused) {
 	const char *p = t->title;
 	while (p && *p)
 		h = ((h << 5) + h) ^ (unsigned char)*p++;
+	const char *order = t->server ? t->server->config.window_button_order : "";
+	while (order && *order)
+		h = ((h << 5) + h) ^ (unsigned char)*order++;
 	h = ((h << 5) + h) ^ (focused ? 1u : 0u);
+	h = ((h << 5) + h) ^ (t->server && t->server->config.window_borders ? 3u : 0u);
 	return h;
 }
 
@@ -139,6 +177,9 @@ void titlebar_update(struct polaris_toplevel *t, int w, int h) {
 		cairo_rectangle(cr, 0, h - 1.0, w, 1.0);
 		cairo_fill(cr);
 
+		int order[3];
+		int nbtn = titlebar_button_order(&s->config, order);
+
 		/* Title text. */
 		const char *label = t->title[0] ? t->title : wm_toplevel_app_id(t);
 		if (!label || !*label)
@@ -158,7 +199,7 @@ void titlebar_update(struct polaris_toplevel *t, int w, int h) {
 		pango_layout_set_font_description(layout, desc);
 		pango_font_description_free(desc);
 		pango_layout_set_text(layout, label, -1);
-		int tw = w - 3 * h - 14;
+		int tw = w - nbtn * h - 14;
 		if (tw < 10)
 			tw = 10;
 		pango_layout_set_width(layout, tw * PANGO_SCALE);
@@ -171,31 +212,26 @@ void titlebar_update(struct polaris_toplevel *t, int w, int h) {
 		pango_cairo_show_layout(cr, layout);
 		g_object_unref(layout);
 
-		/* Buttons: minimize, maximize, close (square, side = h). */
+		/* Buttons follow window_button_order, left to right (square, side = h). */
 		double gs = h / 24.0;
 		double ls = 1.5 * gs;
 		if (ls < 1.0)
 			ls = 1.0;
 		cairo_set_line_width(cr, ls);
 		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-		for (int i = 0; i < 3; i++) {
-			double cx = w - (i + 0.5) * h;
+		for (int i = 0; i < nbtn; i++) {
+			double cx = w - (nbtn - i - 0.5) * h;
 			double cy = h / 2.0;
-			uint32_t col = s->theme.fg_dim;
-			if (i == 0) {
-				/* minimize */
-				set_source_hex(cr, col);
+			int kind = order[i];
+			set_source_hex(cr, s->theme.fg_dim);
+			if (kind == TITLEBAR_BTN_MIN) {
 				cairo_move_to(cr, cx - 4.5 * gs, cy + 3.0 * gs);
 				cairo_line_to(cr, cx + 4.5 * gs, cy + 3.0 * gs);
 				cairo_stroke(cr);
-			} else if (i == 1) {
-				/* maximize / restore */
-				set_source_hex(cr, col);
+			} else if (kind == TITLEBAR_BTN_MAX) {
 				cairo_rectangle(cr, cx - 4.0 * gs, cy - 4.0 * gs, 8.0 * gs, 8.0 * gs);
 				cairo_stroke(cr);
 			} else {
-				/* close */
-				set_source_hex(cr, col);
 				cairo_move_to(cr, cx - 4.0 * gs, cy - 4.0 * gs);
 				cairo_line_to(cr, cx + 4.0 * gs, cy + 4.0 * gs);
 				cairo_move_to(cr, cx + 4.0 * gs, cy - 4.0 * gs);

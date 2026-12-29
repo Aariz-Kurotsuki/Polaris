@@ -130,7 +130,15 @@ scheduled outside the `polaris-clock` process.
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80) |
 | `window_rules` | (empty) | per-window rules: `app_id`/`title`/`role` globs; `float`, `tile`, `maximize`, `no-titlebar`, `opacity=10..100`, `workspace=1..9`, `x`, `y`, `w`, `h`; rules separated by `;` |
-| `animations` | `on` | short menu/notification/OSD animations |
+| `window_titlebar` | `on` | show compositor title bars on normal windows (`off` = none) |
+| `window_button_order` | `min,max,close` | title-bar buttons left to right: comma list of `min`, `max`, `close` |
+| `window_radius` | `10` | window corner radius, clamped to 0–32 logical pixels (scaled with `ui_scale`) |
+| `window_shadows` | `on` | rounded shadows around normal floating windows |
+| `window_borders` | `on` | 1 px theme-coloured border around normal windows, cut at `window_radius` corners |
+| `window_animation_ms` | `150` | window open fade-in, clamped to 0–1000 ms (needs `animations = on` and non-zero) |
+| `focus_policy` | `click` | `click` (click to focus) or `follow` (hover focuses normal windows) |
+| `animations` | `on` | short menu/notification/OSD/window animations |
+| `settings_advanced` | `off` | Settings window shows all rows (Advanced) instead of common rows (Normal) |
 | `pinned` | `polaris-settings.desktop` on first run | comma-separated desktop ids pinned to the bar |
 | `autostart` | (empty) | comma-separated desktop ids or commands started at login |
 | `output_scale` | `1.0` | output scale factor (separate from `ui_scale`) |
@@ -207,4 +215,7 @@ Glass strength and window transparency are also live: `glass_strength` scales th
 alpha of the shared glass helper (`pglass_tint_alpha`), and `window_transparency`
 updates scene opacity on every mapped toplevel. `window_rules` reloads immediately:
 `no-titlebar` and per-window `opacity` refresh on open windows, while workspace,
-geometry, float/tile and maximize actions apply when a window next opens.
+geometry, float/tile and maximize actions apply when a window next opens. Window style
+keys (`window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`,
+`window_borders`) re-apply to every open window on reload; `window_animation_ms` and
+`focus_policy` take effect on the next window event.

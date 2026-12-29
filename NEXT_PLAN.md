@@ -115,10 +115,11 @@ tests; `POLARIS_TEST_POWER_BLOCK=1` on headless logs power actions instead.
 
 9. **Polaris UI Round 2 — finish the new UI pass** — (a) ~~Settings `Normal`/`Advanced`
    mode toggle (`settings_advanced`) + search filtering across all 12 pages~~ — DONE
-   (headless verified, committed); (b) wire
+   (headless verified, committed); (b) ~~wire
    `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`,
-   `window_borders`, `window_animation_ms`, `focus_policy` in compositor/titlebar/input/fx;
-   (c) wire `desktop_icons`, `desktop_icon_size`, `desktop_auto_arrange`; (d) wire
+   `window_borders`, `window_animation_ms`, `focus_policy` in compositor/titlebar/input/fx~~
+   — DONE (headless verified, committed); (c) wire `desktop_icons`, `desktop_icon_size`,
+   `desktop_auto_arrange`; (d) wire
    `bar_autohide`, `bar_grouping`, `bar_per_screen`, `bar_blur` compositor paths; (e) taskbar
    depth/hover polish + notification/OSD appearance keys; (f) profile blur drag CPU and
    optimize without lowering quality; (g) re-inspect screenshots at 0.75/1.0/1.5 across

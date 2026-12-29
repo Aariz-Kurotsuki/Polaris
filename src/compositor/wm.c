@@ -6,8 +6,16 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <wlr/util/edges.h>
 #include <wlr/xwayland.h>
+
+static int64_t mono_ms(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0;
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -406,8 +414,13 @@ static int toplevel_fx_radius(const struct polaris_toplevel *t) {
 		return 0;
 	if (t->is_desktop || t->is_bar)
 		return 0;
+	int r = t->server ? t->server->config.window_radius : 10;
+	if (r < 0)
+		r = 0;
+	if (r > 32)
+		r = 32;
 	double sc = fx_ui_scale(t->server);
-	return (int)lround(POLARIS_FX_WINDOW_RADIUS * sc);
+	return (int)lround((double)r * sc);
 }
 
 static bool toplevel_blur_enabled(const struct polaris_toplevel *t) {
@@ -427,6 +440,8 @@ static bool toplevel_shadow_enabled(const struct polaris_toplevel *t) {
 		return false;
 	if (t->fx_glass)
 		return true;
+	if (!t->server->config.window_shadows)
+		return false;
 	return t->floating && !t->maximized;
 }
 
@@ -495,6 +510,136 @@ static void wm_toplevel_fx_apply_corners(struct polaris_toplevel *t) {
 	else
 		d.corners = corner_radii_none();
 	wlr_scene_node_for_each_buffer(&t->scene_tree->node, fx_set_corners_cb, &d);
+}
+
+static void toplevel_border_color(const struct polaris_toplevel *t, float color[4]) {
+	double c[4] = { 0.5, 0.5, 0.5, 1.0 };
+	if (t && t->server)
+		ptheme_rgba(t->server->theme.border, &c[0], &c[1], &c[2], &c[3]);
+	for (int i = 0; i < 4; i++)
+		color[i] = (float)c[i];
+}
+
+static void wm_toplevel_borders_create(struct polaris_toplevel *t) {
+	if (!t || !t->frame_tree || !t->server)
+		return;
+	float col[4];
+	toplevel_border_color(t, col);
+	for (int i = 0; i < 4; i++) {
+		t->fx_border[i] = wlr_scene_rect_create(t->frame_tree, 1, 1, col);
+		if (!t->fx_border[i])
+			continue;
+		t->fx_border[i]->accepts_input = false;
+		wlr_scene_node_set_enabled(&t->fx_border[i]->node, false);
+		wlr_scene_node_raise_to_top(&t->fx_border[i]->node);
+	}
+}
+
+static void wm_toplevel_border_sync(struct polaris_toplevel *t, int w, int h) {
+	if (!t || !t->fx_border[0])
+		return;
+	const struct polaris_server *s = t->server;
+	bool on = s && s->config.window_borders && !t->fx_glass &&
+		!t->is_bar && !t->is_desktop && !t->is_panel && !t->is_launcher &&
+		!t->override_redirect && !t->fullscreen && w > 2 && h > 2;
+	for (int i = 0; i < 4; i++)
+		wlr_scene_node_set_enabled(&t->fx_border[i]->node, on);
+	if (!on)
+		return;
+	int r = toplevel_fx_radius(t);
+	if (r > w / 2)
+		r = w / 2;
+	if (r > h / 2)
+		r = h / 2;
+	int hlen = w - 2 * r;
+	if (hlen < 1)
+		hlen = 1;
+	int vlen = h - 2 * r;
+	if (vlen < 1)
+		vlen = 1;
+	/* top, bottom, left, right; corners are left to the rounded frame shape. */
+	wlr_scene_rect_set_size(t->fx_border[0], hlen, 1);
+	wlr_scene_node_set_position(&t->fx_border[0]->node, r, 0);
+	wlr_scene_rect_set_size(t->fx_border[1], hlen, 1);
+	wlr_scene_node_set_position(&t->fx_border[1]->node, r, h - 1);
+	wlr_scene_rect_set_size(t->fx_border[2], 1, vlen);
+	wlr_scene_node_set_position(&t->fx_border[2]->node, 0, r);
+	wlr_scene_rect_set_size(t->fx_border[3], 1, vlen);
+	wlr_scene_node_set_position(&t->fx_border[3]->node, w - 1, r);
+}
+
+/* Short open fade: config.window_animation_ms with a quadratic ease-out. The
+ * timer only exists while a freshly mapped window is fading in. */
+static float toplevel_anim_factor(const struct polaris_toplevel *t) {
+	if (!t || !t->animating || t->anim_ms <= 0)
+		return 1.0f;
+	int64_t elapsed = mono_ms() - t->anim_start_ms;
+	if (elapsed <= 0)
+		return 0.0f;
+	if (elapsed >= t->anim_ms)
+		return 1.0f;
+	double p = (double)elapsed / (double)t->anim_ms;
+	double inv = 1.0 - p;
+	return (float)(1.0 - inv * inv);
+}
+
+static void wm_toplevel_anim_cancel(struct polaris_toplevel *t) {
+	if (!t)
+		return;
+	if (t->anim_timer) {
+		wl_event_source_remove(t->anim_timer);
+		t->anim_timer = NULL;
+	}
+	if (t->animating) {
+		t->animating = false;
+		wm_toplevel_apply_opacity(t);
+	}
+}
+
+static int wm_toplevel_anim_cb(void *data) {
+	struct polaris_toplevel *t = data;
+	if (!t || !t->animating)
+		return 0;
+	if (!t->mapped || mono_ms() - t->anim_start_ms >= t->anim_ms) {
+		if (t->anim_timer) {
+			wl_event_source_remove(t->anim_timer);
+			t->anim_timer = NULL;
+		}
+		t->animating = false;
+		wm_toplevel_apply_opacity(t);
+		return 0;
+	}
+	wm_toplevel_apply_opacity(t);
+	if (t->anim_timer)
+		wl_event_source_timer_update(t->anim_timer, 16);
+	return 0;
+}
+
+static void wm_toplevel_anim_start(struct polaris_toplevel *t) {
+	if (!t || !t->server || !t->mapped)
+		return;
+	struct polaris_server *s = t->server;
+	if (!s->config.animations || s->config.window_animation_ms <= 0)
+		return;
+	if (t->is_bar || t->is_desktop || t->is_panel || t->is_launcher ||
+			t->override_redirect)
+		return;
+	if (t->anim_timer) {
+		wl_event_source_remove(t->anim_timer);
+		t->anim_timer = NULL;
+	}
+	int ms = s->config.window_animation_ms;
+	if (ms < 1)
+		ms = 1;
+	if (ms > 1000)
+		ms = 1000;
+	t->anim_ms = ms;
+	t->anim_start_ms = mono_ms();
+	t->animating = true;
+	t->anim_timer = wl_event_loop_add_timer(s->loop, wm_toplevel_anim_cb, t);
+	if (t->anim_timer)
+		wl_event_source_timer_update(t->anim_timer, 16);
+	wm_toplevel_apply_opacity(t);
 }
 
 struct fx_mask_find {
@@ -661,7 +806,7 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		box.height = 1;
 
 	bool show_title = false;
-	if (t->csd || t->hide_titlebar || t->fullscreen)
+	if (!s->config.window_titlebar || t->csd || t->hide_titlebar || t->fullscreen)
 		show_title = false;
 	else if (t->maximized)
 		show_title = true;
@@ -737,6 +882,7 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 	}
 	wm_toplevel_fx_sync(t, box.width, box.height);
 	wm_toplevel_fx_apply_corners(t);
+	wm_toplevel_border_sync(t, box.width, box.height);
 }
 
 /* ------------------------------------------------------------------ create / destroy */
@@ -787,6 +933,7 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (!t)
 		return;
 	struct polaris_server *s = t->server;
+	wm_toplevel_anim_cancel(t);
 	foreign_toplevel_unmap(t);
 	if (s->grabbed == t) {
 		s->cursor_mode = CUR_NORMAL;
@@ -881,6 +1028,7 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	if (!t || !t->mapped)
 		return;
 	struct polaris_server *s = t->server;
+	wm_toplevel_anim_cancel(t);
 	t->mapped = false;
 	t->configure_sent = false;
 	t->last_pw = t->last_ph = 0;
@@ -1182,6 +1330,7 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 	/* The title bar node must sit above the content. */
 	if (t->titlebar)
 		wlr_scene_node_raise_to_top(&t->titlebar->node);
+	wm_toplevel_borders_create(t);
 
 	wl_list_insert(s->toplevels.prev, &t->link);
 	wl_list_init(&t->ws_link);
@@ -1506,6 +1655,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		wm_toplevel_set_maximized(t, true);
 	if (t->workspace == s->current_workspace)
 		wm_focus(s, t);
+	wm_toplevel_anim_start(t);
 	wm_update_visibility(s);
 	foreign_toplevel_map(t);
 	server_notify_changed(s);
@@ -1553,6 +1703,8 @@ void wm_toplevel_apply_opacity(struct polaris_toplevel *t) {
 	if (!t || !t->frame_tree || !t->server)
 		return;
 	float opacity = toplevel_opacity_value(t);
+	if (t->animating)
+		opacity *= toplevel_anim_factor(t);
 	scene_node_set_opacity(&t->frame_tree->node, opacity);
 	wm_toplevel_fx_update_enabled(t);
 }
@@ -1610,6 +1762,22 @@ void wm_window_rules_refresh(struct polaris_server *s) {
 			wm_apply_geometry(t);
 		if (old_op != t->rule_opacity || old_hide != t->hide_titlebar)
 			wm_toplevel_apply_opacity(t);
+	}
+}
+
+/* Re-apply window appearance keys (titlebar, button order, radius, shadows,
+ * borders, animation-independent style) to open windows after config reload. */
+void wm_apply_window_style(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!t->mapped)
+			continue;
+		if (t->is_bar || t->is_desktop || t->is_panel || t->is_launcher)
+			continue;
+		t->title_dirty = true;
+		wm_apply_geometry(t);
 	}
 }
 
@@ -2527,6 +2695,11 @@ void wm_apply_theme(struct polaris_server *s) {
 	}
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link) {
+		float bcol[4];
+		toplevel_border_color(t, bcol);
+		for (int i = 0; i < 4; i++)
+			if (t->fx_border[i])
+				wlr_scene_rect_set_color(t->fx_border[i], bcol);
 		if (!t->mapped)
 			continue;
 		t->title_dirty = true;
@@ -2745,6 +2918,7 @@ static void wm_x11_toplevel_create(struct polaris_server *s, struct wlr_xwayland
 		wlr_scene_node_set_enabled(&t->titlebar->node, false);
 		wlr_scene_node_raise_to_top(&t->titlebar->node);
 	}
+	wm_toplevel_borders_create(t);
 	wlr_scene_node_set_enabled(&t->frame_tree->node, false);
 	wl_list_insert(s->toplevels.prev, &t->link);
 	wl_list_init(&t->ws_link);
