@@ -1241,7 +1241,7 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 
 	/* Taskbar strip: blurred-wallpaper glass tinted with the theme background,
 	 * plus a hairline on the edge facing the windows. */
-	bool glass_on = pconfig_glass_active(&st->config);
+	bool glass_on = st->config.glass;
 	if (glass_on) {
 		pui_glass_sync(&st->glass, "polaris-bar", false);
 		glass_on = st->glass.have_rect;
@@ -1944,7 +1944,7 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 	cairo_restore(cr);
 
 	/* Glass body: blurred wallpaper + theme tint, with a fallback to theme.bg. */
-	bool glass_on = pconfig_glass_active(&st->config);
+	bool glass_on = st->config.glass;
 	if (glass_on) {
 		pui_glass_sync(&st->glass, "polaris-bar", false);
 		glass_on = st->glass.have_rect;
@@ -2745,7 +2745,7 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 60000)
 			timeout = 60000;
-		if (pconfig_glass_active(&st->config) && !st->glass.have_rect) {
+		if (st->config.glass && !st->glass.have_rect) {
 			if (pui_glass_sync(&st->glass, "polaris-bar", false))
 				pui_app_request_redraw(st->app);
 			if (timeout > 80)

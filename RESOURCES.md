@@ -307,20 +307,20 @@ path inspection.
 
 | Rank | Fix | Expected gain | Risk | Decision |
 | --- | --- | --- | --- | --- |
-| 1 | Add `performance_mode` setting: when on, disable glass/backdrop blur and force window opacity to 1.0 (no transparency) across compositor, bar, launcher, panels, settings, pickers; expose toggle in Settings | Largest practical reduction for transparent/blur-heavy sessions and idle glass work; drag in performance mode should approach the 2-3% opaque headless baseline | Low: pure config gating, opt-in, no removal of normal appearance | **Implement** |
-| 2 | Trim idle wakeups: `polaris-desktop` fixed 500 ms poll -> exact timeout to next config/msg event; remove duplicate glass sync in bar draw | Cuts desktop idle wakeups from ~2/s to ~0.7/s and removes redundant IPC/stat calls; no visual latency change | Low: local timer arithmetic / duplicate call | **Implement** |
-| 3 | Micro-optimize move path: skip `wlr_scene_node_set_position` when coordinates did not change; avoid redundant work for unchanged positions | Small, safe reduction in scene-damage attempts on duplicate motion events | Low | **Implement** |
-| 4 | Coalesce pointer-move positions to output frame (apply once per frame) | Could reduce scene updates for high-rate mice | Medium: changes drag responsiveness/event timing, needs careful input tests | Propose only |
-| 5 | Reduce bar/desktop config mtime polling via inotify | Fewer idle wakeups (already <0.3% CPU) | Low-medium: more file-watch state to manage | Propose only |
-| 6 | Throttle X11 configure requests during drag | Helps X11 apps on slow VMs | Medium: can make X11 resize/move feel laggy | Propose only |
-| 7 | Replace scene opacity with pre-blended buffers / opaque-region tricks | Could reduce transparent blending cost on pixman | High: visual and correctness risk, subpixel/rounded corners | Do not implement |
+| 1 | Trim idle wakeups: `polaris-desktop` fixed 500 ms poll -> exact timeout to next config/msg event; remove duplicate glass sync in bar draw | Cuts desktop idle wakeups from ~2/s to ~0.7/s and removes redundant IPC/stat calls; no visual latency change | Low: local timer arithmetic / duplicate call | **Implement** |
+| 2 | Micro-optimize move path: skip `wlr_scene_node_set_position` when coordinates did not change; avoid redundant work for unchanged positions | Small, safe reduction in scene-damage attempts on duplicate motion events | Low | **Implement** |
+| 3 | Coalesce pointer-move positions to output frame (apply once per frame) | Could reduce scene updates for high-rate mice | Medium: changes drag responsiveness/event timing, needs careful input tests | Propose only |
+| 4 | Reduce bar/desktop config mtime polling via inotify | Fewer idle wakeups (already <0.3% CPU) | Low-medium: more file-watch state to manage | Propose only |
+| 5 | Throttle X11 configure requests during drag | Helps X11 apps on slow VMs | Medium: can make X11 resize/move feel laggy | Propose only |
+| 6 | Replace scene opacity with pre-blended buffers / opaque-region tricks | Could reduce transparent blending cost on pixman | High: visual and correctness risk, subpixel/rounded corners | Do not implement |
 
 Targets after fixes: idle ~0% is already met on isolated runs; drag well under
 10% is met in headless (2.3-4.6%) and nested real-GPU (4.1-4.6% at 839x444),
 with the caveat that a live full-size DRM Polaris measurement was not
-possible. `performance_mode` provides an explicit way to run without
-transparency and blur when needed. Measurements before/after each implemented
-fix are recorded below as they are completed.
+possible. Full glass/blur and window transparency stay enabled according to
+their own settings: ATLAS targets full quality and speed together, with no
+quality-off toggle. Measurements before/after each implemented fix are
+recorded below as they are completed.
 
 ---
 
@@ -329,36 +329,14 @@ fix are recorded below as they are completed.
 All commits are on `main`. Before/after measurements used the same headless
 pixman 1280x720 harness and isolated HOME/XDG unless noted.
 
-### 1. `performance_mode` setting (commit `2180a86`)
+### 1. Quality-off toggle removed
 
-Adds `performance_mode = on|off` (default `off`) to config, a **Performance
-mode** row in Settings, and gates all glass/blur painting and publishing plus
-window opacity in the compositor and every Polaris UI client. When on:
-- `pconfig_glass_active()` returns false, so the wallpaper's blurred glass
-  cache is not published, no UI samples it, and the bar/launcher/panel/clock/
-  picker fall back to opaque theme backgrounds.
-- `wm_toplevel_apply_opacity()` forces opacity 1.0, ignoring both
-  `window_transparency` and per-window `opacity=` rules.
-- Turning it back off restores the user's existing glass/transparency values.
-
-Before (headless, glass on):
-
-| Drag mode | CPU | Time |
-| --- | --- | --- |
-| opaque | 2.7% | 0.06 s / 2.18 s |
-| transparent 40 | 4.6% | 0.10 s / 2.20 s |
-
-After (headless, `performance_mode = on`, `glass = on` still in config):
-
-| Drag mode | CPU | Time |
-| --- | --- | --- |
-| opaque | 2.7% | 0.06 s / 2.18 s |
-| transparent 40 | 2.3% | 0.05 s / 2.18 s |
-
-Transparent drag CPU dropped from 4.6% to 2.3% (the transparency config value
-is still stored but no longer blended), and the isolated runtime directory
-contained no `glass.raw`/`glass.meta` files after startup. Idle stayed 0.0%;
-PSS was 16.2 MB for compositor+bar. `make test` passed (normal build).
+An earlier commit added a `performance_mode` config key, Settings row and
+glass/opacity gates. It has been removed completely: no config key, no UI row,
+no global glass helper and no compositor opacity override. Glass/blur and
+window transparency now follow their own settings unconditionally, because
+ATLAS must deliver full quality and speed together. Unknown old config keys are
+ignored with the normal config warning.
 
 ### 2. Desktop exact-timeout poll (commit `8671c5c`)
 
@@ -400,7 +378,7 @@ decorations (commit `c203618`). After that `make asan` completed and
   idle wakeup gain, more watch state).
 - Throttle X11 configure requests during drag (medium risk to X11 feel).
 - Do not hack transparent blending/pre-blended buffers without stronger visual
-  tests; `performance_mode` covers the user-facing need safely.
+  tests; optimize the real blur/transparency path instead of disabling quality.
 
 ## Crash fix: client cursor disconnect / compositor teardown
 

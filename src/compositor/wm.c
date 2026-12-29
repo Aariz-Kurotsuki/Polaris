@@ -1337,9 +1337,7 @@ void wm_toplevel_apply_opacity(struct polaris_toplevel *t) {
 	float opacity = 1.0f;
 	if (!t->override_redirect && !t->is_bar && !t->is_launcher && !t->is_panel &&
 			!t->is_desktop && !t->is_settings && !t->is_picker && !t->is_clip) {
-		if (s->config.performance_mode) {
-			opacity = 1.0f;
-		} else if (t->rule_opacity >= 0) {
+		if (t->rule_opacity >= 0) {
 			opacity = (float)t->rule_opacity / 100.0f;
 		} else {
 			int pct = s->config.window_transparency;

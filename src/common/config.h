@@ -82,7 +82,6 @@ struct pconfig {
 	bool glass;
 	int glass_strength;
 	int window_transparency;     /* 0..80 percent transparent */
-	bool performance_mode;       /* disable glass/blur and window transparency */
 	bool animations;
 	/* Night light: warm colour overlay, optional and off by default. */
 	char night_light[8];         /* off | on | auto */
@@ -101,8 +100,6 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value);
 bool pconfig_load(struct pconfig *c, const char *path);
 /* Formats value for storage ("on"/"off" for booleans, %.2f for reals). */
 bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, size_t cap);
-/* True when glass/blur should be painted (enabled and not in performance mode). */
-bool pconfig_glass_active(const struct pconfig *c);
 /* Updates key in an existing config file text, preserving comments/other lines. */
 bool pconfig_write_key(const char *path, const char *key, const char *value);
 /* Splits "Sans 10" into family ("Sans") and size (10). Returns default size when absent. */

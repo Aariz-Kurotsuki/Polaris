@@ -70,8 +70,7 @@ int main(void) {
 	CHECK(c.glass == true);
 	CHECK(c.glass_strength == 50);
 	CHECK(c.window_transparency == 0);
-	CHECK(c.performance_mode == false);
-	CHECK(pconfig_glass_active(&c) == true);
+	CHECK(c.glass == true);
 
 	/* Pointer/touchpad and personalization keys: defaults, clamping, formatting. */
 	struct pconfig pc;
@@ -109,18 +108,13 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&pc, "window_transparency", "25") == true);
 	CHECK(pc.window_transparency == 25);
 	char npbuf[32];
-	CHECK(pconfig_apply_kv(&pc, "performance_mode", "on") == true);
-	CHECK(pc.performance_mode == true);
-	CHECK(pconfig_glass_active(&pc) == false);
-	CHECK(pconfig_apply_kv(&pc, "glass", "on") == true);
-	CHECK(pconfig_glass_active(&pc) == false);
-	CHECK(pconfig_format_value(&pc, "performance_mode", npbuf, sizeof(npbuf)) && strcmp(npbuf, "on") == 0);
-	CHECK(pconfig_apply_kv(&pc, "performance_mode", "off") == true);
-	CHECK(pc.performance_mode == false);
-	CHECK(pconfig_glass_active(&pc) == true);
+	CHECK(pc.glass == true);
 	CHECK(pconfig_apply_kv(&pc, "glass", "off") == true);
-	CHECK(pconfig_glass_active(&pc) == false);
-	CHECK(pconfig_format_value(&pc, "performance_mode", npbuf, sizeof(npbuf)) && strcmp(npbuf, "off") == 0);
+	CHECK(pc.glass == false);
+	CHECK(pconfig_format_value(&pc, "glass", npbuf, sizeof(npbuf)) && strcmp(npbuf, "off") == 0);
+	CHECK(pconfig_apply_kv(&pc, "glass", "on") == true);
+	CHECK(pc.glass == true);
+	CHECK(pconfig_format_value(&pc, "glass", npbuf, sizeof(npbuf)) && strcmp(npbuf, "on") == 0);
 	CHECK(pconfig_format_value(&pc, "pointer_speed", npbuf, sizeof(npbuf)) && strcmp(npbuf, "-1.00") == 0);
 	CHECK(pconfig_format_value(&pc, "pointer_accel", npbuf, sizeof(npbuf)) && strcmp(npbuf, "adaptive") == 0);
 	CHECK(pconfig_format_value(&pc, "scroll_factor", npbuf, sizeof(npbuf)) && strcmp(npbuf, "2.00") == 0);
