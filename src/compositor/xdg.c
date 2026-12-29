@@ -153,6 +153,7 @@ static struct wlr_scene_tree *layer_tree_for(struct polaris_server *s, uint32_t 
 struct popup_constrain_ctx {
 	struct wlr_box box;
 	struct wlr_xdg_popup *popup;
+	struct wlr_scene_tree *scene_tree;
 	struct wl_listener commit;
 	struct wl_listener destroy;
 	struct wl_listener new_popup;
@@ -201,10 +202,11 @@ static void popup_constrain_new_popup(struct wl_listener *listener, void *data) 
 	struct wlr_xdg_popup *child = data;
 	if (!ctx || !child)
 		return;
-	server_popup_new(child, &ctx->box);
+	server_popup_new(child, &ctx->box, ctx->scene_tree);
 }
 
-void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_box) {
+void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
+		struct wlr_scene_tree *parent_tree) {
 	if (!popup || !popup->base || !popup->base->surface || !root_box)
 		return;
 	if (root_box->width <= 0 || root_box->height <= 0)
@@ -214,6 +216,10 @@ void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_bo
 		return;
 	ctx->popup = popup;
 	ctx->box = *root_box;
+	/* Popups need their own scene node; parent it on the surface that owns
+	 * the popup so wlroots positions it relative to that surface. */
+	if (parent_tree)
+		ctx->scene_tree = wlr_scene_xdg_surface_create(parent_tree, popup->base);
 	ctx->destroy.notify = popup_constrain_destroy;
 	wl_signal_add(&popup->base->events.destroy, &ctx->destroy);
 	ctx->new_popup.notify = popup_constrain_new_popup;
@@ -246,7 +252,7 @@ static void layer_popup_new(struct wl_listener *listener, void *data) {
 	struct wlr_box box = {
 		.x = ob.x - lx, .y = ob.y - ly, .width = ob.width, .height = ob.height,
 	};
-	server_popup_new(popup, &box);
+	server_popup_new(popup, &box, ctx->scene ? ctx->scene->tree : NULL);
 }
 
 static void layer_configure(struct layer_ctx *ctx) {

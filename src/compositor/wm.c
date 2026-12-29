@@ -1278,7 +1278,7 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
 		.width = ob.width,
 		.height = ob.height,
 	};
-	server_popup_new(popup, &box);
+	server_popup_new(popup, &box, t->scene_tree);
 }
 
 struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr_xdg_toplevel *xdg) {
