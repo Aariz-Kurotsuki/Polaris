@@ -206,17 +206,25 @@ static void menu_draw(struct polaris_server *s) {
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 		double pad = 5.0 * sc;
+		double mr = (double)s->config.menu_radius * sc;
+		if (mr < 0.0)
+			mr = 0.0;
+		double mop = (double)s->config.menu_opacity / 100.0;
+		if (mop < 0.3)
+			mop = 0.3;
+		if (mop > 1.0)
+			mop = 1.0;
 		/* Rounded glass panel: blurred wallpaper aligned to the menu position
 		 * (buffer pixels are ui_scale times layout pixels), tinted with bg_alt;
 		 * opaque fallback when glass effects are off. */
 		cairo_save(cr);
-		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 9.0 * sc);
+		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, mr);
 		cairo_clip(cr);
 		pglass_fill(&s->look.glass, cr, m->x, m->y, sc, s->theme.bg_alt,
-			pglass_tint_alpha(0.84, s->config.glass_strength),
+			pglass_tint_alpha(mop, s->config.glass_strength),
 			s->config.glass && s->look.glass.ok);
 		cairo_restore(cr);
-		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 9.0 * sc);
+		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, mr);
 		set_source_hex(cr, s->theme.border, 1.0);
 		cairo_set_line_width(cr, 1.0 * sc);
 		cairo_stroke(cr);

@@ -236,12 +236,66 @@ static const char *preferred_theme(void) {
 	return theme[0] ? theme : NULL;
 }
 
+static char configured_theme_buf[96];
+static bool configured_theme_loaded;
+
+void pui_icon_reload_theme(void) {
+	configured_theme_loaded = false;
+	configured_theme_buf[0] = 0;
+}
+
+/* Reads icon_theme from the Polaris config file (the WM's own setting). */
+static const char *configured_theme(void) {
+	if (configured_theme_loaded)
+		return configured_theme_buf[0] ? configured_theme_buf : NULL;
+	configured_theme_loaded = true;
+	char path[1024];
+	const char *cfg = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	if (cfg && *cfg)
+		snprintf(path, sizeof(path), "%s/polaris/config", cfg);
+	else if (home && *home)
+		snprintf(path, sizeof(path), "%s/.config/polaris/config", home);
+	else
+		return NULL;
+	char *data = read_file(path, 256 * 1024, NULL);
+	if (!data)
+		return NULL;
+	char *p = data;
+	while (*p) {
+		char *nl = strchr(p, '\n');
+		if (nl)
+			*nl = 0;
+		char *line = trim_inplace(p);
+		if (*line && *line != '#') {
+			char *eq = strchr(line, '=');
+			if (eq && line[0] == 'i') {
+				*eq = 0;
+				char *k = trim_inplace(line);
+				char *v = trim_inplace(eq + 1);
+				if (strcmp(k, "icon_theme") == 0 && *v && !strchr(v, '/'))
+					snprintf(configured_theme_buf,
+						sizeof(configured_theme_buf), "%s", v);
+			}
+		}
+		if (!nl)
+			break;
+		p = nl + 1;
+	}
+	free(data);
+	return configured_theme_buf[0] ? configured_theme_buf : NULL;
+}
+
 static bool try_root(const char *root, const char *name, char *out, size_t cap,
 		bool scan_others) {
 	if (!root || !*root)
 		return false;
 	const char *env_theme = getenv("POLARIS_ICON_THEME");
 	if (env_theme && *env_theme && try_in_theme(root, env_theme, name, out, cap))
+		return true;
+	const char *cfg_theme = configured_theme();
+	if (cfg_theme && (!env_theme || strcmp(cfg_theme, env_theme) != 0) &&
+			try_in_theme(root, cfg_theme, name, out, cap))
 		return true;
 	const char *pref = preferred_theme();
 	if (pref && (!env_theme || strcmp(pref, env_theme) != 0) &&
@@ -255,6 +309,10 @@ static bool try_root(const char *root, const char *name, char *out, size_t cap,
 	};
 	for (size_t i = 0; i < sizeof(themes) / sizeof(themes[0]); i++) {
 		if (pref && strcmp(themes[i], pref) == 0)
+			continue;
+		if (cfg_theme && strcmp(themes[i], cfg_theme) == 0)
+			continue;
+		if (env_theme && strcmp(themes[i], env_theme) == 0)
 			continue;
 		if (try_in_theme(root, themes[i], name, out, cap))
 			return true;
@@ -283,6 +341,8 @@ static bool try_root(const char *root, const char *name, char *out, size_t cap,
 		if (pref && strcmp(de->d_name, pref) == 0)
 			skip = true;
 		if (env_theme && strcmp(de->d_name, env_theme) == 0)
+			skip = true;
+		if (cfg_theme && strcmp(de->d_name, cfg_theme) == 0)
 			skip = true;
 		if (skip)
 			continue;

@@ -122,6 +122,35 @@ static const char *cursor_name_for_edges(uint32_t e) {
 	return "left_ptr";
 }
 
+void server_cursor_reload(struct polaris_server *s) {
+	if (!s || !s->cursor)
+		return;
+	const char *theme = s->config.cursor_theme[0] ? s->config.cursor_theme : NULL;
+	uint32_t size = s->config.cursor_size > 0 ? (uint32_t)s->config.cursor_size : 24;
+	if (s->cursor_mgr && s->cursor_size_applied == (int)size &&
+	    strcmp(s->cursor_theme_applied, theme ? theme : "") == 0)
+		return;
+	struct wlr_xcursor_manager *mgr = wlr_xcursor_manager_create(theme, size);
+	if (!mgr) {
+		LOG_WARN("could not load cursor theme '%s'", theme ? theme : "default");
+		return;
+	}
+	wlr_xcursor_manager_load(mgr, 1);
+	struct wlr_xcursor_manager *old = s->cursor_mgr;
+	s->cursor_mgr = mgr;
+	s->cursor_name[0] = 0;
+	if (!s->client_cursor_active) {
+		wlr_cursor_set_surface(s->cursor, NULL, 0, 0);
+		wlr_cursor_set_xcursor(s->cursor, mgr, "left_ptr");
+	}
+	if (old)
+		wlr_xcursor_manager_destroy(old);
+	snprintf(s->cursor_theme_applied, sizeof(s->cursor_theme_applied), "%s",
+		theme ? theme : "");
+	s->cursor_size_applied = (int)size;
+	LOG_INFO("cursor theme: %s @ %u", theme ? theme : "default", size);
+}
+
 void server_cursor_update(struct polaris_server *s) {
 	if (!s || !s->cursor || !s->cursor_mgr)
 		return;
@@ -1113,10 +1142,23 @@ void server_input_init(struct polaris_server *s) {
 	s->cursor = wlr_cursor_create();
 	if (s->cursor) {
 		wlr_cursor_attach_output_layout(s->cursor, s->output_layout);
-		s->cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+		const char *ctheme = s->config.cursor_theme[0] ? s->config.cursor_theme : NULL;
+		uint32_t csize = s->config.cursor_size > 0 ? (uint32_t)s->config.cursor_size : 24;
+		s->cursor_mgr = wlr_xcursor_manager_create(ctheme, csize);
 		if (s->cursor_mgr) {
 			wlr_xcursor_manager_load(s->cursor_mgr, 1);
 			wlr_cursor_set_xcursor(s->cursor, s->cursor_mgr, "left_ptr");
+			snprintf(s->cursor_theme_applied, sizeof(s->cursor_theme_applied), "%s",
+				ctheme ? ctheme : "");
+			s->cursor_size_applied = (int)csize;
+		} else {
+			s->cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+			if (s->cursor_mgr) {
+				wlr_xcursor_manager_load(s->cursor_mgr, 1);
+				wlr_cursor_set_xcursor(s->cursor, s->cursor_mgr, "left_ptr");
+				s->cursor_theme_applied[0] = 0;
+				s->cursor_size_applied = 24;
+			}
 		}
 		s->cursor_motion.notify = cursor_motion;
 		wl_signal_add(&s->cursor->events.motion, &s->cursor_motion);

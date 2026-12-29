@@ -123,6 +123,17 @@ void pconfig_defaults(struct pconfig *c) {
 	c->window_borders = true;
 	c->window_animation_ms = 150;
 	copy_str(c->focus_policy, sizeof(c->focus_policy), "click");
+	c->focus_new_windows = true;
+	copy_str(c->focus_stealing, sizeof(c->focus_stealing), "low");
+	copy_str(c->tiling_layout, sizeof(c->tiling_layout), "master-stack");
+	c->tiling_master_size = 55;
+	copy_str(c->new_window_placement, sizeof(c->new_window_placement), "smart");
+	c->icon_theme[0] = 0;
+	c->cursor_theme[0] = 0;
+	c->cursor_size = 24;
+	c->accent_color[0] = 0;
+	c->menu_radius = 9;
+	c->menu_opacity = 84;
 	c->desktop_icons = true;
 	c->desktop_icon_size = 48;
 	c->desktop_auto_arrange = true;
@@ -296,6 +307,30 @@ bool pconfig_layout_at(const char *spec, int index, char *out, size_t cap) {
 static bool one_of(const char *v, const char *a, const char *b, const char *c) {
 	return (a && strcasecmp(v, a) == 0) || (b && strcasecmp(v, b) == 0) ||
 		(c && strcasecmp(v, c) == 0);
+}
+
+/* Normalizes "#rrggbb" / "rrggbb" into "#rrggbb" (lowercase). Returns false on bad input. */
+static bool normalize_hex_color(const char *in, char *out, size_t cap) {
+	if (!in || !out || cap < 8)
+		return false;
+	if (*in == '#')
+		in++;
+	if (strlen(in) != 6)
+		return false;
+	for (int i = 0; i < 6; i++)
+		if (!((in[i] >= '0' && in[i] <= '9') ||
+				(in[i] >= 'a' && in[i] <= 'f') ||
+				(in[i] >= 'A' && in[i] <= 'F')))
+			return false;
+	out[0] = '#';
+	for (int i = 0; i < 6; i++) {
+		char c = in[i];
+		if (c >= 'A' && c <= 'F')
+			c = (char)(c - 'A' + 'a');
+		out[i + 1] = c;
+	}
+	out[7] = 0;
+	return true;
 }
 
 bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
@@ -634,6 +669,62 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid focus_policy '%s' (click|follow)", value);
 			return false;
 		}
+	} else if (strcmp(key, "focus_new_windows") == 0) {
+		c->focus_new_windows = parse_bool(value, c->focus_new_windows);
+	} else if (strcmp(key, "focus_stealing") == 0) {
+		if (strcmp(value, "off") == 0 || strcmp(value, "low") == 0 ||
+				strcmp(value, "high") == 0)
+			copy_str(c->focus_stealing, sizeof(c->focus_stealing), value);
+		else {
+			LOG_WARN("config: invalid focus_stealing '%s' (off|low|high)", value);
+			return false;
+		}
+	} else if (strcmp(key, "tiling_layout") == 0) {
+		if (strcmp(value, "master-stack") == 0 || strcmp(value, "columns") == 0 ||
+				strcmp(value, "grid") == 0)
+			copy_str(c->tiling_layout, sizeof(c->tiling_layout), value);
+		else {
+			LOG_WARN("config: invalid tiling_layout '%s' (master-stack|columns|grid)",
+				value);
+			return false;
+		}
+	} else if (strcmp(key, "tiling_master_size") == 0) {
+		c->tiling_master_size = parse_int(value, c->tiling_master_size, 25, 75);
+	} else if (strcmp(key, "new_window_placement") == 0) {
+		if (strcmp(value, "smart") == 0 || strcmp(value, "center") == 0)
+			copy_str(c->new_window_placement, sizeof(c->new_window_placement), value);
+		else {
+			LOG_WARN("config: invalid new_window_placement '%s' (smart|center)", value);
+			return false;
+		}
+	} else if (strcmp(key, "icon_theme") == 0) {
+		if (strlen(value) < sizeof(c->icon_theme) && strchr(value, '/') == NULL)
+			copy_str(c->icon_theme, sizeof(c->icon_theme), value);
+		else {
+			LOG_WARN("config: invalid icon_theme (name under 64 chars)");
+			return false;
+		}
+	} else if (strcmp(key, "cursor_theme") == 0) {
+		if (strlen(value) < sizeof(c->cursor_theme) && strchr(value, '/') == NULL)
+			copy_str(c->cursor_theme, sizeof(c->cursor_theme), value);
+		else {
+			LOG_WARN("config: invalid cursor_theme (name under 64 chars)");
+			return false;
+		}
+	} else if (strcmp(key, "cursor_size") == 0) {
+		c->cursor_size = parse_int(value, c->cursor_size, 16, 64);
+	} else if (strcmp(key, "accent_color") == 0) {
+		if (!*value) {
+			c->accent_color[0] = 0;
+		} else if (!normalize_hex_color(value, c->accent_color,
+				sizeof(c->accent_color))) {
+			LOG_WARN("config: invalid accent_color '%s' (use #rrggbb)", value);
+			return false;
+		}
+	} else if (strcmp(key, "menu_radius") == 0) {
+		c->menu_radius = parse_int(value, c->menu_radius, 0, 24);
+	} else if (strcmp(key, "menu_opacity") == 0) {
+		c->menu_opacity = parse_int(value, c->menu_opacity, 30, 100);
 	} else if (strcmp(key, "desktop_icons") == 0) {
 		c->desktop_icons = parse_bool(value, c->desktop_icons);
 	} else if (strcmp(key, "desktop_icon_size") == 0) {
@@ -779,6 +870,17 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "window_borders") == 0) copy_str(out, cap, c->window_borders ? "on" : "off");
 	else if (strcmp(key, "window_animation_ms") == 0) snprintf(out, cap, "%d", c->window_animation_ms);
 	else if (strcmp(key, "focus_policy") == 0) copy_str(out, cap, c->focus_policy);
+	else if (strcmp(key, "focus_new_windows") == 0) copy_str(out, cap, c->focus_new_windows ? "on" : "off");
+	else if (strcmp(key, "focus_stealing") == 0) copy_str(out, cap, c->focus_stealing);
+	else if (strcmp(key, "tiling_layout") == 0) copy_str(out, cap, c->tiling_layout);
+	else if (strcmp(key, "tiling_master_size") == 0) snprintf(out, cap, "%d", c->tiling_master_size);
+	else if (strcmp(key, "new_window_placement") == 0) copy_str(out, cap, c->new_window_placement);
+	else if (strcmp(key, "icon_theme") == 0) copy_str(out, cap, c->icon_theme);
+	else if (strcmp(key, "cursor_theme") == 0) copy_str(out, cap, c->cursor_theme);
+	else if (strcmp(key, "cursor_size") == 0) snprintf(out, cap, "%d", c->cursor_size);
+	else if (strcmp(key, "accent_color") == 0) copy_str(out, cap, c->accent_color);
+	else if (strcmp(key, "menu_radius") == 0) snprintf(out, cap, "%d", c->menu_radius);
+	else if (strcmp(key, "menu_opacity") == 0) snprintf(out, cap, "%d", c->menu_opacity);
 	else if (strcmp(key, "desktop_icons") == 0) copy_str(out, cap, c->desktop_icons ? "on" : "off");
 	else if (strcmp(key, "desktop_icon_size") == 0) snprintf(out, cap, "%d", c->desktop_icon_size);
 	else if (strcmp(key, "desktop_auto_arrange") == 0) copy_str(out, cap, c->desktop_auto_arrange ? "on" : "off");
@@ -945,6 +1047,7 @@ int pconfig_parse_window_rules(const char *spec, struct pwindow_rule *out, int m
 		memset(&r, 0, sizeof(r));
 		r.floating = -1;
 		r.maximize = -1;
+		r.focus = -1;
 		r.opacity = -1;
 		r.workspace = -1;
 		bool ok = true;
@@ -1010,6 +1113,22 @@ int pconfig_parse_window_rules(const char *spec, struct pwindow_rule *out, int m
 					ok = false;
 				} else {
 					r.hide_titlebar = true;
+				}
+			} else if (strcasecmp(key, "focus") == 0) {
+				if (!val || !*val) {
+					LOG_WARN("config: window_rules: focus needs on or off");
+					ok = false;
+				} else if (strcasecmp(val, "on") == 0 ||
+						strcasecmp(val, "yes") == 0 || strcmp(val, "1") == 0 ||
+						strcasecmp(val, "true") == 0) {
+					r.focus = 1;
+				} else if (strcasecmp(val, "off") == 0 ||
+						strcasecmp(val, "no") == 0 || strcmp(val, "0") == 0 ||
+						strcasecmp(val, "false") == 0) {
+					r.focus = 0;
+				} else {
+					LOG_WARN("config: window_rules: focus needs on or off");
+					ok = false;
 				}
 			} else if (strcasecmp(key, "opacity") == 0) {
 				if (!rule_parse_int(val, 10, 100, &v)) {

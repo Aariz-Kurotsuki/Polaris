@@ -158,6 +158,7 @@ void server_reload(struct polaris_server *s) {
 	pinned_apply_defaults(s);
 	server_apply_keyboard_config(s);
 	server_apply_pointer_config(s);
+	server_cursor_reload(s);
 	server_apply_idle_config(s);
 	server_output_apply_scale(s);
 	server_update_bg(s);

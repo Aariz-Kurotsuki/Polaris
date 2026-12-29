@@ -39,4 +39,7 @@ cairo_surface_t *pui_icon_cache_get_builtin(struct pui_icon_cache *cache,
 /* Loads and renders one icon at px×px (ARGB32 image surface, caller owns). */
 cairo_surface_t *pui_icon_load_file(const char *path, int px);
 
+/* Drops the cached config icon_theme so the next lookup re-reads the file. */
+void pui_icon_reload_theme(void);
+
 #endif

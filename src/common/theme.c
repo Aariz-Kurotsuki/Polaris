@@ -338,6 +338,27 @@ bool ptheme_load(struct ptheme *t, const char *name) {
 	return false;
 }
 
+static void apply_accent_override(struct ptheme *t, const struct pconfig *cfg) {
+	if (!t || !cfg || !cfg->accent_color[0])
+		return;
+	const char *h = cfg->accent_color;
+	if (*h == '#')
+		h++;
+	if (strlen(h) != 6)
+		return;
+	unsigned v = 0;
+	for (int i = 0; i < 6; i++) {
+		char c = h[i];
+		unsigned d;
+		if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+		else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+		else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+		else return;
+		v = (v << 4) | d;
+	}
+	t->accent = (v << 8) | 0xffu;
+}
+
 void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
 	if (!t)
 		return;
@@ -349,12 +370,15 @@ void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
 	const char *pal = (cfg->palette[0]) ? cfg->palette : "default";
 	if (strcasecmp(pal, "default") == 0) {
 		builtin_copy(t, dark ? &base_black : &base_white);
+		apply_accent_override(t, cfg);
 		return;
 	}
 	/* Built-in palettes win over same-named user files (the pellets list only
 	 * offers user files for non-built-in names). */
-	if (ptheme_palette_apply(t, pal, dark))
+	if (ptheme_palette_apply(t, pal, dark)) {
+		apply_accent_override(t, cfg);
 		return;
+	}
 	if (strchr(pal, '/') == NULL) {
 		char *dir = polaris_config_dir();
 		char *themes = dir ? path_join(dir, "themes") : NULL;
@@ -365,11 +389,13 @@ void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
 		free(dir);
 		if (ok) {
 			snprintf(t->name, sizeof(t->name), "%s", pal);
+			apply_accent_override(t, cfg);
 			return;
 		}
 	}
 	/* Unknown palette: fall back to the base theme. */
 	builtin_copy(t, dark ? &base_black : &base_white);
+	apply_accent_override(t, cfg);
 }
 
 bool ptheme_write_file(const struct ptheme *t, const char *path) {

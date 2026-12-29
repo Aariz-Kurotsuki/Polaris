@@ -2038,3 +2038,35 @@
     glyphs in the bar; no new log errors.
   - **UNVERIFIED:** real-session icon look/scale on the actual display; icon theme app
     icons unaffected in headless (no icon theme installed in test HOME).
+
+- **Round 6 (2026-12-30 overnight list) — step 7 DONE: Settings tiling, focus, appearance and app picker**:
+  - New config keys (validated/clamped in `src/common/config.{c,h}`): `focus_new_windows`,
+    `focus_stealing` (off/low/high, default low), `tiling_layout`
+    (master-stack/columns/grid), `tiling_master_size` (25-75, default 55),
+    `new_window_placement` (smart/center), `icon_theme`/`cursor_theme` (<64 chars, no `/`),
+    `cursor_size` (16-64, default 24), `accent_color` (`""` or `#rrggbb`), `menu_radius`
+    (0-24, default 9), `menu_opacity` (30-100, default 84); window-rule `focus=on|off`.
+  - Compositor: `wm.c` implements master-stack/columns/grid tiling using `tiling_master_size`,
+    centered placement when configured, and map-focus honoring rule `focus`, `focus_new_windows`
+    and `focus_stealing` (dialogs `pick_settings`/`clip`/`picker` and transients still get
+    focus; rule `focus=on` overrides; low skips only when fullscreen focused, high skips when any
+    window focused). `menu.c` uses configured corner radius/opacity. `theme.c` applies the
+    accent override after every theme/palette config load. `input.c`/`server.c` rebuild the
+    xcursor manager on theme/size change (skipped when unchanged) and log the applied theme.
+  - Settings UI (`src/settings/main.c`): new "Tiled windows" page (tiling on, layout, master
+    column size, gaps, window borders, new-window placement) and Windows page gains Focus new
+    windows / Focus stealing prevention; Personalization gains Icon theme, Cursor theme, Cursor
+    size, Accent colour, Menu corner radius, Menu opacity (icon_theme change calls
+    `pui_icon_reload_theme()` + clears cache); `src/ui/icons.c` reads `icon_theme` from config.
+    Default browser/file manager/editor are now app picker rows with icon list, keyboard/wheel/
+    pointer selection, "Use system default", and freed list on close/exit. Numeric rows render
+    `[-] value [+]` (thirds: decrement / custom edit / increment; edits validated and clamped)
+    with footer preset chips for common numeric settings.
+  - `make -j1` clean with `-Werror`; `make -j1 test` ALL TESTS PASSED (new config tests for all
+    keys, clamps, invalid values, `focus` rule). Headless isolated GLES2 smoke: config reload
+    with cursor theme/size, accent, tiling layout, focus stealing and menu radius; virtual-pointer
+    clicks verified minus (55->50), preset chip (50->70) and default-app picker (Brave ->
+    `default_browser = brave`); screenshots confirmed all six Tiled-windows rows visible in
+    Normal mode, Personalization new rows and the Apps picker overlay.
+  - **UNVERIFIED:** live real-GPU feel of new tiling layouts, focus-stealing edge cases, actual
+    cursor/icon theme appearance, and numeric custom text-entry via a real keyboard.

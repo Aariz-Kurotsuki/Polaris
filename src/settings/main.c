@@ -5,6 +5,7 @@
 #include "theme.h"
 #include "ipc.h"
 #include "icons.h"
+#include "desktop.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -32,7 +33,7 @@
 #define S_PI 3.14159265358979323846
 #define S_NCARDS (S_NPRESETS + 1) /* presets followed by "Custom" */
 
-enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND, K_POWER, K_IPC };
+enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND, K_POWER, K_IPC, K_APP };
 
 struct srow {
 	const char *label;
@@ -52,8 +53,9 @@ struct spage {
 };
 
 enum page_id {
-	PG_DESKTOP = 0, PG_BAR, PG_WINDOWS, PG_RULES, PG_APPEARANCE, PG_DISPLAY,
-	PG_INPUT, PG_KEYBINDS, PG_APPS, PG_SERVICES, PG_NIGHT, PG_SYSTEM, PG_COUNT
+	PG_DESKTOP = 0, PG_BAR, PG_WINDOWS, PG_TILING, PG_RULES, PG_APPEARANCE,
+	PG_DISPLAY, PG_INPUT, PG_KEYBINDS, PG_APPS, PG_SERVICES, PG_NIGHT, PG_SYSTEM,
+	PG_COUNT
 };
 
 static const char *const enum_barpos[] = { "bottom", "top", "left", "right" };
@@ -66,6 +68,9 @@ static const char *const enum_theme[] = { "white", "black", "system" };
 static const char *const enum_accel[] = { "adaptive", "flat" };
 static const char *const enum_taskbar_style[] = { "modern", "classic" };
 static const char *const enum_focus[] = { "click", "follow" };
+static const char *const enum_tiling_layout[] = { "master-stack", "columns", "grid" };
+static const char *const enum_placement[] = { "smart", "center" };
+static const char *const enum_focus_stealing[] = { "off", "low", "high" };
 static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
 static const char *const enum_notif_pos[] = { "top-right", "top-left", "bottom-right", "bottom-left" };
 static const char *const enum_notif_style[] = { "card", "compact" };
@@ -118,6 +123,16 @@ static const struct srow rows_windows[] = {
 	{ "Window transparency", "window_transparency", K_INT, 0, 80, 5, NULL, 0 },
 	{ "Animation speed (ms)", "window_animation_ms", K_INT, 0, 1000, 25, NULL, 0 },
 	{ "Focus behaviour", "focus_policy", K_ENUM, 0, 0, 1, enum_focus, 2 },
+	{ "Focus new windows", "focus_new_windows", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Focus stealing prevention", "focus_stealing", K_ENUM, 0, 0, 1, enum_focus_stealing, 3 },
+};
+static const struct srow rows_tiling[] = {
+	{ "Tiling by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Tiling layout", "tiling_layout", K_ENUM, 0, 0, 1, enum_tiling_layout, 3 },
+	{ "Master column size (%)", "tiling_master_size", K_INT, 25, 75, 5, NULL, 0 },
+	{ "Window gaps", "gaps", K_INT, 0, 64, 2, NULL, 0 },
+	{ "Window borders", "window_borders", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "New window placement", "new_window_placement", K_ENUM, 0, 0, 1, enum_placement, 2 },
 };
 static const struct srow rows_rules[] = {
 	{ "Window rules", "window_rules", K_TEXT, 0, 0, 0, NULL, 0 },
@@ -135,6 +150,12 @@ static const struct srow rows_appearance[] = {
 	{ "Glass effects", "glass", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Glass strength", "glass_strength", K_INT, 0, 100, 5, NULL, 0 },
 	{ "Animations", "animations", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Icon theme (empty = auto)", "icon_theme", K_TEXT, 0, 0, 0, NULL, 0 },
+	{ "Cursor theme (empty = system)", "cursor_theme", K_TEXT, 0, 0, 0, NULL, 0 },
+	{ "Cursor size", "cursor_size", K_INT, 16, 64, 2, NULL, 0 },
+	{ "Accent colour (empty = palette)", "accent_color", K_TEXT, 0, 0, 0, NULL, 0 },
+	{ "Menu corner radius", "menu_radius", K_INT, 0, 24, 1, NULL, 0 },
+	{ "Menu opacity", "menu_opacity", K_INT, 30, 100, 5, NULL, 0 },
 };
 static const struct srow rows_display[] = {
 	{ "Output scale", "output_scale", K_FLOAT, 0.5, 4.0, 0.25, NULL, 0 },
@@ -171,9 +192,9 @@ static const struct srow rows_apps[] = {
 	{ "Pinned apps (CSV ids)", "pinned", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Autostart (cmd; cmd)", "autostart", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Terminal command", "terminal", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Default browser", "default_browser", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Default file manager", "default_file_manager", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Default editor", "default_editor", K_TEXT, 0, 0, 0, NULL, 0 },
+	{ "Default browser", "default_browser", K_APP, 0, 0, 0, NULL, 0 },
+	{ "Default file manager", "default_file_manager", K_APP, 0, 0, 0, NULL, 0 },
+	{ "Default editor", "default_editor", K_APP, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_services[] = {
 	{ "Do not disturb", "notifications_dnd", K_BOOL, 0, 0, 0, NULL, 0 },
@@ -216,10 +237,13 @@ static const struct spage pages[PG_COUNT] = {
 		rows_desktop, S_NROWS(rows_desktop) },
 	[PG_BAR] = { "Bar", "Taskbar", "Bar shape, items, arrangement and visibility",
 		rows_bar, S_NROWS(rows_bar) },
-	[PG_WINDOWS] = { "Windows", NULL, "Title bar, buttons, corners, shadows, gaps and focus",
+	[PG_WINDOWS] = { "Windows", NULL, "Title bar, buttons, corners, shadows, placement and focus",
 		rows_windows, S_NROWS(rows_windows) },
+	[PG_TILING] = { "Tiled windows", "Tiling",
+		"Tiling layout, master size, gaps, borders and new-window placement",
+		rows_tiling, S_NROWS(rows_tiling) },
 	[PG_RULES] = { "Window rules", "Rules",
-		"Per-window rules: app_id/title/role matches, float, tile, maximize, opacity, workspace and geometry",
+		"Per-window rules: app_id/title/role matches, float, tile, maximize, focus, opacity, workspace and geometry",
 		rows_rules, S_NROWS(rows_rules) },
 	[PG_APPEARANCE] = { "Personalization", "Appearance",
 		"Theme, glass, transparency, scale, font and wallpaper",
@@ -348,6 +372,23 @@ struct settings_state {
 	double disp_btn_revert_w, disp_btn_revert_h;
 	int hover_disp_btn; /* 0 none, 1 Apply/Keep, 2 Revert */
 
+	/* Numeric presets drawn in the footer for the selected numeric row */
+	char preset_key[64];
+	char preset_vals[4][24];
+	double preset_rect_x[4], preset_rect_y[4], preset_rect_w[4], preset_rect_h[4];
+	int npresets_shown;
+	int hover_preset;
+
+	/* Default-app picker overlay (desktop list loaded only while open) */
+	bool app_picker_open;
+	char app_picker_key[32];
+	int app_picker_sel;
+	int app_picker_scroll;
+	int app_picker_vis;
+	int hover_picker;
+	double picker_x, picker_y, picker_w, picker_h, picker_row_h;
+	struct desktop_list *picker_list;
+
 	/* Layout from the last draw, used for pointer hit testing */
 	double side_w;
 	double content_x, content_w;
@@ -370,7 +411,7 @@ static bool row_is_advanced(const char *key) {
 		"bar_blur", "bar_autohide", "bar_icon_size", "bar_spacing", "bar_grouping",
 		"bar_per_screen", "taskbar_style", "bar_arrangement",
 		/* Windows */
-		"window_button_order", "window_borders", "window_transparency",
+		"window_button_order", "window_transparency",
 		"window_animation_ms", "focus_policy",
 		/* Appearance */
 		"font", "wallpaper", "glass_strength", "animations",
@@ -611,6 +652,8 @@ static const char *const *row_enums(struct settings_state *st, const struct srow
 	return row->enums;
 }
 
+static void app_picker_close(struct settings_state *st);
+
 static void set_message(struct settings_state *st, const char *kind, const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
@@ -723,8 +766,13 @@ static bool apply_value_now(struct settings_state *st, const char *key, const ch
 			free(path);
 		}
 	}
-	if (strcmp(key, "theme") == 0 || strcmp(key, "palette") == 0)
+	if (strcmp(key, "theme") == 0 || strcmp(key, "palette") == 0 ||
+	    strcmp(key, "accent_color") == 0)
 		ptheme_load_config(&st->theme, &st->config);
+	if (strcmp(key, "icon_theme") == 0) {
+		pui_icon_reload_theme();
+		pui_icon_cache_clear(st->icons);
+	}
 	if (st->page == PG_NIGHT) {
 		set_message(st, "ok", "%s = %s", key, formatted);
 		refresh_night_status(st);
@@ -1059,6 +1107,10 @@ static void goto_page(struct settings_state *st, int page) {
 	st->hover_tcard = -1;
 	st->hover_pellet = -1;
 	st->hover_disp_btn = 0;
+	st->hover_preset = -1;
+	st->npresets_shown = 0;
+	if (st->app_picker_open)
+		app_picker_close(st);
 	st->editing_key[0] = 0;
 	st->capturing_action[0] = 0;
 	st->confirm_action[0] = 0;
@@ -1099,6 +1151,218 @@ static void run_service_action(struct settings_state *st, const char *cmd, const
 	close(fd);
 	st->confirm_action[0] = 0;
 	set_message(st, "ok", "%s requested", label);
+	pui_app_request_redraw(st->app);
+}
+
+struct npreset {
+	const char *key;
+	const char *vals[4];
+	int n;
+};
+
+static const struct npreset numeric_preset_table[] = {
+	{ "gaps", { "0", "4", "8", "12" }, 4 },
+	{ "tiling_master_size", { "40", "50", "60", "70" }, 4 },
+	{ "cursor_size", { "16", "24", "32", "48" }, 4 },
+	{ "menu_radius", { "0", "6", "9", "16" }, 4 },
+	{ "menu_opacity", { "60", "84", "100" }, 3 },
+	{ "window_radius", { "0", "8", "16" }, 3 },
+	{ "window_animation_ms", { "0", "150", "300" }, 3 },
+	{ "notifications_opacity", { "60", "84", "100" }, 3 },
+	{ "osd_opacity", { "60", "84", "100" }, 3 },
+	{ "glass_strength", { "25", "50", "75" }, 3 },
+	{ "bar_opacity", { "60", "84", "100" }, 3 },
+	{ "bar_height", { "34", "45", "56" }, 3 },
+	{ NULL, { NULL }, 0 }
+};
+
+static const struct npreset *preset_for_key(const char *key) {
+	if (!key)
+		return NULL;
+	for (int i = 0; numeric_preset_table[i].key; i++)
+		if (strcmp(numeric_preset_table[i].key, key) == 0)
+			return &numeric_preset_table[i];
+	return NULL;
+}
+
+static const struct srow *current_row_by_key(const struct settings_state *st, const char *key) {
+	if (!st || !key || st->page < 0 || st->page >= PG_COUNT)
+		return NULL;
+	const struct spage *pg = &pages[st->page];
+	for (int i = 0; i < pg->nrows; i++)
+		if (strcmp(pg->rows[i].key, key) == 0)
+			return &pg->rows[i];
+	return NULL;
+}
+
+static void start_numeric_edit(struct settings_state *st, const struct srow *row) {
+	if (!st || !row)
+		return;
+	char cur[128] = "";
+	pconfig_format_value(&st->config, row->key, cur, sizeof(cur));
+	snprintf(st->editing_key, sizeof(st->editing_key), "%s", row->key);
+	snprintf(st->edit_buf, sizeof(st->edit_buf), "%.1023s", cur);
+	st->capturing_action[0] = 0;
+	st->confirm_action[0] = 0;
+	set_message(st, "ok", "Type a value between %.0f and %.0f. Enter saves, Esc cancels",
+		row->min, row->max);
+	pui_app_request_redraw(st->app);
+}
+
+static void apply_numeric_edit(struct settings_state *st, const struct srow *row,
+		const char *buf) {
+	if (!st || !row || !buf)
+		return;
+	const char *p = buf;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	char *end = NULL;
+	double d = strtod(p, &end);
+	if (end == p || !isfinite(d)) {
+		set_message(st, "urgent", "%s needs a number", row->label);
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	while (*end == ' ' || *end == '\t')
+		end++;
+	if (*end) {
+		set_message(st, "urgent", "%s needs a number", row->label);
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	if (d < row->min)
+		d = row->min;
+	if (d > row->max)
+		d = row->max;
+	char out[64];
+	if (row->kind == K_INT)
+		snprintf(out, sizeof(out), "%ld", lround(d));
+	else
+		snprintf(out, sizeof(out), "%.2f", d);
+	apply_value(st, row->key, out);
+}
+
+static void app_picker_close(struct settings_state *st) {
+	if (!st)
+		return;
+	if (st->picker_list) {
+		desktop_list_free(st->picker_list);
+		free(st->picker_list);
+		st->picker_list = NULL;
+	}
+	st->app_picker_open = false;
+	st->hover_picker = -1;
+	st->app_picker_sel = 0;
+	st->app_picker_scroll = 0;
+}
+
+static void app_picker_open(struct settings_state *st, const char *key) {
+	if (!st || !key)
+		return;
+	app_picker_close(st);
+	struct desktop_list *l = xcalloc(1, sizeof(*l));
+	if (!l)
+		return;
+	desktop_list_load(l);
+	st->picker_list = l;
+	snprintf(st->app_picker_key, sizeof(st->app_picker_key), "%s", key);
+	st->app_picker_open = true;
+	st->app_picker_sel = 0;
+	st->app_picker_scroll = 0;
+	/* Preselect a matching entry when possible. */
+	char cur[256] = "";
+	pconfig_format_value(&st->config, key, cur, sizeof(cur));
+	if (cur[0]) {
+		for (int i = 0; i < l->count; i++) {
+			struct desktop_entry *e = &l->items[i];
+			if ((e->exec && strcmp(e->exec, cur) == 0) ||
+			    (e->try_exec && strcmp(e->try_exec, cur) == 0) ||
+			    (e->id && strcmp(e->id, cur) == 0)) {
+				st->app_picker_sel = i + 1;
+				break;
+			}
+		}
+	}
+	pui_app_request_redraw(st->app);
+}
+
+static void desktop_entry_command(const struct desktop_entry *e, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return;
+	out[0] = 0;
+	if (!e)
+		return;
+	const char *src = (e->try_exec && e->try_exec[0]) ? e->try_exec : e->exec;
+	if (!src || !*src)
+		src = e->id ? e->id : "";
+	size_t u = 0;
+	const char *p = src;
+	while (*p) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (!*p)
+			break;
+		char tok[256];
+		size_t tl = 0;
+		while (*p && *p != ' ' && *p != '\t') {
+			if (*p == '%' && p[1]) {
+				if (p[1] == '%') {
+					if (tl + 1 < sizeof(tok)) tok[tl++] = '%';
+					p += 2;
+					continue;
+				}
+				if (strchr("fFuUdDnNickvm", p[1])) {
+					p += 2;
+					continue;
+				}
+			}
+			if (tl + 1 < sizeof(tok))
+				tok[tl++] = *p;
+			p++;
+		}
+		if (tl == 0)
+			continue;
+		if (u && u + 1 < cap)
+			out[u++] = ' ';
+		if (tl > cap - u - 1)
+			tl = cap - u - 1;
+		memcpy(out + u, tok, tl);
+		u += tl;
+	}
+	out[u] = 0;
+}
+
+static void app_picker_choose(struct settings_state *st, int idx) {
+	if (!st || !st->picker_list)
+		return;
+	char key[32];
+	snprintf(key, sizeof(key), "%s", st->app_picker_key);
+	if (idx <= 0) {
+		app_picker_close(st);
+		apply_value(st, key, "");
+		set_message(st, "ok", "Default app: system default");
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	int ei = idx - 1;
+	if (ei < 0 || ei >= st->picker_list->count) {
+		app_picker_close(st);
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	struct desktop_entry *e = &st->picker_list->items[ei];
+	char cmd[256];
+	desktop_entry_command(e, cmd, sizeof(cmd));
+	char name[128] = "";
+	snprintf(name, sizeof(name), "%s", e->name ? e->name : e->id);
+	app_picker_close(st);
+	if (!cmd[0]) {
+		set_message(st, "urgent", "%s has no command", name);
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	apply_value(st, key, cmd);
+	set_message(st, "ok", "Default app: %s", name);
 	pui_app_request_redraw(st->app);
 }
 
@@ -1192,6 +1456,10 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 	case K_IPC:
 		if (activate)
 			run_service_action(st, row->key, row->label);
+		return;
+	case K_APP:
+		if (activate)
+			app_picker_open(st, row->key);
 		return;
 	}
 }
@@ -1554,17 +1822,51 @@ static void draw_value_cell(cairo_t *cr, const struct settings_state *st, const 
 			on ? st->theme.fg : st->theme.fg_dim, 2, true);
 		return;
 	}
-	if (row->kind == K_INT || row->kind == K_FLOAT || row->kind == K_ENUM) {
+	if (row->kind == K_INT || row->kind == K_FLOAT) {
+		/* Numeric control: [ - ]  value  [ + ]. Clicking the value edits it. */
+		double bw = 26.0 * sc;
+		double cw = vw - 2.0 * bw - 8.0 * sc;
+		double by = y + (row_h - 24.0 * sc) / 2.0;
+		if (cw < 10.0 * sc)
+			cw = 10.0 * sc;
+		pui_rgba(cr, st->theme.bg_alt);
+		pui_rrect(cr, vx, by, bw, 24.0 * sc, 6.0 * sc);
+		cairo_fill(cr);
+		pui_rgba(cr, st->theme.accent);
+		char minus[] = "-";
+		pui_draw_text(cr, st->config.font, sc * 1.1, minus, vx, by, bw, 24.0 * sc,
+			st->theme.accent, 1, false);
+		double plus_x = vx + bw + cw + 8.0 * sc;
+		pui_rgba(cr, st->theme.bg_alt);
+		pui_rrect(cr, plus_x, by, bw, 24.0 * sc, 6.0 * sc);
+		cairo_fill(cr);
+		pui_draw_text(cr, st->config.font, sc * 1.1, "+", plus_x, by, bw, 24.0 * sc,
+			st->theme.accent, 1, false);
+		pui_rgba(cr, st->theme.bg);
+		pui_rrect(cr, vx + bw + 4.0 * sc, by, cw, 24.0 * sc, 6.0 * sc);
+		cairo_fill(cr);
+		pui_rgba(cr, st->theme.border);
+		cairo_set_line_width(cr, 1.0);
+		pui_rrect(cr, vx + bw + 4.0 * sc + 0.5, by + 0.5, cw - 1.0, 24.0 * sc - 1.0, 6.0 * sc);
+		cairo_stroke(cr);
+		pui_draw_text(cr, st->config.font, sc, val, vx + bw + 4.0 * sc, by, cw, 24.0 * sc,
+			st->theme.fg, 1, true);
+		return;
+	}
+	if (row->kind == K_ENUM) {
 		char shown[1100];
-		if (row->kind == K_ENUM) {
-			char cap[1088];
-			display_enum(val, cap, sizeof(cap));
-			snprintf(shown, sizeof(shown), "<  %s  >", cap);
-		} else {
-			snprintf(shown, sizeof(shown), "<  %s  >", val);
-		}
+		char cap[1088];
+		display_enum(val, cap, sizeof(cap));
+		snprintf(shown, sizeof(shown), "<  %s  >", cap);
 		pui_draw_text(cr, st->config.font, sc, shown, vx, y, vw, row_h,
 			st->theme.accent, 2, true);
+		return;
+	}
+	if (row->kind == K_APP) {
+		bool is_default = !val[0] || strcmp(val, "(not set)") == 0;
+		pui_draw_text(cr, st->config.font, sc,
+			is_default ? "System default" : val, vx, y, vw, row_h,
+			is_default ? st->theme.fg_dim : st->theme.accent, 2, true);
 		return;
 	}
 	/* Text and key bindings: accent value, dim placeholder when empty. */
@@ -1831,6 +2133,53 @@ static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int h
 	pui_draw_text(cr, st->config.font, sc * 0.82, counter, width - 16.0 * sc - cw, fy,
 		cw, footer_h, st->theme.fg_dim, 2, false);
 	double mw = pw - cw - 12.0 * sc;
+	st->npresets_shown = 0;
+	st->preset_key[0] = 0;
+	const struct srow *selrow = NULL;
+	if (!st->search[0] && st->page >= 0 && st->page < PG_COUNT &&
+	    st->selected >= 0 && st->selected < pages[st->page].nrows)
+		selrow = &pages[st->page].rows[st->selected];
+	const struct npreset *np = NULL;
+	if (selrow && (selrow->kind == K_INT || selrow->kind == K_FLOAT))
+		np = preset_for_key(selrow->key);
+	if (np && np->n > 0 && mw > 40.0 * sc) {
+		double cx0 = px;
+		double chip_h = 20.0 * sc;
+		double chip_y = fy + (footer_h - chip_h) / 2.0;
+		double label_w = pui_text_width(cr, st->config.font, sc * 0.8, "Presets:") + 6.0 * sc;
+		if (cx0 + label_w > px + mw)
+			return;
+		pui_draw_text(cr, st->config.font, sc * 0.8, "Presets:", cx0, fy, label_w,
+			footer_h, st->theme.fg_dim, 0, true);
+		cx0 += label_w;
+		snprintf(st->preset_key, sizeof(st->preset_key), "%s", selrow->key);
+		for (int i = 0; i < np->n && i < 4; i++) {
+			double tw = pui_text_width(cr, st->config.font, sc * 0.82, np->vals[i]);
+			double wchip = tw + 14.0 * sc;
+			if (cx0 + wchip > px + mw)
+				break;
+			bool hov = st->hover_preset == i;
+			pui_rgba(cr, hov ? st->theme.accent : st->theme.bg_alt);
+			pui_rrect(cr, cx0, chip_y, wchip, chip_h, chip_h / 2.0);
+			cairo_fill(cr);
+			if (!hov) {
+				pui_rgba(cr, st->theme.border);
+				cairo_set_line_width(cr, 1.0);
+				pui_rrect(cr, cx0 + 0.5, chip_y + 0.5, wchip - 1.0, chip_h - 1.0, chip_h / 2.0);
+				cairo_stroke(cr);
+			}
+			pui_draw_text(cr, st->config.font, sc * 0.82, np->vals[i], cx0, chip_y,
+				wchip, chip_h, hov ? st->theme.bg : st->theme.accent, 1, true);
+			st->preset_rect_x[i] = cx0;
+			st->preset_rect_y[i] = chip_y;
+			st->preset_rect_w[i] = wchip;
+			st->preset_rect_h[i] = chip_h;
+			snprintf(st->preset_vals[i], sizeof(st->preset_vals[i]), "%s", np->vals[i]);
+			st->npresets_shown = i + 1;
+			cx0 += wchip + 5.0 * sc;
+		}
+		return;
+	}
 	if (st->message[0] && mw > 20.0 * sc) {
 		uint32_t mc = strcmp(st->message_kind, "urgent") == 0 ? st->theme.urgent :
 			st->theme.accent;
@@ -1963,6 +2312,134 @@ static void draw_mode_toggle(cairo_t *cr, struct settings_state *st, double x,
 		}
 		pui_draw_text(cr, st->config.font, sc * 0.84, labels[i], sx, y, seg_w, h,
 			active ? st->theme.bg : (hov ? st->theme.fg : st->theme.fg_dim), 1, true);
+	}
+}
+
+static const char *default_app_title(const char *key) {
+	if (key && strcmp(key, "default_browser") == 0)
+		return "Default browser";
+	if (key && strcmp(key, "default_file_manager") == 0)
+		return "Default file manager";
+	if (key && strcmp(key, "default_editor") == 0)
+		return "Default editor";
+	return "Default app";
+}
+
+static void draw_app_picker(cairo_t *cr, struct settings_state *st, int width, int height,
+		double sc) {
+	if (!st->app_picker_open)
+		return;
+	pui_rgba(cr, 0x000000aa);
+	cairo_rectangle(cr, 0, 0, width, height);
+	cairo_fill(cr);
+	double pw = 460.0 * sc;
+	if (pw > (double)width - 40.0 * sc)
+		pw = (double)width - 40.0 * sc;
+	if (pw < 140.0 * sc)
+		pw = 140.0 * sc;
+	double maxh = (double)height - 50.0 * sc;
+	if (maxh < 120.0 * sc)
+		maxh = 120.0 * sc;
+	double header = 52.0 * sc;
+	double row_h = 42.0 * sc;
+	int total = 1 + (st->picker_list ? st->picker_list->count : 0);
+	int vis = (int)((maxh - header - 12.0 * sc) / row_h);
+	if (vis < 1)
+		vis = 1;
+	if (vis > total)
+		vis = total;
+	double ph = header + (double)vis * row_h + 10.0 * sc;
+	if (ph > maxh)
+		ph = maxh;
+	double px = ((double)width - pw) / 2.0;
+	double py = ((double)height - ph) / 2.0;
+	st->picker_x = px; st->picker_y = py; st->picker_w = pw; st->picker_h = ph;
+	st->picker_row_h = row_h; st->app_picker_vis = vis;
+	if (st->app_picker_sel < 0)
+		st->app_picker_sel = 0;
+	if (st->app_picker_sel >= total)
+		st->app_picker_sel = total - 1;
+	if (st->app_picker_sel < st->app_picker_scroll)
+		st->app_picker_scroll = st->app_picker_sel;
+	if (st->app_picker_sel >= st->app_picker_scroll + vis)
+		st->app_picker_scroll = st->app_picker_sel - vis + 1;
+	int max_top = total > vis ? total - vis : 0;
+	if (st->app_picker_scroll > max_top)
+		st->app_picker_scroll = max_top;
+	if (st->app_picker_scroll < 0)
+		st->app_picker_scroll = 0;
+
+	pui_rgba(cr, st->theme.bg);
+	pui_rrect(cr, px, py, pw, ph, 12.0 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, st->theme.accent);
+	cairo_set_line_width(cr, 1.4 * sc);
+	pui_rrect(cr, px + 0.7, py + 0.7, pw - 1.4, ph - 1.4, 12.0 * sc);
+	cairo_stroke(cr);
+	char title[96];
+	snprintf(title, sizeof(title), "Choose %s", default_app_title(st->app_picker_key));
+	pui_draw_text(cr, st->config.font, sc * 1.08, title, px + 16.0 * sc, py + 8.0 * sc,
+		pw - 100.0 * sc, 24.0 * sc, st->theme.fg, 0, true);
+	pui_draw_text(cr, st->config.font, sc * 0.8, "Esc cancel", px + pw - 92.0 * sc,
+		py + 8.0 * sc, 80.0 * sc, 24.0 * sc, st->theme.fg_dim, 2, true);
+	pui_rgba(cr, st->theme.border);
+	cairo_rectangle(cr, px + 12.0 * sc, py + header - 4.0 * sc, pw - 24.0 * sc, 1.0);
+	cairo_fill(cr);
+
+	int icon_px = (int)ceil(22.0 * sc);
+	if (icon_px < 12)
+		icon_px = 12;
+	if (icon_px > 256)
+		icon_px = 256;
+	for (int r = 0; r < vis; r++) {
+		int idx = st->app_picker_scroll + r;
+		if (idx >= total)
+			break;
+		double ry = py + header + (double)r * row_h;
+		bool sel = idx == st->app_picker_sel;
+		bool hov = idx == st->hover_picker && !sel;
+		if (sel || hov) {
+			pui_rgba(cr, sel ? st->theme.selection : st->theme.bg_alt);
+			pui_rrect(cr, px + 8.0 * sc, ry + 2.0 * sc, pw - 16.0 * sc,
+				row_h - 4.0 * sc, 7.0 * sc);
+			cairo_fill(cr);
+		}
+		double ix = px + 18.0 * sc, iy = ry + (row_h - 22.0 * sc) / 2.0;
+		cairo_surface_t *ic = NULL;
+		const char *name = "Use system default";
+		char sub[256] = "Fall back to xdg-open";
+		if (idx > 0 && st->picker_list && idx - 1 < st->picker_list->count) {
+			struct desktop_entry *e = &st->picker_list->items[idx - 1];
+			name = e->name ? e->name : e->id;
+			snprintf(sub, sizeof(sub), "%s", e->id ? e->id : "");
+			if (e->icon && e->icon[0] && st->icons)
+				ic = pui_icon_cache_get(st->icons, e->icon, icon_px);
+			if (!ic && st->icons)
+				ic = pui_icon_cache_get_builtin(st->icons, "apps", icon_px, st->theme.fg_dim);
+		} else if (st->icons) {
+			ic = pui_icon_cache_get_builtin(st->icons, "settings", icon_px,
+				st->theme.accent);
+		}
+		if (ic && cairo_image_surface_get_width(ic) > 0) {
+			double iw = 22.0 * sc, ih = 22.0 * sc;
+			double k = iw / (double)cairo_image_surface_get_width(ic);
+			if (cairo_image_surface_get_height(ic) * k > ih)
+				k = ih / (double)cairo_image_surface_get_height(ic);
+			double dw = cairo_image_surface_get_width(ic) * k;
+			double dh = cairo_image_surface_get_height(ic) * k;
+			cairo_save(cr);
+			cairo_translate(cr, ix + (iw - dw) / 2.0, iy + (ih - dh) / 2.0);
+			cairo_scale(cr, k, k);
+			cairo_set_source_surface(cr, ic, 0, 0);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		}
+		double tx = ix + 30.0 * sc;
+		double tw = px + pw - 16.0 * sc - tx;
+		pui_draw_text(cr, st->config.font, sc * 0.95, name, tx, ry + 3.0 * sc,
+			tw, row_h * 0.55, sel ? st->theme.fg : st->theme.fg, 0, true);
+		pui_draw_text(cr, st->config.font, sc * 0.78, sub, tx, ry + row_h * 0.48,
+			tw, row_h * 0.45, st->theme.fg_dim, 0, true);
 	}
 }
 
@@ -2106,6 +2583,8 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 			}
 		}
 		draw_footer(cr, st, width, height, sc);
+		if (st->app_picker_open)
+			draw_app_picker(cr, st, width, height, sc);
 		return;
 	}
 
@@ -2238,6 +2717,8 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 	}
 
 	draw_footer(cr, st, width, height, sc);
+	if (st->app_picker_open)
+		draw_app_picker(cr, st, width, height, sc);
 }
 
 /* ------------------------------------------------------------ input */
@@ -2272,6 +2753,52 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 	struct settings_state *st = user;
 	if (!pressed)
 		return;
+
+	/* Default-app picker overlay captures navigation keys. */
+	if (st->app_picker_open) {
+		int total = 1 + (st->picker_list ? st->picker_list->count : 0);
+		int vis = st->app_picker_vis > 0 ? st->app_picker_vis : 1;
+		switch (sym) {
+		case XKB_KEY_Escape:
+			app_picker_close(st);
+			pui_app_request_redraw(app);
+			return;
+		case XKB_KEY_Up:
+		case XKB_KEY_KP_Up:
+			st->app_picker_sel = (st->app_picker_sel + total - 1) % total;
+			pui_app_request_redraw(app);
+			return;
+		case XKB_KEY_Down:
+		case XKB_KEY_KP_Down:
+			st->app_picker_sel = (st->app_picker_sel + 1) % total;
+			pui_app_request_redraw(app);
+			return;
+		case XKB_KEY_Home:
+			st->app_picker_sel = 0;
+			pui_app_request_redraw(app);
+			return;
+		case XKB_KEY_End:
+			st->app_picker_sel = total - 1;
+			pui_app_request_redraw(app);
+			return;
+		case XKB_KEY_Page_Up:
+			st->app_picker_sel -= vis;
+			if (st->app_picker_sel < 0) st->app_picker_sel = 0;
+			pui_app_request_redraw(app);
+			return;
+		case XKB_KEY_Page_Down:
+			st->app_picker_sel += vis;
+			if (st->app_picker_sel >= total) st->app_picker_sel = total - 1;
+			pui_app_request_redraw(app);
+			return;
+		case XKB_KEY_Return:
+		case XKB_KEY_KP_Enter:
+			app_picker_choose(st, st->app_picker_sel);
+			return;
+		default:
+			return;
+		}
+	}
 
 	/* Keybinding capture. */
 	if (st->capturing_action[0]) {
@@ -2314,7 +2841,11 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 			char key[64];
 			snprintf(key, sizeof(key), "%s", st->editing_key);
 			st->editing_key[0] = 0;
-			apply_value(st, key, st->edit_buf);
+			const struct srow *erow = current_row_by_key(st, key);
+			if (erow && (erow->kind == K_INT || erow->kind == K_FLOAT))
+				apply_numeric_edit(st, erow, st->edit_buf);
+			else
+				apply_value(st, key, st->edit_buf);
 			return;
 		}
 		if (sym == XKB_KEY_BackSpace) {
@@ -2554,6 +3085,28 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	if (!pressed || button != 0x110) /* BTN_LEFT */
 		return;
 
+	if (st->app_picker_open) {
+		st->search_focus = false;
+		double sc = ui_scale(st);
+		if (x < st->picker_x || x > st->picker_x + st->picker_w ||
+		    y < st->picker_y || y > st->picker_y + st->picker_h) {
+			app_picker_close(st);
+			pui_app_request_redraw(app);
+			return;
+		}
+		double ry0 = st->picker_y + 52.0 * sc;
+		if (y >= ry0 && st->picker_row_h > 0) {
+			int r = (int)((y - ry0) / st->picker_row_h);
+			int idx = st->app_picker_scroll + r;
+			int total = 1 + (st->picker_list ? st->picker_list->count : 0);
+			if (r >= 0 && r < st->app_picker_vis && idx >= 0 && idx < total) {
+				st->app_picker_sel = idx;
+				app_picker_choose(st, idx);
+			}
+		}
+		return;
+	}
+
 	/* Search box. */
 	if (x >= st->search_x && x <= st->search_x + st->search_w &&
 	    y >= st->search_y && y <= st->search_y + st->search_h) {
@@ -2582,6 +3135,21 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			pui_app_request_redraw(app);
 		}
 		return;
+	}
+	/* Numeric preset chips in the footer. */
+	if (st->npresets_shown > 0 && st->preset_key[0] && !st->search[0]) {
+		for (int i = 0; i < st->npresets_shown; i++) {
+			if (x >= st->preset_rect_x[i] &&
+			    x <= st->preset_rect_x[i] + st->preset_rect_w[i] &&
+			    y >= st->preset_rect_y[i] &&
+			    y <= st->preset_rect_y[i] + st->preset_rect_h[i]) {
+				st->search_focus = false;
+				st->confirm_action[0] = 0;
+				apply_value(st, st->preset_key, st->preset_vals[i]);
+				pui_app_request_redraw(app);
+				return;
+			}
+		}
 	}
 	/* Display banner buttons (Apply/Keep, Revert) sit above the settings rows. */
 	if (st->page == PG_DISPLAY && !st->search[0] &&
@@ -2690,10 +3258,20 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	if (vw < 1.0) vw = 1.0;
 	double vrel = (x - vx) / vw;
 	bool in_value = x >= vx;
-	if (row->kind == K_BOOL || row->kind == K_POWER || row->kind == K_IPC) {
+	if (row->kind == K_BOOL || row->kind == K_POWER || row->kind == K_IPC ||
+	    row->kind == K_APP) {
 		if (in_value)
 			adjust_row(st, idx, 0, true);
-	} else if (row->kind == K_INT || row->kind == K_FLOAT || row->kind == K_ENUM) {
+	} else if (row->kind == K_INT || row->kind == K_FLOAT) {
+		if (in_value) {
+			if (vrel < 0.28)
+				adjust_row(st, idx, -1, false);
+			else if (vrel > 0.72)
+				adjust_row(st, idx, 1, false);
+			else
+				start_numeric_edit(st, row);
+		}
+	} else if (row->kind == K_ENUM) {
 		if (in_value)
 			adjust_row(st, idx, vrel < 0.5 ? -1 : 1, false);
 	} else if (row->kind == K_TEXT || row->kind == K_KEYBIND) {
@@ -2704,7 +3282,26 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 
 static void pointer_motion_cb(struct pui_app *app, double x, double y, void *user) {
 	struct settings_state *st = user;
+	if (st->app_picker_open) {
+		int hov_p = -1;
+		double sc = ui_scale(st);
+		double ry0 = st->picker_y + 52.0 * sc;
+		if (x >= st->picker_x && x <= st->picker_x + st->picker_w &&
+		    y >= ry0 && y <= st->picker_y + st->picker_h && st->picker_row_h > 0) {
+			int r = (int)((y - ry0) / st->picker_row_h);
+			int idx = st->app_picker_scroll + r;
+			int total = 1 + (st->picker_list ? st->picker_list->count : 0);
+			if (r >= 0 && r < st->app_picker_vis && idx >= 0 && idx < total)
+				 hov_p = idx;
+		}
+		if (hov_p != st->hover_picker) {
+			st->hover_picker = hov_p;
+			pui_app_request_redraw(app);
+		}
+		return;
+	}
 	int hov = -1, hov_page = -1, hov_card = -1, hov_res = -1;
+	int hov_preset = -1;
 	int hov_tcard = -1, hov_pellet = -1, hov_disp = 0;
 	int hov_mode = mode_hit(st, x, y);
 	bool hov_search = x >= st->search_x && x <= st->search_x + st->search_w &&
@@ -2757,8 +3354,17 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 			if (x >= st->card_x[i] && x <= st->card_x[i] + st->card_w)
 				hov_card = i;
 	}
+	if (st->npresets_shown > 0 && st->preset_key[0] && !st->search[0]) {
+		for (int i = 0; i < st->npresets_shown; i++)
+			if (x >= st->preset_rect_x[i] &&
+			    x <= st->preset_rect_x[i] + st->preset_rect_w[i] &&
+			    y >= st->preset_rect_y[i] &&
+			    y <= st->preset_rect_y[i] + st->preset_rect_h[i])
+				 hov_preset = i;
+	}
 	if (hov != st->hover || hov_page != st->hover_page || hov_card != st->hover_card ||
 	    hov_res != st->hover_result || hov_search != st->hover_search ||
+	    hov_preset != st->hover_preset ||
 	    hov_tcard != st->hover_tcard || hov_pellet != st->hover_pellet ||
 	    hov_disp != st->hover_disp_btn || hov_mode != st->hover_mode) {
 		st->hover = hov;
@@ -2770,6 +3376,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 		st->hover_pellet = hov_pellet;
 		st->hover_disp_btn = hov_disp;
 		st->hover_mode = hov_mode;
+		st->hover_preset = hov_preset;
 		(void)app;
 		pui_app_request_redraw(app);
 	}
@@ -2781,6 +3388,14 @@ static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t ax
 	if (axis != 0) /* vertical */
 		return;
 	struct settings_state *st = user;
+	if (st->app_picker_open) {
+		int total = 1 + (st->picker_list ? st->picker_list->count : 0);
+		st->app_picker_sel += value < 0 ? 1 : -1;
+		if (st->app_picker_sel < 0) st->app_picker_sel = 0;
+		if (st->app_picker_sel >= total) st->app_picker_sel = total - 1;
+		pui_app_request_redraw(app);
+		return;
+	}
 	if (st->search[0] || st->editing_key[0] || st->capturing_action[0])
 		return;
 	int dir = value < 0 ? 1 : -1;
@@ -2990,6 +3605,7 @@ int main(int argc, char **argv) {
 	 * reverts an applied display change. */
 	if (st->display_armed)
 		display_revert(st);
+	app_picker_close(st);
 	pui_icon_cache_destroy(st->icons);
 	pui_app_destroy(st->app);
 	free(st);

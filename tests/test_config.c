@@ -461,6 +461,7 @@ int main(void) {
 		CHECK(rules[3].h == 40);          /* min height */
 		CHECK(rules[3].x == -20);
 		CHECK(rules[3].y == 100000);
+		CHECK(rules[0].focus == -1 && rules[1].focus == -1);
 		/* Matchers: all non-empty match patterns must match. */
 		CHECK(pconfig_window_rule_matches(&rules[0], "FireFox", "anything", ""));
 		CHECK(!pconfig_window_rule_matches(&rules[0], "chrome", "anything", ""));
@@ -470,6 +471,12 @@ int main(void) {
 		CHECK(!pconfig_window_rule_matches(&rules[2], "any", "any", "dialog"));
 		CHECK(pconfig_window_rule_matches(&rules[2], "any", "any", "POPUP1"));
 	}
+
+	/* Focus clauses parse and default to unset. */
+	CHECK(pconfig_parse_window_rules("app_id=a, focus=on; app_id=b, focus=off; app_id=c",
+		rules, PCONFIG_MAX_RULES) == 3);
+	CHECK(rules[0].focus == 1 && rules[1].focus == 0 && rules[2].focus == -1);
+	CHECK(pconfig_parse_window_rules("app_id=a, focus=maybe", rules, PCONFIG_MAX_RULES) == 0);
 
 	/* Invalid rules are skipped; lower/upper opacity clamps to 10. */
 	CHECK(pconfig_parse_window_rules(
@@ -509,6 +516,46 @@ int main(void) {
 	CHECK_STR(pc.focus_policy, "click");
 	CHECK(pc.desktop_icons && pc.desktop_auto_arrange && pc.desktop_icon_size == 48);
 	CHECK(pc.settings_advanced == false);
+	/* Item 7: tiling/focus/appearance keys. */
+	CHECK(pc.focus_new_windows == true);
+	CHECK_STR(pc.focus_stealing, "low");
+	CHECK_STR(pc.tiling_layout, "master-stack");
+	CHECK(pc.tiling_master_size == 55);
+	CHECK_STR(pc.new_window_placement, "smart");
+	CHECK_STR(pc.icon_theme, "");
+	CHECK_STR(pc.cursor_theme, "");
+	CHECK(pc.cursor_size == 24);
+	CHECK_STR(pc.accent_color, "");
+	CHECK(pc.menu_radius == 9);
+	CHECK(pc.menu_opacity == 84);
+	CHECK(pconfig_apply_kv(&pc, "focus_new_windows", "off") == true && !pc.focus_new_windows);
+	CHECK(pconfig_apply_kv(&pc, "focus_stealing", "high") == true);
+	CHECK_STR(pc.focus_stealing, "high");
+	CHECK(pconfig_apply_kv(&pc, "focus_stealing", "bogus") == false);
+	CHECK(pconfig_apply_kv(&pc, "tiling_layout", "grid") == true);
+	CHECK_STR(pc.tiling_layout, "grid");
+	CHECK(pconfig_apply_kv(&pc, "tiling_layout", "spiral") == false);
+	CHECK(pconfig_apply_kv(&pc, "tiling_master_size", "999") == true && pc.tiling_master_size == 75);
+	CHECK(pconfig_apply_kv(&pc, "tiling_master_size", "1") == true && pc.tiling_master_size == 25);
+	CHECK(pconfig_apply_kv(&pc, "new_window_placement", "center") == true);
+	CHECK_STR(pc.new_window_placement, "center");
+	CHECK(pconfig_apply_kv(&pc, "new_window_placement", "corner") == false);
+	CHECK(pconfig_apply_kv(&pc, "icon_theme", "Papirus-Dark") == true);
+	CHECK_STR(pc.icon_theme, "Papirus-Dark");
+	CHECK(pconfig_apply_kv(&pc, "icon_theme", "bad/theme") == false);
+	CHECK(pconfig_apply_kv(&pc, "cursor_theme", "Bibata") == true);
+	CHECK_STR(pc.cursor_theme, "Bibata");
+	CHECK(pconfig_apply_kv(&pc, "cursor_size", "999") == true && pc.cursor_size == 64);
+	CHECK(pconfig_apply_kv(&pc, "cursor_size", "1") == true && pc.cursor_size == 16);
+	CHECK(pconfig_apply_kv(&pc, "accent_color", "#A1B2C3") == true);
+	CHECK_STR(pc.accent_color, "#a1b2c3");
+	CHECK(pconfig_apply_kv(&pc, "accent_color", "red") == false);
+	CHECK_STR(pc.accent_color, "#a1b2c3");
+	CHECK(pconfig_apply_kv(&pc, "accent_color", "") == true);
+	CHECK_STR(pc.accent_color, "");
+	CHECK(pconfig_apply_kv(&pc, "menu_radius", "99") == true && pc.menu_radius == 24);
+	CHECK(pconfig_apply_kv(&pc, "menu_opacity", "1") == true && pc.menu_opacity == 30);
+	CHECK(pconfig_apply_kv(&pc, "menu_opacity", "150") == true && pc.menu_opacity == 100);
 	CHECK(pconfig_apply_kv(&pc, "bar_position", "left") == true);
 	CHECK_STR(pc.bar_position, "left");
 	CHECK(pconfig_apply_kv(&pc, "bar_position", "right") == true);
@@ -559,6 +606,9 @@ int main(void) {
 	CHECK(pconfig_format_value(&pc, "focus_policy", fbuf, sizeof(fbuf)) && strcmp(fbuf, "follow") == 0);
 	CHECK(pconfig_format_value(&pc, "desktop_icons", fbuf, sizeof(fbuf)) && strcmp(fbuf, "off") == 0);
 	CHECK(pconfig_format_value(&pc, "settings_advanced", fbuf, sizeof(fbuf)) && strcmp(fbuf, "on") == 0);
+	CHECK(pconfig_apply_kv(&pc, "tiling_layout", "columns") == true);
+	CHECK(pconfig_format_value(&pc, "tiling_layout", fbuf, sizeof(fbuf)) && strcmp(fbuf, "columns") == 0);
+	CHECK(pconfig_format_value(&pc, "cursor_size", fbuf, sizeof(fbuf)) && strcmp(fbuf, "16") == 0);
 	unlink(path);
 	unlink(path);
 	rmdir(dir);

@@ -28,6 +28,7 @@ struct pwindow_rule {
 	int floating;      /* -1 unset, 0 tile, 1 float */
 	int maximize;      /* -1 unset, 1 maximize */
 	bool hide_titlebar;
+	int focus;          /* -1 unset, 0 do not focus on map, 1 force focus on map */
 	int opacity;       /* -1 unset, 10..100 percent opaque */
 	int workspace;     /* -1 unset, 1..9 */
 	bool has_x, has_y, has_w, has_h;
@@ -126,12 +127,25 @@ struct pconfig {
 	bool window_borders;
 	int window_animation_ms;     /* 0..1000 */
 	char focus_policy[16];       /* click | follow */
+	bool focus_new_windows;      /* focus newly mapped normal windows */
+	char focus_stealing[16];     /* off | low | high (prevent focus stealing) */
 	bool desktop_icons;
 	int desktop_icon_size;
 	bool desktop_auto_arrange;
 	bool settings_advanced;
 	/* Per-window rules; see struct pwindow_rule for the syntax. */
 	char window_rules[1024];
+	/* Tiling and tiled-window layout. */
+	char tiling_layout[16];      /* master-stack | columns | grid */
+	int tiling_master_size;      /* 25..75 percent of the area for the master */
+	char new_window_placement[16]; /* smart | center */
+	/* Appearance: icon/cursor themes, accent override, menus. */
+	char icon_theme[64];         /* icon theme name, empty = auto */
+	char cursor_theme[64];       /* Xcursor theme name, empty = system default */
+	int cursor_size;             /* 16..64 */
+	char accent_color[16];       /* "" = palette accent, else #rrggbb */
+	int menu_radius;             /* 0..24 logical corner radius */
+	int menu_opacity;            /* 30..100 percent menu surface opacity */
 };
 
 void pconfig_defaults(struct pconfig *c);

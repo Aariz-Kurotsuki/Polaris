@@ -465,6 +465,8 @@ struct polaris_server {
 	struct wlr_seat *seat;
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_mgr;
+	char cursor_theme_applied[64];
+	int cursor_size_applied;
 	struct wl_listener cursor_motion;
 	struct wl_listener cursor_motion_absolute;
 	struct wl_listener cursor_button;
@@ -755,6 +757,7 @@ bool server_keyboard_layout_name(struct polaris_server *s, int index, char *out,
 bool server_keyboard_layout_set(struct polaris_server *s, int index);
 bool server_keyboard_layout_next(struct polaris_server *s);
 void server_apply_pointer_config(struct polaris_server *s);
+void server_cursor_reload(struct polaris_server *s);
 
 /* xdg.c */
 void server_xdg_init(struct polaris_server *s);

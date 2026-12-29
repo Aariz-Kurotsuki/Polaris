@@ -267,10 +267,11 @@ static void cascade_geom(struct polaris_server *s, struct polaris_toplevel *t) {
 		t->geom.width = 1;
 	if (t->geom.height < 1)
 		t->geom.height = 1;
+	bool centered = strcmp(s->config.new_window_placement, "center") == 0;
 	int step = 28;
-	int ox = wa.x + (wa.width - t->geom.width) / 2 - 2 * step;
-	int oy = wa.y + (wa.height - t->geom.height) / 2 - 2 * step;
-	int k = n % 6;
+	int ox = wa.x + (wa.width - t->geom.width) / 2 - (centered ? 0 : 2 * step);
+	int oy = wa.y + (wa.height - t->geom.height) / 2 - (centered ? 0 : 2 * step);
+	int k = centered ? 0 : n % 6;
 	t->geom.x = ox + k * step;
 	t->geom.y = oy + k * step;
 	if (t->geom.x < wa.x)
@@ -1386,6 +1387,7 @@ struct wm_rule_decision {
 	int floating;      /* -1 unset, 0 tile, 1 float */
 	int maximize;      /* -1 unset, 1 maximize */
 	bool hide_titlebar;
+	int focus;          /* -1 unset, 0 no focus on map, 1 force focus on map */
 	int opacity;       /* -1 unset, 10..100 */
 	int workspace;     /* -1 unset, 0-based */
 	bool has_x, has_y, has_w, has_h;
@@ -1402,7 +1404,8 @@ static bool rule_eligible_toplevel(struct polaris_toplevel *t) {
 static struct wm_rule_decision wm_eval_rules(struct polaris_server *s,
 		struct polaris_toplevel *t) {
 	struct wm_rule_decision d = {
-		.floating = -1, .maximize = -1, .opacity = -1, .workspace = -1 };
+		.floating = -1, .maximize = -1, .focus = -1, .opacity = -1,
+		.workspace = -1 };
 	if (!s || !t || s->nrules <= 0 || !rule_eligible_toplevel(t))
 		return d;
 	const char *app_id = wm_toplevel_app_id(t);
@@ -1419,6 +1422,8 @@ static struct wm_rule_decision wm_eval_rules(struct polaris_server *s,
 			d.maximize = r->maximize;
 		if (r->hide_titlebar)
 			d.hide_titlebar = true;
+		if (r->focus >= 0)
+			d.focus = r->focus;
 		if (r->opacity >= 0)
 			d.opacity = r->opacity;
 		if (r->workspace >= 1)
@@ -1674,7 +1679,27 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	}
 	if (rule_ok && rd.maximize == 1)
 		wm_toplevel_set_maximized(t, true);
-	if (t->workspace == s->current_workspace)
+	bool want_focus = t->workspace == s->current_workspace;
+	bool is_helper = t->is_settings || t->is_clip || t->is_picker;
+	if (want_focus && rule_ok && rd.focus == 0)
+		want_focus = false;
+	if (want_focus && !s->config.focus_new_windows && !transient &&
+			!is_helper && !(rule_ok && rd.focus == 1))
+		want_focus = false;
+	struct polaris_toplevel *cur = s->focused;
+	bool cur_window = cur && cur != t && cur->mapped && !cur->is_bar &&
+		!cur->is_launcher && !cur->is_panel && !cur->is_desktop &&
+		cur->workspace == t->workspace;
+	if (want_focus && cur_window && !transient && !is_helper &&
+			!(rule_ok && rd.focus == 1)) {
+		const char *fs = s->config.focus_stealing[0] ? s->config.focus_stealing
+			: "off";
+		if (strcmp(fs, "low") == 0 && cur->fullscreen)
+			want_focus = false;
+		else if (strcmp(fs, "high") == 0)
+			want_focus = false;
+	}
+	if (want_focus)
 		wm_focus(s, t);
 	wm_toplevel_anim_start(t);
 	wm_update_visibility(s);
@@ -2429,38 +2454,95 @@ static void wm_arrange_ws(struct polaris_server *s, int wsi) {
 		return;
 	}
 
-	int master_w = (int)((area.width - gap) * 0.55);
-	int stack_w = area.width - master_w - gap;
-	if (stack_w < 40) {
-		master_w = area.width / 2;
-		stack_w = area.width - master_w - gap;
-	}
-	int stack_h_total = area.height - gap * (n - 2);
-	int idx = 0;
-	int stack_i = 0;
-	wl_list_for_each(t, &ws->windows, ws_link) {
-		if (!t->mapped || !t->tiled || t->floating || t->minimized || t->fullscreen ||
-			t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
-			continue;
-		if (idx == 0) {
-			t->tile_geom = (struct wlr_box){area.x, area.y, master_w, area.height};
-		} else {
-			int base = stack_h_total / (n - 1);
-			int rem = stack_h_total % (n - 1);
-			int h = base + (stack_i < rem ? 1 : 0);
-			int y = area.y + stack_i * base + (stack_i < rem ? stack_i : rem) + stack_i * gap;
-			/* Recompute cleanly: accumulate heights. */
-			(void)y;
-			int sy = area.y;
-			for (int k = 0; k < stack_i; k++) {
-				int hk = base + (k < rem ? 1 : 0);
-				sy += hk + gap;
-			}
-			t->tile_geom = (struct wlr_box){area.x + master_w + gap, sy, stack_w, h};
-			stack_i++;
+	const char *layout = s->config.tiling_layout[0] ? s->config.tiling_layout
+		: "master-stack";
+	if (strcmp(layout, "columns") == 0) {
+		/* Equal-width vertical columns. */
+		int avail = area.width - gap * (n - 1);
+		if (avail < n * 20)
+			avail = n * 20;
+		int base = avail / n, rem = avail % n;
+		int idx = 0;
+		wl_list_for_each(t, &ws->windows, ws_link) {
+			if (!t->mapped || !t->tiled || t->floating || t->minimized ||
+					t->fullscreen || t->is_bar || t->is_launcher ||
+					t->is_panel || t->is_desktop)
+				continue;
+			int w = base + (idx < rem ? 1 : 0);
+			int x = area.x;
+			for (int k = 0; k < idx; k++)
+				x += base + (k < rem ? 1 : 0) + gap;
+			t->tile_geom = (struct wlr_box){x, area.y, w, area.height};
+			idx++;
+			wm_apply_geometry(t);
 		}
-		idx++;
-		wm_apply_geometry(t);
+	} else if (strcmp(layout, "grid") == 0) {
+		/* Near-square grid, filled row by row. */
+		int cols = 1;
+		while (cols * cols < n)
+			cols++;
+		int rows = (n + cols - 1) / cols;
+		int avail_w = area.width - gap * (cols - 1);
+		int avail_h = area.height - gap * (rows - 1);
+		if (avail_w < cols * 20)
+			avail_w = cols * 20;
+		if (avail_h < rows * 20)
+			avail_h = rows * 20;
+		int cw = avail_w / cols, ch = avail_h / rows;
+		int idx = 0;
+		wl_list_for_each(t, &ws->windows, ws_link) {
+			if (!t->mapped || !t->tiled || t->floating || t->minimized ||
+					t->fullscreen || t->is_bar || t->is_launcher ||
+					t->is_panel || t->is_desktop)
+				continue;
+			int c = idx % cols, r = idx / cols;
+			int w = cw + (c == cols - 1 ? avail_w - cw * cols : 0);
+			int h = ch + (r == rows - 1 ? avail_h - ch * rows : 0);
+			t->tile_geom = (struct wlr_box){area.x + c * (cw + gap),
+				area.y + r * (ch + gap), w, h};
+			idx++;
+			wm_apply_geometry(t);
+		}
+	} else {
+		/* master-stack: one master column on the left, the rest stacked. */
+		double ratio = (double)s->config.tiling_master_size / 100.0;
+		if (ratio < 0.25)
+			ratio = 0.25;
+		if (ratio > 0.75)
+			ratio = 0.75;
+		int master_w = (int)((area.width - gap) * ratio);
+		int stack_w = area.width - master_w - gap;
+		if (stack_w < 40) {
+			master_w = area.width / 2;
+			stack_w = area.width - master_w - gap;
+		}
+		int stack_h_total = area.height - gap * (n - 2);
+		int idx = 0;
+		int stack_i = 0;
+		wl_list_for_each(t, &ws->windows, ws_link) {
+			if (!t->mapped || !t->tiled || t->floating || t->minimized ||
+					t->fullscreen || t->is_bar || t->is_launcher ||
+					t->is_panel || t->is_desktop)
+				continue;
+			if (idx == 0) {
+				t->tile_geom = (struct wlr_box){area.x, area.y, master_w,
+					area.height};
+			} else {
+				int base = stack_h_total / (n - 1);
+				int rem = stack_h_total % (n - 1);
+				int h = base + (stack_i < rem ? 1 : 0);
+				int sy = area.y;
+				for (int k = 0; k < stack_i; k++) {
+					int hk = base + (k < rem ? 1 : 0);
+					sy += hk + gap;
+				}
+				t->tile_geom = (struct wlr_box){area.x + master_w + gap, sy,
+					stack_w, h};
+				stack_i++;
+			}
+			idx++;
+			wm_apply_geometry(t);
+		}
 	}
 	/* Re-apply maximized windows (work area may have changed). */
 	wl_list_for_each(t, &s->toplevels, link) {
