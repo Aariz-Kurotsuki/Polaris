@@ -25,6 +25,7 @@
 #define S_MAX_PELLETS 10
 #define S_MAX_BINDS 12
 #define S_MAX_RESULTS 48
+#define S_MAX_VROWS 64
 #define S_SEARCH_LEN 96
 #define S_NPRESETS 2
 #define S_PI 3.14159265358979323846
@@ -286,6 +287,16 @@ struct settings_state {
 	struct sresult results[S_MAX_RESULTS];
 	int nresults;
 
+	/* Rows currently shown on this page (absolute page row indices), filtered
+	 * by Normal / Advanced mode. Parallel to the draw, key and pointer paths. */
+	int vis_map[S_MAX_VROWS];
+	int n_vis_rows;
+	int row_base;
+
+	/* Normal / Advanced segmented toggle from the last draw */
+	double mode_x, mode_y, mode_w, mode_h;
+	int hover_mode; /* 0 none, 1 Normal, 2 Advanced */
+
 	/* Status message shown in the footer */
 	char message[160];
 	char message_kind[16];
@@ -338,6 +349,97 @@ struct settings_state {
 	double card_y, card_h, card_w;
 	double card_x[S_NCARDS];
 };
+
+/* Advanced-only settings, hidden while the Normal/Advanced switch is on Normal.
+ * Everything not listed here is a common setting and stays visible in Normal. */
+static bool row_is_advanced(const char *key) {
+	static const char *const advanced[] = {
+		/* Desktop */
+		"desktop_icon_size", "desktop_auto_arrange",
+		/* Bar */
+		"bar_length", "bar_alignment", "bar_margin", "bar_radius", "bar_opacity",
+		"bar_blur", "bar_autohide", "bar_icon_size", "bar_spacing", "bar_grouping",
+		"bar_per_screen", "taskbar_style", "bar_arrangement",
+		/* Windows */
+		"window_button_order", "window_borders", "window_transparency",
+		"window_animation_ms", "focus_policy",
+		/* Appearance */
+		"font", "wallpaper", "glass_strength", "animations",
+		NULL
+	};
+	if (!key)
+		return false;
+	for (int i = 0; advanced[i]; i++)
+		if (strcmp(key, advanced[i]) == 0)
+			return true;
+	return false;
+}
+
+static int settings_row_base(int page) {
+	return page == PG_APPEARANCE ? 2 : 0;
+}
+
+/* Fills out[] with the absolute row indices visible on page in the current mode.
+ * Returns the number written. */
+static int collect_visible_rows(const struct settings_state *st, int page,
+		int *out, int cap) {
+	if (page < 0 || page >= PG_COUNT || cap <= 0)
+		return 0;
+	const struct spage *pg = &pages[page];
+	int base = settings_row_base(page);
+	int n = 0;
+	for (int i = base; i < pg->nrows && n < cap; i++) {
+		if (!st->config.settings_advanced && row_is_advanced(pg->rows[i].key))
+			continue;
+		out[n++] = i;
+	}
+	return n;
+}
+
+static void rebuild_visible_rows(struct settings_state *st) {
+	if (!st)
+		return;
+	st->row_base = settings_row_base(st->page);
+	st->n_vis_rows = collect_visible_rows(st, st->page, st->vis_map, S_MAX_VROWS);
+}
+
+/* Position of absolute row idx in the visible map, or -1 when hidden. */
+static int visible_pos(const struct settings_state *st, int idx) {
+	for (int i = 0; i < st->n_vis_rows; i++)
+		if (st->vis_map[i] == idx)
+			return i;
+	return -1;
+}
+
+/* Rebuilds the visible map and moves selection off a row that the current mode
+ * hides. On Personalization rows 0/1 are the theme/palette cards, not list rows,
+ * so keeping selection there is valid. */
+static void sync_visible_selection(struct settings_state *st) {
+	if (!st)
+		return;
+	rebuild_visible_rows(st);
+	if (st->n_vis_rows <= 0) {
+		st->selected = 0;
+		st->scroll_top = 0;
+		return;
+	}
+	if (visible_pos(st, st->selected) >= 0)
+		return;
+	if (st->page == PG_APPEARANCE && (st->selected == 0 || st->selected == 1))
+		return;
+	st->selected = st->vis_map[0];
+	st->scroll_top = 0;
+}
+
+/* 0 = outside toggle, 1 = Normal, 2 = Advanced. */
+static int mode_hit(const struct settings_state *st, double x, double y) {
+	if (st->mode_w <= 0 || st->mode_h <= 0)
+		return 0;
+	if (x < st->mode_x || x > st->mode_x + st->mode_w ||
+	    y < st->mode_y || y > st->mode_y + st->mode_h)
+		return 0;
+	return x < st->mode_x + st->mode_w / 2.0 ? 1 : 2;
+}
 
 static double ui_scale(const struct settings_state *st) {
 	double sc = st->config.ui_scale;
@@ -953,6 +1055,7 @@ static void goto_page(struct settings_state *st, int page) {
 	st->search_focus = false;
 	st->nresults = 0;
 	st->search_sel = 0;
+	sync_visible_selection(st);
 	if (page == PG_NIGHT)
 		refresh_night_status(st);
 	pui_app_request_redraw(st->app);
@@ -1157,6 +1260,8 @@ static void search_update(struct settings_state *st) {
 	for (int p = 0; p < PG_COUNT && st->nresults < S_MAX_RESULTS; p++) {
 		for (int r = 0; r < pages[p].nrows && st->nresults < S_MAX_RESULTS; r++) {
 			const struct srow *row = &pages[p].rows[r];
+			if (!st->config.settings_advanced && row_is_advanced(row->key))
+				continue;
 			char hay[512];
 			snprintf(hay, sizeof(hay), "%s %s %s", pages[p].name, row->label, row->key);
 			bool all = true;
@@ -1173,6 +1278,23 @@ static void search_update(struct settings_state *st) {
 			}
 		}
 	}
+}
+
+/* Switches Normal / Advanced mode, persists settings_advanced, re-filters the
+ * current page or search results and keeps selection valid. */
+static void set_mode(struct settings_state *st, bool advanced) {
+	if (st->config.settings_advanced == advanced)
+		return;
+	if (!apply_value_now(st, "settings_advanced", advanced ? "on" : "off"))
+		return;
+	if (st->search[0])
+		search_update(st);
+	else
+		sync_visible_selection(st);
+	st->hover = -1;
+	st->hover_result = -1;
+	set_message(st, "ok", advanced ? "Advanced settings shown" : "Normal settings shown");
+	pui_app_request_redraw(st->app);
 }
 
 static void jump_to_result(struct settings_state *st, int idx) {
@@ -1194,6 +1316,7 @@ static void jump_to_result(struct settings_state *st, int idx) {
 	st->capturing_action[0] = 0;
 	st->confirm_action[0] = 0;
 	st->message[0] = 0;
+	sync_visible_selection(st);
 	if (page == PG_NIGHT)
 		refresh_night_status(st);
 	pui_app_request_redraw(st->app);
@@ -1664,11 +1787,14 @@ static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int h
 	cairo_rectangle(cr, px, fy - 2.0 * sc, pw, 1.0);
 	cairo_fill(cr);
 	char counter[64];
-	if (st->search[0])
-		snprintf(counter, sizeof(counter), "%d result%s", st->nresults, st->nresults == 1 ? "" : "s");
-	else
-		snprintf(counter, sizeof(counter), "%d / %d", st->selected + 1,
-			pages[st->page].nrows);
+	if (st->search[0]) {
+		snprintf(counter, sizeof(counter), "%d result%s", st->nresults,
+			st->nresults == 1 ? "" : "s");
+	} else {
+		int pos = visible_pos(st, st->selected);
+		snprintf(counter, sizeof(counter), "%d / %d", pos >= 0 ? pos + 1 : 0,
+			st->n_vis_rows);
+	}
 	double cw = pui_text_width(cr, st->config.font, sc * 0.82, counter) + 8.0 * sc;
 	pui_draw_text(cr, st->config.font, sc * 0.82, counter, width - 16.0 * sc - cw, fy,
 		cw, footer_h, st->theme.fg_dim, 2, false);
@@ -1687,11 +1813,11 @@ static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int h
 		else if (st->page == PG_DISPLAY && st->display_armed)
 			hint = "Enter keep   Esc revert   click Keep or Revert";
 		else if (st->page == PG_DESKTOP)
-			hint = "Up/Down select   Left/Right change   Enter edit   click a layout card";
+			hint = "Up/Down select   Left/Right change   Enter edit   click a layout card   m: mode";
 		else if (st->page == PG_APPEARANCE)
-			hint = "Up/Down select   Left/Right change   click a theme card or palette";
+			hint = "Up/Down select   Left/Right change   click a theme card or palette   m: mode";
 		else
-			hint = "Up/Down select   Left/Right change   Enter edit   Tab page   / search";
+			hint = "Up/Down select   Left/Right change   Enter edit   Tab page   / search   m: mode";
 		pui_draw_text(cr, st->config.font, sc * 0.82, hint, px, fy, mw,
 			footer_h, st->theme.fg_dim, 0, true);
 	}
@@ -1765,6 +1891,49 @@ static double draw_display_banner(cairo_t *cr, struct settings_state *st, double
 	return y + h;
 }
 
+/* Normal / Advanced segmented switch at the top-right of the content area. */
+static void draw_mode_toggle(cairo_t *cr, struct settings_state *st, double x,
+		double y, double right, double sc) {
+	double w = 170.0 * sc, h = 28.0 * sc;
+	if (x + w > right)
+		w = right - x;
+	if (w < 24.0 * sc)
+		w = 24.0 * sc;
+	double tx = right - w;
+	st->mode_x = tx;
+	st->mode_y = y;
+	st->mode_w = w;
+	st->mode_h = h;
+	pui_rgba(cr, st->theme.bg_alt);
+	pui_rrect(cr, tx, y, w, h, h / 2.0);
+	cairo_fill(cr);
+	pui_rgba(cr, st->theme.border);
+	cairo_set_line_width(cr, 1.0 * sc);
+	pui_rrect(cr, tx + 0.5 * sc, y + 0.5 * sc, w - 1.0 * sc, h - 1.0 * sc, h / 2.0);
+	cairo_stroke(cr);
+	static const char *const labels[2] = { "Normal", "Advanced" };
+	double inset = 2.0 * sc;
+	double seg_w = (w - inset * 2.0) / 2.0;
+	double seg_h = h - inset * 2.0;
+	bool adv = st->config.settings_advanced;
+	for (int i = 0; i < 2; i++) {
+		double sx = tx + inset + (double)i * seg_w;
+		bool active = (i == 1) == adv;
+		bool hov = st->hover_mode == i + 1 && !active;
+		if (active) {
+			pui_rgba(cr, st->theme.accent);
+			pui_rrect(cr, sx, y + inset, seg_w, seg_h, seg_h / 2.0);
+			cairo_fill(cr);
+		} else if (hov) {
+			pui_rgba(cr, st->theme.selection);
+			pui_rrect(cr, sx, y + inset, seg_w, seg_h, seg_h / 2.0);
+			cairo_fill(cr);
+		}
+		pui_draw_text(cr, st->config.font, sc * 0.84, labels[i], sx, y, seg_w, h,
+			active ? st->theme.bg : (hov ? st->theme.fg : st->theme.fg_dim), 1, true);
+	}
+}
+
 static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
 	(void)app;
 	struct settings_state *st = user;
@@ -1826,14 +1995,20 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 	st->content_w = cw;
 	double footer_h = 30.0 * sc;
 
+	/* Mode switch lives in the content header on both the page and search views. */
+	draw_mode_toggle(cr, st, cx, 14.0 * sc, cx + cw, sc);
+	double head_w = cw - st->mode_w - 10.0 * sc;
+	if (head_w < 40.0 * sc)
+		head_w = 40.0 * sc;
+
 	if (st->search[0]) {
 		/* Search results across all pages. */
 		char sub[200];
 		snprintf(sub, sizeof(sub), "%d setting%s match \"%.80s\"", st->nresults,
 			st->nresults == 1 ? "" : "s", st->search);
-		pui_draw_text(cr, st->config.font, sc * 1.3, "Search", cx, 14.0 * sc, cw, 30.0 * sc,
+		pui_draw_text(cr, st->config.font, sc * 1.3, "Search", cx, 14.0 * sc, head_w, 30.0 * sc,
 			st->theme.fg, 0, true);
-		pui_draw_text(cr, st->config.font, sc * 0.84, sub, cx, 43.0 * sc, cw, 18.0 * sc,
+		pui_draw_text(cr, st->config.font, sc * 0.84, sub, cx, 43.0 * sc, head_w, 18.0 * sc,
 			st->theme.fg_dim, 0, true);
 		pui_rgba(cr, st->theme.border);
 		cairo_rectangle(cr, cx, 66.0 * sc, cw, 1.0);
@@ -1904,14 +2079,15 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 
 	/* ---------------- Current page */
 	const struct spage *pg = &pages[st->page];
+	sync_visible_selection(st);
 	if (st->selected >= pg->nrows)
 		st->selected = pg->nrows > 0 ? pg->nrows - 1 : 0;
 	if (st->selected < 0)
 		st->selected = 0;
 
-	pui_draw_text(cr, st->config.font, sc * 1.3, pg->name, cx, 14.0 * sc, cw, 30.0 * sc,
+	pui_draw_text(cr, st->config.font, sc * 1.3, pg->name, cx, 14.0 * sc, head_w, 30.0 * sc,
 		st->theme.fg, 0, true);
-	pui_draw_text(cr, st->config.font, sc * 0.84, pg->subtitle, cx, 43.0 * sc, cw, 18.0 * sc,
+	pui_draw_text(cr, st->config.font, sc * 0.84, pg->subtitle, cx, 43.0 * sc, head_w, 18.0 * sc,
 		st->theme.fg_dim, 0, true);
 	pui_rgba(cr, st->theme.border);
 	cairo_rectangle(cr, cx, 66.0 * sc, cw, 1.0);
@@ -1969,40 +2145,45 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 	st->rows_h = avail;
 	st->vis_rows = vis;
 
-	int row_base = st->page == PG_APPEARANCE ? 2 : 0;
-	int n_draw = pg->nrows - row_base;
+	int n_draw = st->n_vis_rows;
 	if (n_draw < 1)
 		n_draw = 1;
-	if (st->selected >= row_base) {
-		int rel = st->selected - row_base;
-		if (rel < st->scroll_top)
-			st->scroll_top = rel;
-		if (rel >= st->scroll_top + vis)
-			st->scroll_top = rel - vis + 1;
+	int sel_pos = st->n_vis_rows > 0 ? visible_pos(st, st->selected) : -1;
+	if (sel_pos >= 0) {
+		if (sel_pos < st->scroll_top)
+			st->scroll_top = sel_pos;
+		if (sel_pos >= st->scroll_top + vis)
+			st->scroll_top = sel_pos - vis + 1;
 	}
-	int max_top = n_draw > vis ? n_draw - vis : 0;
+	int max_top = st->n_vis_rows > vis ? st->n_vis_rows - vis : 0;
 	if (st->scroll_top > max_top)
 		st->scroll_top = max_top;
 	if (st->scroll_top < 0)
 		st->scroll_top = 0;
 
-	for (int r = 0; r < vis; r++) {
-		int idx = row_base + st->scroll_top + r;
-		if (idx >= pg->nrows)
-			break;
-		const struct srow *row = &pg->rows[idx];
-		double y = ry0 + (double)r * row_h;
-		bool sel = idx == st->selected;
-		bool hov = idx == st->hover && !sel;
-		if (sel || hov) {
-			pui_rgba(cr, sel ? st->theme.selection : st->theme.bg_alt);
-			pui_rrect(cr, cx - 3.0 * sc, y + 2.0 * sc, cw + 6.0 * sc,
-				row_h - 4.0 * sc, 8.0 * sc);
-			cairo_fill(cr);
+	if (st->n_vis_rows == 0) {
+		pui_draw_text(cr, st->config.font, sc, "No settings on this page in Normal mode.",
+			cx + 12.0 * sc, ry0, cw - 24.0 * sc, row_h, st->theme.fg_dim, 0, true);
+	} else {
+		for (int r = 0; r < vis; r++) {
+			int pos = st->scroll_top + r;
+			if (pos >= st->n_vis_rows)
+				break;
+			int idx = st->vis_map[pos];
+			const struct srow *row = &pg->rows[idx];
+			double y = ry0 + (double)r * row_h;
+			bool sel = idx == st->selected;
+			bool hov = idx == st->hover && !sel;
+			if (sel || hov) {
+				pui_rgba(cr, sel ? st->theme.selection : st->theme.bg_alt);
+				pui_rrect(cr, cx - 3.0 * sc, y + 2.0 * sc, cw + 6.0 * sc,
+					row_h - 4.0 * sc, 8.0 * sc);
+				cairo_fill(cr);
+			}
+			pui_draw_text(cr, st->config.font, sc, row->label, cx + 12.0 * sc, y,
+				cw * 0.48, row_h, st->theme.fg, 0, true);
+			draw_value_cell(cr, st, row, y, row_h, cx + cw * 0.50, cw * 0.50 - 12.0 * sc, sel);
 		}
-		pui_draw_text(cr, st->config.font, sc, row->label, cx + 12.0 * sc, y,
-			cw * 0.48, row_h, st->theme.fg, 0, true);
-		draw_value_cell(cr, st, row, y, row_h, cx + cw * 0.50, cw * 0.50 - 12.0 * sc, sel);
 	}
 
 	if (n_draw > vis) {
@@ -2263,6 +2444,9 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 		st->nresults = 0;
 		pui_app_request_redraw(app);
 		return;
+	case XKB_KEY_m:
+		set_mode(st, !st->config.settings_advanced);
+		return;
 	case XKB_KEY_Tab:
 		if (mods & (1u << 0))
 			goto_page(st, (st->page + PG_COUNT - 1) % PG_COUNT);
@@ -2280,27 +2464,36 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 		return;
 	case XKB_KEY_Down:
 	case XKB_KEY_KP_Down:
-		if (pg->nrows > 0)
-			st->selected = (st->selected + 1) % pg->nrows;
+		if (st->n_vis_rows > 0) {
+			int pos = visible_pos(st, st->selected);
+			pos = pos < 0 ? 0 : (pos + 1) % st->n_vis_rows;
+			st->selected = st->vis_map[pos];
+		}
 		st->message[0] = 0;
 		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_Up:
 	case XKB_KEY_KP_Up:
-		if (pg->nrows > 0)
-			st->selected = (st->selected + pg->nrows - 1) % pg->nrows;
+		if (st->n_vis_rows > 0) {
+			int pos = visible_pos(st, st->selected);
+			pos = pos < 0 ? st->n_vis_rows - 1
+				: (pos + st->n_vis_rows - 1) % st->n_vis_rows;
+			st->selected = st->vis_map[pos];
+		}
 		st->message[0] = 0;
 		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_Home:
-		st->selected = 0;
+		if (st->n_vis_rows > 0)
+			st->selected = st->vis_map[0];
 		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_End:
-		st->selected = pg->nrows > 0 ? pg->nrows - 1 : 0;
+		if (st->n_vis_rows > 0)
+			st->selected = st->vis_map[st->n_vis_rows - 1];
 		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
@@ -2335,6 +2528,16 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		st->search_focus = true;
 		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
+		return;
+	}
+	/* Normal / Advanced mode toggle in the content header. */
+	int mode = mode_hit(st, x, y);
+	if (mode) {
+		st->search_focus = false;
+		st->editing_key[0] = 0;
+		st->capturing_action[0] = 0;
+		st->confirm_action[0] = 0;
+		set_mode(st, mode == 2);
 		return;
 	}
 	/* Sidebar pages. */
@@ -2436,11 +2639,11 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		return;
 	}
 	const struct spage *pg = &pages[st->page];
-	int row_base = st->page == PG_APPEARANCE ? 2 : 0;
 	int r = (int)((y - st->rows_y) / st->row_h);
-	int idx = row_base + st->scroll_top + r;
-	if (idx < row_base || idx >= pg->nrows)
+	int pos = st->scroll_top + r;
+	if (pos < 0 || pos >= st->n_vis_rows)
 		return;
+	int idx = st->vis_map[pos];
 	if (idx != st->selected)
 		st->confirm_action[0] = 0;
 	st->selected = idx;
@@ -2471,6 +2674,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 	struct settings_state *st = user;
 	int hov = -1, hov_page = -1, hov_card = -1, hov_res = -1;
 	int hov_tcard = -1, hov_pellet = -1, hov_disp = 0;
+	int hov_mode = mode_hit(st, x, y);
 	bool hov_search = x >= st->search_x && x <= st->search_x + st->search_w &&
 		y >= st->search_y && y <= st->search_y + st->search_h;
 	if (st->page == PG_DISPLAY && !st->search[0] &&
@@ -2505,21 +2709,15 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 		}
 	}
 	bool in_rows = x >= st->side_w && y >= st->rows_y && y < st->rows_y + st->rows_h;
-	if (in_rows && (st->search[0] || st->page != PG_APPEARANCE)) {
+	if (in_rows) {
 		int r = (int)((y - st->rows_y) / st->row_h);
-		int row_base = st->page == PG_APPEARANCE ? 2 : 0;
-		int idx = row_base + st->scroll_top + r;
+		int pos = st->scroll_top + r;
 		if (st->search[0]) {
-			if (idx >= 0 && idx < st->nresults)
-				hov_res = idx;
-		} else if (idx >= 0 && idx < pages[st->page].nrows) {
-			hov = idx;
+			if (pos >= 0 && pos < st->nresults)
+				hov_res = pos;
+		} else if (pos >= 0 && pos < st->n_vis_rows) {
+			hov = st->vis_map[pos];
 		}
-	} else if (in_rows && st->page == PG_APPEARANCE) {
-		int r = (int)((y - st->rows_y) / st->row_h);
-		int idx = 2 + st->scroll_top + r;
-		if (idx >= 2 && idx < pages[st->page].nrows)
-			hov = idx;
 	}
 	if (st->page == PG_DESKTOP && !st->search[0] &&
 	    y >= st->card_y && y < st->card_y + st->card_h) {
@@ -2530,7 +2728,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 	if (hov != st->hover || hov_page != st->hover_page || hov_card != st->hover_card ||
 	    hov_res != st->hover_result || hov_search != st->hover_search ||
 	    hov_tcard != st->hover_tcard || hov_pellet != st->hover_pellet ||
-	    hov_disp != st->hover_disp_btn) {
+	    hov_disp != st->hover_disp_btn || hov_mode != st->hover_mode) {
 		st->hover = hov;
 		st->hover_page = hov_page;
 		st->hover_card = hov_card;
@@ -2539,6 +2737,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 		st->hover_tcard = hov_tcard;
 		st->hover_pellet = hov_pellet;
 		st->hover_disp_btn = hov_disp;
+		st->hover_mode = hov_mode;
 		(void)app;
 		pui_app_request_redraw(app);
 	}

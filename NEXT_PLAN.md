@@ -113,8 +113,9 @@ tests; `POLARIS_TEST_POWER_BLOCK=1` on headless logs power actions instead.
    pushed, not installed system-wide. Remaining UNVERIFIED: real DRM/HD 3000 session
    output, real display-manager/TTY login, long-session memory and desktop feel.
 
-9. **Polaris UI Round 2 — finish the new UI pass** — (a) Settings `Normal`/`Advanced` mode
-   toggle (`settings_advanced`) + search filtering across all 12 pages; (b) wire
+9. **Polaris UI Round 2 — finish the new UI pass** — (a) ~~Settings `Normal`/`Advanced`
+   mode toggle (`settings_advanced`) + search filtering across all 12 pages~~ — DONE
+   (headless verified, committed); (b) wire
    `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`,
    `window_borders`, `window_animation_ms`, `focus_policy` in compositor/titlebar/input/fx;
    (c) wire `desktop_icons`, `desktop_icon_size`, `desktop_auto_arrange`; (d) wire

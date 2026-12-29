@@ -1738,3 +1738,30 @@
     after compositor restart. `make -j1` clean with `-Werror`; `make -j1 test` ALL TESTS
     PASSED; no crash/assert lines. **UNVERIFIED:** real DRM/HD 3000 session, real drag
     feel, Settings Normal/Advanced UI and remaining window/desktop key wiring (next).
+
+- **Polaris UI Round 1b — Settings Normal/Advanced mode + mode-aware search (2026-12-29, headless verified)**:
+  - `polaris-settings` now has a `Normal` / `Advanced` segmented switch in the content
+    header of every page and of the search view; keyboard `m` toggles it. Persisted as
+    `settings_advanced` (default off) through `set-config`.
+  - Advanced-only rows: desktop `desktop_icon_size`, `desktop_auto_arrange`; bar
+    `bar_length`, `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_blur`,
+    `bar_autohide`, `bar_icon_size`, `bar_spacing`, `bar_grouping`, `bar_per_screen`,
+    `taskbar_style`, `bar_arrangement`; windows `window_button_order`, `window_borders`,
+    `window_transparency`, `window_animation_ms`, `focus_policy`; appearance `font`,
+    `wallpaper`, `glass_strength`, `animations`. All other rows (including every
+    `bar_show_*`) stay in Normal, and every row is visible in Advanced. Searching in
+    Normal only returns Normal rows; searching in Advanced returns all rows.
+  - A filtered visible-row map now drives drawing, scrolling, keyboard Home/End/Up/Down,
+    pointer hover/click and the footer counter for list rows. Selection moves to the first
+    visible row when its row is hidden by switching to Normal; theme/palette cards stay
+    selectable on Personalization. Also fixes the old search-hover offset on the
+    Personalization page.
+  - Verified in isolated headless 1280×720 (own HOME/XDG/runtime; no live Mango):
+    screenshots inspected for Bar (Normal 13 rows vs Advanced 26), Desktop, Windows and
+    Personalization in both modes and for search (Normal `blur` = 0 results, Advanced
+    `blur` = 1 result `Bar blur`), plus hover/footer layout. Virtual input confirmed
+    toggle clicks, `m` shortcut, Down/Enter toggling the first visible row after a hidden
+    selection was filtered out, filtered-row value clicks, and `settings_advanced`
+    persistence across compositor/Settings restart. `make -j1` clean with `-Werror`; no
+    crash/assert lines. **UNVERIFIED:** real DRM/HD 3000 session and real desktop feel;
+    remaining window/desktop/bar key wiring is next.
