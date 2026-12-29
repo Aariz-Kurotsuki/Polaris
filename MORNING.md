@@ -168,4 +168,21 @@ menus/cards redraw on live `glass` toggles. Verification: `make -j1` clean with
 drag CPU 6.4–7.3% vs Mango blur-on 5.1–6.5%; blur-off controls confirm blur active in
 both). Merged and pushed, not installed system-wide. **Still UNVERIFIED:** real
 DRM/HD 3000 session output, real display-manager/TTY login, long-session memory/desktop
-feel on installed binaries; full ASan/stress not rerun (HDD constraint).
+ feel on installed binaries; full ASan/stress not rerun (HDD constraint).
+
+## Round 5 — resume point (2026-12-29, HEAD `f76b0e2`)
+
+- `main` pushed to `origin/main`; remote confirms `f76b0e2` (9 commits past
+  `prototype-gpu-glass`).
+- **Install command (not run — needs sudo):**
+  `cd ~/Projects/atlas-wm && make -j1 && sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions`
+  (`/usr/local/bin/polaris*` is still the stale pre-SceneFX build).
+- **Done in Round 5:** taskbar layouts `Nova` / `Orbit` / `Custom`, free taskbar
+  edit mode, Settings Normal/Advanced + search, window/desktop/bar/notification/OSD
+  options, per-output bars, auto-hide, bar depth/hover polish, `drag_pin` hover fix.
+- **Still unverified:** real DRM/HD 3000 session output and desktop feel; real
+  display-manager/TTY login; long-session memory; real multi-monitor/mixed-DPI
+  per-output bars; real notification/OSD appearance feel; blur-drag optimization
+  (baseline only: ~6.0–6.9% drag CPU, ~61 fps, p95 18.25 ms); multi-scale
+  (`ui_scale` 0.75 / 1.0 / 1.5) screenshot review; BloomX-server-kill crash cause
+  still unknown.

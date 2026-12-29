@@ -1923,3 +1923,11 @@
     controls; crops inspected; no log errors. `make -j1 test` passes (ALL TESTS PASSED).
     **UNVERIFIED:** real DRM/HD 3000 session output and desktop feel; blur drag CPU
     profiling and multi-scale screenshot review are next.
+
+- **Round 5 (2026-12-29) — resume point**:
+  - Step 1 DONE: pushed `main` to `origin/main`; `git ls-remote` confirms
+    `f76b0e2bb4f7a50c1870c4fcdd54bf22ccde7af376080bdedf618df27f2f4e45`.
+  - Step 2 (multi-scale screenshots 0.75/1.0/1.5 for Nova/Orbit/Custom): NOT STARTED.
+  - Step 3 (blur-drag profiling/optimization): baseline measured (~6.0–6.9% drag CPU,
+    ~61 fps, p95 18.25 ms); no optimization edits yet.
+  - Step 4: install command and unverified list written to `MORNING.md` (Round 5).
