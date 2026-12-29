@@ -426,7 +426,30 @@ assertion and abort on the unpatched build.
 - `make test` and `make asan`: ALL TESTS PASSED.
 ---
 
-## SceneFX GPU glass prototype (2026-12-29, branch `prototype-gpu-glass`)
+## Isolated kill regression (Task 1, 2026-12-29)
+
+Added `scripts/test-isolation.sh` so client/process deaths stay reproducible without
+touching a live session. It runs headless with isolated `HOME`/`XDG_*`, its own runtime
+dir, `POLARIS_VIRTUAL_INPUT=1` and `POLARIS_TEST_POWER_BLOCK=1`, and cleans up its own
+Xwayland/BloomX processes by PID/display.
+
+Final regression run (after fixing an output typo): `PASS`, all checks green:
+
+- X11 `xmessage` opens on the isolated Xwayland display; `SIGKILL` of Xwayland leaves the
+  compositor alive, removes the dead X11 window, and a new Wayland `foot` client opens;
+  the next X11 client lazily respawns a new Xwayland PID; killing that client leaves the
+  compositor alive and the pre-existing Wayland client intact.
+- A BloomX (`bloom-arena-server`) spawned via `polaris-ctl spawn` gets its own process
+  group/session, answers HTTP 200, is removed by `kill -9 -- -PGID`, is recreated, and is
+  removed again by `SIGHUP -- -PGID`; the compositor stays alive and responsive after
+  each event.
+- Clean compositor exit code 0 and no crash/assert/sanitizer lines in the compositor log.
+- Earlier isolated Xwayland runs confirmed Xwayland reparents to PID 1, so the harness
+  matches it by its `DISPLAY` argument (never by PPID) and never touches the live `:0`.
+
+---
+
+## SceneFX GPU glass (2026-12-29, merged to main)
 
 Goal: real GPU backdrop blur/rounded corners/shadows behind Polaris chrome and
 windows without the CPU-blurred wallpaper cache, benchmarked against Mango only after
@@ -470,5 +493,17 @@ under `/home/artix/Projects/atlas-wm` were used; the live Mango session was unto
   after every client death, idle CPU 0.0% (0.25% in a later dark run), exit 0, no crash/assert lines. Light
   launcher/bar screenshots inspected. `make -j1 test` ALL TESTS PASSED and
   `/tmp/opencode/sfx_test.sh` PASS.
-- **Still UNVERIFIED**: real DRM/HD 3000 rendering and drag smoothness vs Mango
-  (Task 4), real login, memory/time on real GPU; prototype not merged or installed.
+- **Real-GPU drag benchmark (Task 4)**: matched nested-polish run under a headless Sway
+  parent using the real i915 EGL path (`anon_inode:i915.gem`, `libEGL_mesa`,
+  `libgallium` verified for both compositors), same 1276x691 output, isolated
+  HOME/XDG/runtime, 400x300 `wdrag2` client with 140 virtual-pointer moves. Polaris
+  GPU glass (`window_transparency = 40`, 3-pass/8 px blur) vs Mango blur-on
+  (`blur=1`, opacity 0.6, 1 pass/6 px): both ~61 fps, p95 frame gap 17.89-18.12 ms vs
+  17.60-17.63 ms, max 20.71-22.58 ms vs 18.50-19.18 ms, zero gaps >25 ms, drag CPU
+  6.4-7.3% vs 5.1-6.5%; blur-off controls 3.7-4.6% (Polaris) and 4.6-4.7% (Mango)
+  confirm blur is active in both. Idle CPU 0.0%, compositor PSS 38.3-38.4 MB vs
+  35.1-35.3 MB, exit 0, no crash/assert lines. Full table in `docs/benchmarks.md`.
+- **Decision**: smoothness passed, so `prototype-gpu-glass` was merged into `main` and
+  pushed; no system-wide install was done. **Still UNVERIFIED**: real DRM/HD 3000
+  session output, real display-manager/TTY login, long-session memory and real desktop
+  feel; live session remains on the installed pre-SceneFX binaries.

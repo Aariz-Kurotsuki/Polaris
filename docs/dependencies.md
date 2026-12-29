@@ -10,7 +10,7 @@ under `protocols/` (copyright headers kept): `xdg-shell.xml` from wayland-protoc
 | Library | Used by | Purpose |
 | --- | --- | --- |
 | wlroots 0.20 (`wlroots-0.20`) | `polaris` | backend, renderer, scene graph, xdg-shell, layer-shell, seat/input |
-| scenefx-0.5 (SceneFX 0.5) | `polaris` only (prototype branch) | wlroots-compatible scene graph with GPU backdrop blur, rounded corners and shadows |
+| scenefx-0.5 (SceneFX 0.5) | `polaris` only | wlroots-compatible scene graph with GPU backdrop blur, rounded corners and shadows |
 | wayland-server | `polaris` | Wayland server core |
 | wayland-client | clients | Wayland client core |
 | xkbcommon | `polaris`, `polaris-launcher` | keymaps and key translation |
@@ -90,19 +90,20 @@ Night light (Phase C7) adds no dependency and no runtime helper: it is a
 blackbody fit and a wlroots event-loop timer for the `auto` schedule. No external tool,
 daemon or configuration service is involved.
 
-**SceneFX 0.5 (prototype branch `prototype-gpu-glass` only)** adds
-`scenefx-0.5` (MIT, already packaged as `scenefx`; replaces wlroots's scene graph
-with a drop-in superset and depends on wlroots0.20, libdrm, Mesa/EGL, pixman, lcms2,
-libglvnd, libxkbcommon). Only `polaris` links it; helper clients are unchanged and
-still speak plain Wayland/xdg-shell/wl_shm. It is justified because real GPU backdrop
-blur, rounded window corners and shadows cannot be done by the stock wlroots 0.20
-scene graph without a per-frame CPU mask; SceneFX adds them as native scene nodes
-that only shade the damaged region and do no rendering at idle. The compositor uses
+**SceneFX 0.5 (merged to `main`)** adds `scenefx-0.5` (MIT, already packaged as
+`scenefx`; replaces wlroots's scene graph with a drop-in superset and depends on
+wlroots0.20, libdrm, Mesa/EGL, pixman, lcms2, libglvnd, libxkbcommon). Only `polaris`
+links it; helper clients are unchanged and still speak plain
+Wayland/xdg-shell/wl_shm. It is justified because real GPU backdrop blur, rounded
+window corners and shadows cannot be done by the stock wlroots 0.20 scene graph
+without a per-frame CPU mask; SceneFX adds them as native scene nodes that only shade
+the damaged region and do no rendering at idle. The compositor uses
 `fx_renderer_create()` (GLES2/EGL), requires EGL to initialize (there is no pixman
-renderer fallback on this branch) and sets `POLARIS_GPU_GLASS=1` for its children so
-UI clients draw translucent tints instead of the CPU-blurred wallpaper cache. Because
-both libscenefx and libwlroots export the same `wlr_scene_*` symbols with different
-struct layouts, `SCENEFX_LIBS` must precede `WLROOTS_LIBS` and `fx_init_scene()`
-uses `dladdr` to reject a mismatched binding with a clear startup error instead of
-crashing. Do not install this branch system-wide until the real-GPU drag benchmark
-on the HD 3000 passes.
+renderer fallback) and sets `POLARIS_GPU_GLASS=1` for its children so UI clients draw
+translucent tints instead of the CPU-blurred wallpaper cache. Because both libscenefx
+and libwlroots export the same `wlr_scene_*` symbols with different struct layouts,
+`SCENEFX_LIBS` must precede `WLROOTS_LIBS` and `fx_init_scene()` uses `dladdr` to
+reject a mismatched binding with a clear startup error instead of crashing. Merged to
+`main` after the matched real-i915 nested drag benchmark on the HD 3000 passed
+(p95 frame gap within ~0.5 ms of Mango blur-on, ~61 fps, no gaps >25 ms); it is still
+not installed system-wide and real DRM/login remains unverified.

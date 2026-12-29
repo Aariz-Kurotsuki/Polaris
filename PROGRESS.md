@@ -1661,7 +1661,7 @@
     the updated `window_rules` after `set-config`. **UNVERIFIED on real hardware:**
     real apps matching app_id/title/role (X11 role via Xwayland), look and feel of
     per-window opacity/no-titlebar and live reload on the actual desktop.
-- **SceneFX GPU glass prototype (2026-12-29, branch `prototype-gpu-glass`, headless-verified only)**:
+- **SceneFX GPU glass (2026-12-29, merged to `main`, headless + real-i915 nested verified)**:
   - New `src/compositor/fx.{c,h}` links SceneFX 0.5 (`fx_renderer_create`,
     `fx_init_scene`, blur/shadow wrappers, `fx_raise`). `SCENEFX_LIBS` precedes
     `WLROOTS_LIBS` because both libraries export `wlr_scene_*` with different struct
@@ -1696,6 +1696,16 @@
     on/off + `kill -9` + second X11 client `kill -9`, XDG foot `kill -9` and recreate;
     compositor idle CPU 0.0% (0.25% in a later dark run), exit code 0, no crash/assert lines). Contact sheets and
     comparison crops inspected for both themes. Full ASan/stress not run (HDD limit).
-    **UNVERIFIED:** real HD 3000/DRM rendering, real display-manager/TTY login, real
-    frame-time feel and the real-GPU drag benchmark vs Mango (Task 4); the prototype
-    branch is not merged or installed system-wide.
+    `scripts/test-isolation.sh` PASS (Xwayland `kill -9`/lazy respawn, BloomX
+    process-group `SIGKILL`/`SIGHUP`, compositor alive, exit 0, no crash lines).
+    Matched nested real-i915 drag benchmark on the HD 3000 (isolated headless Sway parent,
+    same 1276x691 output, 400x300 `wdrag2`, 140 virtual-pointer moves, frame-callback
+    probe): Polaris blur-on (transparency 40) ~61 fps, p95 gap 17.89–18.12 ms, max
+    20.71–22.58 ms, zero gaps >25 ms, drag CPU 6.4–7.3%, PSS 38.3–38.4 MB; Mango blur-on
+    ~61 fps, p95 17.60–17.63 ms, max 18.50–19.18 ms, drag CPU 5.1–6.5%, PSS 35.1–35.3 MB;
+    blur-off controls (Polaris 3.7–4.6%, Mango 4.6–4.7%) confirm blur active in both.
+    Idle CPU 0.0%, all runs exit 0, no crash/assert lines. Smoothness passed, so the
+    branch was merged into `main` and pushed (not installed system-wide). Full table in
+    `docs/benchmarks.md`. **UNVERIFIED:** real DRM/HD 3000 session output, real
+    display-manager/TTY login, long-session memory and real desktop feel; full
+    ASan/stress not rerun (HDD constraint).

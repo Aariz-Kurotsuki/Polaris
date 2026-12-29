@@ -101,9 +101,14 @@ outside the repo and /tmp, never touch mango, headless first, every test under `
 one heavy build at a time, sanitizer build for correctness. Never run real suspend, reboot,
 poweroff or logout in tests; never change real brightness, volume, network or Bluetooth in
 tests; `POLARIS_TEST_POWER_BLOCK=1` on headless logs power actions instead.
-8. **Round 4 prototype — SceneFX GPU glass** (`prototype-gpu-glass`, not merged):
-   implemented GPU backdrop blur, full-frame rounded window corners/shadows, alpha
-   masks for shell glass clients, symbol-binding guard, crash fixes and live
-   glass-toggle redraws. Headless dark+light lifecycle PASS (`make -j1 test` PASS,
-   idle CPU ~0%, 0.0–0.25% samples). Remaining: real HD 3000 nested Polaris vs Mango blur-on drag
-   benchmark; merge to `main` only if smooth; real DRM/login still unverified.
+8. ~~**Round 4 — SceneFX GPU glass**~~ — DONE and merged to `main`: GPU backdrop blur,
+   full-frame rounded window corners/shadows, alpha masks for shell glass clients,
+   symbol-binding guard, crash fixes and live glass-toggle redraws. Headless dark+light
+   lifecycle PASS (`make -j1 test` PASS, idle CPU ~0%, 0.0–0.25% samples) and
+   `scripts/test-isolation.sh` PASS (Xwayland `kill -9`/lazy respawn, BloomX process-group
+   `SIGKILL`/`SIGHUP`, compositor survives). Matched nested real-i915 drag benchmark on
+   the HD 3000 passed smoothness: Polaris blur-on ~61 fps, p95 gap 17.89–18.12 ms, max
+   20.71–22.58 ms, zero gaps >25 ms, drag CPU 6.4–7.3% vs Mango blur-on 5.1–6.5% (p95
+   17.60–17.63 ms); blur-off controls confirm blur active in both. Merged to `main` and
+   pushed, not installed system-wide. Remaining UNVERIFIED: real DRM/HD 3000 session
+   output, real display-manager/TTY login, long-session memory and desktop feel.

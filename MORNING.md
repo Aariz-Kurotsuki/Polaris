@@ -127,11 +127,13 @@ Real GPU/GLES2 performance was not measured.
 
 ## Good to know
 
-- **Live blur behind windows:** deliberately not implemented as a default. wlroots 0.20 has
-  no blur hook for arbitrary surfaces; Polaris glass is a pre-blurred cached wallpaper
-  backdrop, and window transparency uses per-buffer scene opacity. Per-frame backdrop blur
-  would require extra readback/CPU work that is not viable smooth on the HD 3000 with
-  GLES2/software rendering. Windows blend with what is behind them; they do not blur it.
+- **Live blur behind windows:** implemented on SceneFX 0.5 and merged to `main`. The
+  compositor blurs the live backdrop on the GPU for Polaris chrome and translucent app
+  windows (rounded frame including title bar), and the shared CPU-blurred wallpaper cache
+  is not generated or published while GPU glass is active. The compositor requires
+  EGL/GLES2 (no pixman renderer fallback). Matched nested real-i915 drag on the HD 3000
+  passed smoothness (~61 fps, p95 gap 17.9–18.1 ms, no gaps >25 ms, within ~1 CPU point of
+  Mango blur-on); real DRM/login remains unverified.
 - Tab/Super and nested/headless launch commands and escape hatch are in the README/user
   guide; nested defaults to the Alt modifier and `/tmp/polaris-nested-$(id -u)`.
 - `~/Projects/AGENTS.md` and `~/Projects/REPOS.md` were left untouched; Polaris still
@@ -151,13 +153,19 @@ Real GPU/GLES2 performance was not measured.
    provided for foreign-toplevel-management + screencopy?
 4. Anything you want adjusted after trying the reinstalled session (window rules feel,
    glass strength/transparency, touchpad feel, Super hold/tap, cursor, OSD)?
-## Round 4 prototype note — GPU glass (branch `prototype-gpu-glass`, not merged)
+## Round 4 — GPU glass (merged to `main`)
 
-The prototype on `prototype-gpu-glass` adds real SceneFX 0.5 GPU blur, rounded corners
-and shadows behind Polaris chrome and translucent app windows (full rounded frame
-including title bar; shell glass clients keep alpha masks). It removes the CPU-blurred
-wallpaper cache while GPU glass is on, fixes the SceneFX mask-detach crash and the
-second-confirm crash, adds a `dladdr` symbol-binding guard at startup, and redraws
-open menus/cards on live `glass` toggles. Headless dark+light lifecycle PASS, unit
-tests PASS, idle CPU ~0% (0.0–0.25% samples); real HD 3000 drag smoothness vs Mango is still unverified,
-so the branch is committed but not pushed/merged to `main`.
+SceneFX 0.5 GPU blur, rounded corners and shadows behind Polaris chrome and translucent
+app windows (full rounded frame including title bar; shell glass clients keep alpha
+masks) are merged to `main`. The CPU-blurred wallpaper cache is not published while GPU
+glass is on; the SceneFX mask-detach and second-confirm crashes are fixed; a `dladdr`
+symbol-binding guard rejects a mismatched SceneFX/wlroots binding at startup; open
+menus/cards redraw on live `glass` toggles. Verification: `make -j1` clean with
+`-Werror`, `make -j1 test` ALL TESTS PASSED, headless dark+light lifecycle PASS,
+`scripts/test-isolation.sh` PASS (Xwayland `kill -9`/lazy respawn, BloomX process-group
+`SIGKILL`/`SIGHUP`), and a matched nested real-i915 drag benchmark passed smoothness
+(Polaris blur-on ~61 fps, p95 gap 17.89–18.12 ms, max 20.71–22.58 ms, zero gaps >25 ms,
+drag CPU 6.4–7.3% vs Mango blur-on 5.1–6.5%; blur-off controls confirm blur active in
+both). Merged and pushed, not installed system-wide. **Still UNVERIFIED:** real
+DRM/HD 3000 session output, real display-manager/TTY login, long-session memory/desktop
+feel on installed binaries; full ASan/stress not rerun (HDD constraint).

@@ -559,21 +559,19 @@ Polaris always shows a wallpaper, even with an empty config:
 
 Polaris renders its own chrome — taskbar strip, launcher card, quick settings/calendar
 panel, start menu, context menu, notification cards and OSD — and app windows with
-real **GPU glass** (prototype branch `prototype-gpu-glass`, built on SceneFX 0.5):
-the compositor blurs whatever is actually behind each surface/rounded frame on the
-GPU, so the backdrop stays live when wallpaper, windows or video change and no
-CPU-blurred wallpaper cache is generated or published while glass effects are on.
-The UI clients draw only a translucent theme tint over that blur, so
-`glass_strength` (0–100, default 50) behaves the same: 0 paints a fully opaque
-theme tint, 50 keeps the classic look, and 100 halves the base tint alpha so the
-blurred backdrop shows through most clearly. Without the GPU glass renderer (the
-older pixman branch), the compositor falls back to the shared CPU-blurred wallpaper
-cache in `$XDG_RUNTIME_DIR/polaris/glass.meta` + `glass.raw`.
+real **GPU glass** (built on SceneFX 0.5): the compositor blurs whatever is actually
+behind each surface/rounded frame on the GPU, so the backdrop stays live when
+wallpaper, windows or video change and no CPU-blurred wallpaper cache is generated
+or published while glass effects are on. The UI clients draw only a translucent
+theme tint over that blur, so `glass_strength` (0–100, default 50) behaves the same:
+0 paints a fully opaque theme tint, 50 keeps the classic look, and 100 halves the
+base tint alpha so the blurred backdrop shows through most clearly. The compositor
+uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
 
 - **Rounded corners and shadows** apply to all Polaris-drawn surfaces and popups
-  (bar, launcher, panel, menu, notifications, OSD) and, on the SceneFX branch, to
-  ordinary app windows as well (full-frame rounded blur including a translucent
-  Polaris title bar; X11/Xwayland windows included). Shadows and blur nodes are
+  (bar, launcher, panel, menu, notifications, OSD) and to ordinary app windows as well
+  (full-frame rounded blur including a translucent Polaris title bar; X11/Xwayland
+  windows included). Shadows and blur nodes are
   disabled or destroyed when a surface hides, so idle rendering is zero.
 - **Live settings** — changing `glass` or reloading the config updates open menus,
   notification cards, OSD and the display-confirm card immediately: turning glass off
@@ -586,8 +584,8 @@ cache in `$XDG_RUNTIME_DIR/polaris/glass.meta` + `glass.raw`.
   of ordinary application windows through the wlroots scene graph's per-buffer opacity.
   Polaris shell surfaces (bar, launcher, panel, menus, notifications, OSD), Settings, the
   wallpaper picker and desktop layer stay fully opaque. The desktop and other windows
-  show through, and with GPU glass on (prototype branch) the area behind the
-  translucent window is blurred and clipped to its rounded corners.
+  show through, and with GPU glass on the area behind the translucent window is
+  blurred and clipped to its rounded corners.
 - **Turning it off** — `glass = off` (Settings → Personalization → Glass effects or
   `polaris-ctl set-config glass off`) disables blur/shadow nodes, removes the shared
   cache if one was published, redraws open cards/menus as flat opaque theme colours and
@@ -817,7 +815,7 @@ polaris-ctl quit                     # same as power logout --yes
 | `$XDG_CACHE_HOME/polaris/clock.json` | clock/alarm state published by `polaris-clock` |
 | `$XDG_RUNTIME_DIR/polaris/ipc.sock` | control/event socket (dir 0700) |
 | `$XDG_RUNTIME_DIR/polaris/instance.lock` | single-instance flock (PID text, 0600) |
-| `$XDG_RUNTIME_DIR/polaris/glass.meta`, `glass.raw` | shared blurred-wallpaper backdrop (written only while glass is on) |
+| `$XDG_RUNTIME_DIR/polaris/glass.meta`, `glass.raw` | legacy shared blurred-wallpaper backdrop (not written while GPU glass is active) |
 
 Nested mode uses `/tmp/polaris-nested-<uid>` for its runtime directory. Clipboard text
 and notification bodies are kept in memory only, not written to disk by Polaris; state
@@ -944,10 +942,9 @@ absent.
 - Remaining planned phases (G clock rebuild, H constellation mesh) are tracked in
   `NEXT_PLAN.md` and `PLAN.md`. Wallpaper decoding caps the long side at 4096 px;
   the wallpaper picker's thumbnail cache lives under `$XDG_CACHE_HOME/polaris/`.
-- On the SceneFX prototype branch (`prototype-gpu-glass`), app windows are rounded and
-  translucent windows get a real GPU backdrop blur clipped to the rounded frame; the
-  older pixman branch kept windows square and unblurred. See
-  [Look](#look-glass-corners-and-animations).
+- App windows are rounded and translucent windows get a real GPU backdrop blur
+  clipped to the rounded frame. The compositor requires EGL/GLES2 (no pixman renderer
+  fallback). See [Look](#look-glass-corners-and-animations).
 - `window_transparency` is applied per buffer (title bar, client surface and
   subsurfaces) on map, commit and config reload. With GPU glass on, translucent normal
   windows blur the backdrop; with glass off they simply blend with what is behind them.

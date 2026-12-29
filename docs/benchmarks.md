@@ -241,24 +241,45 @@ host load still noticeable):
 
 Only bar drawing changed (radii/outlines); geometry, hit regions, IPC and memory use are
 unchanged within noise.
-### Round 2/4 prototype: SceneFX GPU glass (branch `prototype-gpu-glass`)
+### Round 4: SceneFX GPU glass — real i915 nested drag benchmark (2026-12-29)
 
-Measured 2026-12-29 headless 1280x720 software GLES2 (`WLR_RENDERER=gles2
-LIBGL_ALWAYS_SOFTWARE=1`, isolated HOME/XDG, high-contrast checkerboard wallpaper;
-host load high). This is a functional/lifecycle measurement only, **not** the real
-HD 3000 GPU drag benchmark.
+Functional/lifecycle checks (headless 1280x720 software GLES2, isolated HOME/XDG,
+high-contrast checkerboard wallpaper): `make -j1` clean with `-Werror`; `make -j1 test`
+ALL TESTS PASSED; `sfx_lifecycle.sh dark full` and `light full` both PASS (16 screenshots
+each; full rounded frame + title bar blur, menu glass toggle opaque redraw, notification/
+OSD/confirm on/off, X11/XDG client `kill -9` isolation, idle CPU 0.0–0.25%, exit 0, no
+crash/assert lines). `scripts/test-isolation.sh` PASS (Xwayland `kill -9`/lazy respawn,
+BloomX server group `SIGKILL`/`SIGHUP`, compositor alive throughout).
 
-| Check | Result |
-| --- | --- |
-| Build (`make -j1`, `-Werror`) | clean |
-| Unit tests (`make -j1 test`) | ALL TESTS PASSED |
-| GPU-glass lifecycle (`sfx_lifecycle.sh dark full`, `light full`) | PASS both themes, 16 screenshots each |
-| Window blur on/off/on, full rounded frame + title bar | screenshot diff confirms blur; off shows sharp backdrop through tint |
-| Menu glass toggle off while open | opaque redraw verified (interior stddev < 8 and mean changed) |
-| Notification / OSD / confirm glass on/off | cards redraw opaque when off, blur when on |
-| X11 + XDG client `kill -9` isolation | clients removed, compositor alive, new clients open; exit 0 |
-| Idle CPU (4 s samples with nothing happening) | 0.0–0.25% compositor CPU (host noise), exit 0, no crash/assert lines |
+#### Matched nested real-GPU drag comparison
 
-SceneFX blur nodes are only rendered for damaged regions and are disabled when hidden;
-idle CPU stayed near zero (0.0% in the first dark/light runs, 0.25% in a later dark run). Real-GPU drag smoothness vs Mango and memory numbers on the
-HD 3000 are **UNVERIFIED** and must be measured before merging to `main`.
+Harness: `/tmp/opencode/perfmeasure/nested_compare.py` (outside git), 2026-12-29, Intel
+Core i3-2370M / HD Graphics 3000 (i915). A headless Sway parent
+(`WLR_BACKENDS=headless WLR_RENDERER=gles2`) hosted either nested Polaris or nested Mango
+with isolated HOME/XDG/runtime/config; both rendered through the real i915 EGL path
+(process maps showed `anon_inode:i915.gem`, `libEGL_mesa`, `libgallium` for both) at the
+same 1276x691 logical output. The live Mango session and its config were never touched.
+Each drag moved a 400x300 `wdrag2` client over 140 virtual-pointer moves at ~15 ms
+spacing (~2.1 s) with the window floating. Polaris used `window_transparency = 40`
+(opacity 0.6, 3-pass/8 px SceneFX blur) vs Mango `focused/unfocused_opacity=0.6` with
+`blur=1` (1-pass/6 px blur) in the blur-on runs. Frame pacing came from a 32x32
+input-transparent layer-shell probe recording wl_surface frame callbacks during a drag
+(60 Hz display); `>25 ms` counts missed-frame gaps. CPU/PSS are the compositor process
+only (parent Sway excluded).
+
+| Run (2026-12-29) | Idle CPU | Drag CPU (2 drags) | Drag wall | Frames avg | p95 gap | Max gap | >25 ms gaps | PSS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Polaris, glass off (transparency 0) | 0.0% | 3.7–4.6% | 2.19 s | 61.2 fps | 17.54 ms | 18.43 ms | 0 | 38.3 MB |
+| Polaris, blur on (transparency 40) run 1 | 0.0% | 6.4–6.4% | 2.17–2.18 s | 61.2 fps | 18.12 ms | 20.71 ms | 0 | 38.3 MB |
+| Polaris, blur on (transparency 40) run 2 | 0.0% | 6.4–7.3% | 2.17–2.19 s | 61.3 fps | 17.89 ms | 22.58 ms | 0 | 38.3 MB |
+| Mango, blur off (opacity 0.6) | 0.0% | 4.6–4.7% | 2.14–2.15 s | 61.3 fps | 16.58 ms | 17.10 ms | 0 | 34.7 MB |
+| Mango, blur on (blur=1, opacity 0.6) run 1 | 0.0% | 6.1–6.5% | 2.15 s | 61.3 fps | 17.60 ms | 19.18 ms | 0 | 35.1 MB |
+| Mango, blur on (blur=1, opacity 0.6) run 2 | 0.0% | 5.1–6.1% | 2.14 s | 61.2 fps | 17.63 ms | 18.50 ms | 0 | 35.3 MB |
+
+Result: blur is genuinely active in both (controls rise by ~2.1 CPU points for Polaris
+and ~1.6 points for Mango). Polaris's heavier 3-pass/8 px blur holds ~61 fps with no
+gaps over 25 ms, p95 within ~0.5 ms of Mango blur-on and drag CPU within ~1 point of
+Mango blur-on. All runs exited 0 with no crash/assert lines. Smoothness passed; the
+SceneFX branch was merged to `main`. **UNVERIFIED:** real DRM output/session, real
+display-manager/TTY login, long-session memory and desktop feel on installed binaries
+(still not installed system-wide).
