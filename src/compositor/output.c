@@ -1,4 +1,5 @@
 #include "server.h"
+#include "stall.h"
 #include "util.h"
 #include "log.h"
 
@@ -147,7 +148,10 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	struct polaris_output *o = wl_container_of(listener, o, frame);
 	if (!o->scene_output || !o->server->running)
 		return;
-	if (!wlr_scene_output_commit(o->scene_output, NULL))
+	uint64_t stall_t0 = STALL_BEGIN();
+	bool committed = wlr_scene_output_commit(o->scene_output, NULL);
+	STALL_END(stall_t0, "output frame commit");
+	if (!committed)
 		return;
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);

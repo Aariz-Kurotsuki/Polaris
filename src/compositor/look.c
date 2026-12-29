@@ -4,6 +4,7 @@
 #include "wallpaper_pix.h"
 #include "glass.h"
 #include "log.h"
+#include "stall.h"
 #include "util.h"
 
 #include <cairo/cairo.h>
@@ -427,11 +428,15 @@ void server_look_init(struct polaris_server *s) {
 }
 
 void server_look_reload(struct polaris_server *s) {
+	uint64_t stall_t0 = STALL_BEGIN();
 	look_refresh(s);
+	STALL_END(stall_t0, "look reload (wallpaper decode)");
 }
 
 void server_look_layout(struct polaris_server *s) {
+	uint64_t stall_t0 = STALL_BEGIN();
 	look_refresh(s);
+	STALL_END(stall_t0, "look layout");
 }
 
 void server_look_fini(struct polaris_server *s) {

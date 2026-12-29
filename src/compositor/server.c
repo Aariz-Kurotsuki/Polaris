@@ -4,6 +4,7 @@
 #include "desktop.h"
 #include "apps.h"
 #include "state.h"
+#include "stall.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -137,6 +138,7 @@ void server_publish_appearance(struct polaris_server *s) {
 void server_reload(struct polaris_server *s) {
 	if (!s)
 		return;
+	uint64_t stall_t0 = STALL_BEGIN();
 	LOG_INFO("reloading configuration");
 	pconfig_defaults(&s->config);
 	pconfig_load(&s->config, s->config_path);
@@ -159,11 +161,38 @@ void server_reload(struct polaris_server *s) {
 	wm_update_launcher(s);
 	server_publish_appearance(s);
 	server_notify_changed(s);
+	STALL_END(stall_t0, "server reload");
+}
+
+static int notify_timer_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->running || s->terminating)
+		return 0;
+	server_notify_flush(s);
+	return 0;
 }
 
 void server_notify_changed(struct polaris_server *s) {
 	if (!s || s->terminating)
 		return;
+	s->notify_pending = true;
+	if (s->notify_timer) {
+		/* One-shot; resetting to 15ms coalesces a burst of state changes
+		 * into a single JSON build, state write and mesh publish. */
+		wl_event_source_timer_update(s->notify_timer, 15);
+	} else {
+		server_notify_flush(s);
+	}
+}
+
+void server_notify_flush(struct polaris_server *s) {
+	if (!s || s->terminating || !s->notify_pending)
+		return;
+	s->notify_pending = false;
+	if (s->notify_timer)
+		wl_event_source_timer_update(s->notify_timer, 0);
+	uint64_t t0 = STALL_BEGIN();
+	mesh_refresh(s);
 	char *j = ipc_state_json(s);
 	if (j) {
 		if (!s->last_state_json || strcmp(j, s->last_state_json) != 0) {
@@ -175,8 +204,19 @@ void server_notify_changed(struct polaris_server *s) {
 		}
 		free(j);
 	}
+	STALL_END(t0, "notify state write");
+	uint64_t t1 = STALL_BEGIN();
 	mesh_publish(s);
+	STALL_END(t1, "notify mesh publish");
+	uint64_t t2 = STALL_BEGIN();
 	ipc_broadcast_snapshot(s);
+	STALL_END(t2, "notify snapshot broadcast");
+}
+
+void server_notify_init(struct polaris_server *s) {
+	if (!s || !s->loop || s->notify_timer)
+		return;
+	s->notify_timer = wl_event_loop_add_timer(s->loop, notify_timer_cb, s);
 }
 
 void server_request_quit(struct polaris_server *s) {
@@ -320,6 +360,7 @@ bool server_spawn_settings(struct polaris_server *s) {
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
 	if (!desktop_id || !*desktop_id)
 		return false;
+	uint64_t stall_t0 = STALL_BEGIN();
 	struct desktop_list list;
 	memset(&list, 0, sizeof(list));
 	desktop_list_load(&list);
@@ -368,6 +409,7 @@ bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
 	}
 	free(with_suffix);
 	desktop_list_free(&list);
+	STALL_END(stall_t0, "spawn desktop lookup");
 	return ok;
 }
 

@@ -1379,3 +1379,41 @@
     interaction by hand, real-session multi-monitor display, and the 6+ overflow
     `+N more` path with real peers (code path reviewed only).
 
+
+## Round 4 — real-hardware smoothness and usability fixes (in progress)
+
+- **Main-loop stall instrumentation + notify coalescing + cursor restore (2026-12-29, verified headless)**:
+  - New `src/compositor/stall.{c,h}` (added to `COMPOSITOR_SRCS`): `STALL_BEGIN()` /
+    `STALL_END(t, label)` wrap hot paths and log `stall: <label> took N ms` when a scope
+    exceeds **16 ms**. `main.c` replaces `wl_display_run()` with the same flush/idle/
+    dispatch loop, but polls the event-loop fd first and times only the non-blocking
+    `wl_event_loop_dispatch(loop, 0)`, so logged `loop dispatch` time is real handler work
+    (not idle wait). Scoped: `loop dispatch`, `ipc command`, `notify state write`,
+    `notify mesh publish`, `notify snapshot broadcast`, `server reload`, `spawn desktop
+    lookup`, `look reload (wallpaper decode)`, `look layout`, `output frame commit`,
+    `startup deferred work`.
+  - `server_notify_changed()` now only sets `notify_pending` and arms a one-shot 15 ms
+    `notify_timer`; `server_notify_flush()` does one JSON build, state write, mesh publish
+    and snapshot broadcast per burst (flushed before reply after any state-changing IPC
+    command, on timer, and skipped while terminating). Removed the duplicate mesh scan:
+    `ipc_state_json()` and `mesh_append_snapshot_line()` no longer rescan; callers refresh
+    once (`server_notify_flush`, status/mesh/subscribe paths).
+  - `src/common/util.c`: `write_file_atomic_impl(..., sync)`; new
+    `write_file_atomic_nosync[_str]()` keeps temp-file + atomic rename but skips file and
+    directory `fsync`. Used by `src/compositor/state.c` (`state.json`) and
+    `src/compositor/mesh.c` (mesh `status.json`); config/theme/pins still use fsync writes.
+  - Cursor ghost fix: cursor name cache moved from a function-static to per-server
+    `cursor_name`; `seat_request_set_cursor()` tracks client-owned cursor surfaces (with a
+    surface destroy listener) and `server_cursor_reset()` drops the client surface, clears
+    the cache and reinstalls the compositor xcursor on focus change, unmap/destroy of the
+    focused window, and interactive move/resize end. A destroyed client cursor surface
+    automatically restores the compositor cursor. Hardware cursor path is delegated to
+    `wlr_cursor` attached to the output layout (xcursor manager loaded per output scale);
+    Polaris does not hide it behind a scene cursor. Software fallback is provided by
+    wlroots when a plane is unavailable.
+  - Headless check (temp HOME/XDG, `--headless --no-desktop`): `make -j1 test` ALL TESTS
+    PASSED; startup/status/workspace commands work; the only logged stall was the one-time
+    pre-loop `look layout took 141 ms` (builtin wallpaper decode on startup), with no
+    `loop dispatch` >16 ms during idle or IPC commands. **UNVERIFIED on real hardware:**
+    pointer stutter disappearance under daily apps, real DRM hardware cursor plane use,
+    cursor restoration feel after closing Wayland/X11/Electron apps.

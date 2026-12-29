@@ -65,10 +65,39 @@ static void consumed_add(struct polaris_server *s, uint32_t keycode) {
 
 /* ------------------------------------------------------------------ cursor image */
 
+static void cursor_surface_destroy(struct wl_listener *listener, void *data);
+
+void server_cursor_reset(struct polaris_server *s) {
+	if (!s || !s->cursor)
+		return;
+	if (s->cursor_surface_listener_set) {
+		wl_list_remove(&s->cursor_surface_destroy.link);
+		s->cursor_surface_listener_set = false;
+	}
+	s->client_cursor_active = false;
+	s->cursor_name[0] = 0;
+	/* Drop a client cursor surface left behind by a closed app, then restore
+	 * the compositor cursor (the cleared cache forces set_xcursor). */
+	wlr_cursor_set_surface(s->cursor, NULL, 0, 0);
+	server_cursor_update(s);
+}
+
+static void cursor_surface_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_server *s = wl_container_of(listener, s, cursor_surface_destroy);
+	if (!s)
+		return;
+	s->cursor_surface_listener_set = false;
+	s->client_cursor_active = false;
+	s->cursor_name[0] = 0;
+	server_cursor_update(s);
+}
+
 void server_cursor_update(struct polaris_server *s) {
-	static char current[32] = "";
 	if (!s || !s->cursor || !s->cursor_mgr)
 		return;
+	if (s->cursor_mode == CUR_NORMAL && s->client_cursor_active)
+		return; /* the focused client owns the cursor image */
 	const char *name = "left_ptr";
 	if (s->cursor_mode == CUR_MOVE) {
 		name = "grabbing";
@@ -114,8 +143,9 @@ void server_cursor_update(struct polaris_server *s) {
 			else name = "left_ptr";
 		}
 	}
-	if (strcmp(current, name) != 0) {
-		snprintf(current, sizeof(current), "%s", name);
+	if (strcmp(s->cursor_name, name) != 0) {
+		snprintf(s->cursor_name, sizeof(s->cursor_name), "%s", name);
+		wlr_cursor_set_surface(s->cursor, NULL, 0, 0);
 		wlr_cursor_set_xcursor(s->cursor, s->cursor_mgr, name);
 	}
 }
@@ -372,10 +402,28 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 static void seat_request_set_cursor(struct wl_listener *listener, void *data) {
 	struct polaris_server *s = wl_container_of(listener, s, seat_request_set_cursor);
 	struct wlr_seat_pointer_request_set_cursor_event *ev = data;
-	if (!ev || !s->seat)
+	if (!ev || !s->seat || !s->cursor)
 		return;
-	if (ev->seat_client == s->seat->pointer_state.focused_client) {
+	if (ev->seat_client != s->seat->pointer_state.focused_client)
+		return;
+	if (s->cursor_surface_listener_set) {
+		wl_list_remove(&s->cursor_surface_destroy.link);
+		s->cursor_surface_listener_set = false;
+	}
+	if (ev->surface) {
+		/* Remember that the client owns the cursor; if it disappears (app
+		 * closed/crashed) or focus moves away, restore the compositor cursor. */
+		s->client_cursor_active = true;
+		s->cursor_name[0] = 0;
+		s->cursor_surface_destroy.notify = cursor_surface_destroy;
+		wl_signal_add(&ev->surface->events.destroy, &s->cursor_surface_destroy);
+		s->cursor_surface_listener_set = true;
 		wlr_cursor_set_surface(s->cursor, ev->surface, ev->hotspot_x, ev->hotspot_y);
+	} else {
+		s->client_cursor_active = false;
+		s->cursor_name[0] = 0;
+		wlr_cursor_set_surface(s->cursor, NULL, 0, 0);
+		server_cursor_update(s);
 	}
 }
 

@@ -4,6 +4,7 @@
 #include "desktop.h"
 #include "state.h"
 #include "wallpaper.h"
+#include "stall.h"
 
 #include <cairo/cairo.h>
 #include <drm_fourcc.h>
@@ -154,7 +155,6 @@ static void json_append_toplevel(struct strbuf *sb, struct polaris_toplevel *t, 
 char *ipc_state_json(struct polaris_server *s) {
 	if (!s)
 		return NULL;
-	mesh_refresh(s);
 	struct strbuf sb;
 	strbuf_init(&sb);
 	strbuf_append(&sb, "{\"version\":1,\"compositor\":\"polaris\",\"version_str\":\"");
@@ -235,6 +235,8 @@ char *ipc_state_json(struct polaris_server *s) {
 }
 
 char *ipc_status_json(struct polaris_server *s) {
+	if (s)
+		mesh_refresh(s);
 	return ipc_state_json(s);
 }
 
@@ -517,6 +519,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 			}
 			client_ok(c);
 		} else {
+			mesh_refresh(s);
 			char *j = ipc_state_json(s);
 			struct polaris_output *po = server_primary_output(s);
 			char *wins = ipc_windows_text(s);
@@ -1171,6 +1174,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 	} else if (strcmp(cmd, "subscribe") == 0) {
 		c->subscribed = true;
 		client_ok(c);
+		mesh_refresh(s);
 		char *snap = ipc_snapshot_text(s);
 		if (snap) {
 			client_write_raw(c, snap, strlen(snap));
@@ -1219,7 +1223,11 @@ static int client_readable_cb(int fd, uint32_t mask, void *data) {
 			break;
 		if (n == 0)
 			break; /* partial line: need more data */
+		uint64_t cmd_t0 = STALL_BEGIN();
 		handle_command(c, line);
+		STALL_END(cmd_t0, "ipc command");
+		if (c->server && c->server->notify_pending)
+			server_notify_flush(c->server);
 		if (c->closing) {
 			ipc_client_close(c);
 			return 0;

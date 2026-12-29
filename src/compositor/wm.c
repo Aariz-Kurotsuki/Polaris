@@ -580,6 +580,7 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	wl_list_remove(&t->link);
 	if (was_focused && !t->is_panel) {
 		s->focused = NULL;
+		server_cursor_reset(s);
 		if (was_normal_mapped && !s->launcher_open) {
 			struct polaris_toplevel *best = topmost_in_workspace(s, s->current_workspace, NULL);
 			if (best)
@@ -660,6 +661,7 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	t->snap_zone = SNAP_NONE;
 	if (s->focused == t) {
 		s->focused = NULL;
+		server_cursor_reset(s);
 	}
 	wm_update_visibility(s);
 	if (!s->focused) {
@@ -1260,6 +1262,9 @@ void wm_focus(struct polaris_server *s, struct polaris_toplevel *t) {
 		}
 	}
 	if (old != t) {
+		/* A closed or unfocused client may have left its cursor surface
+		 * behind; always restore ours on focus handoff. */
+		server_cursor_reset(s);
 		wm_apply_activation(s);
 		server_notify_changed(s);
 	}
@@ -1941,6 +1946,8 @@ void wm_end_interactive(struct polaris_server *s) {
 		toplevel_set_resizing_g(t, false);
 	if (t && toplevel_x11(t) && t->mapped)
 		wm_apply_geometry(t);
+	if (s->cursor)
+		server_cursor_reset(s);
 }
 
 /* ------------------------------------------------------------------ theme */

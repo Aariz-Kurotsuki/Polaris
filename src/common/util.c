@@ -349,7 +349,7 @@ char *read_file(const char *path, size_t max_bytes, size_t *len_out) {
 	return buf;
 }
 
-bool write_file_atomic(const char *path, const char *data, size_t len) {
+static bool write_file_atomic_impl(const char *path, const char *data, size_t len, bool sync) {
 	if (!path || !data)
 		return false;
 	char *dir = path_dirname(path);
@@ -379,7 +379,7 @@ bool write_file_atomic(const char *path, const char *data, size_t len) {
 		}
 		off += (size_t)n;
 	}
-	if (ok && fsync(fd) < 0)
+	if (ok && sync && fsync(fd) < 0)
 		ok = false;
 	if (close(fd) < 0)
 		ok = false;
@@ -389,7 +389,7 @@ bool write_file_atomic(const char *path, const char *data, size_t len) {
 	}
 	if (!ok)
 		unlink(tmp);
-	else {
+	else if (sync) {
 		int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 		if (dfd >= 0) {
 			(void)fsync(dfd);
@@ -401,8 +401,20 @@ bool write_file_atomic(const char *path, const char *data, size_t len) {
 	return ok;
 }
 
+bool write_file_atomic(const char *path, const char *data, size_t len) {
+	return write_file_atomic_impl(path, data, len, true);
+}
+
 bool write_file_atomic_str(const char *path, const char *data) {
 	return write_file_atomic(path, data, data ? strlen(data) : 0);
+}
+
+bool write_file_atomic_nosync(const char *path, const char *data, size_t len) {
+	return write_file_atomic_impl(path, data, len, false);
+}
+
+bool write_file_atomic_nosync_str(const char *path, const char *data) {
+	return write_file_atomic_nosync(path, data, data ? strlen(data) : 0);
 }
 
 char *trim_inplace(char *s) {

@@ -82,7 +82,7 @@ bool mesh_publish(struct polaris_server *s) {
 	char *dir = path_dirname(path);
 	bool ok = false;
 	if (dir && mkdir_p(dir, 0700))
-		ok = write_file_atomic_str(path, full);
+		ok = write_file_atomic_nosync_str(path, full);
 	if (!ok)
 		LOG_WARN("mesh: cannot write %s", path);
 	free(dir);
@@ -157,7 +157,7 @@ char *mesh_text(struct polaris_server *s) {
 void mesh_append_snapshot_line(struct polaris_server *s, struct strbuf *sb) {
 	if (!sb)
 		return;
-	mesh_refresh(s);
+	/* The caller refreshes the peer list once before building a snapshot. */
 	struct atlas_mesh_list empty;
 	memset(&empty, 0, sizeof(empty));
 	const struct atlas_mesh_list *list = s ? &s->mesh.list : &empty;

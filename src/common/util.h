@@ -51,6 +51,10 @@ char *read_file(const char *path, size_t max_bytes, size_t *len_out);
 /* Atomic write: temp file in the same directory, fsync, rename. */
 bool write_file_atomic(const char *path, const char *data, size_t len);
 bool write_file_atomic_str(const char *path, const char *data);
+/* Same atomic temp-file+rename, without fsync; for regenerable cache/status
+ * files where a stall on the main loop would hurt more than a lost update. */
+bool write_file_atomic_nosync(const char *path, const char *data, size_t len);
+bool write_file_atomic_nosync_str(const char *path, const char *data);
 
 char *trim_inplace(char *s);
 bool parse_bool(const char *s, bool fallback);

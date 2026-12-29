@@ -2,9 +2,11 @@
 #include "util.h"
 #include "log.h"
 #include "state.h"
+#include "stall.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +87,7 @@ static int startup_deferred_cb(void *data) {
 	struct polaris_server *s = data;
 	if (!s || !s->running || s->terminating)
 		return 0;
+	uint64_t stall_t0 = STALL_BEGIN();
 	/* Wallpaper and glass come first, then D-Bus-backed services. */
 	server_look_reload(s);
 	/* Fetch the portal colour-scheme in a helper child so a slow or missing
@@ -107,6 +110,7 @@ static int startup_deferred_cb(void *data) {
 	notif_dbus_init(s);
 	if (s->theme_timer)
 		wl_event_source_timer_update(s->theme_timer, 450);
+	STALL_END(stall_t0, "startup deferred work");
 	return 0;
 }
 
@@ -448,6 +452,7 @@ int main(int argc, char **argv) {
 	mesh_init(s);
 
 	/* Signals via the event loop. */
+	server_notify_init(s);
 	s->bar_retry_timer = wl_event_loop_add_timer(s->loop, bar_retry_cb, s);
 	wl_event_loop_add_signal(s->loop, SIGCHLD, sigchld_handler, s);
 	wl_event_loop_add_signal(s->loop, SIGTERM, sigterm_handler, s);
@@ -477,7 +482,27 @@ int main(int argc, char **argv) {
 	if (s->startup_timer)
 		wl_event_source_timer_update(s->startup_timer, 90);
 
-	wl_display_run(s->display);
+	/* Same dispatch loop as wl_display_run(), with timing around each batch
+	 * so any event that blocks input for >16ms is named in the log. */
+	while (s->running) {
+		wl_display_flush_clients(s->display);
+		wl_event_loop_dispatch_idle(s->loop);
+		struct pollfd loop_pfd = {
+			.fd = wl_event_loop_get_fd(s->loop),
+			.events = POLLIN,
+		};
+		int poll_rc = poll(&loop_pfd, 1, -1);
+		if (poll_rc < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		uint64_t dispatch_t0 = STALL_BEGIN();
+		int dispatch_rc = wl_event_loop_dispatch(s->loop, 0);
+		STALL_END(dispatch_t0, "loop dispatch");
+		if (dispatch_rc < 0)
+			break;
+	}
 	LOG_INFO("Polaris exiting");
 	server_stop_bar(s);
 	server_stop_desktop(s);
@@ -493,6 +518,10 @@ int main(int argc, char **argv) {
 	if (s->theme_timer) {
 		wl_event_source_remove(s->theme_timer);
 		s->theme_timer = NULL;
+	}
+	if (s->notify_timer) {
+		wl_event_source_remove(s->notify_timer);
+		s->notify_timer = NULL;
 	}
 	if (s->bar_retry_timer) {
 		wl_event_source_remove(s->bar_retry_timer);

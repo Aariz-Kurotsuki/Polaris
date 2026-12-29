@@ -23,7 +23,7 @@ bool server_state_write(struct polaris_server *s, const char *json) {
 	}
 	free(dir);
 	char *path = server_state_path();
-	bool ok = write_file_atomic_str(path, json);
+	bool ok = write_file_atomic_nosync_str(path, json);
 	if (!ok)
 		LOG_WARN("state: cannot write %s", path);
 	free(path);

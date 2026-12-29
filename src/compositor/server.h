@@ -397,6 +397,10 @@ struct polaris_server {
 	struct wl_listener new_virtual_keyboard;
 	struct wl_listener new_virtual_pointer;
 	struct wl_listener seat_request_set_cursor;
+	struct wl_listener cursor_surface_destroy;
+	bool cursor_surface_listener_set;
+	bool client_cursor_active;
+	char cursor_name[32];
 	struct wl_listener seat_request_set_selection;
 	struct wl_listener seat_request_set_primary_selection;
 	struct wl_list keyboards;
@@ -435,6 +439,9 @@ struct polaris_server {
 	char *exe_dir;
 	struct wl_event_source *sigchld_source;
 	struct wl_event_source *bar_retry_timer;
+	/* Coalesced state/mesh/snapshot notifications (one flush per burst). */
+	struct wl_event_source *notify_timer;
+	bool notify_pending;
 	/* Deferred startup work so the first frame and bar appear immediately. */
 	struct wl_event_source *startup_timer;
 	struct wl_event_source *theme_timer;
@@ -546,6 +553,8 @@ void server_reload(struct polaris_server *s);
 void server_update_bar_metrics(struct polaris_server *s);
 void server_publish_appearance(struct polaris_server *s);
 void server_notify_changed(struct polaris_server *s);
+void server_notify_flush(struct polaris_server *s);
+void server_notify_init(struct polaris_server *s);
 void server_close_extra_fds(void);
 void server_request_quit(struct polaris_server *s);
 /* services.c */
@@ -631,6 +640,7 @@ void server_output_apply_scale(struct polaris_server *s);
 /* input.c */
 void server_input_init(struct polaris_server *s);
 void server_cursor_update(struct polaris_server *s);
+void server_cursor_reset(struct polaris_server *s);
 bool server_mod_active(struct polaris_server *s, struct wlr_keyboard *kb);
 bool server_shift_active(struct wlr_keyboard *kb);
 void server_apply_keyboard_config(struct polaris_server *s);
