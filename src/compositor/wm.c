@@ -320,6 +320,12 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 	struct wlr_box ob = po ? server_output_box(s, po->wlr_output)
 		: (struct wlr_box){0, 0, 1280, 800};
 	struct wlr_box wa = po ? server_work_area(s, po->wlr_output) : ob;
+	/* Fit inside the work area (not just the output): at a large ui_scale
+	 * the menu would otherwise overlap the taskbar or run off the edge. */
+	if (wa.width > 20 && w > wa.width - 20)
+		w = wa.width - 20;
+	if (wa.height > 20 && h > wa.height - 20)
+		h = wa.height - 20;
 	if (ob.width > 20 && w > ob.width - 20)
 		w = ob.width - 20;
 	if (ob.height > 20 && h > ob.height - 20)
@@ -1603,8 +1609,13 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			struct polaris_output *po = server_primary_output(s);
 			struct wlr_box wa = po ? server_work_area(s, po->wlr_output)
 				: (struct wlr_box){0, 0, 1280, 800};
-			int w = t->is_picker ? 820 : (t->is_clip ? 420 : 760);
-			int h = t->is_picker ? 560 : (t->is_clip ? 480 : 560);
+			double sc = s->config.ui_scale;
+			if (sc < 0.75)
+				sc = 0.75;
+			if (sc > 2.0)
+				sc = 2.0;
+			int w = (int)lround((t->is_picker ? 820.0 : (t->is_clip ? 420.0 : 760.0)) * sc);
+			int h = (int)lround((t->is_picker ? 560.0 : (t->is_clip ? 480.0 : 560.0)) * sc);
 			if (w > wa.width - 20)
 				w = wa.width - 20;
 			if (h > wa.height - 20)
