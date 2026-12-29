@@ -1300,7 +1300,12 @@ static void osd_render(struct polaris_server *s) {
 		cairo_set_source_rgba(cr, 0, 0, 0, 0);
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-		double rad = 14.0 * sc;
+		double rad = s->config.osd_radius * sc;
+		double max_rad = (fmin((double)buf_w, (double)buf_h) - 6.0 * sc) / 2.0;
+		if (rad > max_rad)
+			rad = max_rad;
+		if (rad < 0)
+			rad = 0;
 		for (int k = 2; k >= 1; k--) {
 			rounded_rect(cr, 3.0 * sc, 3.0 * sc + k * 0.8 * sc,
 				buf_w - 6.0 * sc, buf_h - 6.0 * sc, rad);
@@ -1309,11 +1314,16 @@ static void osd_render(struct polaris_server *s) {
 		}
 		/* Glass panel: blurred wallpaper aligned to the OSD position, tinted
 		 * with bg_alt; opaque fallback when glass is off/absent. */
+		double tint_a = s->config.osd_opacity / 100.0;
+		if (tint_a < 0.3)
+			tint_a = 0.3;
+		if (tint_a > 1.0)
+			tint_a = 1.0;
 		cairo_save(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
 		cairo_clip(cr);
 		pglass_fill(&s->look.glass, cr, x, y, sc, s->theme.bg_alt,
-			pglass_tint_alpha(0.82, s->config.glass_strength),
+			pglass_tint_alpha(tint_a, s->config.glass_strength),
 			s->config.glass && s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
@@ -1394,7 +1404,13 @@ static void osd_render(struct polaris_server *s) {
 	wlr_scene_buffer_set_dest_size(o->buffer, buf_w, buf_h);
 	wlr_scene_node_set_position(&o->buffer->node, o->x, o->y);
 	wlr_scene_node_set_enabled(&o->buffer->node, true);
-	int fx_rad = (int)lround(14.0 * sc);
+	double fxr = s->config.osd_radius * sc;
+	double fx_max = (fmin((double)buf_w, (double)buf_h) - 6.0 * sc) / 2.0;
+	if (fxr > fx_max)
+		fxr = fx_max;
+	if (fxr < 0)
+		fxr = 0;
+	int fx_rad = (int)lround(fxr);
 	fx_shadow_sync(o->shadow, o->x, o->y, o->w, o->h, fx_rad, 0.0f);
 	wlr_scene_node_set_enabled(&o->shadow->node, true);
 	fx_blur_sync(o->blur, o->x, o->y, o->w, o->h, 0);
@@ -1446,13 +1462,10 @@ static int osd_fade_cb(void *data) {
 	return 0;
 }
 
-static int osd_timeout_cb(void *data) {
-	struct polaris_server *s = data;
-	if (!s)
-		return 0;
+/* Hides the OSD card and clears any pending timeout. Safe to call when the
+ * card is already hidden (no-op apart from the state notification). */
+static void osd_do_hide(struct polaris_server *s) {
 	struct osd_state *o = &s->osd;
-	if (!o->visible)
-		return 0;
 	o->visible = false;
 	o->hide_deadline_ms = 0;
 	o->fading_in = false;
@@ -1469,6 +1482,16 @@ static int osd_timeout_cb(void *data) {
 	if (o->timer)
 		wl_event_source_timer_update(o->timer, 0);
 	server_notify_changed(s);
+}
+
+static int osd_timeout_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s)
+		return 0;
+	struct osd_state *o = &s->osd;
+	if (!o->visible)
+		return 0;
+	osd_do_hide(s);
 	return 0;
 }
 
@@ -1476,11 +1499,19 @@ void osd_show_volume(struct polaris_server *s, int pct, bool muted) {
 	if (!s)
 		return;
 	struct osd_state *o = &s->osd;
-	bool was_visible = o->visible;
-	o->visible = true;
 	o->kind = 0;
 	o->value = clamp_int(pct, 0, 100);
 	o->muted = muted;
+	if (!s->config.osd) {
+		/* OSD disabled: keep the media state current without drawing. */
+		if (o->visible)
+			osd_do_hide(s);
+		else
+			server_notify_changed(s);
+		return;
+	}
+	bool was_visible = o->visible;
+	o->visible = true;
 	o->hide_deadline_ms = mono_ms() + OSD_TIMEOUT_MS;
 	o->fading_in = !was_visible && s->config.animations;
 	o->fade_start_ms = mono_ms();
@@ -1494,11 +1525,18 @@ void osd_show_brightness(struct polaris_server *s, int pct) {
 	if (!s)
 		return;
 	struct osd_state *o = &s->osd;
-	bool was_visible = o->visible;
-	o->visible = true;
 	o->kind = 1;
 	o->value = clamp_int(pct, 0, 100);
 	o->muted = false;
+	if (!s->config.osd) {
+		if (o->visible)
+			osd_do_hide(s);
+		else
+			server_notify_changed(s);
+		return;
+	}
+	bool was_visible = o->visible;
+	o->visible = true;
 	o->hide_deadline_ms = mono_ms() + OSD_TIMEOUT_MS;
 	o->fading_in = !was_visible && s->config.animations;
 	o->fade_start_ms = mono_ms();
@@ -1509,7 +1547,14 @@ void osd_show_brightness(struct polaris_server *s, int pct) {
 }
 
 void osd_apply_config(struct polaris_server *s) {
-	if (!s || !s->osd.visible)
+	if (!s)
+		return;
+	if (!s->config.osd) {
+		if (s->osd.visible)
+			osd_do_hide(s);
+		return;
+	}
+	if (!s->osd.visible)
 		return;
 	osd_render(s);
 }

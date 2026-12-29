@@ -162,7 +162,12 @@ Lives along the bottom edge by default (`bar_height = 45 * ui_scale`). Two style
 available with `taskbar_style = modern|classic` (default `modern`; changes apply live):
 `modern` is a floating rounded glass pill with a Polaris-star Start button, rounded app
 tiles, smooth hover fades and drawn status glyphs (battery, network, volume); `classic`
-is the previous full-width boxy strip with text tray labels.
+is the previous full-width boxy strip with text tray labels. The floating pill paints a
+soft layered drop shadow and a subtle inner bottom shade for depth; hovered controls get
+a translucent pill with a thin outline, while the active app tile keeps its accent fill,
+outline and bottom indicator. Icons share one square size and padding and are drawn
+crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = off`);
+`bar_labels = on` adds text labels in the modern style (classic is always icon-only).
 
 - **Start button**: opens the start menu (`polaris-launcher --menu`).
 - **Pinned apps**: show the app's real icon from the installed icon theme (a letter tile
@@ -255,7 +260,7 @@ Search only matches rows visible in the current mode.
 | Input | `pointer_speed`, `pointer_accel`, mouse/touchpad natural scroll, `scroll_factor`, tap-to-click, `touchpad_tap_drag`, `touchpad_dwt`, `keyboard_layout`, key repeat rate/delay |
 | Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
 | Apps | `pinned`, `autostart`, `terminal`, `default_browser`, `default_file_manager`, `default_editor` |
-| Services (alias Notifications) | do not disturb, notification timeout/position/style/urgency, clear notifications, clipboard history view/clear, screenshot, screenshot area |
+| Services (alias Notifications) | do not disturb, notification timeout/position/style/urgency, clear notifications, clipboard history view/clear, screenshot, screenshot area; Advanced mode adds notification opacity/width/radius/shadow and OSD visibility/opacity/radius |
 | Night light | `night_light` mode, temperature, from/to schedule + live status line |
 | System | `idle_timeout`, `lid_action`, log out, suspend, reboot, power off |
 
@@ -366,7 +371,9 @@ for 1.5 seconds: a compact rounded dark card (208×48 × `ui_scale`) with only t
 volume/brightness icon, a percent number and a progress bar. The volume icon's wave arcs
 and the brightness sun's rays lengthen with the percentage; mute shows an X, `0%` and an
 empty bar (the stored level is kept for unmuting). It follows `ui_scale` and re-renders
-live if settings change while visible. No audio or
+live if settings change while visible. `osd = off` suppresses the card (volume and
+brightness still change; a visible card hides at once), `osd_opacity` (30–100, default
+85) sets the tint opacity and `osd_radius` (0–32, default 14) the corner radius. No audio or
 backlight command runs at startup or while idle; `run_capture` helpers are short-lived
 child processes with a 400 ms timeout.
 
@@ -404,6 +411,11 @@ emits `NotificationClosed`.
 - History keeps the last 8 notifications in memory (`state.json` records timestamps, app,
   title, body, urgency); it is never written to disk. The bar shows the newest unread
   title.
+- **Appearance** (Advanced settings or config): `notifications_opacity` (30–100, default
+  85) sets the card tint opacity, `notifications_width` (0–560 logical px, default 0 =
+  auto: 336 card / 264 compact) fixes the card width, `notifications_radius` (0–32,
+  default 12) rounds the corners, and `notifications_shadow = off` removes the soft
+  shadow. Changes apply live on config reload.
 - **Do not disturb** (`notifications_dnd = on`, Settings toggle, or
   `polaris-ctl set-config notifications_dnd on`) suppresses popups but still stores
   history; turning it on closes currently open popups with reason 2.
@@ -639,6 +651,9 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `notifications_position` | `top-right` | `top-right`, `top-left`, `bottom-right` or `bottom-left` |
 | `notifications_style` | `card` | `card` (badge, full text) or `compact` (narrower card, accent rail) |
 | `notifications_urgency` | `all` | popup filter: `all`, `normal` (hide low) or `critical` (urgency 2 only) |
+| `notifications_opacity` / `notifications_radius` / `notifications_shadow` | `85` / `12` / `on` | popup card tint opacity (30–100), corner radius (0–32) and drop shadow |
+| `notifications_width` | `0` | fixed popup card width 0–560 logical px (`0` = auto: 336 card / 264 compact) |
+| `osd` / `osd_opacity` / `osd_radius` | `on` / `85` / `14` | volume/brightness OSD visibility, tint opacity (30–100) and corner radius (0–32) |
 | `night_light` | `off` | `off`, `on` or `auto` (scheduled warm tint) |
 | `night_light_temp` | `3500` | Kelvin 1500–6500 (lower is warmer; 6500 neutral) |
 | `night_light_from` / `night_light_to` | `19:00` / `07:00` | `HH:MM` `auto` window; may wrap midnight |

@@ -2025,14 +2025,25 @@ static void hover_set(struct bar_state *st, int type, int index) {
 }
 
 static void paint_hover_pill(cairo_t *cr, uint32_t color, double x, double y,
-		double w, double h, double r, double alpha) {
+		double w, double h, double r, double alpha, double sc) {
 	if (alpha <= 0.001)
 		return;
 	double fr, fg, fb, fa;
 	ptheme_rgba(color, &fr, &fg, &fb, &fa);
-	cairo_set_source_rgba(cr, fr, fg, fb, fa * 0.12 * alpha);
+	/* Soft fill plus a thin outline so hover reads clearly on both dark and
+	 * light glass without changing the control's size. */
+	cairo_set_source_rgba(cr, fr, fg, fb, fa * 0.11 * alpha);
 	pui_rrect(cr, x, y, w, h, r);
 	cairo_fill(cr);
+	double lw = 1.0 * sc;
+	double inset = lw * 0.5;
+	if (w > lw * 2.0 && h > lw * 2.0) {
+		cairo_set_source_rgba(cr, fr, fg, fb, fa * 0.18 * alpha);
+		cairo_set_line_width(cr, lw);
+		pui_rrect(cr, x + inset, y + inset, w - lw, h - lw,
+			fmax(0.0, r - inset));
+		cairo_stroke(cr);
+	}
 }
 
 /* Four-point Polaris star used as the start button glyph. */
@@ -2348,13 +2359,15 @@ static void bar_paint_body(struct bar_draw *d) {
 		op = 1;
 	if (st->config.bar_floating) {
 		cairo_save(cr);
-		for (int i = 2; i >= 1; i--) {
-			double grow = i * 1.6 * d->sc;
-			double a = i == 2 ? 0.07 : 0.10;
+		/* Three widening shadow layers, biased downward so the bar floats
+		 * above the desktop without a heavy blur pass. */
+		for (int i = 3; i >= 1; i--) {
+			double grow = i * 2.0 * d->sc;
+			double a = i == 3 ? 0.05 : (i == 2 ? 0.075 : 0.10);
 			cairo_set_source_rgba(cr, 0, 0, 0,
 				(d->dark ? a : a * 0.55) * fmax(op, 0.25));
-			pui_rrect(cr, d->px - grow * 0.4, d->py + 0.8 * d->sc - grow * 0.2,
-				d->pw + grow * 0.8, d->ph + grow * 0.5, d->pr + grow * 0.4);
+			pui_rrect(cr, d->px - grow * 0.5, d->py + 1.5 * d->sc - grow * 0.25,
+				d->pw + grow, d->ph + grow * 0.5, d->pr + grow * 0.5);
 			cairo_fill(cr);
 		}
 		cairo_restore(cr);
@@ -2386,6 +2399,18 @@ static void bar_paint_body(struct bar_draw *d) {
 	}
 	if (sheen)
 		cairo_pattern_destroy(sheen);
+	/* Subtle inner shade along the lower edge gives the pill depth. */
+	cairo_pattern_t *shade = cairo_pattern_create_linear(0, d->py + d->ph * 0.62,
+		0, d->py + d->ph);
+	if (shade && cairo_pattern_status(shade) == CAIRO_STATUS_SUCCESS) {
+		double sa = (d->dark ? 0.20 : 0.12) * op;
+		cairo_pattern_add_color_stop_rgba(shade, 0.0, 0, 0, 0, 0.0);
+		cairo_pattern_add_color_stop_rgba(shade, 1.0, 0, 0, 0, sa);
+		cairo_set_source(cr, shade);
+		cairo_paint(cr);
+	}
+	if (shade)
+		cairo_pattern_destroy(shade);
 	cairo_restore(cr);
 	set_rgba_alpha(cr, st->theme.border, fmax(op, 0.45));
 	cairo_set_line_width(cr, 1.0 * d->sc);
@@ -2557,13 +2582,7 @@ static void bar_draw_apps(struct bar_draw *d, double x, double limit) {
 			pui_rrect(cr, bx, by, bw, bh, tile_r);
 			cairo_fill(cr);
 		}
-		if (ha > 0.001) {
-			double fr, fg2, fb, fa;
-			ptheme_rgba(st->theme.fg, &fr, &fg2, &fb, &fa);
-			cairo_set_source_rgba(cr, fr, fg2, fb, fa * 0.12 * ha);
-			pui_rrect(cr, bx, by, bw, bh, tile_r);
-			cairo_fill(cr);
-		}
+		paint_hover_pill(cr, st->theme.fg, bx, by, bw, bh, tile_r, ha, sc);
 		if (it->active) {
 			double ar, ag, ab, aa;
 			ptheme_rgba(st->theme.accent, &ar, &ag, &ab, &aa);
@@ -2675,7 +2694,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (w > avail)
 			return 0;
 		double a = hover_alpha(st, HIT_START, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, a);
+		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, a, sc);
 		set_rgba_alpha(cr, st->theme.accent, 1.0);
 		draw_polaris_star(cr, x + w / 2.0, cy, btn_h * 0.30);
 		cairo_fill(cr);
@@ -2687,7 +2706,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (w > avail)
 			return 0;
 		double a = hover_alpha(st, HIT_SHOWDESK, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, a);
+		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, a, sc);
 		double hw = 2.2 * sc, hh = fmin(15.0 * sc, d->ph * 0.46);
 		set_rgba_alpha(cr, mix_color(st->theme.fg_dim, st->theme.accent, a), 1.0);
 		pui_rrect(cr, x + (w - hw) / 2.0, cy - hh / 2.0, hw, hh, hw / 2.0);
@@ -2755,7 +2774,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 			if (tip_label && *tip_label)
 				copy_label(st->tray_tip[i], sizeof(st->tray_tip[i]), tip_label);
 			double ga = hover_alpha(st, HIT_TRAY, i, d->now);
-			paint_hover_pill(cr, st->theme.fg, gx, btn_y, tw, btn_h, pill_r, ga);
+			paint_hover_pill(cr, st->theme.fg, gx, btn_y, tw, btn_h, pill_r, ga, sc);
 			double gcx = gx + tw / 2.0;
 			uint32_t gcol = mix_color(st->theme.fg_dim, st->theme.fg, ga);
 			if (i == 0 && known && pct <= 15 && !flag)
@@ -2810,7 +2829,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (gs < 6.0)
 			gs = 6.0;
 		double ma = hover_alpha(st, HIT_MESH, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, ma);
+		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, ma, sc);
 		uint32_t mcol = mix_color(st->theme.fg_dim, st->theme.fg, ma);
 		if (st->mesh_count > 0)
 			mcol = mix_color(mcol, st->theme.accent, 0.65);
@@ -2842,7 +2861,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 			return 0;
 		const char *txt = st->clock_str[0] ? st->clock_str : "--:--";
 		double ca = hover_alpha(st, HIT_CLOCK, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, ca);
+		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, ca, sc);
 		pui_draw_text(cr, d->font, sc, txt, x, y, w, h, st->theme.fg, 1, false);
 		add_hit(st, x, y, w, h, HIT_CLOCK, 0);
 		return w;
@@ -3502,13 +3521,8 @@ static void draw_modern_vertical(struct bar_draw *d) {
 						pui_rrect(cr, bx, y, bw, bw, 7.0 * sc);
 						cairo_fill(cr);
 					}
-					if (ha > 0.001) {
-						double fr, fg2, fb, fa;
-						ptheme_rgba(st->theme.fg, &fr, &fg2, &fb, &fa);
-						cairo_set_source_rgba(cr, fr, fg2, fb, fa * 0.12 * ha);
-						pui_rrect(cr, bx, y, bw, bw, 7.0 * sc);
-						cairo_fill(cr);
-					}
+					paint_hover_pill(cr, st->theme.fg, bx, y, bw, bw,
+						7.0 * sc, ha, sc);
 					double dim = (it->minimized || it->other_ws) ? 0.55 : 1.0;
 					bool drew_icon = false;
 					if (st->icons && it->icon[0]) {
@@ -3617,7 +3631,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					if (tip_label && *tip_label)
 						copy_label(st->tray_tip[k], sizeof(st->tray_tip[k]), tip_label);
 					double ga = hover_alpha(st, HIT_TRAY, k, d->now);
-					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga);
+					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga, sc);
 					double gc = bx + tw / 2.0, gy = y + tw / 2.0;
 					uint32_t gcol = mix_color(st->theme.fg_dim, st->theme.fg, ga);
 					if (k == 0 && known && pct <= 15 && !flag)
@@ -3654,7 +3668,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 			}
 			double ha = hit_type != HIT_NONE ? hover_alpha(st, hit_type, 0, d->now) : 0.0;
 			if (ha > 0.001)
-				paint_hover_pill(cr, st->theme.fg, bx, y, bw, bw, bw * 0.5, ha);
+				paint_hover_pill(cr, st->theme.fg, bx, y, bw, bw, bw * 0.5, ha, sc);
 			if (tok == TOK_START) {
 				set_rgba_alpha(cr, st->theme.accent, 1.0);
 				draw_polaris_star(cr, bx + bw / 2.0, y + bw / 2.0, bw * 0.30);
@@ -4202,6 +4216,7 @@ int main(int argc, char **argv) {
 	st->probe_fd = -1;
 	st->probe_exit = -1;
 	st->edit_drag_tok = -1;
+	st->drag_pin = -1;
 	char *dir = polaris_config_dir();
 	st->config_path = dir ? path_join(dir, "config") : NULL;
 	free(dir);

@@ -100,6 +100,14 @@ struct pconfig {
 	char notifications_position[16];    /* top-right | top-left | bottom-right | bottom-left */
 	char notifications_style[16];       /* card | compact */
 	char notifications_urgency[16];     /* all | normal | critical */
+	int notifications_opacity;          /* 30..100, card tint opacity */
+	int notifications_width;            /* logical px, 0 = automatic (336 card / 264 compact) */
+	int notifications_radius;           /* 0..32 logical corner radius */
+	bool notifications_shadow;          /* soft card drop shadow */
+	/* Volume/brightness on-screen display. */
+	bool osd;                           /* show the OSD on media-key changes */
+	int osd_opacity;                    /* 30..100, card tint opacity */
+	int osd_radius;                     /* 0..32 logical corner radius */
 	/* Look: blurred-wallpaper glass cards, glass tint strength (0 opaque..100 clear,
 	 * 50 = the classic tint), window content opacity and short UI animations. */
 	bool glass;

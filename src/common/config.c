@@ -101,6 +101,13 @@ void pconfig_defaults(struct pconfig *c) {
 	copy_str(c->notifications_position, sizeof(c->notifications_position), "top-right");
 	copy_str(c->notifications_style, sizeof(c->notifications_style), "card");
 	copy_str(c->notifications_urgency, sizeof(c->notifications_urgency), "all");
+	c->notifications_opacity = 85;
+	c->notifications_width = 0;
+	c->notifications_radius = 12;
+	c->notifications_shadow = true;
+	c->osd = true;
+	c->osd_opacity = 85;
+	c->osd_radius = 14;
 	c->glass = true;
 	c->glass_strength = 50;
 	c->window_transparency = 0;
@@ -541,6 +548,20 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid notifications_urgency '%s' (all|normal|critical)", value);
 			return false;
 		}
+	} else if (strcmp(key, "notifications_opacity") == 0) {
+		c->notifications_opacity = parse_int(value, c->notifications_opacity, 30, 100);
+	} else if (strcmp(key, "notifications_width") == 0) {
+		c->notifications_width = parse_int(value, c->notifications_width, 0, 560);
+	} else if (strcmp(key, "notifications_radius") == 0) {
+		c->notifications_radius = parse_int(value, c->notifications_radius, 0, 32);
+	} else if (strcmp(key, "notifications_shadow") == 0) {
+		c->notifications_shadow = parse_bool(value, c->notifications_shadow);
+	} else if (strcmp(key, "osd") == 0) {
+		c->osd = parse_bool(value, c->osd);
+	} else if (strcmp(key, "osd_opacity") == 0) {
+		c->osd_opacity = parse_int(value, c->osd_opacity, 30, 100);
+	} else if (strcmp(key, "osd_radius") == 0) {
+		c->osd_radius = parse_int(value, c->osd_radius, 0, 32);
 	} else if (strcmp(key, "glass") == 0) {
 		c->glass = parse_bool(value, c->glass);
 	} else if (strcmp(key, "glass_strength") == 0) {
@@ -736,6 +757,13 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "notifications_position") == 0) copy_str(out, cap, c->notifications_position);
 	else if (strcmp(key, "notifications_style") == 0) copy_str(out, cap, c->notifications_style);
 	else if (strcmp(key, "notifications_urgency") == 0) copy_str(out, cap, c->notifications_urgency);
+	else if (strcmp(key, "notifications_opacity") == 0) snprintf(out, cap, "%d", c->notifications_opacity);
+	else if (strcmp(key, "notifications_width") == 0) snprintf(out, cap, "%d", c->notifications_width);
+	else if (strcmp(key, "notifications_radius") == 0) snprintf(out, cap, "%d", c->notifications_radius);
+	else if (strcmp(key, "notifications_shadow") == 0) copy_str(out, cap, c->notifications_shadow ? "on" : "off");
+	else if (strcmp(key, "osd") == 0) copy_str(out, cap, c->osd ? "on" : "off");
+	else if (strcmp(key, "osd_opacity") == 0) snprintf(out, cap, "%d", c->osd_opacity);
+	else if (strcmp(key, "osd_radius") == 0) snprintf(out, cap, "%d", c->osd_radius);
 	else if (strcmp(key, "glass") == 0) copy_str(out, cap, c->glass ? "on" : "off");
 	else if (strcmp(key, "glass_strength") == 0) snprintf(out, cap, "%d", c->glass_strength);
 	else if (strcmp(key, "window_transparency") == 0) snprintf(out, cap, "%d", c->window_transparency);

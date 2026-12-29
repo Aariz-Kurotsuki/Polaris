@@ -41,7 +41,10 @@ consumes them so applications do not react twice:
 Every change shows a small bottom-centre OSD card (208×48 × `ui_scale`) with only the
 volume/brightness icon (volume wave count and brightness ray length follow the level;
 muted shows an X), a percent number and a progress bar. It stays for 1.5 s, follows
-`ui_scale` and is re-rendered live when the config reloads. Brightness never goes below 1 raw step so the panel cannot be driven fully
+`ui_scale` and is re-rendered live when the config reloads. `osd = off` suppresses the
+card while volume/brightness state still updates (a visible OSD hides immediately);
+`osd_opacity` (30–100, default 85) sets the card tint and `osd_radius` (0–32, default
+14 logical pixels) its corner radius. Brightness never goes below 1 raw step so the panel cannot be driven fully
 dark by repeated key presses. Volume up while muted also unmutes.
 
 The same actions are available without a keyboard:
@@ -169,6 +172,13 @@ scheduled outside the `polaris-clock` process.
 | `notifications_position` | `top-right` | `top-right`, `top-left`, `bottom-right`, `bottom-left` |
 | `notifications_style` | `card` | `card` (badge and full text) or `compact` (narrower card with accent rail) |
 | `notifications_urgency` | `all` | which popups appear: `all`, `normal` (urgency ≥ 1) or `critical` (urgency 2 only) |
+| `notifications_opacity` | `85` | popup card tint opacity, clamped to 30–100 |
+| `notifications_width` | `0` | fixed popup card width in logical pixels, clamped to 0–560 (`0` = auto: 336 card, 264 compact; any non-zero width is at least 200) |
+| `notifications_radius` | `12` | popup card corner radius in logical pixels, clamped to 0–32 (limited to half the card size) |
+| `notifications_shadow` | `on` | soft drop shadow behind notification cards |
+| `osd` | `on` | show the volume/brightness OSD card (`off` still applies the change and hides a visible card) |
+| `osd_opacity` | `85` | OSD card tint opacity, clamped to 30–100 |
+| `osd_radius` | `14` | OSD card corner radius in logical pixels, clamped to 0–32 (limited to half the card height) |
 | `night_light` | `off` | `off`, `on` (always) or `auto` (between from and to) |
 | `night_light_temp` | `3500` | colour temperature in Kelvin, clamped to 1500–6500 (lower is warmer; 6500 is neutral) |
 | `night_light_from` | `19:00` | start of the `auto` window, `HH:MM` local time (normalized to two-digit hour) |

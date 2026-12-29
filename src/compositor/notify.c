@@ -146,16 +146,22 @@ static double measure_layout(cairo_t *cr, const char *text, const char *font,
 #define NOTIF_SLIDE_MS 150
 #define NOTIF_SLIDE_PX 22.0
 
-static double card_width_for(bool compact, double sc) {
+static double card_width_for(const struct pconfig *cfg, bool compact, double sc) {
+	if (cfg && cfg->notifications_width > 0) {
+		double w = cfg->notifications_width * sc;
+		if (w < 200.0 * sc)
+			w = 200.0 * sc;
+		return w;
+	}
 	return (compact ? NOTIF_COMPACT_W : NOTIF_CARD_W) * sc;
 }
 
 static double card_height(cairo_t *cr, const struct card_text *ct,
-		const char *font, double sc, bool compact) {
+		const char *font, double sc, bool compact, double card_wd) {
 	double pad = (compact ? 9.0 : 12.0) * sc;
 	double badge = compact ? 0.0 : 28.0 * sc;
 	double gap_x = (compact ? 6.0 : 10.0) * sc;
-	double twidth = card_width_for(compact, sc) - pad * 2.0 - badge - gap_x;
+	double twidth = card_wd - pad * 2.0 - badge - gap_x;
 	double h = pad;
 	double ah = measure_layout(cr, ct->app, font, PANGO_WEIGHT_MEDIUM, 8.0 * sc, twidth, 1);
 	double th = measure_layout(cr, ct->title, font, PANGO_WEIGHT_BOLD, 10.5 * sc, twidth, compact ? 1 : 2);
@@ -243,7 +249,7 @@ static void notify_fx_move(struct polaris_server *s, int x, int y, float alpha) 
 	if (ui->shadow) {
 		fx_shadow_sync(ui->shadow, x, y, ui->w, ui->h, ui->fx_radius, 0.0f);
 		fx_shadow_alpha(ui->shadow, alpha);
-		wlr_scene_node_set_enabled(&ui->shadow->node, true);
+		wlr_scene_node_set_enabled(&ui->shadow->node, s->config.notifications_shadow);
 	}
 	if (ui->blur) {
 		fx_blur_sync(ui->blur, x, y, ui->w, ui->h, 0);
@@ -271,7 +277,8 @@ static int notif_anim_cb(void *data) {
 		wlr_scene_node_set_position(&ui->buffer->node, (int)round(ui->x),
 			(int)round(ui->y));
 		notify_fx_move(s, (int)round(ui->x), (int)round(ui->y), 1.0f);
-		fx_raise(ui->shadow, s->config.glass ? ui->blur : NULL, ui->buffer);
+		fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
+		s->config.glass ? ui->blur : NULL, ui->buffer);
 		wl_event_source_timer_update(ui->anim_timer, 0);
 		return 0;
 	}
@@ -286,7 +293,8 @@ static int notif_anim_cb(void *data) {
 	wlr_scene_node_set_position(&ui->buffer->node, (int)round(ui->x + dx),
 		(int)round(ui->y + dy));
 	notify_fx_move(s, (int)round(ui->x + dx), (int)round(ui->y + dy), (float)ease);
-	fx_raise(ui->shadow, s->config.glass ? ui->blur : NULL, ui->buffer);
+	fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
+		s->config.glass ? ui->blur : NULL, ui->buffer);
 	wl_event_source_timer_update(ui->anim_timer, 16);
 	return 0;
 }
@@ -358,7 +366,7 @@ static void notify_ui_render(struct polaris_server *s) {
 		return;
 	}
 
-	double card_wd = card_width_for(compact, sc);
+	double card_wd = card_width_for(&s->config, compact, sc);
 	int card_w = (int)lround(card_wd);
 	double gap = 8.0 * sc;
 	cairo_surface_t *scratch = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
@@ -366,7 +374,7 @@ static void notify_ui_render(struct polaris_server *s) {
 	double heights[NOTIF_VISIBLE];
 	double total = 0;
 	for (int i = 0; i < nc; i++) {
-		heights[i] = card_height(scr, &cards[i], font, sc, compact);
+		heights[i] = card_height(scr, &cards[i], font, sc, compact, card_wd);
 		total += heights[i] + (i ? gap : 0);
 	}
 	cairo_destroy(scr);
@@ -411,7 +419,13 @@ static void notify_ui_render(struct polaris_server *s) {
 		for (int i = 0; i < nc; i++) {
 			struct card_text *ct = &cards[i];
 			double ch = heights[i];
-			double rad = (compact ? 9.0 : 12.0) * sc;
+			double rad = s->config.notifications_radius * sc;
+			if (rad > (card_w - 2.0) / 2.0)
+				rad = (card_w - 2.0) / 2.0;
+			if (rad > (ch - 2.0) / 2.0)
+				rad = (ch - 2.0) / 2.0;
+			if (rad < 0)
+				rad = 0;
 			uint32_t accent = s->theme.accent;
 			const struct polaris_notification *n =
 				services_notification_find(s, (uint64_t)ids[i]);
@@ -419,19 +433,26 @@ static void notify_ui_render(struct polaris_server *s) {
 				accent = s->theme.urgent;
 
 			/* Soft drop shadow: a few widening rounded layers. */
-			for (int k = 4; k >= 1; k--) {
-				rounded_rect(cr, 1.0 + k * 0.5, cy + 2.0 + k * 1.1 * sc,
-					card_w - 2.0 - k, ch - 2.0, rad);
-				cairo_set_source_rgba(cr, 0, 0, 0, 0.055);
-				cairo_fill(cr);
+			if (s->config.notifications_shadow) {
+				for (int k = 4; k >= 1; k--) {
+					rounded_rect(cr, 1.0 + k * 0.5, cy + 2.0 + k * 1.1 * sc,
+						card_w - 2.0 - k, ch - 2.0, rad);
+					cairo_set_source_rgba(cr, 0, 0, 0, 0.055);
+					cairo_fill(cr);
+				}
 			}
 			/* Glass card: blurred wallpaper aligned with the overlay origin,
 			 * tinted with bg_alt; opaque fallback when glass is off/absent. */
+			double tint_a = s->config.notifications_opacity / 100.0;
+			if (tint_a < 0.3)
+				tint_a = 0.3;
+			if (tint_a > 1.0)
+				tint_a = 1.0;
 			cairo_save(cr);
 			rounded_rect(cr, 1.0, cy + 1.0, card_w - 2.0, ch - 2.0, rad);
 			cairo_clip(cr);
 			pglass_fill(&s->look.glass, cr, x, y, sc, s->theme.bg_alt,
-				pglass_tint_alpha(0.82, s->config.glass_strength),
+				pglass_tint_alpha(tint_a, s->config.glass_strength),
 				s->config.glass && s->look.glass.ok);
 			cairo_restore(cr);
 			rounded_rect(cr, 1.0, cy + 1.0, card_w - 2.0, ch - 2.0, rad);
@@ -525,7 +546,15 @@ static void notify_ui_render(struct polaris_server *s) {
 	ui->y = y;
 	ui->w = buf_w;
 	ui->h = buf_h;
-	ui->fx_radius = (int)lround((compact ? 9.0 : 12.0) * sc);
+	double fxr = s->config.notifications_radius * sc;
+	double min_h = (compact ? 40.0 : 52.0) * sc;
+	if (fxr > min_h / 2.0)
+		fxr = min_h / 2.0;
+	if (fxr > card_wd / 2.0)
+		fxr = card_wd / 2.0;
+	if (fxr < 0)
+		fxr = 0;
+	ui->fx_radius = (int)lround(fxr);
 	ui->count = nc;
 	wlr_scene_buffer_set_buffer(ui->buffer, &sb->base);
 	wlr_buffer_drop(&sb->base);
@@ -560,7 +589,8 @@ static void notify_ui_render(struct polaris_server *s) {
 		notify_fx_move(s, (int)round(x), (int)round(y), 1.0f);
 	}
 	wlr_scene_node_set_enabled(&ui->buffer->node, true);
-	fx_raise(ui->shadow, s->config.glass ? ui->blur : NULL, ui->buffer);
+	fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
+		s->config.glass ? ui->blur : NULL, ui->buffer);
 }
 
 void notifications_ui_init(struct polaris_server *s) {

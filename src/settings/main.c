@@ -180,6 +180,13 @@ static const struct srow rows_services[] = {
 	{ "Notification position", "notifications_position", K_ENUM, 0, 0, 1, enum_notif_pos, 4 },
 	{ "Notification style", "notifications_style", K_ENUM, 0, 0, 1, enum_notif_style, 2 },
 	{ "Show by urgency", "notifications_urgency", K_ENUM, 0, 0, 1, enum_notif_urgency, 3 },
+	{ "Notification opacity", "notifications_opacity", K_INT, 30, 100, 5, NULL, 0 },
+	{ "Notification width (0 = auto)", "notifications_width", K_INT, 0, 560, 16, NULL, 0 },
+	{ "Notification corner radius", "notifications_radius", K_INT, 0, 32, 2, NULL, 0 },
+	{ "Notification shadow", "notifications_shadow", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Volume/brightness OSD", "osd", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "OSD opacity", "osd_opacity", K_INT, 30, 100, 5, NULL, 0 },
+	{ "OSD corner radius", "osd_radius", K_INT, 0, 32, 2, NULL, 0 },
 	{ "Clear notifications", "notifications-clear", K_IPC, 0, 0, 0, NULL, 0 },
 	{ "Show clipboard history", "clipboard-view", K_IPC, 0, 0, 0, NULL, 0 },
 	{ "Clear clipboard history", "clipboard-clear", K_IPC, 0, 0, 0, NULL, 0 },
@@ -224,7 +231,7 @@ static const struct spage pages[PG_COUNT] = {
 		rows_keybinds, S_NROWS(rows_keybinds) },
 	[PG_APPS] = { "Apps", NULL, "Pinned apps, autostart and default applications",
 		rows_apps, S_NROWS(rows_apps) },
-	[PG_SERVICES] = { "Services", "Notifications", "Notifications, clipboard history and screenshots",
+	[PG_SERVICES] = { "Services", "Notifications", "Notifications, volume/brightness OSD, clipboard history and screenshots",
 		rows_services, S_NROWS(rows_services) },
 	[PG_NIGHT] = { "Night light", "night-light", "Warm screen colour, manually or on a schedule",
 		rows_night, S_NROWS(rows_night) },
@@ -365,6 +372,9 @@ static bool row_is_advanced(const char *key) {
 		"window_animation_ms", "focus_policy",
 		/* Appearance */
 		"font", "wallpaper", "glass_strength", "animations",
+		/* Notification and OSD appearance */
+		"notifications_opacity", "notifications_width", "notifications_radius",
+		"notifications_shadow", "osd", "osd_opacity", "osd_radius",
 		NULL
 	};
 	if (!key)

@@ -1884,3 +1884,42 @@
     identical to the hidden baseline, right-click menu appeared and Esc restored the
     baseline. No crash/assert/error lines in the compositor log. **UNVERIFIED:** real
     DRM/HD 3000 session and drag feel; bar key wiring is next.
+
+- **Polaris UI Round 2c — taskbar polish, notification/OSD appearance (2026-12-29, headless verified)**:
+  - Taskbar visual depth: the floating pill now paints a 3-layer soft drop shadow
+    (slightly biased downward, stronger on dark themes) and an inner bottom shade gradient
+    under the glass/tint; hovered controls use a shared `paint_hover_pill` (foreground
+    alpha 0.11 fill + 1 px outline at 0.18) in modern horizontal, modern vertical and
+    classic tiles, while the active app tile keeps the accent fill 0.20 + outline 0.65
+    and bottom indicator. All 7+ draw sites pass the UI scale so pill sizes/outlines stay
+    crisp at every scale. Icon-only is the default (`bar_labels = off`; classic is always
+    icon-only) and is now documented.
+  - Fixed a pre-existing bar bug found while testing hover: `drag_pin` was left at its
+    zero-initialized value instead of `-1`, so every pointer motion before the first click
+    was treated as an in-progress pin drag (hover pill/tooltip never appeared, pointer
+    leave was ignored, and the first click could activate pin 0). `polaris-bar` now
+    initializes `drag_pin = -1`; hover/leave/first-click work as intended.
+  - Notification appearance keys: `notifications_opacity` (30–100, default 85, tint alpha),
+    `notifications_width` (0–560 logical, default 0 = auto 336 card / 264 compact, min 200
+    when non-zero), `notifications_radius` (0–32, default 12, clamped to half the card),
+    `notifications_shadow` (default on, gates both cairo and SceneFX shadows).
+  - OSD appearance keys: `osd` (default on; `off` suppresses the card but still applies
+    volume/brightness and hides a visible card immediately), `osd_opacity` (30–100,
+    default 85), `osd_radius` (0–32, default 14, clamped to half the card height).
+  - All new keys are Advanced-only rows in Settings → Services; Normal mode keeps the
+    existing five notification rows. Config defaults/clamps and serialization covered in
+    `tests/test_config.c`.
+  - Verified isolated headless 1280×720 gles2 (`POLARIS_VIRTUAL_INPUT=1`,
+    `POLARIS_TEST_POWER_BLOCK=1`, fake sysfs backlight and fake `wpctl` for OSD):
+    notification width override changed card bbox by +84 px (card) and +156 px (compact);
+    opacity samples varied monotonically (op100/def85/op60); radius corner MAD dropped
+    from 38.58 (r0) to 7.47 (r24); shadow-off removed all 8,292 outside-card shadow
+    pixels. OSD showed on `brightness set`, auto-hid after 1.5 s, radius corner MAD
+    123.28 (r0) → 41.75 (r24), opacity ordering held, and with `osd = off` brightness 70
+    and volume 40 still applied while every OSD frame was pixel-identical to baseline;
+    toggling `osd off` while visible hid it immediately. Bar captures: hover pills and
+    tooltips for start/showdesk/gear/tray/clock, active tile highlight, hover-on-active,
+    light theme and vertical (left) bar all rendered with diffs confined to the expected
+    controls; crops inspected; no log errors. `make -j1 test` passes (ALL TESTS PASSED).
+    **UNVERIFIED:** real DRM/HD 3000 session output and desktop feel; blur drag CPU
+    profiling and multi-scale screenshot review are next.

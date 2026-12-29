@@ -121,7 +121,8 @@ tests; `POLARIS_TEST_POWER_BLOCK=1` on headless logs power actions instead.
    — DONE (headless verified, committed); (c) ~~wire `desktop_icons`, `desktop_icon_size`,
    `desktop_auto_arrange`~~ — DONE (headless verified, committed); (d) ~~wire `bar_grouping`
    and `bar_blur`~~ — DONE (headless verified, committed); `bar_autohide`, `bar_per_screen` — DONE
-   (headless verified, committed); (e) taskbar
-   depth/hover polish + notification/OSD appearance keys; (f) profile blur drag CPU and
+   (headless verified, committed); (e) ~~taskbar
+   depth/hover polish + notification/OSD appearance keys~~ — DONE (headless verified,
+   committed); (f) profile blur drag CPU and
    optimize without lowering quality; (g) re-inspect screenshots at 0.75/1.0/1.5 across
    layouts and update docs before each commit.
