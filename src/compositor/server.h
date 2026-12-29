@@ -310,6 +310,19 @@ struct osd_state {
 	bool volume_muted;
 	bool brightness_known;
 	int brightness_pct;
+	/* Backlight target cache and the single async logind/sysfs writer child. */
+	bool brightness_pending;
+	bool brightness_inflight;
+	bool brightness_job_ok;
+	long brightness_target_raw;
+	long brightness_sent_raw;
+	long brightness_max;
+	char brightness_dir[1024];
+	char brightness_name[256];
+	int brightness_fd;
+	pid_t brightness_pid;
+	struct wl_event_source *brightness_fd_src;
+	struct wl_event_source *brightness_timer;
 	int64_t hide_deadline_ms;
 	struct wl_event_source *timer;
 	struct wl_event_source *fade_timer;

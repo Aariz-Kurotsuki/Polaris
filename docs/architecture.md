@@ -707,10 +707,19 @@ dispatch and marks both press and release as consumed so apps never see them twi
   refuses, it falls back to opening `<device>/brightness` O_WRONLY (works only if the file
   is writable). A regular-file fallback is truncated to the written length so test
   stand-ins do not keep old trailing digits; real sysfs replaces by write count.
+  Writing runs in one background child at a time (pipe EOF + 1200 ms kill timer, like the
+  audio helper); while it runs, rapid presses update `brightness_target_raw` and the OSD
+  immediately shows the requested percentage, so steps compute from that pending target
+  instead of re-reading stale sysfs. When the child exits, the latest target is coalesced
+  into one follow-up write if it differs from the value just sent, keeping writes ordered
+  and bounded. The child reports success over the pipe; on failure/timeout the pending
+  state is cleared and the next press re-reads sysfs.
 - **Test/sandbox hooks**: if `POLARIS_SYSFS` is set (or
   `POLARIS_TEST_BRIGHTNESS_BLOCK=1`), logind is never called and only the sysfs file is
-  written; tests point it at a temporary tree with `chmod 0444`/corrupt/missing cases. Audio
-  tests put fake `wpctl`/`pactl` scripts first in `PATH`.
+  written synchronously; tests point it at a temporary tree with `chmod 0444`/corrupt/missing
+  cases. `POLARIS_TEST_BRIGHTNESS_ASYNC=1` with `POLARIS_TEST_BRIGHTNESS_DELAY_MS` delays
+  the background sysfs write to simulate slow logind for coalescing tests. Audio tests put
+  fake `wpctl`/`pactl` scripts first in `PATH`.
 - **OSD overlay**: `osd_show_volume()`/`osd_show_brightness()` update `struct osd_state`
   (`visible`, `kind`, `value`, `muted`, last known volume/brightness) and call
   `osd_render()`. The card is a compact 208x48 * `ui_scale` cairo ARGB `soft_buffer` on

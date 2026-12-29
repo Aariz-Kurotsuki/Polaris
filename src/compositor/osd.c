@@ -898,21 +898,116 @@ static bool brightness_write_sysfs(const char *dir, long value) {
 }
 
 /* logind SetBrightness can wait on the system bus; run it in a short-lived child
- * so a media key never stalls compositing. The child falls back to sysfs when
- * logind refuses, preserving the synchronous behaviour. */
-static void brightness_logind_async(const char *dir, const char *name, long value) {
+ * so a media key never stalls compositing. Only one writer runs at a time:
+ * rapid presses update brightness_target_raw and are coalesced into the next
+ * child once the current one exits, so writes stay ordered and the OSD uses
+ * the requested target instead of re-reading a not-yet-updated sysfs value. */
+
+static void brightness_cleanup(struct osd_state *o) {
+	if (o->brightness_fd_src) {
+		wl_event_source_remove(o->brightness_fd_src);
+		o->brightness_fd_src = NULL;
+	}
+	if (o->brightness_timer) {
+		wl_event_source_remove(o->brightness_timer);
+		o->brightness_timer = NULL;
+	}
+	if (o->brightness_fd >= 0) {
+		close(o->brightness_fd);
+		o->brightness_fd = -1;
+	}
+	o->brightness_pid = 0;
+	o->brightness_inflight = false;
+}
+
+static bool brightness_spawn(struct polaris_server *s, long value);
+static void brightness_job_end(struct polaris_server *s, bool ok);
+
+static int brightness_fd_cb(int fd, uint32_t mask, void *data) {
+	struct polaris_server *s = data;
+	struct osd_state *o = &s->osd;
+	if (!s || !o)
+		return 0;
+	if (mask & WL_EVENT_READABLE) {
+		for (;;) {
+			char buf[16];
+			ssize_t n = read(fd, buf, sizeof(buf));
+			if (n > 0) {
+				for (ssize_t i = 0; i < n; i++)
+					if (buf[i] == '1')
+						o->brightness_job_ok = true;
+				continue;
+			}
+			if (n == 0) {
+				brightness_job_end(s, o->brightness_job_ok);
+				return 0;
+			}
+			if (errno == EINTR)
+				continue;
+			if (errno == EAGAIN || errno == EWOULDBLOCK)
+				return 0;
+			brightness_job_end(s, o->brightness_job_ok);
+			return 0;
+		}
+	}
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))
+		brightness_job_end(s, o->brightness_job_ok);
+	return 0;
+}
+
+static int brightness_timer_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s)
+		return 0;
+	struct osd_state *o = &s->osd;
+	if (!o->brightness_inflight)
+		return 0;
+	if (o->brightness_pid > 0) {
+		kill(o->brightness_pid, SIGKILL);
+		o->brightness_pid = 0;
+	}
+	brightness_job_end(s, false);
+	return 0;
+}
+
+static bool brightness_spawn(struct polaris_server *s, long value) {
+	struct osd_state *o = &s->osd;
+	if (!s->loop || o->brightness_inflight || o->brightness_fd >= 0)
+		return false;
+	const char *override = getenv("POLARIS_SYSFS");
+	bool have_override = override && *override;
+	const char *block = getenv("POLARIS_TEST_BRIGHTNESS_BLOCK");
+	if (block && strcmp(block, "1") == 0)
+		have_override = true;
+	const char *tasync = getenv("POLARIS_TEST_BRIGHTNESS_ASYNC");
+	bool test_async = tasync && strcmp(tasync, "1") == 0;
+	/* A custom sysfs root is a synchronous test/sandbox path unless the async
+	 * test hook asks for a delayed background write. */
+	if (have_override && !test_async)
+		return false;
+	int pfd[2];
+	if (pipe(pfd) < 0)
+		return false;
+	(void)set_cloexec(pfd[0]);
+	(void)set_cloexec(pfd[1]);
 	pid_t pid = fork();
-	if (pid < 0)
-		return;
+	if (pid < 0) {
+		close(pfd[0]);
+		close(pfd[1]);
+		return false;
+	}
 	if (pid == 0) {
+		close(pfd[0]);
 		int devnull = open("/dev/null", O_RDWR);
 		if (devnull >= 0) {
 			dup2(devnull, STDIN_FILENO);
-			dup2(devnull, STDOUT_FILENO);
 			dup2(devnull, STDERR_FILENO);
 			if (devnull > 2)
 				close(devnull);
 		}
+		dup2(pfd[1], STDOUT_FILENO);
+		if (pfd[1] > 2)
+			close(pfd[1]);
 		server_close_extra_fds();
 		signal(SIGPIPE, SIG_DFL);
 		signal(SIGCHLD, SIG_DFL);
@@ -921,27 +1016,60 @@ static void brightness_logind_async(const char *dir, const char *name, long valu
 		sigset_t empty;
 		sigemptyset(&empty);
 		sigprocmask(SIG_SETMASK, &empty, NULL);
-		if (!brightness_logind(name, value))
-			(void)brightness_write_sysfs(dir, value);
+		bool ok;
+		if (test_async) {
+			int delay = 120;
+			const char *d = getenv("POLARIS_TEST_BRIGHTNESS_DELAY_MS");
+			if (d && *d) {
+				int v = atoi(d);
+				if (v > 0 && v < 5000)
+					delay = v;
+			}
+			struct timespec ts = {
+				.tv_sec = delay / 1000,
+				.tv_nsec = (long)(delay % 1000) * 1000000L,
+			};
+			nanosleep(&ts, NULL);
+			ok = brightness_write_sysfs(o->brightness_dir, value);
+		} else {
+			ok = brightness_logind(o->brightness_name, value) ||
+				brightness_write_sysfs(o->brightness_dir, value);
+		}
+		char c = ok ? '1' : '0';
+		ssize_t wr = write(STDOUT_FILENO, &c, 1);
+		(void)wr;
 		_exit(0);
 	}
+	close(pfd[1]);
+	(void)set_nonblock(pfd[0]);
+	o->brightness_fd = pfd[0];
+	o->brightness_pid = pid;
+	o->brightness_inflight = true;
+	o->brightness_sent_raw = value;
+	o->brightness_job_ok = false;
+	o->brightness_fd_src = wl_event_loop_add_fd(s->loop, pfd[0], WL_EVENT_READABLE,
+		brightness_fd_cb, s);
+	o->brightness_timer = wl_event_loop_add_timer(s->loop, brightness_timer_cb, s);
+	if (!o->brightness_fd_src || !o->brightness_timer) {
+		if (pid > 0)
+			kill(pid, SIGKILL);
+		brightness_cleanup(o);
+		return false;
+	}
+	wl_event_source_timer_update(o->brightness_timer, 1200);
+	return true;
 }
 
-static bool brightness_write(const char *dir, const char *name, long value) {
-	const char *override = getenv("POLARIS_SYSFS");
-	bool have_override = override && *override;
-	const char *block = getenv("POLARIS_TEST_BRIGHTNESS_BLOCK");
-	if (block && strcmp(block, "1") == 0)
-		have_override = true;
-	/* A custom sysfs root is a test/sandbox override: never ask logind about a
-	 * real device while reading a fake tree. */
-	if (!have_override) {
-		/* Real session: sysfs is typically root-only, so ask logind off the
-		 * event loop. The write is optimistic; failures are logged in the child. */
-		brightness_logind_async(dir, name, value);
-		return true;
+static void brightness_job_end(struct polaris_server *s, bool ok) {
+	struct osd_state *o = &s->osd;
+	brightness_cleanup(o);
+	if (!ok)
+		o->brightness_sent_raw = -1;
+	if (ok && o->brightness_pending && o->brightness_target_raw != o->brightness_sent_raw) {
+		if (brightness_spawn(s, o->brightness_target_raw))
+			return;
 	}
-	return brightness_write_sysfs(dir, value);
+	o->brightness_pending = false;
 }
 
 static void show_brightness(struct polaris_server *s, int pct) {
@@ -949,6 +1077,41 @@ static void show_brightness(struct polaris_server *s, int pct) {
 	s->osd.brightness_pct = pct;
 	LOG_INFO("brightness %d%%", pct);
 	osd_show_brightness(s, pct);
+}
+
+/* Apply a raw backlight target. In a real session the logind write runs in a
+ * background child while the OSD updates immediately from the requested target;
+ * with POLARIS_SYSFS / POLARIS_TEST_BRIGHTNESS_BLOCK the fake tree is written
+ * synchronously so tests and sandboxes never talk to logind. */
+static bool brightness_apply(struct polaris_server *s, const char *dir,
+		const char *name, long maxv, long target, int pct) {
+	struct osd_state *o = &s->osd;
+	const char *override = getenv("POLARIS_SYSFS");
+	bool have_override = override && *override;
+	const char *block = getenv("POLARIS_TEST_BRIGHTNESS_BLOCK");
+	if (block && strcmp(block, "1") == 0)
+		have_override = true;
+	const char *tasync = getenv("POLARIS_TEST_BRIGHTNESS_ASYNC");
+	bool test_async = tasync && strcmp(tasync, "1") == 0;
+	if (have_override && !test_async) {
+		if (!brightness_write_sysfs(dir, target)) {
+			LOG_DEBUG("brightness: cannot set %ld", target);
+			return false;
+		}
+		show_brightness(s, pct);
+		return true;
+	}
+	snprintf(o->brightness_dir, sizeof(o->brightness_dir), "%s", dir);
+	snprintf(o->brightness_name, sizeof(o->brightness_name), "%s", name);
+	o->brightness_max = maxv;
+	o->brightness_target_raw = target;
+	o->brightness_pending = true;
+	if (!o->brightness_inflight && !brightness_spawn(s, target)) {
+		o->brightness_pending = false;
+		LOG_DEBUG("brightness: cannot start background writer");
+	}
+	show_brightness(s, pct);
+	return true;
 }
 
 bool osd_brightness_step(struct polaris_server *s, int delta) {
@@ -960,21 +1123,28 @@ bool osd_brightness_step(struct polaris_server *s, int delta) {
 		LOG_DEBUG("brightness: no backlight device found");
 		return false;
 	}
+	struct osd_state *o = &s->osd;
+	long base = curv;
+	if ((o->brightness_pending || o->brightness_inflight) && o->brightness_target_raw > 0)
+		base = o->brightness_target_raw;
+	if (base < 1)
+		base = 1;
+	if (base > maxv)
+		base = maxv;
 	long step = (long)lround((double)maxv * OSD_BRIGHTNESS_STEP / 100.0);
 	if (step < 1)
 		step = 1;
-	long target = curv + (delta > 0 ? step : -step);
+	long target = base + (delta > 0 ? step : -step);
 	if (target < 1)
 		target = 1;
 	if (target > maxv)
 		target = maxv;
-	if (target != curv && !brightness_write(dir, name, target)) {
-		LOG_DEBUG("brightness: cannot set %ld", target);
-		return false;
+	int pct = clamp_int((int)lround((double)target * 100.0 / (double)maxv), 0, 100);
+	if (target == base) {
+		show_brightness(s, pct);
+		return true;
 	}
-	int pct = (int)lround((double)target * 100.0 / (double)maxv);
-	show_brightness(s, clamp_int(pct, 0, 100));
-	return true;
+	return brightness_apply(s, dir, name, maxv, target, pct);
 }
 
 bool osd_brightness_set(struct polaris_server *s, int percent) {
@@ -986,18 +1156,25 @@ bool osd_brightness_set(struct polaris_server *s, int percent) {
 		LOG_DEBUG("brightness: no backlight device found");
 		return false;
 	}
+	struct osd_state *o = &s->osd;
+	long base = curv;
+	if ((o->brightness_pending || o->brightness_inflight) && o->brightness_target_raw > 0)
+		base = o->brightness_target_raw;
+	if (base < 1)
+		base = 1;
+	if (base > maxv)
+		base = maxv;
 	long target = (long)lround((double)maxv * (double)percent / 100.0);
 	if (target < 1)
 		target = 1;
 	if (target > maxv)
 		target = maxv;
-	if (target != curv && !brightness_write(dir, name, target)) {
-		LOG_DEBUG("brightness: cannot set %ld", target);
-		return false;
+	int pct = clamp_int((int)lround((double)target * 100.0 / (double)maxv), 0, 100);
+	if (target == base) {
+		show_brightness(s, pct);
+		return true;
 	}
-	int pct = (int)lround((double)target * 100.0 / (double)maxv);
-	show_brightness(s, clamp_int(pct, 0, 100));
-	return true;
+	return brightness_apply(s, dir, name, maxv, target, pct);
 }
 
 /* ------------------------------------------------------------------ rendering */
@@ -1319,6 +1496,8 @@ void osd_init(struct polaris_server *s) {
 		return;
 	memset(&s->osd, 0, sizeof(s->osd));
 	s->osd.audio_fd = -1;
+	s->osd.brightness_fd = -1;
+	s->osd.brightness_sent_raw = -1;
 	if (s->loop) {
 		s->osd.timer = wl_event_loop_add_timer(s->loop, osd_timeout_cb, s);
 		s->osd.fade_timer = wl_event_loop_add_timer(s->loop, osd_fade_cb, s);
@@ -1332,6 +1511,9 @@ void osd_fini(struct polaris_server *s) {
 	if (o->audio_pid > 0)
 		kill(o->audio_pid, SIGKILL);
 	audio_cleanup(o);
+	if (o->brightness_pid > 0)
+		kill(o->brightness_pid, SIGKILL);
+	brightness_cleanup(o);
 	if (o->timer) {
 		wl_event_source_remove(o->timer);
 		o->timer = NULL;

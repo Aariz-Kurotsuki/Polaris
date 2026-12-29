@@ -1495,3 +1495,34 @@
     True`), a second quick tap closed it (`True -> False`), holding 600 ms left it closed,
     holding 350 ms left it closed. `make -j1` compiles clean. **UNVERIFIED on real
     hardware:** perceived tap threshold comfort on the user's keyboard.
+
+- **OSD brightness stuck under rapid presses: optimistic target + serialized coalesced
+  writes (2026-12-29, verified headless)**:
+  - Root cause: in a real session `brightness_write()` forked `brightness_logind_async()`
+    and returned immediately without updating anything, so each rapid brightness key
+    re-read stale sysfs (backlight write had not landed yet), computed the same target and
+    redrew the same OSD percentage; overlapping logind children could also complete out of
+    order. Volume already used the staged `audio_request`/optimistic path.
+  - `src/compositor/osd.c` + `struct osd_state`: brightness now keeps a pending raw
+    target plus the last sent raw value and cached device path/name/max. `osd_brightness_step`
+    and `osd_brightness_set` base their math on the pending target while a request is
+    outstanding and call `show_brightness()` immediately, so each press advances the OSD.
+    `brightness_spawn()` runs at most one background logind/sysfs writer at a time (pipe
+    EOF + 1200 ms kill timer); completion reads the child's success byte and coalesces
+    the latest pending target into one follow-up child if it differs from the value just
+    sent. Failure/timeout clears pending so the next press re-reads sysfs and resyncs.
+    Synchronous fake-sysfs behaviour (`POLARIS_SYSFS` / `POLARIS_TEST_BRIGHTNESS_BLOCK=1`)
+    is preserved. New test hook `POLARIS_TEST_BRIGHTNESS_ASYNC=1` +
+    `POLARIS_TEST_BRIGHTNESS_DELAY_MS` runs the child path against the fake tree to
+    simulate slow logind.
+  - Headless measurements (`POLARIS_SYSFS` max 1000, start 500; virtual keyboard evdev
+    225/224 and 115/114; fake `wpctl` with 250 ms delay): sync path: IPC up -> 550,
+    key up -> 600, two keys down -> 500, set 90 -> 900 (all immediate). Async 300 ms delay:
+    four rapid brightness-up presses -> OSD/brightness_pct 70\% immediately while sysfs
+    was still raw 500; after writes settled sysfs raw 700. Two rapid down presses from
+    700: raw at +0.11 s = 700, +0.41 s = 650, +0.73 s = 600 (one writer at a time, latest
+    target coalesced); OSD hid at 1.5 s. Slow audio (250 ms fake `wpctl`): four rapid
+    volume-up -> OSD 70\% immediately with cached `volume_pct` 55\% then 70\%, fake sink
+    0.70; two down -> 60\% / 0.60; OSD hid at 1.5 s. No compositor errors logged.
+    **UNVERIFIED on real hardware:** actual logind backlight smoothness/OSD feel on the
+    i3-2370M laptop panel, and whether the user's +20-30\% key sequence now advances.
