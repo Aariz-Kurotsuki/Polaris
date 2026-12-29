@@ -1598,3 +1598,21 @@
     (320×176 at y=205). No compositor errors. `make -j1` compiles clean.
     **UNVERIFIED on real hardware:** single-header appearance with the user's actual
     browser(s) (Wayland vs XWayland) and title-bar drag/resize feel with real clients.
+
+- **Glass visibility on taskbar and menus (2026-12-29, verified headless, no tuning
+  required)**:
+  - Harness: `/tmp/opencode/glassvis/run.sh` (temp HOME/XDG, headless 1280×720,
+    saturated blue/yellow/red synthetic wallpaper, `theme = black`, `glass = on` vs
+    `glass = off`, taskbar menu opened with `polaris-ctl menu-taskbar`, PNGs compared
+    with Pillow).
+  - Taskbar (y 660..719): glass on vs off mean abs diff 24.33, max 101, 66.3% of pixels
+    changed; sampled pixels clearly carry the wallpaper colour through the tint (blue
+    wallpaper → `[16,30,105]` on vs `[18,20,24]` off; yellow → `[115,110,16]`;
+    red → `[111,29,23]`).
+  - Taskbar menu (isolated bbox 640,360–872,557, measured from `menu_on` vs `on` so
+    the taskbar change is excluded): glass on vs off mean abs diff 18.08, max 36, 97.3%
+    of the menu pixels changed; menu over yellow wallpaper reads `[59,58,27]` on vs
+    `[23,26,33]` off, and over red reads `[57,26,30]`, so the menu tint tracks the
+    underlying wallpaper just like the taskbar. No compositor errors.
+    **UNVERIFIED on real hardware:** subjective look and readability at the user's
+    actual wallpaper/theme and glass strength setting.
