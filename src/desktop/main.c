@@ -213,15 +213,28 @@ static void set_selected_after(struct desktop_state *st, char **names, int n) {
 
 /* ------------------------------------------------------------------ layout state */
 
+/* Icon tile edge in output pixels: desktop_icon_size (24..128 logical, default
+ * 48) scaled by ui_scale. Grid cells grow with the tile while label space stays
+ * constant; at the default 48 the grid is 96x104 logical pixels as before. */
+static double icon_tile_px(const struct desktop_state *st) {
+	double sc = ui_scale_of(st);
+	int size = st->config.desktop_icon_size;
+	if (size < 24)
+		size = 24;
+	if (size > 128)
+		size = 128;
+	return (double)size * sc;
+}
+
 static void grid_metrics(const struct desktop_state *st, int *cols, int *rows,
 		double *cell_w, double *cell_h) {
 	double sc = ui_scale_of(st);
-	double cw = 96.0 * sc;
-	double ch = 104.0 * sc;
-	if (cw < 64)
-		cw = 64;
-	if (ch < 72)
-		ch = 72;
+	double cw = icon_tile_px(st) + 48.0 * sc;
+	double ch = icon_tile_px(st) + 56.0 * sc;
+	if (cw < 80.0 * sc)
+		cw = 80.0 * sc;
+	if (ch < 84.0 * sc)
+		ch = 84.0 * sc;
 	int w = st->win_w > 0 ? st->win_w : 1024;
 	int h = st->win_h > 0 ? st->win_h : 600;
 	int c = (int)(w / cw);
@@ -264,6 +277,8 @@ static void icon_origin(const struct desktop_state *st, int idx, double *x, doub
 }
 
 static int icon_at(struct desktop_state *st, double px, double py) {
+	if (!st->config.desktop_icons)
+		return -1;
 	double cw = 96, ch = 104;
 	grid_metrics(st, NULL, NULL, &cw, &ch);
 	double sc = ui_scale_of(st);
@@ -375,8 +390,31 @@ static const struct saved_pos *saved_find(const struct desktop_state *st, const 
 	return NULL;
 }
 
+/* Mirror the current manual icon cells into the in-memory saved table so a
+ * later relayout (resize, auto-arrange toggle, reload) keeps them. */
+static void sync_saved_from_icons(struct desktop_state *st) {
+	saved_pos_free(st);
+	if (st->nicons <= 0)
+		return;
+	st->saved = xcalloc((size_t)st->nicons, sizeof(*st->saved));
+	int n = 0;
+	for (int i = 0; i < st->nicons; i++) {
+		const char *name = st->icons[i].name;
+		if (!name || !*name || st->icons[i].col < 0 || st->icons[i].row < 0)
+			continue;
+		st->saved[n].name = xstrdup(name);
+		st->saved[n].col = st->icons[i].col;
+		st->saved[n].row = st->icons[i].row;
+		n++;
+	}
+	st->nsaved = n;
+	if (n > 1)
+		qsort(st->saved, (size_t)n, sizeof(*st->saved), saved_cost);
+}
+
 static void save_layout(struct desktop_state *st) {
-	if (!st->state_file)
+	/* Auto-arranged icons are never persisted as manual positions. */
+	if (!st->state_file || st->config.desktop_auto_arrange)
 		return;
 	struct strbuf sb;
 	strbuf_init(&sb);
@@ -422,12 +460,14 @@ static void resolve_layout(struct desktop_state *st) {
 	if (ncells < 1)
 		ncells = 1;
 	unsigned char *used = xcalloc(ncells, 1);
-	/* First pass: honour saved positions that still fit without collision. */
+	/* First pass: honour saved positions that still fit without collision.
+	 * Auto-arrange skips saved positions so icons stay in sorted order. */
+	bool auto_arrange = st->config.desktop_auto_arrange;
 	for (int i = 0; i < st->nicons; i++) {
 		struct dicon *ic = &st->icons[i];
-		const struct saved_pos *sp = saved_find(st, ic->name);
 		ic->col = -1;
 		ic->row = -1;
+		const struct saved_pos *sp = auto_arrange ? NULL : saved_find(st, ic->name);
 		if (!sp)
 			continue;
 		int c = sp->col, r = sp->row;
@@ -1512,11 +1552,13 @@ static void draw_app_glyph(cairo_t *cr, double x, double y, double s, uint32_t a
 }
 
 static void draw_desktop_icons(struct desktop_state *st, cairo_t *cr) {
+	if (!st->config.desktop_icons)
+		return;
 	double sc = ui_scale_of(st);
 	const char *font = font_of(st);
 	double cw = 96.0 * sc, ch = 104.0 * sc;
 	grid_metrics(st, NULL, NULL, &cw, &ch);
-	double tile = 46.0 * sc;
+	double tile = icon_tile_px(st);
 	for (int i = 0; i < st->nicons; i++) {
 		struct dicon *ic = &st->icons[i];
 		double x, y;
@@ -1896,6 +1938,14 @@ static bool is_shift(uint32_t mods) {
 }
 
 static void finish_icon_drag(struct desktop_state *st) {
+	if (st->config.desktop_auto_arrange) {
+		/* Auto-arrange owns the grid: snap back to sorted cells. */
+		st->drag_mode = 0;
+		st->drag_active = false;
+		st->drag_dx = st->drag_dy = 0;
+		resolve_layout(st);
+		return;
+	}
 	int cols = 1, rows = 1;
 	double cw = 96, ch = 104;
 	grid_metrics(st, &cols, &rows, &cw, &ch);
@@ -1957,6 +2007,7 @@ static void finish_icon_drag(struct desktop_state *st) {
 	st->drag_mode = 0;
 	st->drag_active = false;
 	st->drag_dx = st->drag_dy = 0;
+	sync_saved_from_icons(st);
 	save_layout(st);
 }
 
@@ -2071,6 +2122,17 @@ static void desktop_pointer_button(struct pui_app *app, double x, double y,
 	}
 	if (button != BTN_LEFT)
 		return;
+	if (!st->config.desktop_icons) {
+		/* Icons hidden: no selection or rubberband on the bare desktop. */
+		if (!is_ctrl(st->mods) && !is_shift(st->mods))
+			clear_selection(st);
+		st->anchor = -1;
+		st->press_icon = -1;
+		st->drag_mode = 0;
+		st->drag_active = false;
+		pui_app_request_redraw(app);
+		return;
+	}
 	if (idx < 0) {
 		st->last_click_idx = -1;
 		st->last_click_ms = 0;
@@ -2338,6 +2400,13 @@ static void load_config(struct desktop_state *st) {
 		pconfig_load(&st->config, st->config_path);
 	ptheme_load_config(&st->theme, &st->config);
 	st->config_mtime = mtime_of(st->config_path);
+	if (!st->config.desktop_icons) {
+		/* Hiding icons cancels any in-flight interaction with them. */
+		st->hover = -1;
+		st->editing_idx = -1;
+		st->drag_mode = 0;
+		st->drag_active = false;
+	}
 }
 
 static void ensure_watch(struct desktop_state *st) {

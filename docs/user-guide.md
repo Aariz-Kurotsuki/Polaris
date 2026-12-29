@@ -121,12 +121,17 @@ Polaris is intended to be safe beside your normal window manager:
 ## Desktop
 
 `polaris-desktop` covers the work area behind windows and shows the contents of
-`~/Desktop` (respecting `XDG_DESKTOP_DIR` if set) in a 96×104 grid.
+`~/Desktop` (respecting `XDG_DESKTOP_DIR` if set) in a grid sized by
+`desktop_icon_size` (24–128 logical pixels, default 48 → 96×104 cells, scaled with
+`ui_scale`). `desktop_icons = off` hides icons and ignores clicks and hover on them
+while the empty-desktop right-click menu still works.
 
 - **Open:** double-click or `Return` on the selected icon. `.desktop` entries run their
   `Exec` line; other items use the configured default apps (see
   [Default apps](#default-apps)) or fall back to `xdg-open`.
-- **Move:** drag an icon; it snaps to the nearest free grid cell. Positions are saved in
+- **Move:** drag an icon; it snaps to the nearest free grid cell. With
+  `desktop_auto_arrange = on` (default) icons stay in sorted order and drags snap back;
+  set it `off` to keep dragged positions, saved in
   `$XDG_STATE_HOME/polaris/desktop-icons.tsv`.
 - **Select:** click selects; drag on empty space draws a rubberband; `Shift`/`Ctrl`
   clicks extend; typing letters jumps to matching icons; `Ctrl+A` selects all.

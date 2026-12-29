@@ -122,6 +122,9 @@ scheduled outside the `polaris-clock` process.
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |
 | `gaps` | `6` | tiling gap in logical pixels before `ui_scale` |
 | `tiling` | `on` | start with tiling enabled |
+| `desktop_icons` | `on` | show desktop icons (`off` hides them; the empty-desktop right-click menu still works) |
+| `desktop_icon_size` | `48` | desktop icon tile size in logical pixels, clamped to 24–128 (scaled with `ui_scale`; cells grow from 96×104 at 48) |
+| `desktop_auto_arrange` | `on` | keep icons in sorted auto-arranged cells (`off` honours dragged positions saved in `desktop-icons.tsv`) |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` -> `system`) |
 | `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`, or a user theme file name in `~/.config/polaris/themes/` |
 | `wallpaper` | (empty) | background image path, or `default` for the built-in image (empty = Mira active wallpaper, then built-in) |
@@ -218,4 +221,7 @@ updates scene opacity on every mapped toplevel. `window_rules` reloads immediate
 geometry, float/tile and maximize actions apply when a window next opens. Window style
 keys (`window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`,
 `window_borders`) re-apply to every open window on reload; `window_animation_ms` and
-`focus_policy` take effect on the next window event.
+`focus_policy` take effect on the next window event. Desktop keys (`desktop_icons`,
+`desktop_icon_size`, `desktop_auto_arrange`) apply live in `polaris-desktop` on its
+1.5 s config check; toggling `desktop_auto_arrange` on snaps icons back to sorted cells,
+toggling it off restores the saved manual positions without deleting them.

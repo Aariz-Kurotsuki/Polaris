@@ -111,7 +111,11 @@ windows. It shows the files and folders of `~/Desktop` in a grid:
   when set, otherwise `xdg-open`).
 - Drag an icon to move it; icons snap to the nearest free grid cell and their positions are
   saved in `$XDG_STATE_HOME/polaris/desktop-icons.tsv`. New items fill the first free cell
-  without reshuffling existing icons.
+  without reshuffling existing icons. With `desktop_auto_arrange = on` (default) icons stay
+  in sorted auto-arranged cells and drags snap back; set it `off` for free placement with
+  saved positions. `desktop_icon_size` (24–128, default 48) sets the icon and grid cell
+  size (96×104 cells at the default), and `desktop_icons = off` hides icons while keeping
+  the empty-desktop context menu.
 - Click selects; drag on empty space draws a rubberband; Shift/Ctrl clicks extend the
   selection; type letters to jump to an icon. Ctrl+A selects all, Ctrl+C/X/V copy/cut/paste
   (folders recursively, with `(copy)` names), F2 renames, Delete moves to Trash, Shift+Delete

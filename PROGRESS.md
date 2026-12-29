@@ -1794,3 +1794,27 @@
     bug (the frame border sits at the correct frame edge). Docs updated
     (`docs/keybinds.md`, `docs/user-guide.md`). **UNVERIFIED:** real DRM/HD 3000
     session and drag feel; desktop and bar key wiring is next.
+
+- **Polaris UI Round 1d — desktop keys wired (2026-12-29, headless verified)**:
+  - `desktop_icon_size` (24–128 logical, default 48) now drives the icon tile and grid
+    cell: cell = tile + 48×56 (96×104 at default, unchanged grid for 48), clamped to at
+    least 80×84 logical. `desktop_icons = off` hides icons and ignores icon hover/click
+    (no selection, drag or rubberband) while the empty-desktop right-click menu and
+    Esc-to-close still work, and cancels an in-flight rename/drag on reload.
+  - `desktop_auto_arrange` (default on) skips saved positions in `resolve_layout`, so
+    icons stay in sorted cells; drags snap back and `save_layout` writes nothing.
+    Turning it off restores the saved manual layout; a drag now also syncs the in-memory
+    saved-position table (`sync_saved_from_icons`) so later relayouts, resizes and
+    auto-arrange toggles keep the dragged cells (previously a resize could revert a drag).
+  - Verified isolated headless 1280×720 with the compositor-spawned desktop and a new
+    windowless virtual-pointer helper (`/tmp/opencode/vptrdir/vptr`): plate blob analysis
+    confirms 8 icons on a 96×104 grid (54 px plates) at 48, a 176×184 grid (134 px plates,
+    3 rows/column) at 128, and an 80×84 grid (30 px plates, 8 rows/column) at 24. Dragging
+    the first icon to cell (2,2) in manual mode wrote `2 2 Alpha.txt` and moved its plate
+    from (21,7) to (213,215); toggling auto-arrange on matched the sorted baseline
+    pixel-for-pixel; toggling it off again matched the dragged layout pixel-for-pixel;
+    a fresh compositor start with a preset state file honoured cell (2,2) when off and
+    ignored it when on without touching the file. Icons off: click and hover screenshots
+    identical to the hidden baseline, right-click menu appeared and Esc restored the
+    baseline. No crash/assert/error lines in the compositor log. **UNVERIFIED:** real
+    DRM/HD 3000 session and drag feel; bar key wiring is next.
