@@ -109,10 +109,9 @@ static void toplevel_set_resizing_g(struct polaris_toplevel *t, bool on) {
 	if (toplevel_ready(t))
 		wlr_xdg_toplevel_set_resizing(t->xdg, on);
 }
-static void toplevel_set_parent_g(struct polaris_toplevel *t, struct wlr_xdg_toplevel *parent) {
-	if (toplevel_ready(t))
-		wlr_xdg_toplevel_set_parent(t->xdg, parent);
-}
+/* Do not echo xdg->parent back through wlr_xdg_toplevel_set_parent(): that
+ * emits xdg->events.set_parent again and recurses without bound. The client
+ * owns the parent relationship; we only react to the event. */
 static void toplevel_schedule_configure(struct polaris_toplevel *t) {
 	if (toplevel_ready(t))
 		wlr_xdg_surface_schedule_configure(t->xdg->base);
@@ -891,7 +890,6 @@ static void handle_set_parent(struct wl_listener *listener, void *data) {
 				wm_apply_geometry(t);
 			}
 		}
-		toplevel_set_parent_g(t, t->xdg->parent);
 	}
 }
 
@@ -1314,8 +1312,6 @@ static void issue_initial_configure(struct polaris_toplevel *t) {
 	toplevel_set_fullscreen_g(t, t->fullscreen);
 	toplevel_set_suspended_g(t, t->minimized);
 	toplevel_set_activated_g(t, t && t->server->focused == t);
-	if (t->xdg->parent)
-		toplevel_set_parent_g(t, t->xdg->parent);
 }
 
 /* Scene-graph opacity is per buffer, so walk the toplevel frame tree (title bar
