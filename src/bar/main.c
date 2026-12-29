@@ -73,6 +73,9 @@ enum {
 	HIT_SHOWDESK,
 	HIT_EDIT_ITEM,
 	HIT_EDIT_EDGE,
+	HIT_EDIT_FLOAT,
+	HIT_EDIT_HMINUS,
+	HIT_EDIT_HPLUS,
 	HIT_EDIT_RESET,
 	HIT_EDIT_SAVE,
 };
@@ -87,11 +90,13 @@ enum bar_token {
 	TOK_NOTIF,
 	TOK_MESH,
 	TOK_CLOCK,
+	TOK_SPACER,
 	TOK_COUNT,
 };
 
 static const char *const bar_token_names[TOK_COUNT] = {
-	"start", "showdesk", "apps", "tray", "notifications", "mesh", "clock"
+	"start", "showdesk", "apps", "tray", "notifications", "mesh", "clock",
+	"spacer"
 };
 
 struct bar_arrangement {
@@ -1112,7 +1117,7 @@ static void arrangement_parse(const char *spec, struct bar_arrangement *a, bool 
 		arrangement_default(a);
 	if (fill_missing) {
 		for (int tok = 0; tok < TOK_COUNT; tok++)
-			if (!arrangement_has(a, tok))
+			if (tok != TOK_SPACER && !arrangement_has(a, tok))
 				arrangement_add(a, 2, tok);
 	}
 }
@@ -1178,6 +1183,7 @@ static bool bar_token_visible(const struct bar_state *st, int tok) {
 	case TOK_NOTIF: return st->config.bar_show_notifications;
 	case TOK_MESH: return st->config.bar_show_mesh;
 	case TOK_CLOCK: return st->config.bar_show_clock;
+	case TOK_SPACER: return true;
 	default: return false;
 	}
 }
@@ -2541,6 +2547,8 @@ static double bar_token_measure(struct bar_draw *d, int tok) {
 		return bar_tray_w(d);
 	case TOK_CLOCK:
 		return bar_clock_w(d);
+	case TOK_SPACER:
+		return fmax(10.0 * d->sc, 8.0);
 	default:
 		return 0;
 	}
@@ -2916,17 +2924,80 @@ static void bar_reduce_apps(struct bar_draw *d, int zone, double *width, double 
 	(void)a;
 }
 
-static void draw_zone_tokens(struct bar_draw *d, int zone, double x, double w) {
+static int bar_zone_spacer_count(struct bar_draw *d, int zone) {
+	/* Only spacers between two visible widgets flex; a leading or trailing
+	 * spacer has nothing to push against and stays out of the way. */
+	struct bar_arrangement *a = &d->st->arrangement;
+	int tokens = 0;
+	for (int i = 0; i < a->n[zone]; i++) {
+		int tok = a->zone[zone][i];
+		if (bar_token_visible(d->st, tok) && tok != TOK_SPACER)
+			tokens++;
+	}
+	int seen = 0, remaining = tokens, n = 0;
+	for (int i = 0; i < a->n[zone]; i++) {
+		int tok = a->zone[zone][i];
+		if (!bar_token_visible(d->st, tok))
+			continue;
+		if (tok == TOK_SPACER) {
+			if (seen > 0 && remaining > 0)
+				n++;
+		} else {
+			seen++;
+			remaining--;
+		}
+	}
+	return n;
+}
+
+static void draw_zone_tokens(struct bar_draw *d, int zone, double x, double w,
+		double extra) {
 	if (w <= 0.5)
 		return;
 	struct bar_arrangement *a = &d->st->arrangement;
+	int nsp = bar_zone_spacer_count(d, zone);
+	double each = (nsp > 0 && extra > 0) ? extra / nsp : 0;
+	int tokens = 0;
+	for (int i = 0; i < a->n[zone]; i++) {
+		int tok = a->zone[zone][i];
+		if (bar_token_visible(d->st, tok) && tok != TOK_SPACER)
+			tokens++;
+	}
+	/* Pre-measure so the right zone stays anchored to the right edge even
+	 * when a spacer lets it grow leftwards. */
+	double total = 0;
+	int pseen = 0, prem = tokens, pdrawn = 0;
+	for (int i = 0; i < a->n[zone]; i++) {
+		int tok = a->zone[zone][i];
+		if (!bar_token_visible(d->st, tok))
+			continue;
+		if (tok == TOK_SPACER) {
+			bool interior = pseen > 0 && prem > 0;
+			if (!interior)
+				continue;
+			if (pdrawn)
+				total += d->gap;
+			total += bar_token_measure(d, TOK_SPACER) + each;
+			pdrawn++;
+			continue;
+		}
+		double tw = bar_token_measure(d, tok);
+		if (tw <= 0)
+			continue;
+		if (pdrawn)
+			total += d->gap;
+		total += tw;
+		pdrawn++;
+		pseen++;
+		prem--;
+	}
 	cairo_t *cr = d->cr;
 	cairo_save(cr);
 	cairo_rectangle(cr, x, d->py, w, d->ph);
 	cairo_clip(cr);
 	double limit = x + w;
-	double cur = x;
-	int drawn = 0;
+	double cur = (zone == 2 && total <= w) ? limit - total : x;
+	int drawn = 0, seen = 0, rem = tokens;
 	for (int i = 0; i < a->n[zone]; i++) {
 		int tok = a->zone[zone][i];
 		if (!bar_token_visible(d->st, tok))
@@ -2934,6 +3005,18 @@ static void draw_zone_tokens(struct bar_draw *d, int zone, double x, double w) {
 		double tw = bar_token_measure(d, tok);
 		if (tw <= 0)
 			continue;
+		if (tok == TOK_SPACER) {
+			bool interior = seen > 0 && rem > 0;
+			if (!interior)
+				continue;
+			if (drawn)
+				cur += d->gap;
+			if (cur >= limit - 0.5)
+				break;
+			cur += bar_token_measure(d, TOK_SPACER) + each;
+			drawn++;
+			continue;
+		}
 		if (drawn)
 			cur += d->gap;
 		if (cur >= limit - 0.5)
@@ -2943,6 +3026,8 @@ static void draw_zone_tokens(struct bar_draw *d, int zone, double x, double w) {
 			break;
 		cur += used;
 		drawn++;
+		seen++;
+		rem--;
 	}
 	cairo_restore(cr);
 }
@@ -2956,6 +3041,7 @@ static const char *bar_token_label(int tok) {
 	case TOK_NOTIF: return "Notify";
 	case TOK_MESH: return "Mesh";
 	case TOK_CLOCK: return "Clock";
+	case TOK_SPACER: return "Spacer";
 	default: return "?";
 	}
 }
@@ -2972,9 +3058,34 @@ static const char *bar_token_show_key(int tok) {
 	}
 }
 
+static void edit_send_arrangement(struct bar_state *st, struct bar_arrangement *a);
+
+static bool edit_token_active(const struct bar_state *st, int tok) {
+	if (tok == TOK_SPACER)
+		return arrangement_has(&st->arrangement, tok);
+	return bar_token_visible(st, tok);
+}
+
 static void edit_toggle_token(struct bar_state *st, int tok) {
 	if (tok < 0 || tok >= TOK_COUNT)
 		return;
+	if (tok == TOK_SPACER) {
+		struct bar_arrangement a = st->arrangement;
+		if (arrangement_has(&a, TOK_SPACER))
+			arrangement_remove(&a, TOK_SPACER);
+		else
+			arrangement_add(&a, 2, TOK_SPACER);
+		st->arrangement = a;
+		edit_send_arrangement(st, &a);
+		return;
+	}
+	if (!arrangement_has(&st->arrangement, tok)) {
+		/* Widget was not part of the saved arrangement: place it first. */
+		struct bar_arrangement a = st->arrangement;
+		arrangement_add(&a, 2, tok);
+		st->arrangement = a;
+		edit_send_arrangement(st, &a);
+	}
 	if (tok == TOK_TRAY) {
 		bool want = !tray_any_visible(st);
 		const char *v = want ? "on" : "off";
@@ -3009,9 +3120,28 @@ static void edit_cycle_edge(struct bar_state *st) {
 	pconfig_apply_kv(&st->config, "bar_position", next);
 }
 
+static void edit_toggle_floating(struct bar_state *st) {
+	const char *v = st->config.bar_floating ? "off" : "on";
+	bar_ipc_cmd_fmt("set-config bar_floating %s", v);
+	pconfig_apply_kv(&st->config, "bar_floating", v);
+}
+
+static void edit_adjust_height(struct bar_state *st, int delta) {
+	int h = st->config.bar_height + delta;
+	if (h < 16)
+		h = 16;
+	if (h > 96)
+		h = 96;
+	char v[16];
+	snprintf(v, sizeof(v), "%d", h);
+	bar_ipc_cmd_fmt("set-config bar_height %s", v);
+	pconfig_apply_kv(&st->config, "bar_height", v);
+}
+
 static void edit_reset(struct bar_state *st) {
 	static const char *kv[][2] = {
 		{ "bar_position", "bottom" },
+		{ "bar_height", "45" },
 		{ "bar_arrangement",
 			"left:start,showdesk,apps;center:;right:tray,notifications,mesh,clock" },
 		{ "bar_floating", "on" },
@@ -3089,18 +3219,24 @@ static void draw_edit_bar(struct bar_draw *d) {
 			arrangement_add(&a, 2, tok);
 
 	double h = d->btn_h;
-	const char *labels[3];
-	char edge_lbl[48];
+	const char *labels[6];
+	char edge_lbl[48], float_lbl[16];
 	snprintf(edge_lbl, sizeof(edge_lbl), "Edge: %s", st->config.bar_position);
+	snprintf(float_lbl, sizeof(float_lbl), "%s",
+		st->config.bar_floating ? "Float" : "Flat");
 	labels[0] = edge_lbl;
-	labels[1] = "Reset";
-	labels[2] = "Save";
-	int kinds[3] = { HIT_EDIT_EDGE, HIT_EDIT_RESET, HIT_EDIT_SAVE };
+	labels[1] = float_lbl;
+	labels[2] = "H-";
+	labels[3] = "H+";
+	labels[4] = "Reset";
+	labels[5] = "Save";
+	int kinds[6] = { HIT_EDIT_EDGE, HIT_EDIT_FLOAT, HIT_EDIT_HMINUS,
+		HIT_EDIT_HPLUS, HIT_EDIT_RESET, HIT_EDIT_SAVE };
 
 	if (!d->vertical) {
-		double cw[3];
+		double cw[6];
 		double total_c = 0;
-		for (int i = 0; i < 3; i++) {
+		for (int i = 0; i < 6; i++) {
 			cw[i] = bar_text_w(d, labels[i]) + 18.0 * sc;
 			if (cw[i] < 36.0 * sc)
 				cw[i] = 36.0 * sc;
@@ -3109,7 +3245,7 @@ static void draw_edit_bar(struct bar_draw *d) {
 		double cx = d->content_r - (total_c - d->gap);
 		if (cx < d->content_l)
 			cx = d->content_l;
-		for (int i = 0; i < 3; i++) {
+		for (int i = 0; i < 6; i++) {
 			double w = cw[i];
 			if (cx + w > d->content_r + 0.5)
 				w = d->content_r - cx;
@@ -3175,7 +3311,7 @@ static void draw_edit_bar(struct bar_draw *d) {
 					x += d->gap * 0.5;
 				if (x + cw2 > zone_r + 0.5 && z != 2)
 					break;
-				bool on = bar_token_visible(st, tok);
+				bool on = edit_token_active(st, tok);
 				bool dragging = st->edit_drag_tok == tok && st->edit_drag_active;
 				if (on)
 					set_rgba_alpha(cr, st->theme.accent, dragging ? 0.18 : 0.32);
@@ -3233,11 +3369,11 @@ static void draw_edit_bar(struct bar_draw *d) {
 		st->edit_axis_min = d->content_t;
 		st->edit_axis_max = d->content_b;
 
-		/* Controls at the bottom: edge cycle, reset, save. */
-		double ctl_y0 = d->content_b - (3.0 * chip_h + 2.0 * cgap);
+		/* Controls at the bottom: edge, float, height, reset, save. */
+		double ctl_y0 = d->content_b - (6.0 * chip_h + 5.0 * cgap);
 		if (ctl_y0 < d->content_t)
 			ctl_y0 = d->content_t;
-		for (int i = 0; i < 3; i++) {
+		for (int i = 0; i < 6; i++) {
 			double by = ctl_y0 + i * (chip_h + cgap);
 			if (by + chip_h > d->content_b + 0.5)
 				break;
@@ -3280,6 +3416,30 @@ static void draw_edit_bar(struct bar_draw *d) {
 				set_rgba_alpha(cr, st->theme.accent, 1.0);
 				pui_rrect(cr, ex, ey, ew, eh, 1.0 * sc);
 				cairo_fill(cr);
+			} else if (kinds[i] == HIT_EDIT_FLOAT) {
+				/* Floating card over a flat base. */
+				pui_rgba(cr, icol);
+				cairo_set_line_width(cr, fmax(1.0, 1.2 * sc));
+				double sw = r * 1.6, sh = r * 1.05;
+				pui_rrect(cr, ccx - sw / 2.0, ccy - sh / 2.0 - r * 0.15,
+					sw * 0.82, sh * 0.82, 2.0 * sc);
+				cairo_stroke(cr);
+				set_rgba_alpha(cr, st->theme.accent, 1.0);
+				pui_rrect(cr, ccx - sw * 0.28, ccy - sh * 0.05,
+					sw * 0.78, sh * 0.75, 2.0 * sc);
+				cairo_fill(cr);
+			} else if (kinds[i] == HIT_EDIT_HMINUS || kinds[i] == HIT_EDIT_HPLUS) {
+				pui_rgba(cr, icol);
+				cairo_set_line_width(cr, fmax(1.4, 1.8 * sc));
+				cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+				cairo_move_to(cr, ccx - r * 0.75, ccy);
+				cairo_line_to(cr, ccx + r * 0.75, ccy);
+				if (kinds[i] == HIT_EDIT_HPLUS) {
+					cairo_move_to(cr, ccx, ccy - r * 0.75);
+					cairo_line_to(cr, ccx, ccy + r * 0.75);
+				}
+				cairo_stroke(cr);
+				cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
 			} else if (kinds[i] == HIT_EDIT_RESET) {
 				/* Circular arrow. */
 				pui_rgba(cr, icol);
@@ -3312,7 +3472,7 @@ static void draw_edit_bar(struct bar_draw *d) {
 				int tok = a.zone[z][i];
 				if (y + chip_h > list_b + 0.5)
 					break;
-				bool on = bar_token_visible(st, tok);
+				bool on = edit_token_active(st, tok);
 				bool dragging = st->edit_drag_tok == tok && st->edit_drag_active;
 				if (on)
 					set_rgba_alpha(cr, st->theme.accent, dragging ? 0.18 : 0.32);
@@ -3397,6 +3557,19 @@ static void draw_edit_bar(struct bar_draw *d) {
 						cairo_arc(cr, dots[k][0], dots[k][1], dot, 0.0, 2.0 * BAR_PI);
 						cairo_fill(cr);
 					}
+					break;
+				}
+				case TOK_SPACER: {
+					set_rgba_alpha(cr, icol, alpha);
+					cairo_set_line_width(cr, fmax(1.0, 1.4 * sc));
+					double sw = cw2 * 0.36;
+					cairo_move_to(cr, mcx - sw, mcy);
+					cairo_line_to(cr, mcx + sw, mcy);
+					cairo_move_to(cr, mcx - sw, mcy - 3.0 * sc);
+					cairo_line_to(cr, mcx - sw, mcy + 3.0 * sc);
+					cairo_move_to(cr, mcx + sw, mcy - 3.0 * sc);
+					cairo_line_to(cr, mcx + sw, mcy + 3.0 * sc);
+					cairo_stroke(cr);
 					break;
 				}
 				case TOK_CLOCK: {
@@ -3488,6 +3661,23 @@ static void draw_modern_vertical(struct bar_draw *d) {
 		zhs[z] = h;
 	}
 	double avail = d->content_b - d->content_t;
+	double zextra[3] = { 0, 0, 0 };
+	int znsp[3] = { 0, 0, 0 };
+	int zflex = 0;
+	double ztotal = zhs[0] + zhs[1] + zhs[2];
+	for (int z = 0; z < 3; z++) {
+		znsp[z] = bar_zone_spacer_count(d, z);
+		if (znsp[z] > 0)
+			zflex++;
+	}
+	if (ztotal < avail && zflex > 0) {
+		double rem = avail - ztotal;
+		for (int z = 0; z < 3; z++)
+			if (znsp[z] > 0) {
+				zextra[z] = rem / zflex;
+				zhs[z] += zextra[z];
+			}
+	}
 	double y0[3] = { d->content_t, 0, 0 };
 	y0[2] = d->content_b - zhs[2];
 	if (y0[2] < d->content_t)
@@ -3506,6 +3696,24 @@ static void draw_modern_vertical(struct bar_draw *d) {
 			int tok = a->zone[z][i];
 			if (!bar_token_visible(st, tok))
 				continue;
+			if (tok == TOK_SPACER) {
+				/* Only interior spacers flex; see bar_zone_spacer_count. */
+				int before = 0, after = 0;
+				for (int k = 0; k < a->n[z]; k++) {
+					int tk = a->zone[z][k];
+					if (!bar_token_visible(st, tk) || tk == TOK_SPACER)
+						continue;
+					if (k < i)
+						before++;
+					else
+						after++;
+				}
+				if (before == 0 || after == 0)
+					continue;
+				double th = bw + (znsp[z] > 0 ? zextra[z] / znsp[z] : 0);
+				y += th + gap;
+				continue;
+			}
 			if (tok == TOK_APPS) {
 				if (st->nitems <= 0)
 					continue;
@@ -3760,6 +3968,20 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 	for (int z = 0; z < 3; z++)
 		bar_layout_zone_measure(&d, z, &zw[z], &zn[z]);
 	double total = zw[0] + zw[1] + zw[2];
+	double extra[3] = { 0, 0, 0 };
+	int flex_zones = 0;
+	for (int z = 0; z < 3; z++)
+		if (bar_zone_spacer_count(&d, z) > 0)
+			flex_zones++;
+	if (total < avail && flex_zones > 0) {
+		double rem = avail - total;
+		for (int z = 0; z < 3; z++)
+			if (bar_zone_spacer_count(&d, z) > 0)
+				extra[z] = rem / flex_zones;
+		for (int z = 0; z < 3; z++)
+			zw[z] += extra[z];
+		total = avail;
+	}
 	if (total > avail && total > 0) {
 		double excess = total - avail;
 		for (int z = 0; z < 3 && excess > 0; z++) {
@@ -3787,9 +4009,9 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 	double center_x = mid_l + ((mid_r - mid_l) - center_w) / 2.0;
 	if (center_w < 0.5)
 		center_w = 0;
-	draw_zone_tokens(&d, 0, left_x, left_w);
-	draw_zone_tokens(&d, 1, center_x, center_w);
-	draw_zone_tokens(&d, 2, right_x, right_w);
+	draw_zone_tokens(&d, 0, left_x, left_w, extra[0]);
+	draw_zone_tokens(&d, 1, center_x, center_w, extra[1]);
+	draw_zone_tokens(&d, 2, right_x, right_w, extra[2]);
 
 	/* Drag reorder insertion marker for pinned icons. */
 	if (st->drag_pin >= 0 && st->drag_active && st->npin_slots > 0) {
@@ -4072,6 +4294,19 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 			break;
 		case HIT_EDIT_EDGE:
 			edit_cycle_edge(st);
+			pui_app_request_redraw(st->app);
+			break;
+		case HIT_EDIT_FLOAT:
+			edit_toggle_floating(st);
+			pui_app_request_redraw(st->app);
+			break;
+		case HIT_EDIT_HMINUS:
+			edit_adjust_height(st, -4);
+			pui_app_request_redraw(st->app);
+			break;
+		case HIT_EDIT_HPLUS:
+			edit_adjust_height(st, 4);
+			pui_app_request_redraw(st->app);
 			break;
 		case HIT_EDIT_ITEM: {
 			double sc = ui_scale_of(st);

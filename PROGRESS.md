@@ -1931,3 +1931,43 @@
   - Step 3 (blur-drag profiling/optimization): baseline measured (~6.0–6.9% drag CPU,
     ~61 fps, p95 18.25 ms); no optimization edits yet.
   - Step 4: install command and unverified list written to `MORNING.md` (Round 5).
+
+- **Round 6 (2026-12-30 overnight list) — step 1 DONE: multi-scale screenshots** (`5598fd0`):
+  - Captured 1280×720 screenshots at `ui_scale` 0.75/1.0/1.5 for Nova, Orbit and Custom
+    layouts (launcher, open menu, panel quicksettings, calendar, Settings, desktop) in an
+    isolated headless GLES2 session (`/tmp/opencode/r5/shots.sh`).
+  - Fixed overflow: `launcher_geometry()` now clamps width/height to work area minus 20 px
+    and centres the launcher; special windows (Settings 760×560, clipboard 420×480,
+    picker 820×560) scale by ui_scale (clamped 0.75..2.0) and clamp to the work area.
+  - Verified with 45 screenshots and contact sheets (`/tmp/opencode/r5/sheet-*.png`);
+    `make -j1 test` passes. **UNVERIFIED:** real DRM/HD 3000 visual scaling.
+
+- **Round 6 (2026-12-30 overnight list) — step 3 DONE: xdg popup scene nodes** (`58f8cd8`):
+  - App right-click/context menus were invisible because xdg popups had no scene node.
+    `server_popup_new()` now creates `wlr_scene_xdg_surface_create(parent_tree, popup->base)`
+    and stores it in `popup_constrain_ctx.scene_tree`; child popups recurse with the parent
+    tree; toplevel popups pass `t->scene_tree`, layer-shell popups pass `ctx->scene->tree`.
+  - Verified with a synthetic xdg-popup client (red 220×160 popup over blue 400×300
+    toplevel visible at the expected position, no log errors) and `make -j1 test`.
+    **UNVERIFIED:** real apps' GTK/Qt popup grabs on DRM.
+
+- **Round 6 (2026-12-30 overnight list) — step 5 DONE: taskbar edit mode + spacers**:
+  - Taskbar right-click > Edit Taskbar (and `polaris-ctl edit-taskbar on|off`) enters an
+    edit bar with widget chips and controls: Edge (cycles bottom/top/left/right),
+    Float/Flat (`bar_floating`), H−/H+ (`bar_height` ±4 clamped 16..96), Reset, Save.
+    Horizontal bars get text pills; vertical bars get icon chips and icon controls.
+  - New `spacer` token in `bar_arrangement` (never auto-filled into configs that don't
+    use it). Spacer chip adds/removes it; dragging chips across zones reorders tokens
+    and persists via `set-config bar_arrangement`. Interior spacers flex: the zone grows
+    and distributes leftover space between its two widget groups (horizontal left/centre/
+    right zones look at anchor edges, right zone stays right-anchored; vertical zones split
+    top/bottom); leading/trailing spacers are no-ops.
+  - Verified isolated headless 1280×720 with `vpclient` virtual pointer: right-click menu
+    at bottom/top, entering/exiting edit, toggle spacer, drag clock to left zone, spacer
+    between Desktop and Apps (normal bar shows Desktop left, Apps pushed next to right
+    group), height 45→49→53 via H+, H−, Float on/off (bar width/footprint updates),
+    Edge bottom→top→left→right, Reset (bottom/45/floating/default arrangement), Save at
+    bottom/top/left/right; screenshots (`/tmp/opencode/r5/bar/shots/`) inspected for all
+    four edges, vertical edit icon layout and trailing spacer; no log errors; `make -j1
+    test` passes (ALL TESTS PASSED). **UNVERIFIED:** real DRM/HD 3000 drag feel and scale.
+
