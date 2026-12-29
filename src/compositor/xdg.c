@@ -21,6 +21,44 @@ static bool deco_ready(struct deco_ctx *ctx) {
 	return ctx->deco->toplevel->base->initialized;
 }
 
+static struct polaris_toplevel *deco_toplevel(struct deco_ctx *ctx) {
+	if (!ctx || !ctx->deco || !ctx->deco->toplevel || !ctx->deco->toplevel->base)
+		return NULL;
+	return ctx->deco->toplevel->base->data;
+}
+
+/* Honor an explicit client-side request (browsers and header-bar apps draw their
+ * own tabs/header and window buttons). Clients that request server-side or never
+ * bind xdg-decoration keep Polaris's title bar. Polaris shell apps always stay
+ * server-side (their title bars are hidden by role). */
+static enum wlr_xdg_toplevel_decoration_v1_mode deco_mode_for(struct deco_ctx *ctx) {
+	if (!ctx || !ctx->deco)
+		return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	if (ctx->deco->requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE)
+		return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	struct polaris_toplevel *t = deco_toplevel(ctx);
+	if (t && (t->is_bar || t->is_launcher || t->is_settings || t->is_panel ||
+			t->is_desktop || t->is_clip || t->is_picker))
+		return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+}
+
+static void deco_sync_csd(struct deco_ctx *ctx, enum wlr_xdg_toplevel_decoration_v1_mode mode) {
+	struct polaris_toplevel *t = deco_toplevel(ctx);
+	if (!t)
+		return;
+	bool want = (mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+	if (t->csd == want)
+		return;
+	t->csd = want;
+	t->title_dirty = true;
+	if (t->mapped) {
+		wm_apply_geometry(t);
+		if (t->server)
+			server_notify_changed(t->server);
+	}
+}
+
 static void deco_apply(struct deco_ctx *ctx) {
 	if (!ctx || !ctx->deco)
 		return;
@@ -29,8 +67,9 @@ static void deco_apply(struct deco_ctx *ctx) {
 	 * from deco_commit(). */
 	if (!deco_ready(ctx))
 		return;
-	wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco,
-		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	enum wlr_xdg_toplevel_decoration_v1_mode mode = deco_mode_for(ctx);
+	wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco, mode);
+	deco_sync_csd(ctx, mode);
 }
 
 static void deco_commit(struct wl_listener *listener, void *data) {
@@ -38,8 +77,9 @@ static void deco_commit(struct wl_listener *listener, void *data) {
 	struct deco_ctx *ctx = wl_container_of(listener, ctx, commit);
 	if (!ctx || !ctx->deco || !deco_ready(ctx))
 		return;
-	wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco,
-		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	enum wlr_xdg_toplevel_decoration_v1_mode mode = deco_mode_for(ctx);
+	wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco, mode);
+	deco_sync_csd(ctx, mode);
 	if (ctx->commit_attached) {
 		wl_list_remove(&ctx->commit.link);
 		ctx->commit_attached = false;

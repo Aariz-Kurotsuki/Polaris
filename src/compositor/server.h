@@ -116,6 +116,9 @@ struct polaris_toplevel {
 	bool x11_surface_attached;
 	int cfg_x, cfg_y;
 
+	/* True when the client asked for client-side decorations (CSD): the client
+	 * draws its own header/titlebar, so Polaris hides its title bar buffer. */
+	bool csd;
 	/* frame_tree holds the title bar buffer and the xdg scene tree (content). */
 	struct wlr_scene_tree *frame_tree;
 	struct wlr_scene_tree *scene_tree;

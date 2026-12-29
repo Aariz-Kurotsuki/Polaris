@@ -464,7 +464,7 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		box.height = 1;
 
 	bool show_title = false;
-	if (t->fullscreen)
+	if (t->csd || t->fullscreen)
 		show_title = false;
 	else if (t->maximized)
 		show_title = true;

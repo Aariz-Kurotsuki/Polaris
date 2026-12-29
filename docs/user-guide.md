@@ -141,6 +141,14 @@ Polaris is intended to be safe beside your normal window manager:
   window tiles, tray, clock and window title bars. Navigate with Up/Down/Return, click an
   item, click outside or press Esc to close.
 
+## Windows
+
+Floating and tiled windows get a Polaris title bar with minimise, maximise/restore and
+close buttons; dragging it moves the window and right-clicking opens the window menu.
+Clients that request client-side decorations (browsers and header-bar apps) keep their
+own header/tab strip: Polaris hides its title bar for them, so there is only one header,
+and their own drag/resize requests still move and resize the window.
+
 ## Taskbar, start menu and panel
 
 ### Taskbar (`polaris-bar`)

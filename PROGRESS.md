@@ -1575,3 +1575,26 @@
     actual touchpad/pointer feel (speed, flat/adaptive, tap-drag, disable-while-typing),
     glass strength appearance, and whether window transparency looks right and stays
     smooth on the HD 3000 (per-buffer scene opacity, no backdrop blur in window content).
+
+- **Client-side decoration support: no duplicate browser headers (2026-12-29, verified
+  headless)**:
+  - `src/compositor/xdg.c`: `xdg-decoration` requests are no longer forced to
+    server-side. `deco_mode_for` honors an explicit CLIENT_SIDE request (except for
+    Polaris's own reserved shell app_ids), answers SERVER_SIDE for explicit server-side
+    or undecorated clients, and `deco_sync_csd` stores `toplevel->csd`, marks the title
+    dirty and re-applies geometry when a mapped window changes mode. `deco_apply` and
+    `deco_commit` both set the mode and sync the flag.
+  - `src/compositor/server.h` + `src/compositor/wm.c`: new `csd` flag on
+    `struct polaris_toplevel`; `wm_apply_geometry` suppresses the Polaris titlebar when
+    `csd` is set (same as fullscreen), so the client surface starts at y offset 0 and
+    the client's own header/tab strip is the only one. Existing client move/resize
+    requests already route through `wm_begin_interactive`. X11 and shell windows are
+    unchanged.
+  - Headless verification (`/tmp/opencode/csdtest/run.sh`, custom xdg-decoration test
+    client, temp HOME/XDG): CLIENT_SIDE request received configured mode 1 and
+    `rect csdtest-csd` reported the full 320×200 window at y=181 (no title offset);
+    SERVER_SIDE request received mode 2 and rect reported 320×176 at y=205 (24 px
+    titlebar); a client with no decoration object got the default Polaris titlebar
+    (320×176 at y=205). No compositor errors. `make -j1` compiles clean.
+    **UNVERIFIED on real hardware:** single-header appearance with the user's actual
+    browser(s) (Wayland vs XWayland) and title-bar drag/resize feel with real clients.

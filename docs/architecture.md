@@ -28,7 +28,11 @@ headers kept: `wlr-foreign-toplevel-management-unstable-v1.xml`,
 `wlr-screencopy-unstable-v1.xml` and `wlr-layer-shell-unstable-v1.xml` (plus
 `xdg-shell.xml` from wayland-protocols). The compositor advertises the wlroots
 globals for layer-shell (v4), foreign-toplevel-management, screencopy, xdg-output,
-xdg-decoration, data-device and primary selection. Normal windows (xdg-shell and
+xdg-decoration, data-device and primary selection. \`xdg-decoration\` answers an explicit
+CLIENT_SIDE request with CLIENT_SIDE and sets \`toplevel->csd\`, which hides Polaris's
+title bar buffer (title offset 0) so CSD browsers/header-bar apps show a single header;
+SERVER_SIDE requests and clients with no decoration object keep the Polaris title bar.
+Client-initiated move/resize requests are handled through \`wm_begin_interactive\`. Normal windows (xdg-shell and
 XWayland, excluding the bar, launcher and override-redirect surfaces) get a
 `wlr_foreign_toplevel_handle_v1` whose title, app_id, output, maximized/minimized/
 activated/fullscreen state stay in sync; taskbars can request activate, minimize,
