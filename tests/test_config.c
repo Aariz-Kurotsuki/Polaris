@@ -505,7 +505,7 @@ int main(void) {
 	CHECK(strcmp(c.window_rules, "app_id=firefox, float, w=800; title=*PiP*, no-titlebar") == 0);
 	/* Bar, window and desktop option schema added for the Nova/Orbit/Custom layouts. */
 	pconfig_defaults(&pc);
-	CHECK_STR(pc.bar_arrangement, "left:start,showdesk,apps;center:;right:tray,notifications,mesh,clock");
+	CHECK_STR(pc.bar_arrangement, "left:start,showdesk,apps;center:workspaces;right:tray,notifications,mesh,clock");
 	CHECK(pc.bar_floating && pc.bar_blur && !pc.bar_autohide && !pc.bar_labels);
 	CHECK(pc.bar_grouping && !pc.bar_per_screen && pc.bar_opacity == 78);
 	CHECK(pc.bar_show_start && pc.bar_show_showdesk && pc.bar_show_apps && pc.bar_show_clock);
@@ -598,6 +598,17 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&pc, "desktop_icon_size", "999") == true && pc.desktop_icon_size == 128);
 	CHECK(pconfig_apply_kv(&pc, "desktop_auto_arrange", "off") == true && !pc.desktop_auto_arrange);
 	CHECK(pconfig_apply_kv(&pc, "settings_advanced", "on") == true && pc.settings_advanced);
+	CHECK(pc.alt_tab_previews && pc.snap_layout_picker && pc.workspace_overview &&
+		pc.workspace_switcher && pc.hot_corners && pc.touchpad_gestures &&
+		pc.session_restore && pc.launcher_calculator);
+	CHECK(pconfig_apply_kv(&pc, "alt_tab_previews", "off") == true && !pc.alt_tab_previews);
+	CHECK(pconfig_apply_kv(&pc, "snap_layout_picker", "off") == true && !pc.snap_layout_picker);
+	CHECK(pconfig_apply_kv(&pc, "workspace_overview", "off") == true && !pc.workspace_overview);
+	CHECK(pconfig_apply_kv(&pc, "workspace_switcher", "off") == true && !pc.workspace_switcher);
+	CHECK(pconfig_apply_kv(&pc, "hot_corners", "off") == true && !pc.hot_corners);
+	CHECK(pconfig_apply_kv(&pc, "touchpad_gestures", "off") == true && !pc.touchpad_gestures);
+	CHECK(pconfig_apply_kv(&pc, "session_restore", "off") == true && !pc.session_restore);
+	CHECK(pconfig_apply_kv(&pc, "launcher_calculator", "off") == true && !pc.launcher_calculator);
 	char fbuf[320];
 	CHECK(pconfig_format_value(&pc, "bar_position", fbuf, sizeof(fbuf)) && strcmp(fbuf, "right") == 0);
 	CHECK(pconfig_format_value(&pc, "bar_arrangement", fbuf, sizeof(fbuf)) && strcmp(fbuf, "left:start;center:apps;right:clock") == 0);
@@ -609,6 +620,8 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&pc, "tiling_layout", "columns") == true);
 	CHECK(pconfig_format_value(&pc, "tiling_layout", fbuf, sizeof(fbuf)) && strcmp(fbuf, "columns") == 0);
 	CHECK(pconfig_format_value(&pc, "cursor_size", fbuf, sizeof(fbuf)) && strcmp(fbuf, "16") == 0);
+	CHECK(pconfig_format_value(&pc, "alt_tab_previews", fbuf, sizeof(fbuf)) && strcmp(fbuf, "off") == 0);
+	CHECK(pconfig_format_value(&pc, "launcher_calculator", fbuf, sizeof(fbuf)) && strcmp(fbuf, "off") == 0);
 	unlink(path);
 	unlink(path);
 	rmdir(dir);

@@ -599,6 +599,11 @@ static void handle_command(struct ipc_client *c, char *line) {
 				client_reply(c, "panel %s\n", s->panel_open ? "open" : "closed");
 			client_reply(c, "showdesktop %s\n", s->showdesktop ? "on" : "off");
 			client_reply(c, "menu %s\n", wm_menu_is_open(s) ? "open" : "closed");
+			{
+				char exline[128];
+				extras_status_line(s, exline, sizeof(exline));
+				client_write_raw(c, exline, strlen(exline));
+			}
 			client_reply(c, "wallpaper %s fit %s%s\n",
 				look_source_name(s->look.wp_source), pwall_fit_name(s->look.wp_fit),
 				s->look.live_hidden ? " live" : "");
@@ -819,6 +824,45 @@ static void handle_command(struct ipc_client *c, char *line) {
 				client_ok(c);
 			}
 		}
+	} else if (strcmp(cmd, "extras") == 0) {
+		const char *mode = argc > 1 ? argv[1] : "status";
+		if (strcmp(mode, "status") == 0) {
+			char line[128];
+			extras_status_line(s, line, sizeof(line));
+			client_reply(c, "%s", line);
+		} else if (strcmp(mode, "alt-tab") == 0 || strcmp(mode, "alt-tab-reverse") == 0) {
+			if (!extras_open_alt_tab(s, strcmp(mode, "alt-tab-reverse") == 0))
+				client_err(c, "alt-tab previews unavailable or no windows");
+			else
+				client_ok(c);
+			free(orig);
+			return;
+		} else if (strcmp(mode, "overview") == 0 || strcmp(mode, "overview-close") == 0) {
+			if (strcmp(mode, "overview-close") == 0)
+				extras_close(s);
+			else if (!extras_open_overview(s))
+				client_err(c, "workspace overview is disabled");
+			else
+				client_ok(c);
+			free(orig);
+			return;
+		} else if (strcmp(mode, "snap-picker") == 0 || strcmp(mode, "snap-close") == 0) {
+			if (strcmp(mode, "snap-close") == 0)
+				extras_close(s);
+			else if (!extras_open_snap_picker(s))
+				client_err(c, "snap layout picker unavailable");
+			else
+				client_ok(c);
+			free(orig);
+			return;
+		} else if (strcmp(mode, "close") == 0) {
+			extras_close(s);
+		} else {
+			client_err(c, "usage: extras <status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close>");
+			free(orig);
+			return;
+		}
+		client_ok(c);
 	} else if (strcmp(cmd, "workspace") == 0) {
 		int ws = parse_ws(argc > 1 ? argv[1] : NULL);
 		if (ws < 0) {

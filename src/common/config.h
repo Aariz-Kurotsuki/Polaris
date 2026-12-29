@@ -146,6 +146,15 @@ struct pconfig {
 	char accent_color[16];       /* "" = palette accent, else #rrggbb */
 	int menu_radius;             /* 0..24 logical corner radius */
 	int menu_opacity;            /* 30..100 percent menu surface opacity */
+	/* Opt-in desktop extras; all allocate only while in use. */
+	bool alt_tab_previews;       /* screenshot card switcher on Alt/Super+Tab */
+	bool snap_layout_picker;     /* on-screen snap zone picker */
+	bool workspace_overview;     /* workspace grid overview */
+	bool workspace_switcher;     /* bar workspace switcher widget */
+	bool hot_corners;            /* top-left overview, top-right launcher */
+	bool touchpad_gestures;      /* 3-finger swipe workspace/overview */
+	bool session_restore;        /* reopen windows on next login */
+	bool launcher_calculator;    /* inline arithmetic in the launcher */
 };
 
 void pconfig_defaults(struct pconfig *c);

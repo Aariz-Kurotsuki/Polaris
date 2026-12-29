@@ -59,7 +59,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->bar_icon_size = 0;
 	c->bar_spacing = 6;
 	copy_str(c->bar_arrangement, sizeof(c->bar_arrangement),
-		"left:start,showdesk,apps;center:;right:tray,notifications,mesh,clock");
+		"left:start,showdesk,apps;center:workspaces;right:tray,notifications,mesh,clock");
 	c->bar_show_start = true;
 	c->bar_show_showdesk = true;
 	c->bar_show_apps = true;
@@ -139,6 +139,14 @@ void pconfig_defaults(struct pconfig *c) {
 	c->desktop_auto_arrange = true;
 	c->settings_advanced = false;
 	c->window_rules[0] = 0;
+	c->alt_tab_previews = true;
+	c->snap_layout_picker = true;
+	c->workspace_overview = true;
+	c->workspace_switcher = true;
+	c->hot_corners = true;
+	c->touchpad_gestures = true;
+	c->session_restore = true;
+	c->launcher_calculator = true;
 }
 
 bool pconfig_parse_time(const char *spec, int *minutes_out) {
@@ -733,6 +741,22 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->desktop_auto_arrange = parse_bool(value, c->desktop_auto_arrange);
 	} else if (strcmp(key, "settings_advanced") == 0) {
 		c->settings_advanced = parse_bool(value, c->settings_advanced);
+	} else if (strcmp(key, "alt_tab_previews") == 0) {
+		c->alt_tab_previews = parse_bool(value, c->alt_tab_previews);
+	} else if (strcmp(key, "snap_layout_picker") == 0) {
+		c->snap_layout_picker = parse_bool(value, c->snap_layout_picker);
+	} else if (strcmp(key, "workspace_overview") == 0) {
+		c->workspace_overview = parse_bool(value, c->workspace_overview);
+	} else if (strcmp(key, "workspace_switcher") == 0) {
+		c->workspace_switcher = parse_bool(value, c->workspace_switcher);
+	} else if (strcmp(key, "hot_corners") == 0) {
+		c->hot_corners = parse_bool(value, c->hot_corners);
+	} else if (strcmp(key, "touchpad_gestures") == 0) {
+		c->touchpad_gestures = parse_bool(value, c->touchpad_gestures);
+	} else if (strcmp(key, "session_restore") == 0) {
+		c->session_restore = parse_bool(value, c->session_restore);
+	} else if (strcmp(key, "launcher_calculator") == 0) {
+		c->launcher_calculator = parse_bool(value, c->launcher_calculator);
 	} else if (strcmp(key, "window_rules") == 0) {
 		if (*value && !single_line_command(value, c->window_rules, sizeof(c->window_rules))) {
 			LOG_WARN("config: invalid window_rules (single line under %zu chars)",
@@ -885,6 +909,14 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "desktop_icon_size") == 0) snprintf(out, cap, "%d", c->desktop_icon_size);
 	else if (strcmp(key, "desktop_auto_arrange") == 0) copy_str(out, cap, c->desktop_auto_arrange ? "on" : "off");
 	else if (strcmp(key, "settings_advanced") == 0) copy_str(out, cap, c->settings_advanced ? "on" : "off");
+	else if (strcmp(key, "alt_tab_previews") == 0) copy_str(out, cap, c->alt_tab_previews ? "on" : "off");
+	else if (strcmp(key, "snap_layout_picker") == 0) copy_str(out, cap, c->snap_layout_picker ? "on" : "off");
+	else if (strcmp(key, "workspace_overview") == 0) copy_str(out, cap, c->workspace_overview ? "on" : "off");
+	else if (strcmp(key, "workspace_switcher") == 0) copy_str(out, cap, c->workspace_switcher ? "on" : "off");
+	else if (strcmp(key, "hot_corners") == 0) copy_str(out, cap, c->hot_corners ? "on" : "off");
+	else if (strcmp(key, "touchpad_gestures") == 0) copy_str(out, cap, c->touchpad_gestures ? "on" : "off");
+	else if (strcmp(key, "session_restore") == 0) copy_str(out, cap, c->session_restore ? "on" : "off");
+	else if (strcmp(key, "launcher_calculator") == 0) copy_str(out, cap, c->launcher_calculator ? "on" : "off");
 	else if (strcmp(key, "window_rules") == 0) copy_str(out, cap, c->window_rules);
 	else return false;
 	return true;

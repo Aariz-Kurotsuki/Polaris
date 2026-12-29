@@ -173,6 +173,7 @@ void server_reload(struct polaris_server *s) {
 	server_sync_bars(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
+	extras_reload(s);
 	server_publish_appearance(s);
 	if (s->confirm.active)
 		confirm_redraw(s);

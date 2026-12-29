@@ -1032,6 +1032,8 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 		s->wallpaper_picker_pid = 0;
 	if (s->panel_prev_focus == t)
 		s->panel_prev_focus = NULL;
+	if (t->server)
+		extras_session_save(t->server);
 	free(t);
 }
 
@@ -1102,6 +1104,7 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	if (t->workspace == s->current_workspace)
 		wm_arrange(s);
 	server_notify_changed(s);
+	extras_session_unmap(t);
 }
 
 /* ------------------------------------------------------------------ listeners */
@@ -1705,6 +1708,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	wm_update_visibility(s);
 	foreign_toplevel_map(t);
 	server_notify_changed(s);
+	extras_session_map(t);
 }
 
 static void issue_initial_configure(struct polaris_toplevel *t) {
@@ -2312,6 +2316,7 @@ void wm_workspace_switch(struct polaris_server *s, int ws) {
 	}
 	LOG_INFO("workspace %d", ws + 1);
 	server_notify_changed(s);
+	extras_session_save(s);
 }
 
 void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws) {
@@ -2364,6 +2369,7 @@ void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws) {
 		wm_apply_geometry(t);
 	foreign_toplevel_sync(t);
 	server_notify_changed(s);
+	extras_session_save(s);
 }
 
 void wm_toggle_tiling(struct polaris_server *s) {

@@ -40,6 +40,7 @@
 #include "glass.h"
 #include "mesh.h"
 #include "fx.h"
+#include "extras.h"
 
 #define POLARIS_WORKSPACES 9
 #define POLARIS_TITLE_BASE_H 24
@@ -304,6 +305,55 @@ struct screenshot_area {
 	struct wlr_scene_buffer *buffer;
 };
 
+/* Optional desktop extras. The overlay buffer, screenshot pixels and pending
+ * session list are allocated only while needed; see extras.c. */
+#define EXTRAS_MAX_CARDS 32
+#define EXTRAS_MAX_ZONES 8
+#define EXTRAS_MAX_PENDING 32
+enum extras_mode {
+	EXTRAS_MODE_NONE = 0,
+	EXTRAS_MODE_ALT_TAB,
+	EXTRAS_MODE_OVERVIEW,
+	EXTRAS_MODE_SNAP,
+};
+struct extras_zone {
+	struct wlr_box rect;
+	int snap;
+};
+struct extras_session_entry {
+	int workspace;
+	char app_id[160];
+	bool floating;
+	bool maximized;
+	struct wlr_box geom;
+};
+struct polaris_extras {
+	bool active;
+	int mode;
+	int selected;
+	int hover;
+	int hover_zone;
+	int count;
+	struct polaris_toplevel *cards[EXTRAS_MAX_CARDS];
+	struct wlr_box card_rects[EXTRAS_MAX_CARDS];
+	struct wlr_box overview_rects[POLARIS_WORKSPACES];
+	struct extras_zone snap_zones[EXTRAS_MAX_ZONES];
+	int snap_zone_count;
+	struct wlr_scene_buffer *buffer;
+	unsigned char *shot;
+	int shot_w, shot_h;
+	size_t shot_stride;
+	bool shot_xrgb;
+	struct wlr_box output_box;
+	int hot_corner;
+	bool swipe_active;
+	uint32_t swipe_fingers;
+	double swipe_dx, swipe_dy;
+	struct extras_session_entry pending[EXTRAS_MAX_PENDING];
+	int pending_count;
+	bool session_sealed;
+};
+
 /* Compositor-owned centred "Keep these display changes?" prompt. Display edits
  * are applied by the compositor and automatically reverted unless the user
  * confirms with Keep, Enter or a button click before the countdown ends. */
@@ -395,6 +445,10 @@ struct polaris_pointer {
 	struct polaris_server *server;
 	struct wlr_input_device *dev;
 	struct wl_listener destroy;
+	struct wl_listener swipe_begin;
+	struct wl_listener swipe_update;
+	struct wl_listener swipe_end;
+	bool swipe_attached;
 };
 
 #define POLARIS_MAX_BARS 8
@@ -610,6 +664,9 @@ struct polaris_server {
 
 	/* Interactive area screenshot selection overlay. */
 	struct screenshot_area area;
+
+	/* Opt-in desktop extras (Alt+Tab previews, overview, snap picker, gestures). */
+	struct polaris_extras extras;
 
 	/* Scale/display confirmation prompt (compositor-owned, modal). */
 	struct display_confirm confirm;

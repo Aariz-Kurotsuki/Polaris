@@ -234,6 +234,12 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	}
 	double lx = s->cursor->x;
 	double ly = s->cursor->y;
+	if (extras_overlay_active(s)) {
+		extras_pointer_motion(s, lx, ly);
+		wlr_seat_pointer_notify_clear_focus(s->seat);
+		server_cursor_update(s);
+		return;
+	}
 	wm_bar_autohide_motion(s, lx, ly);
 	if (confirm_pointer_motion(s, lx, ly)) {
 		wlr_seat_pointer_notify_clear_focus(s->seat);
@@ -248,6 +254,13 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	}
 	if (wm_menu_is_open(s)) {
 		wm_menu_pointer_motion(s, lx, ly);
+		server_cursor_update(s);
+		return;
+	}
+	extras_hot_corner_motion(s, lx, ly);
+	if (extras_overlay_active(s)) {
+		extras_pointer_motion(s, lx, ly);
+		wlr_seat_pointer_notify_clear_focus(s->seat);
 		server_cursor_update(s);
 		return;
 	}
@@ -370,6 +383,11 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 		return;
 	if (screenshot_area_active(s)) {
 		screenshot_area_pointer_button(s, ev->button,
+			ev->state == WL_POINTER_BUTTON_STATE_PRESSED);
+		return;
+	}
+	if (extras_overlay_active(s)) {
+		extras_pointer_button(s, clx, cly, ev->button,
 			ev->state == WL_POINTER_BUTTON_STATE_PRESSED);
 		return;
 	}
@@ -538,15 +556,18 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 
 enum bind_action {
 	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
-	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_KEYBOARD_LAYOUT, BA_COUNT
+	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_KEYBOARD_LAYOUT,
+	BA_OVERVIEW, BA_SNAP_PICKER, BA_COUNT
 };
 
 static const char *const bind_action_names[BA_COUNT] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
-	"screenshot", "screenshot-area", "clipboard", "keyboard-layout"
+	"screenshot", "screenshot-area", "clipboard", "keyboard-layout",
+	"overview", "snap-picker"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space"
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space",
+	"o", "p"
 };
 
 static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
@@ -661,6 +682,18 @@ static bool run_binding(struct polaris_server *s, int act) {
 	}
 	case BA_KEYBOARD_LAYOUT:
 		server_keyboard_layout_next(s);
+		return true;
+	case BA_OVERVIEW:
+		if (s->extras.active && s->extras.mode == EXTRAS_MODE_OVERVIEW)
+			extras_close(s);
+		else
+			extras_open_overview(s);
+		return true;
+	case BA_SNAP_PICKER:
+		if (s->extras.active && s->extras.mode == EXTRAS_MODE_SNAP)
+			extras_close(s);
+		else
+			extras_open_snap_picker(s);
 		return true;
 	default:
 		return false;
@@ -793,6 +826,18 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			wm_menu_key(s, (uint32_t)sym);
 			consumed_add(s, ev->keycode);
 		}
+		return;
+	}
+
+	if (extras_overlay_active(s)) {
+		if (extras_handle_key(s, (uint32_t)sym, pressed) && pressed)
+			consumed_add(s, ev->keycode);
+		return;
+	}
+	if (pressed && (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) &&
+			alt_active(kb) && s->config.alt_tab_previews && !ctrl_active(kb)) {
+		extras_open_alt_tab(s, sym == XKB_KEY_ISO_Left_Tab || server_shift_active(kb));
+		consumed_add(s, ev->keycode);
 		return;
 	}
 
@@ -1032,10 +1077,36 @@ void server_apply_pointer_config(struct polaris_server *s) {
 	}
 }
 
+static void pointer_swipe_begin(struct wl_listener *listener, void *data) {
+	struct polaris_pointer *pp = wl_container_of(listener, pp, swipe_begin);
+	struct wlr_pointer_swipe_begin_event *ev = data;
+	if (pp && pp->server && ev)
+		extras_swipe_begin(pp->server, ev->fingers);
+}
+
+static void pointer_swipe_update(struct wl_listener *listener, void *data) {
+	struct polaris_pointer *pp = wl_container_of(listener, pp, swipe_update);
+	struct wlr_pointer_swipe_update_event *ev = data;
+	if (pp && pp->server && ev)
+		extras_swipe_update(pp->server, ev->dx, ev->dy);
+}
+
+static void pointer_swipe_end(struct wl_listener *listener, void *data) {
+	struct polaris_pointer *pp = wl_container_of(listener, pp, swipe_end);
+	struct wlr_pointer_swipe_end_event *ev = data;
+	if (pp && pp->server && ev)
+		extras_swipe_end(pp->server, ev->cancelled);
+}
+
 static void pointer_destroy(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_pointer *pp = wl_container_of(listener, pp, destroy);
 	wl_list_remove(&pp->destroy.link);
+	if (pp->swipe_attached) {
+		wl_list_remove(&pp->swipe_begin.link);
+		wl_list_remove(&pp->swipe_update.link);
+		wl_list_remove(&pp->swipe_end.link);
+	}
 	wl_list_remove(&pp->link);
 	free(pp);
 }
@@ -1080,6 +1151,15 @@ static void attach_input_device(struct polaris_server *s, struct wlr_input_devic
 			pp->dev = dev;
 			pp->destroy.notify = pointer_destroy;
 			wl_signal_add(&dev->events.destroy, &pp->destroy);
+			if (ptr) {
+				pp->swipe_begin.notify = pointer_swipe_begin;
+				wl_signal_add(&ptr->events.swipe_begin, &pp->swipe_begin);
+				pp->swipe_update.notify = pointer_swipe_update;
+				wl_signal_add(&ptr->events.swipe_update, &pp->swipe_update);
+				pp->swipe_end.notify = pointer_swipe_end;
+				wl_signal_add(&ptr->events.swipe_end, &pp->swipe_end);
+				pp->swipe_attached = true;
+			}
 			wl_list_insert(&s->pointers, &pp->link);
 		}
 		apply_pointer_dev(s, dev);

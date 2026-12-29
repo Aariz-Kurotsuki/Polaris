@@ -434,6 +434,7 @@ int main(int argc, char **argv) {
 		LOG_WARN("wlr_subcompositor_create failed");
 	server_xdg_init(s);
 	server_input_init(s);
+	extras_init(s);
 	server_xwayland_init(s);
 
 	s->decoration_mgr = wlr_xdg_decoration_manager_v1_create(s->display);
@@ -512,6 +513,7 @@ int main(int argc, char **argv) {
 	if (!s->no_desktop)
 		server_start_desktop(s);
 	server_startup_apps(s);
+	extras_session_restore(s);
 	/* Heavy startup work (wallpaper decode, D-Bus services, portal query) is
 	 * deferred a moment so the first frames and the bar go up immediately. */
 	s->startup_timer = wl_event_loop_add_timer(s->loop, startup_deferred_cb, s);
@@ -541,6 +543,7 @@ int main(int argc, char **argv) {
 			break;
 	}
 	LOG_INFO("Polaris exiting");
+	extras_fini(s);
 	server_stop_bar(s);
 	server_stop_desktop(s);
 	server_look_fini(s);
@@ -584,6 +587,11 @@ int main(int argc, char **argv) {
 	while (!wl_list_empty(&s->pointers)) {
 		struct polaris_pointer *pp = wl_container_of(s->pointers.next, pp, link);
 		wl_list_remove(&pp->destroy.link);
+		if (pp->swipe_attached) {
+			wl_list_remove(&pp->swipe_begin.link);
+			wl_list_remove(&pp->swipe_update.link);
+			wl_list_remove(&pp->swipe_end.link);
+		}
 		wl_list_remove(&pp->link);
 		free(pp);
 	}

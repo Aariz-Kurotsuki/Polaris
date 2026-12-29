@@ -25,7 +25,7 @@
 #include <xkbcommon/xkbcommon-compose.h>
 
 #define S_MAX_PELLETS 10
-#define S_MAX_BINDS 12
+#define S_MAX_BINDS 14
 #define S_MAX_RESULTS 48
 #define S_MAX_VROWS 64
 #define S_SEARCH_LEN 96
@@ -54,8 +54,8 @@ struct spage {
 
 enum page_id {
 	PG_DESKTOP = 0, PG_BAR, PG_WINDOWS, PG_TILING, PG_RULES, PG_APPEARANCE,
-	PG_DISPLAY, PG_INPUT, PG_KEYBINDS, PG_APPS, PG_SERVICES, PG_NIGHT, PG_SYSTEM,
-	PG_COUNT
+	PG_DISPLAY, PG_INPUT, PG_KEYBINDS, PG_APPS, PG_SERVICES, PG_EXTRAS,
+	PG_NIGHT, PG_SYSTEM, PG_COUNT
 };
 
 static const char *const enum_barpos[] = { "bottom", "top", "left", "right" };
@@ -187,6 +187,8 @@ static const struct srow rows_keybinds[] = {
 	{ "Screenshot area", "screenshot-area", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Clipboard history", "clipboard", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Next keyboard layout", "keyboard-layout", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Workspace overview", "overview", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Snap layout picker", "snap-picker", K_KEYBIND, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_apps[] = {
 	{ "Pinned apps (CSV ids)", "pinned", K_TEXT, 0, 0, 0, NULL, 0 },
@@ -230,6 +232,17 @@ static const struct srow rows_system[] = {
 	{ "Power off", "poweroff", K_POWER, 0, 0, 0, NULL, 0 },
 };
 
+static const struct srow rows_extras[] = {
+	{ "Alt+Tab window previews", "alt_tab_previews", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Snap layout picker", "snap_layout_picker", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Workspace overview", "workspace_overview", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Bar workspace switcher", "workspace_switcher", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Hot corners", "hot_corners", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Touchpad gestures", "touchpad_gestures", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Restore session on login", "session_restore", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Calculator in launcher", "launcher_calculator", K_BOOL, 0, 0, 0, NULL, 0 },
+};
+
 #define S_NROWS(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static const struct spage pages[PG_COUNT] = {
@@ -258,6 +271,9 @@ static const struct spage pages[PG_COUNT] = {
 		rows_apps, S_NROWS(rows_apps) },
 	[PG_SERVICES] = { "Services", "Notifications", "Notifications, volume/brightness OSD, clipboard history and screenshots",
 		rows_services, S_NROWS(rows_services) },
+	[PG_EXTRAS] = { "Extras", NULL,
+		"Optional helpers; each costs nothing while closed",
+		rows_extras, S_NROWS(rows_extras) },
 	[PG_NIGHT] = { "Night light", "night-light", "Warm screen colour, manually or on a schedule",
 		rows_night, S_NROWS(rows_night) },
 	[PG_SYSTEM] = { "System", NULL, "Idle, lid and power actions",
@@ -266,10 +282,12 @@ static const struct spage pages[PG_COUNT] = {
 
 static const char *const bind_actions[S_MAX_BINDS] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
-	"screenshot", "screenshot-area", "clipboard", "keyboard-layout", NULL
+	"screenshot", "screenshot-area", "clipboard", "keyboard-layout",
+	"overview", "snap-picker", NULL
 };
 static const char *const bind_defaults[S_MAX_BINDS] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space", NULL
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space",
+	"o", "p", NULL
 };
 
 /* Desktop layout presets; each one is a bundle of existing config keys. */
@@ -286,9 +304,9 @@ struct layout_preset {
 
 static const struct layout_preset presets[S_NPRESETS] = {
 	{ "Nova", "bottom", "center", 45, 6, false, true,
-	  "left:start,showdesk,apps;center:;right:tray,notifications,mesh,clock" },
+	  "left:start,showdesk,apps;center:workspaces;right:tray,notifications,mesh,clock" },
 	{ "Orbit", "top", "center", 34, 8, true, false,
-	  "left:start,showdesk;center:apps;right:tray,notifications,mesh,clock" },
+	  "left:start,showdesk;center:apps,workspaces;right:tray,notifications,mesh,clock" },
 };
 
 struct sresult {
@@ -3431,8 +3449,9 @@ static const struct pui_callbacks settings_callbacks = {
 
 static void usage(void) {
 	printf("Usage: polaris-settings [options]\n"
-		"  --section NAME   open Desktop|Rules|Personalization|Display|Input|Keybinds|Apps|"
-		"Services|Night light|System (Rules is Window rules; Appearance is Personalization)\n"
+		"  --section NAME   open Desktop|Bar|Windows|Tiled windows|Rules|Personalization|"
+		"Display|Input|Keybinds|Apps|Services|Extras|Night light|System\n"
+		"                   (Rules is Window rules; Appearance is Personalization)\n"
 		"  --print          print current config values and exit\n"
 		"  --version        print version\n"
 		"  --help           show this help\n");

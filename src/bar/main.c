@@ -32,6 +32,7 @@
 #define BAR_IPC_BUF 32768
 #define BAR_MAX_HITS 320
 #define BAR_MAX_TRAY 3
+#define BAR_WORKSPACES 9
 #define HOVER_ANIM_MS 115
 #define BAR_PI 3.14159265358979323846
 
@@ -70,6 +71,7 @@ enum {
 	HIT_TRAY,
 	HIT_NOTIF,
 	HIT_MESH,
+	HIT_WORKSPACES,
 	HIT_SHOWDESK,
 	HIT_EDIT_ITEM,
 	HIT_EDIT_EDGE,
@@ -89,14 +91,15 @@ enum bar_token {
 	TOK_TRAY,
 	TOK_NOTIF,
 	TOK_MESH,
+	TOK_WORKSPACES,
 	TOK_CLOCK,
 	TOK_SPACER,
 	TOK_COUNT,
 };
 
 static const char *const bar_token_names[TOK_COUNT] = {
-	"start", "showdesk", "apps", "tray", "notifications", "mesh", "clock",
-	"spacer"
+	"start", "showdesk", "apps", "tray", "notifications", "mesh",
+	"workspaces", "clock", "spacer"
 };
 
 struct bar_arrangement {
@@ -1052,6 +1055,7 @@ static void arrangement_default(struct bar_arrangement *a) {
 	a->zone[0][a->n[0]++] = TOK_START;
 	a->zone[0][a->n[0]++] = TOK_SHOWDESK;
 	a->zone[0][a->n[0]++] = TOK_APPS;
+	a->zone[1][a->n[1]++] = TOK_WORKSPACES;
 	a->zone[2][a->n[2]++] = TOK_TRAY;
 	a->zone[2][a->n[2]++] = TOK_NOTIF;
 	a->zone[2][a->n[2]++] = TOK_MESH;
@@ -1182,6 +1186,7 @@ static bool bar_token_visible(const struct bar_state *st, int tok) {
 	case TOK_TRAY: return tray_any_visible(st);
 	case TOK_NOTIF: return st->config.bar_show_notifications;
 	case TOK_MESH: return st->config.bar_show_mesh;
+	case TOK_WORKSPACES: return st->config.workspace_switcher;
 	case TOK_CLOCK: return st->config.bar_show_clock;
 	case TOK_SPACER: return true;
 	default: return false;
@@ -1213,7 +1218,8 @@ static int hit_at(struct bar_state *st, double x, double y) {
 static const struct bar_hit *find_hit(const struct bar_state *st, int type, int index) {
 	for (int i = 0; i < st->nhits; i++) {
 		const struct bar_hit *h = &st->hits[i];
-		bool indexed = type == HIT_APP || type == HIT_TRAY;
+		bool indexed = type == HIT_APP || type == HIT_TRAY ||
+			type == HIT_WORKSPACES;
 		if (h->type == type && (!indexed || h->index == index))
 			return h;
 	}
@@ -1931,8 +1937,9 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 		const struct bar_hit *h = NULL;
 		if (st->hover_type == HIT_APP)
 			h = find_hit(st, HIT_APP, st->hover_index);
-		else if (st->hover_type == HIT_TRAY)
-			h = find_hit(st, HIT_TRAY, st->hover_index);
+		else if (st->hover_type == HIT_TRAY ||
+				st->hover_type == HIT_WORKSPACES)
+			h = find_hit(st, st->hover_type, st->hover_index);
 		else
 			h = find_hit(st, st->hover_type, 0);
 		const char *text = NULL;
@@ -1949,6 +1956,10 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 			case HIT_TRAY: text = "Quick settings"; break;
 			case HIT_NOTIF: text = "Notifications"; break;
 			case HIT_MESH: text = mesh_tip_text(st, meshbuf, sizeof(meshbuf)); break;
+			case HIT_WORKSPACES:
+				snprintf(tbuf, sizeof(tbuf), "Workspace %d", h->index + 1);
+				text = tbuf;
+				break;
 			case HIT_SHOWDESK: text = "Show desktop"; break;
 			default: break;
 			}
@@ -2027,7 +2038,8 @@ static double ease_out_cubic(double t) {
 static bool hover_key_match(int type, int index, int want_type, int want_index) {
 	if (type != want_type)
 		return false;
-	if (want_type == HIT_APP || want_type == HIT_TRAY)
+	if (want_type == HIT_APP || want_type == HIT_TRAY ||
+			want_type == HIT_WORKSPACES)
 		return index == want_index;
 	return true;
 }
@@ -2607,6 +2619,8 @@ static double bar_token_measure(struct bar_draw *d, int tok) {
 	}
 	case TOK_MESH:
 		return bar_tray_w(d);
+	case TOK_WORKSPACES:
+		return BAR_WORKSPACES * fmax(13.0 * d->sc, 11.0) + 10.0 * d->sc;
 	case TOK_CLOCK:
 		return bar_clock_w(d);
 	case TOK_SPACER:
@@ -2746,6 +2760,58 @@ static void bar_draw_apps(struct bar_draw *d, double x, double limit) {
 		add_hit(st, bx, d->strip_top, bw, d->bar_h, HIT_APP, i);
 		ax += bw;
 	}
+}
+
+static bool ws_occupied(const struct bar_state *st, int ws) {
+	for (int i = 0; i < st->nwindows; i++)
+		if (st->windows[i].ws == ws)
+			return true;
+	return false;
+}
+
+static double bar_workspaces_w(const struct bar_draw *d) {
+	return BAR_WORKSPACES * fmax(13.0 * d->sc, 11.0) + 10.0 * d->sc;
+}
+
+static double bar_draw_workspaces(struct bar_draw *d, double x, double limit) {
+	struct bar_state *st = d->st;
+	cairo_t *cr = d->cr;
+	double sc = d->sc;
+	double w = bar_workspaces_w(d);
+	if (w > limit - x)
+		return 0;
+	double y = d->strip_top;
+	double h = d->bar_h;
+	double pad = 5.0 * sc;
+	double cell = (w - 2.0 * pad) / (double)BAR_WORKSPACES;
+	double py = d->btn_y, ph = d->btn_h;
+	double sr, sg, sb, sa;
+	ptheme_rgba(st->theme.selection, &sr, &sg, &sb, &sa);
+	cairo_set_source_rgba(cr, sr, sg, sb, sa * 0.55);
+	pui_rrect(cr, x, py, w, ph, d->pill_r);
+	cairo_fill(cr);
+	for (int i = 0; i < BAR_WORKSPACES; i++) {
+		double cx0 = x + pad + i * cell;
+		double cx = cx0 + cell / 2.0;
+		double cy = d->cy;
+		bool active = i == st->ws;
+		bool occ = ws_occupied(st, i);
+		double ha = active ? 0.0 : hover_alpha(st, HIT_WORKSPACES, i, d->now);
+		if (ha > 0.001)
+			paint_hover_pill(cr, st->theme.fg, cx0 + 1.0 * sc,
+				py + 3.0 * sc, cell - 2.0 * sc, ph - 6.0 * sc,
+				fmax(2.0, (ph - 6.0 * sc) * 0.4), ha, sc);
+		double r = active ? fmax(3.4 * sc, 3.0) : fmax(2.2 * sc, 2.0);
+		uint32_t col = active ? st->theme.accent
+			: mix_color(st->theme.fg_dim, st->theme.fg, ha);
+		double alpha = active ? 1.0 : (occ ? 0.95 : 0.55);
+		set_rgba_alpha(cr, col, alpha);
+		cairo_new_sub_path(cr);
+		cairo_arc(cr, cx, cy, r, 0.0, 2.0 * BAR_PI);
+		cairo_fill(cr);
+		add_hit(st, cx0, y, cell, h, HIT_WORKSPACES, i);
+	}
+	return w;
 }
 
 static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double limit) {
@@ -2925,6 +2991,8 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		add_hit(st, x, y, tw, h, HIT_MESH, 0);
 		return tw;
 	}
+	case TOK_WORKSPACES:
+		return bar_draw_workspaces(d, x, limit);
 	case TOK_CLOCK: {
 		double w = bar_clock_w(d);
 		if (w > avail)
@@ -3102,6 +3170,7 @@ static const char *bar_token_label(int tok) {
 	case TOK_TRAY: return "Tray";
 	case TOK_NOTIF: return "Notify";
 	case TOK_MESH: return "Mesh";
+	case TOK_WORKSPACES: return "Workspaces";
 	case TOK_CLOCK: return "Clock";
 	case TOK_SPACER: return "Spacer";
 	default: return "?";
@@ -3115,6 +3184,7 @@ static const char *bar_token_show_key(int tok) {
 	case TOK_APPS: return "bar_show_apps";
 	case TOK_NOTIF: return "bar_show_notifications";
 	case TOK_MESH: return "bar_show_mesh";
+	case TOK_WORKSPACES: return "workspace_switcher";
 	case TOK_CLOCK: return "bar_show_clock";
 	default: return NULL;
 	}
@@ -3634,6 +3704,19 @@ static void draw_edit_bar(struct bar_draw *d) {
 					cairo_stroke(cr);
 					break;
 				}
+				case TOK_WORKSPACES: {
+					double step = cw2 * 0.16;
+					double r = fmax(1.0 * sc, cw2 * 0.045);
+					set_rgba_alpha(cr, icol, alpha);
+					for (int k = 0; k < 9; k++) {
+						int gx = k % 3, gy = k / 3;
+						cairo_new_sub_path(cr);
+						cairo_arc(cr, mcx + (gx - 1) * step * 1.7,
+							mcy + (gy - 1) * step * 1.7, r, 0.0, 2.0 * BAR_PI);
+						cairo_fill(cr);
+					}
+					break;
+				}
 				case TOK_CLOCK: {
 					double r = cw2 * 0.28;
 					set_rgba_alpha(cr, icol, alpha);
@@ -3854,6 +3937,39 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					add_hit(st, bx, y, bw, bw, HIT_APP, k);
 					y += bw + 3.0 * sc;
 				}
+				continue;
+			}
+			if (tok == TOK_WORKSPACES) {
+				if (y + bw > d->content_b + 0.5)
+					break;
+				double sr, sg, sb, sa;
+				ptheme_rgba(st->theme.selection, &sr, &sg, &sb, &sa);
+				cairo_set_source_rgba(cr, sr, sg, sb, sa * 0.55);
+				pui_rrect(cr, bx, y, bw, bw, fmin(7.0 * sc, bw * 0.3));
+				cairo_fill(cr);
+				double cell = bw / 3.0;
+				for (int k = 0; k < BAR_WORKSPACES; k++) {
+					int gx = k % 3, gy = k / 3;
+					double cx0 = bx + gx * cell;
+					double cy0 = y + gy * cell;
+					bool active = k == st->ws;
+					bool occ = ws_occupied(st, k);
+					double ha = active ? 0.0 : hover_alpha(st, HIT_WORKSPACES, k, d->now);
+					if (ha > 0.001)
+						paint_hover_pill(cr, st->theme.fg, cx0 + 1.0 * sc,
+							cy0 + 1.0 * sc, cell - 2.0 * sc, cell - 2.0 * sc,
+							fmax(2.0, cell * 0.3), ha, sc);
+					double r = active ? fmax(2.8 * sc, 2.2) : fmax(1.8 * sc, 1.5);
+					uint32_t col = active ? st->theme.accent
+						: mix_color(st->theme.fg_dim, st->theme.fg, ha);
+					set_rgba_alpha(cr, col, active ? 1.0 : (occ ? 0.95 : 0.55));
+					cairo_new_sub_path(cr);
+					cairo_arc(cr, cx0 + cell / 2.0, cy0 + cell / 2.0, r,
+						0.0, 2.0 * BAR_PI);
+					cairo_fill(cr);
+					add_hit(st, cx0, cy0, cell, cell, HIT_WORKSPACES, k);
+				}
+				y += bw + gap;
 				continue;
 			}
 			double th = bw;
@@ -4110,8 +4226,9 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 		const struct bar_hit *h = NULL;
 		if (st->hover_type == HIT_APP)
 			h = find_hit(st, HIT_APP, st->hover_index);
-		else if (st->hover_type == HIT_TRAY)
-			h = find_hit(st, HIT_TRAY, st->hover_index);
+		else if (st->hover_type == HIT_TRAY ||
+				st->hover_type == HIT_WORKSPACES)
+			h = find_hit(st, st->hover_type, st->hover_index);
 		else
 			h = find_hit(st, st->hover_type, 0);
 		const char *text = NULL;
@@ -4133,6 +4250,10 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 				break;
 			case HIT_NOTIF: text = "Notifications"; break;
 			case HIT_MESH: text = mesh_tip_text(st, meshbuf, sizeof(meshbuf)); break;
+			case HIT_WORKSPACES:
+				snprintf(tbuf, sizeof(tbuf), "Workspace %d", h->index + 1);
+				text = tbuf;
+				break;
 			case HIT_SHOWDESK: text = "Show desktop"; break;
 			default: break;
 			}
@@ -4437,6 +4558,10 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 	case HIT_NOTIF: bar_ipc_cmd("panel quicksettings"); break;
 	case HIT_MESH: bar_ipc_cmd("menu-tray"); break;
 	case HIT_SHOWDESK: bar_ipc_cmd("showdesktop"); break;
+	case HIT_WORKSPACES:
+		if (h->index >= 0 && h->index < BAR_WORKSPACES)
+			bar_ipc_cmd_fmt("workspace %d", h->index + 1);
+		break;
 	default: break;
 	}
 }

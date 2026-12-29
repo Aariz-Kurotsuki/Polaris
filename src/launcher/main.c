@@ -6,6 +6,7 @@
 #include "desktop.h"
 #include "ipc.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -69,6 +70,11 @@ struct launcher_state {
 	int vis_rows;
 
 	char message[160];
+
+	/* Inline calculator result for the current arithmetic query. */
+	char calc_result[64];
+	bool calc_valid;
+	double calc_x, calc_y, calc_w, calc_h;
 
 	/* Config file path plus the stat signature of the last load, so the
 	 * configure handler only re-reads config/theme when the file changed. */
@@ -152,7 +158,199 @@ static void id_display(const char *id, char *out, size_t cap) {
 	out[n] = 0;
 }
 
+/* ------------------------------------------------------------------ calculator */
+
+struct calc_parser {
+	const char *p;
+	bool err;
+};
+
+static void calc_skip(struct calc_parser *c) {
+	while (*c->p == ' ' || *c->p == '\t')
+		c->p++;
+}
+
+static double calc_expr(struct calc_parser *c);
+
+static double calc_primary(struct calc_parser *c) {
+	calc_skip(c);
+	if (*c->p == '(') {
+		c->p++;
+		double v = calc_expr(c);
+		calc_skip(c);
+		if (*c->p != ')') {
+			c->err = true;
+			return 0.0;
+		}
+		c->p++;
+		return v;
+	}
+	if (!(isdigit((unsigned char)*c->p) || *c->p == '.')) {
+		c->err = true;
+		return 0.0;
+	}
+	char *end = NULL;
+	errno = 0;
+	double v = strtod(c->p, &end);
+	if (end == c->p || !isfinite(v)) {
+		c->err = true;
+		return 0.0;
+	}
+	c->p = end;
+	return v;
+}
+
+static double calc_power(struct calc_parser *c) {
+	calc_skip(c);
+	if (*c->p == '+' || *c->p == '-') {
+		char op = *c->p++;
+		double v = calc_power(c);
+		return op == '-' ? -v : v;
+	}
+	double base = calc_primary(c);
+	calc_skip(c);
+	if (*c->p == '^') {
+		c->p++;
+		double e = calc_power(c);
+		if (c->err) return 0.0;
+		double r = pow(base, e);
+		if (!isfinite(r)) {
+			c->err = true;
+			return 0.0;
+		}
+		return r;
+	}
+	return base;
+}
+
+static double calc_term(struct calc_parser *c) {
+	double v = calc_power(c);
+	while (!c->err) {
+		calc_skip(c);
+		char op = *c->p;
+		if (op != '*' && op != '/' && op != '%')
+			break;
+		c->p++;
+		double r = calc_power(c);
+		if (c->err)
+			break;
+		if ((op == '/' || op == '%') && r == 0.0) {
+			c->err = true;
+			break;
+		}
+		if (op == '*')
+			v *= r;
+		else if (op == '/')
+			v /= r;
+		else
+			v = fmod(v, r);
+		if (!isfinite(v)) {
+			c->err = true;
+			break;
+		}
+	}
+	return v;
+}
+
+static double calc_expr(struct calc_parser *c) {
+	double v = calc_term(c);
+	while (!c->err) {
+		calc_skip(c);
+		char op = *c->p;
+		if (op != '+' && op != '-')
+			break;
+		c->p++;
+		double r = calc_term(c);
+		if (c->err)
+			break;
+		v = op == '+' ? v + r : v - r;
+		if (!isfinite(v)) {
+			c->err = true;
+			break;
+		}
+	}
+	return v;
+}
+
+/* Evaluates a pure arithmetic expression. Returns false for ordinary search
+ * text (no operator), syntax errors, division by zero or non-finite results. */
+static bool calc_try(const char *q, double *out) {
+	if (!q || !*q)
+		return false;
+	bool has_op = false;
+	for (const char *p = q; *p; p++) {
+		char ch = *p;
+		if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' ||
+				ch == '^' || ch == '(')
+			has_op = true;
+		else if (!(isdigit((unsigned char)ch) || ch == '.' || ch == ')' ||
+				ch == ' ' || ch == '\t'))
+			return false;
+	}
+	if (!has_op)
+		return false;
+	struct calc_parser c = { .p = q, .err = false };
+	double v = calc_expr(&c);
+	calc_skip(&c);
+	if (c.err || *c.p != 0 || !isfinite(v))
+		return false;
+	if (fabs(v) < 1e-12)
+		v = 0.0;
+	*out = v;
+	return true;
+}
+
+static void calc_update(struct launcher_state *st) {
+	st->calc_valid = false;
+	st->calc_result[0] = 0;
+	if (!st->config.launcher_calculator)
+		return;
+	double v = 0.0;
+	if (!calc_try(st->query, &v))
+		return;
+	snprintf(st->calc_result, sizeof(st->calc_result), "%.10g", v);
+	st->calc_valid = true;
+}
+
+/* Sends the displayed result to the Wayland clipboard via wl-copy. The child
+ * gets the result on stdin; we never wait for the clipboard owner to exit. */
+static void copy_calc_result(struct pui_app *app, struct launcher_state *st) {
+	if (!st->calc_valid || !st->calc_result[0]) {
+		pui_app_quit(app);
+		return;
+	}
+	int fds[2];
+	if (pipe(fds) == 0) {
+		pid_t pid = fork();
+		if (pid == 0) {
+			dup2(fds[0], STDIN_FILENO);
+			close(fds[0]);
+			close(fds[1]);
+			execlp("wl-copy", "wl-copy", (char *)NULL);
+			_exit(127);
+		}
+		close(fds[0]);
+		if (pid > 0) {
+			const char *s = st->calc_result;
+			size_t len = strlen(s);
+			size_t off = 0;
+			while (off < len) {
+				ssize_t n = write(fds[1], s + off, len - off);
+				if (n < 0) {
+					if (errno == EINTR)
+						continue;
+					break;
+				}
+				off += (size_t)n;
+			}
+		}
+		close(fds[1]);
+	}
+	pui_app_quit(app);
+}
+
 static void refresh_results(struct launcher_state *st, bool reset_selection) {
+	calc_update(st);
 	st->nresults = desktop_search(&st->desktops, st->query, st->results, L_MAX_RESULTS);
 	if (st->nresults < 0)
 		st->nresults = 0;
@@ -400,6 +598,35 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	double y = sy + sh + 10.0 * sc;
 	st->npin_hits = 0;
 	st->npower_hits = 0;
+	st->calc_x = -1;
+	st->calc_y = -1;
+	st->calc_w = 0;
+	st->calc_h = 0;
+	if (st->calc_valid) {
+		double ch = 34.0 * sc;
+		double cw = width - pad * 2.0;
+		pui_rgba(cr, st->theme.selection);
+		pui_rrect(cr, pad, y, cw, ch, 8.0 * sc);
+		cairo_fill(cr);
+		char line[128];
+		snprintf(line, sizeof(line), "= %s", st->calc_result);
+		double line_w = cw - 24.0 * sc;
+		double hint_w = 0.0;
+		if (cw > 280.0 * sc) {
+			hint_w = 92.0 * sc;
+			line_w = cw - 24.0 * sc - hint_w;
+			pui_draw_text(cr, font, sc * 0.82, "Enter copies",
+				pad + cw - 12.0 * sc - hint_w, y, hint_w, ch,
+				st->theme.fg_dim, 2, false);
+		}
+		pui_draw_text(cr, font, sc, line, pad + 12.0 * sc, y, line_w, ch,
+			st->theme.fg, 0, true);
+		st->calc_x = pad;
+		st->calc_y = y;
+		st->calc_w = cw;
+		st->calc_h = ch;
+		y += ch + 8.0 * sc;
+	}
 
 	double foot_h = 26.0 * sc;
 	double foot_y = height - foot_h - 6.0 * sc;
@@ -765,6 +992,10 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 		return;
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
+		if (st->config.launcher_calculator && st->calc_valid) {
+			copy_calc_result(app, st);
+			return;
+		}
 		if (st->selected >= 0 && st->selected < st->nresults) {
 			struct desktop_entry *e = &st->desktops.items[st->results[st->selected]];
 			if (e && e->id)
@@ -841,6 +1072,12 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	struct launcher_state *st = user;
 	if (!pressed || button != BTN_LEFT)
 		return;
+	if (st->config.launcher_calculator && st->calc_valid && st->calc_x >= 0 &&
+			x >= st->calc_x && x < st->calc_x + st->calc_w &&
+			y >= st->calc_y && y < st->calc_y + st->calc_h) {
+		copy_calc_result(app, st);
+		return;
+	}
 	if (st->menu) {
 		int pw = hit_power(st, x, y);
 		if (pw >= 0) {
