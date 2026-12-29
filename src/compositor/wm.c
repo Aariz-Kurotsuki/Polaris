@@ -1773,6 +1773,8 @@ void wm_toplevel_set_floating(struct polaris_toplevel *t, bool floating) {
 void wm_toplevel_move_to(struct polaris_toplevel *t, int x, int y) {
 	if (!t || !t->mapped)
 		return;
+	if (t->geom.x == x && t->geom.y == y)
+		return;
 	t->geom.x = x;
 	t->geom.y = y;
 	if (!t->floating || t->maximized || t->fullscreen || (t->tiled && !t->floating))
