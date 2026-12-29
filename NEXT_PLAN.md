@@ -120,8 +120,8 @@ tests; `POLARIS_TEST_POWER_BLOCK=1` on headless logs power actions instead.
    `window_borders`, `window_animation_ms`, `focus_policy` in compositor/titlebar/input/fx~~
    — DONE (headless verified, committed); (c) ~~wire `desktop_icons`, `desktop_icon_size`,
    `desktop_auto_arrange`~~ — DONE (headless verified, committed); (d) ~~wire `bar_grouping`
-   and `bar_blur`~~ — DONE (headless verified, committed); remaining: wire `bar_autohide`,
-   `bar_per_screen` compositor paths; (e) taskbar
+   and `bar_blur`~~ — DONE (headless verified, committed); `bar_autohide` — DONE (headless
+   verified, committed); remaining: wire `bar_per_screen`; (e) taskbar
    depth/hover polish + notification/OSD appearance keys; (f) profile blur drag CPU and
    optimize without lowering quality; (g) re-inspect screenshots at 0.75/1.0/1.5 across
    layouts and update docs before each commit.

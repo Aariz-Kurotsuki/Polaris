@@ -2224,7 +2224,10 @@ void wm_update_visibility(struct polaris_server *s) {
 		if (!t->frame_tree)
 			continue;
 		bool vis;
-		if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop) {
+		if (t->is_bar) {
+			/* Auto-hidden bar stays hidden across workspace/arrange updates. */
+			vis = t->mapped && !(s->config.bar_autohide && s->bar_hidden);
+		} else if (t->is_launcher || t->is_panel || t->is_desktop) {
 			vis = t->mapped;
 		} else {
 			vis = t->mapped && t->workspace == ws && !t->minimized;
@@ -2471,14 +2474,27 @@ void wm_update_bar(struct polaris_server *s) {
 	if (h > 200)
 		h = 200;
 	bool active = !s->no_bar && (s->bar_toplevel != NULL || s->bar_pid > 0 || s->bar_mapped);
-	int prev = s->bar_height_px;
+	bool autohide = s->config.bar_autohide;
+	if (!autohide) {
+		s->bar_hidden = false;
+	} else if (!s->bar_autohide_was_on) {
+		/* Enabling auto-hide starts with the bar tucked away. */
+		s->bar_hidden = true;
+	}
+	s->bar_autohide_was_on = autohide;
+	int prev_reserve = s->bar_reserve_px;
 	s->bar_height_px = active ? h : 0;
+	/* An auto-hidden bar overlays the screen when revealed and never shrinks
+	 * the work area, so maximized/tiled windows do not reflow on hover. */
+	s->bar_reserve_px = (active && !autohide) ? h : 0;
 	struct polaris_toplevel *bar = s->bar_toplevel;
 	if (bar && bar->mapped) {
 		bar->bar_h = h;
 		wm_apply_geometry(bar);
+		if (bar->frame_tree)
+			wlr_scene_node_set_enabled(&bar->frame_tree->node, !s->bar_hidden);
 	}
-	if (prev != s->bar_height_px) {
+	if (prev_reserve != s->bar_reserve_px) {
 		wm_arrange(s);
 		struct polaris_toplevel *t;
 		wl_list_for_each(t, &s->toplevels, link) {
@@ -2489,6 +2505,68 @@ void wm_update_bar(struct polaris_server *s) {
 	}
 	wm_update_panel(s);
 	wm_update_desktop(s);
+}
+
+/* Auto-hide reveal/hide driven by pointer motion. A hidden bar is revealed when
+ * the pointer enters a thin strip along its screen edge; a revealed bar hides
+ * again once the pointer leaves its box (or its tooltip strip), unless a
+ * compositor menu opened from the bar is still active. */
+void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly) {
+	if (!s || !s->config.bar_autohide)
+		return;
+	struct polaris_toplevel *bar = s->bar_toplevel;
+	if (!bar || !bar->mapped || !bar->frame_tree)
+		return;
+	struct polaris_output *po = server_primary_output(s);
+	if (!po || !po->wlr_output)
+		return;
+	struct wlr_box ob = server_output_box(s, po->wlr_output);
+	if (ob.width <= 0 || ob.height <= 0)
+		return;
+	int h = s->bar_height_px > 0 ? s->bar_height_px : bar->bar_h;
+	if (h < 8)
+		h = 8;
+	double sc = s->config.ui_scale;
+	if (sc < 0.5)
+		sc = 0.5;
+	if (sc > 2.0)
+		sc = 2.0;
+	int strip = (int)lround(3.0 * sc);
+	if (strip < 2)
+		strip = 2;
+	const char *pos = s->config.bar_position;
+	bool in_reveal = false;
+	if (strcmp(pos, "left") == 0)
+		in_reveal = lx >= ob.x && lx < ob.x + strip &&
+			ly >= ob.y && ly < ob.y + ob.height;
+	else if (strcmp(pos, "right") == 0)
+		in_reveal = lx >= ob.x + ob.width - strip && lx < ob.x + ob.width &&
+			ly >= ob.y && ly < ob.y + ob.height;
+	else if (server_bar_is_top(s))
+		in_reveal = ly >= ob.y && ly < ob.y + strip &&
+			lx >= ob.x && lx < ob.x + ob.width;
+	else
+		in_reveal = ly >= ob.y + ob.height - strip && ly < ob.y + ob.height &&
+			lx >= ob.x && lx < ob.x + ob.width;
+	if (s->bar_hidden) {
+		if (in_reveal) {
+			s->bar_hidden = false;
+			wlr_scene_node_set_enabled(&bar->frame_tree->node, true);
+		} else {
+			/* Keep the node in sync if anything re-enabled it. */
+			wlr_scene_node_set_enabled(&bar->frame_tree->node, false);
+		}
+		return;
+	}
+	if (wm_menu_is_open(s))
+		return;
+	struct wlr_box bb = wm_toplevel_box(bar);
+	bool inside = lx >= bb.x && lx < bb.x + bb.width &&
+		ly >= bb.y && ly < bb.y + bb.height;
+	if (!inside) {
+		s->bar_hidden = true;
+		wlr_scene_node_set_enabled(&bar->frame_tree->node, false);
+	}
 }
 
 void wm_update_launcher(struct polaris_server *s) {

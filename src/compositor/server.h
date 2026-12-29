@@ -518,6 +518,11 @@ struct polaris_server {
 	int bar_restarts;
 	bool bar_mapped;
 	bool bar_edit;
+	/* Auto-hide (bar_autohide): bar is tucked offscreen until the pointer
+	 * touches its screen edge; the work area then never reserves bar space. */
+	bool bar_hidden;
+	bool bar_autohide_was_on;
+	int bar_reserve_px;
 	struct polaris_toplevel *bar_toplevel;
 	bool launcher_open;
 	bool launcher_menu;
@@ -793,6 +798,7 @@ void wm_update_visibility(struct polaris_server *s);
 void wm_apply_geometry(struct polaris_toplevel *t);
 void wm_apply_activation(struct polaris_server *s);
 void wm_update_bar(struct polaris_server *s);
+void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly);
 void wm_update_launcher(struct polaris_server *s);
 void wm_update_panel(struct polaris_server *s);
 void wm_update_desktop(struct polaris_server *s);

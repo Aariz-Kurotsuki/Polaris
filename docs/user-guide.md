@@ -247,7 +247,7 @@ Search only matches rows visible in the current mode.
 | Page | What it changes |
 | --- | --- |
 | Desktop | layout cards (Nova, Orbit, Custom) + `tiling`, `gaps`, `desktop_icons`, `desktop_icon_size`, `desktop_auto_arrange` |
-| Bar (alias Taskbar) | `bar_floating`, `bar_position`, `bar_height`, `bar_length`, `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_blur` (backdrop blur in both styles), `bar_autohide`, `bar_icon_size`, `bar_spacing`, `bar_labels`, `bar_grouping` (one taskbar tile per app with a count badge), `bar_per_screen`, `taskbar_style`, `bar_arrangement` and every `bar_show_*` item toggle |
+| Bar (alias Taskbar) | `bar_floating`, `bar_position`, `bar_height`, `bar_length`, `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_blur` (backdrop blur in both styles), `bar_autohide` (tucked away until the pointer touches the bar's screen edge; windows use the full screen), `bar_icon_size`, `bar_spacing`, `bar_labels`, `bar_grouping` (one taskbar tile per app with a count badge), `bar_per_screen`, `taskbar_style`, `bar_arrangement` and every `bar_show_*` item toggle |
 | Windows | `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`, `window_borders`, `window_transparency`, `window_animation_ms`, `focus_policy` |
 | Window rules (alias Rules) | `window_rules` — per-window matching and placement/size/opacity rules |
 | Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations` |

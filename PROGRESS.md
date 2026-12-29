@@ -1795,6 +1795,25 @@
     (`docs/keybinds.md`, `docs/user-guide.md`). **UNVERIFIED:** real DRM/HD 3000
     session and drag feel; desktop and bar key wiring is next.
 
+- **Polaris UI Round 2b — auto-hide bar wired (2026-12-29, headless verified)**:
+  - `bar_autohide = on` hides the bar offscreen (its scene node is disabled so it takes
+    no input) and stops reserving work area, so tiled and maximized windows use the whole
+    output; the bar overlays the screen when revealed. Enabling auto-hide starts hidden.
+  - Pointer motion drives reveal/hide in the compositor (`wm_bar_autohide_motion`): the
+    pointer entering a thin strip along the configured screen edge (bottom, top, left or
+    right, 3 px × `ui_scale`, min 2 px) reveals the bar; moving out of the bar's box hides
+    it again, skipped while a compositor menu is open. The hidden state survives
+    workspace/arrange visibility updates (`wm_update_visibility`).
+  - Verified isolated headless 1280×720 with a `wdrag` window: start hidden, reveal on
+    the bottom edge strip (difference confined to the bar strip x 8..1271, y 679..715),
+    hide again pixel-identical to the hidden frame, reveal/hide cycles identical for top
+    (y 4..42), left (x 6..38) and right (x 1241..1273) edges. Maximize geometry:
+    1280x720 at +0+0 while auto-hide is on (hidden) and 1280x675 when auto-hide is off;
+    hidden state after re-enabling auto-hide matched the previously hidden maximized
+    frame pixel-for-pixel. Screenshot crops inspected for all four edges; no log errors.
+    `make -j1 test` passes. **UNVERIFIED:** real DRM session and multi-output;
+    `bar_per_screen` is next.
+
 - **Polaris UI Round 2a — bar grouping and blur wired (2026-12-29, headless verified)**:
   - `bar_grouping` (default on): unpinned running windows with the same non-empty
     `app_id` now share one taskbar tile. The tile picks the active window (else the

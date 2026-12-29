@@ -35,7 +35,8 @@ struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *ou
 
 struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out) {
 	struct wlr_box box = server_output_box(s, out);
-	int reserve = s ? s->bar_height_px : 0;
+	/* Auto-hidden bars never reserve work area; the bar overlays on reveal. */
+	int reserve = s ? s->bar_reserve_px : 0;
 	if (reserve < 0)
 		reserve = 0;
 	const char *pos = s ? s->config.bar_position : "bottom";

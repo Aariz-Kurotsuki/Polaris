@@ -205,6 +205,7 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	}
 	double lx = s->cursor->x;
 	double ly = s->cursor->y;
+	wm_bar_autohide_motion(s, lx, ly);
 	if (confirm_pointer_motion(s, lx, ly)) {
 		wlr_seat_pointer_notify_clear_focus(s->seat);
 		server_cursor_update(s);
