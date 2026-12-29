@@ -163,6 +163,8 @@ static int menu_fade_cb(void *data) {
 	double t = (double)elapsed / (double)MENU_FADE_MS;
 	if (t >= 1.0) {
 		wlr_scene_buffer_set_opacity(m->buffer, 1.0f);
+		fx_blur_alpha(m->blur, 1.0f);
+		fx_shadow_alpha(m->shadow, 1.0f);
 		wl_event_source_timer_update(m->fade_timer, 0);
 		return 0;
 	}
@@ -171,6 +173,8 @@ static int menu_fade_cb(void *data) {
 	/* Ease-out quadratic: quick, calm settle. */
 	double ease = 1.0 - (1.0 - t) * (1.0 - t);
 	wlr_scene_buffer_set_opacity(m->buffer, (float)ease);
+	fx_blur_alpha(m->blur, (float)ease);
+	fx_shadow_alpha(m->shadow, (float)ease);
 	wl_event_source_timer_update(m->fade_timer, 16);
 	return 0;
 }
@@ -280,10 +284,25 @@ static void menu_draw(struct polaris_server *s) {
 	wlr_scene_buffer_set_buffer(node, &sb->base);
 	wlr_buffer_drop(&sb->base);
 	wlr_scene_buffer_set_dest_size(node, w, h);
-	wlr_scene_node_set_position(&node->node, (int)lround(m->x), (int)lround(m->y));
+	int px = (int)lround(m->x);
+	int py = (int)lround(m->y);
+	wlr_scene_node_set_position(&node->node, px, py);
 	wlr_scene_node_set_enabled(&node->node, true);
 	m->width = w;
 	m->height = h;
+	if (m->shadow) {
+		int radius = (int)lround(9.0 * sc);
+		fx_shadow_sync(m->shadow, px, py, w, h, radius, 0.0f);
+		wlr_scene_node_set_enabled(&m->shadow->node, true);
+		fx_shadow_alpha(m->shadow, 1.0f);
+	}
+	if (m->blur) {
+		fx_blur_sync(m->blur, px, py, w, h, 0);
+		bool on = s->config.glass;
+		wlr_scene_node_set_enabled(&m->blur->node, on);
+		fx_blur_alpha(m->blur, 1.0f);
+	}
+	fx_raise(m->shadow, s->config.glass ? m->blur : NULL, node);
 }
 
 static int menu_item_at(struct polaris_server *s, double lx, double ly) {
@@ -326,6 +345,14 @@ void wm_menu_close(struct polaris_server *s) {
 		wlr_scene_node_set_enabled(&s->menu.buffer->node, false);
 		wlr_scene_buffer_set_buffer(s->menu.buffer, NULL);
 	}
+	if (s->menu.shadow)
+		wlr_scene_node_set_enabled(&s->menu.shadow->node, false);
+	if (s->menu.blur)
+		wlr_scene_node_set_enabled(&s->menu.blur->node, false);
+	if (s->menu.fade_timer) {
+		fx_blur_alpha(s->menu.blur, 1.0f);
+		fx_shadow_alpha(s->menu.shadow, 1.0f);
+	}
 }
 
 void wm_menu_fini(struct polaris_server *s) {
@@ -336,6 +363,14 @@ void wm_menu_fini(struct polaris_server *s) {
 		wlr_scene_node_destroy(&s->menu.buffer->node);
 		s->menu.buffer = NULL;
 	}
+	if (s->menu.blur) {
+		wlr_scene_node_destroy(&s->menu.blur->node);
+		s->menu.blur = NULL;
+	}
+	if (s->menu.shadow) {
+		wlr_scene_node_destroy(&s->menu.shadow->node);
+		s->menu.shadow = NULL;
+	}
 	if (s->menu.fade_timer) {
 		wl_event_source_remove(s->menu.fade_timer);
 		s->menu.fade_timer = NULL;
@@ -344,6 +379,14 @@ void wm_menu_fini(struct polaris_server *s) {
 
 bool wm_menu_is_open(struct polaris_server *s) {
 	return s && s->menu.open;
+}
+
+/* Re-render an open menu after a config/theme change (e.g. glass toggle) so
+ * its cached buffer and blur/shadow nodes match the current settings. */
+void wm_menu_redraw(struct polaris_server *s) {
+	if (!s || !s->menu.open || !s->menu.buffer)
+		return;
+	menu_draw(s);
 }
 
 static void menu_reset(struct polaris_server *s) {
@@ -393,6 +436,8 @@ static void menu_show(struct polaris_server *s) {
 			m->open = false;
 			return;
 		}
+		m->shadow = fx_shadow_create(s->layer_overlay, 0.0f);
+		m->blur = fx_blur_create(s->layer_overlay, m->buffer);
 	}
 	double sc = menu_scale(s);
 	int w = (int)lround(menu_width(m, sc));

@@ -30,6 +30,11 @@ struct pglass {
 /* Directory holding glass.meta/glass.raw: $XDG_RUNTIME_DIR/polaris (or /tmp fallback). */
 void pglass_dir(char *out, size_t cap);
 
+/* True when the compositor exposes real GPU backdrop blur (POLARIS_GPU_GLASS=1).
+ * In that mode clients draw only the translucent tint and let the compositor's
+ * SceneFX blur provide the backdrop; the CPU wallpaper cache is not read. */
+bool pglass_gpu_enabled(void);
+
 /* Builds the blurred copy of the wallpaper image and writes glass.meta/glass.raw
  * atomically into dir. The image is fitted (fit: PWALL_FIT_*) to the layout region
  * rx,ry,rw,rh over an opaque bg_rgb background and blurred by about blur_px layout

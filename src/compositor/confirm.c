@@ -13,7 +13,7 @@
 #include <strings.h>
 #include <time.h>
 #include <wlr/interfaces/wlr_buffer.h>
-#include <wlr/types/wlr_scene.h>
+#include <scenefx/types/wlr_scene.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 /* Compositor-owned "Keep these display changes?" prompt. It is drawn in a
@@ -199,6 +199,10 @@ static void confirm_hide_buffer(struct display_confirm *c) {
 		wlr_scene_node_set_enabled(&c->buffer->node, false);
 		wlr_scene_buffer_set_buffer(c->buffer, NULL);
 	}
+	if (c->shadow)
+		wlr_scene_node_set_enabled(&c->shadow->node, false);
+	if (c->blur)
+		wlr_scene_node_set_enabled(&c->blur->node, false);
 }
 
 static void confirm_restore_focus(struct polaris_server *s) {
@@ -369,8 +373,13 @@ void confirm_redraw(struct polaris_server *s) {
 	cairo_destroy(cr);
 	cairo_surface_destroy(surf);
 
-	if (!c->buffer)
+	if (!c->buffer) {
 		c->buffer = wlr_scene_buffer_create(s->layer_overlay, NULL);
+		if (c->buffer) {
+			c->shadow = fx_shadow_create(s->layer_overlay, 0.0f);
+			c->blur = fx_blur_create(s->layer_overlay, c->buffer);
+		}
+	}
 	if (!c->buffer) {
 		wlr_buffer_drop(&sb->base);
 		return;
@@ -392,9 +401,21 @@ void confirm_redraw(struct polaris_server *s) {
 	wlr_scene_buffer_set_buffer(c->buffer, &sb->base);
 	wlr_buffer_drop(&sb->base);
 	wlr_scene_buffer_set_dest_size(c->buffer, lw, lh);
-	wlr_scene_node_set_position(&c->buffer->node, (int)lround(box_x), (int)lround(box_y));
+	int px = (int)lround(box_x);
+	int py = (int)lround(box_y);
+	wlr_scene_node_set_position(&c->buffer->node, px, py);
 	wlr_scene_node_set_enabled(&c->buffer->node, true);
-	wlr_scene_node_raise_to_top(&c->buffer->node);
+	double pxs = CONF_PANEL_X * sx;
+	double pys = CONF_PANEL_Y * sy;
+	int psw = (int)lround(CONF_PANEL_W * sx);
+	int psh = (int)lround(CONF_PANEL_H * sy);
+	int prad = (int)lround(16.0 * sx);
+	fx_shadow_sync(c->shadow, px + (int)lround(pxs), py + (int)lround(pys),
+		psw, psh, prad, 0.0f);
+	wlr_scene_node_set_enabled(&c->shadow->node, true);
+	fx_blur_sync(c->blur, px, py, (int)lround(lw), (int)lround(lh), 0);
+	wlr_scene_node_set_enabled(&c->blur->node, s->config.glass);
+	fx_raise(c->shadow, s->config.glass ? c->blur : NULL, c->buffer);
 }
 
 static int confirm_timer_cb(void *data) {
@@ -491,6 +512,8 @@ bool confirm_start(struct polaris_server *s, int timeout_ms, int argc, char **ar
 	struct display_confirm next;
 	memset(&next, 0, sizeof(next));
 	next.buffer = c->buffer;
+	next.shadow = c->shadow;
+	next.blur = c->blur;
 	next.timer = c->timer;
 	if (c->active) {
 		next.nkeys = c->nkeys;
@@ -680,5 +703,13 @@ void confirm_fini(struct polaris_server *s) {
 	if (c->buffer) {
 		wlr_scene_node_destroy(&c->buffer->node);
 		c->buffer = NULL;
+	}
+	if (c->blur) {
+		wlr_scene_node_destroy(&c->blur->node);
+		c->blur = NULL;
+	}
+	if (c->shadow) {
+		wlr_scene_node_destroy(&c->shadow->node);
+		c->shadow = NULL;
 	}
 }

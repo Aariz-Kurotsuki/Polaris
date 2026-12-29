@@ -101,3 +101,9 @@ outside the repo and /tmp, never touch mango, headless first, every test under `
 one heavy build at a time, sanitizer build for correctness. Never run real suspend, reboot,
 poweroff or logout in tests; never change real brightness, volume, network or Bluetooth in
 tests; `POLARIS_TEST_POWER_BLOCK=1` on headless logs power actions instead.
+8. **Round 4 prototype — SceneFX GPU glass** (`prototype-gpu-glass`, not merged):
+   implemented GPU backdrop blur, full-frame rounded window corners/shadows, alpha
+   masks for shell glass clients, symbol-binding guard, crash fixes and live
+   glass-toggle redraws. Headless dark+light lifecycle PASS (`make -j1 test` PASS,
+   idle CPU ~0%, 0.0–0.25% samples). Remaining: real HD 3000 nested Polaris vs Mango blur-on drag
+   benchmark; merge to `main` only if smooth; real DRM/login still unverified.

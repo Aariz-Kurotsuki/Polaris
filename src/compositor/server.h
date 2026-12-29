@@ -12,7 +12,7 @@
 #include <wlr/render/allocator.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_subcompositor.h>
-#include <wlr/types/wlr_scene.h>
+#include <scenefx/types/wlr_scene.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -39,6 +39,7 @@
 #include "ipc.h"
 #include "glass.h"
 #include "mesh.h"
+#include "fx.h"
 
 #define POLARIS_WORKSPACES 9
 #define POLARIS_TITLE_BASE_H 24
@@ -126,6 +127,11 @@ struct polaris_toplevel {
 	struct wlr_scene_tree *frame_tree;
 	struct wlr_scene_tree *scene_tree;
 	struct wlr_scene_buffer *titlebar;
+	/* GPU effects (SceneFX): shadow + backdrop blur behind the frame content. */
+	struct wlr_scene_shadow *fx_shadow;
+	struct wlr_scene_blur *fx_blur;
+	struct wlr_scene_buffer *fx_mask;
+	bool fx_glass;             /* shell UI card that draws transparent glass */
 	int title_w, title_h;      /* current title bar buffer size (0 = hidden) */
 	int title_offset;          /* vertical content offset (title height when shown) */
 	uint32_t title_hash;
@@ -220,6 +226,8 @@ struct polaris_menu {
 	int target_id;
 	char arg[200];
 	struct wlr_scene_buffer *buffer;
+	struct wlr_scene_shadow *shadow;
+	struct wlr_scene_blur *blur;
 	bool grab_release;
 	uint32_t grab_button;
 	struct wl_event_source *fade_timer;
@@ -228,10 +236,13 @@ struct polaris_menu {
 
 struct notification_ui {
 	struct wlr_scene_buffer *buffer;
+	struct wlr_scene_shadow *shadow;
+	struct wlr_scene_blur *blur;
 	struct wl_event_source *timer;
 	struct wl_event_source *anim_timer;
 	int64_t anim_start_ms;
 	bool animating;
+	int fx_radius;
 	double x, y;
 	int w, h;
 	int count;
@@ -303,6 +314,8 @@ struct display_confirm {
 	double keep_x, keep_y, keep_w, keep_h;
 	double revert_x, revert_y, revert_w, revert_h;
 	struct wlr_scene_buffer *buffer;
+	struct wlr_scene_shadow *shadow;
+	struct wlr_scene_blur *blur;
 	struct wl_event_source *timer;
 };
 
@@ -353,6 +366,8 @@ struct osd_state {
 	int64_t fade_start_ms;
 	bool fading_in;
 	struct wlr_scene_buffer *buffer;
+	struct wlr_scene_shadow *shadow;
+	struct wlr_scene_blur *blur;
 	int x, y, w, h;
 };
 
@@ -714,6 +729,7 @@ void foreign_toplevel_sync(struct polaris_toplevel *t);
 
 /* menu.c */
 bool wm_menu_is_open(struct polaris_server *s);
+void wm_menu_redraw(struct polaris_server *s);
 void wm_menu_close(struct polaris_server *s);
 void wm_menu_fini(struct polaris_server *s);
 void wm_menu_open_pin(struct polaris_server *s, const char *id);

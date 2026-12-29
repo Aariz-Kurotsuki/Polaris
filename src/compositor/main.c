@@ -1,4 +1,5 @@
 #include "server.h"
+#include <scenefx/render/fx_renderer/fx_renderer.h>
 #include "util.h"
 #include "log.h"
 #include "state.h"
@@ -340,11 +341,14 @@ int main(int argc, char **argv) {
 	if (!s->nested && wlr_backend_is_wl(s->backend))
 		s->nested = true;
 
-	s->renderer = wlr_renderer_autocreate(s->backend);
+	s->renderer = fx_renderer_create(s->backend);
 	if (!s->renderer) {
 		LOG_ERR("failed to create renderer");
 		return 1;
 	}
+	/* Tell helper clients that the compositor supplies real GPU backdrop blur,
+	 * so they only draw translucent glass tints instead of CPU-blurred images. */
+	setenv("POLARIS_GPU_GLASS", "1", 1);
 	if (!wlr_renderer_init_wl_display(s->renderer, s->display)) {
 		LOG_ERR("failed to initialize renderer on display");
 		return 1;
@@ -363,6 +367,10 @@ int main(int argc, char **argv) {
 	s->scene = wlr_scene_create();
 	if (!s->scene) {
 		LOG_ERR("failed to create scene");
+		return 1;
+	}
+	if (!fx_init_scene(s->scene)) {
+		LOG_ERR("scene effects unavailable (SceneFX symbol binding mismatch)");
 		return 1;
 	}
 	struct wlr_scene_tree *root = &s->scene->tree;

@@ -19,6 +19,10 @@ ICON_PKGS := librsvg-2.0
 COMMON_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(COMMON_PKGS))
 COMMON_LIBS := $(shell $(PKG_CONFIG) --libs $(COMMON_PKGS))
 WLROOTS_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(WLROOTS_PKGS) 2>/dev/null)
+# SceneFX 0.5 provides the wlroots-compatible scene graph with GPU blur,
+# rounded corners and shadows. Only the compositor links it.
+SCENEFX_CFLAGS := $(shell $(PKG_CONFIG) --cflags scenefx-0.5)
+SCENEFX_LIBS := $(shell $(PKG_CONFIG) --libs scenefx-0.5)
 WLROOTS_LIBS := $(shell $(PKG_CONFIG) --libs wlroots-0.20 wayland-server pixman-1 xkbcommon cairo pangocairo libinput libdrm 2>/dev/null) -lwayland-server -lm
 UI_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UI_PKGS))
 UI_LIBS := $(shell $(PKG_CONFIG) --libs $(UI_PKGS)) -lm
@@ -97,7 +101,7 @@ $(WALLPAPER_PIX_OBJ): src/common/wallpaper_pix.c
 
 $(BUILD)/obj/compositor/%.o: src/compositor/%.c $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
 	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(WLROOTS_CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(WLROOTS_CFLAGS) $(SCENEFX_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/obj/bar/%.o: src/bar/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
 	@mkdir -p $(dir $@)
@@ -148,11 +152,11 @@ BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
-COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c systemtheme.c look.c mesh.c stall.c confirm.c
+COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c systemtheme.c look.c mesh.c stall.c confirm.c fx.c
 COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
 
 $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(WALLPAPER_PIX_OBJ) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(WLROOTS_LIBS) $(COMMON_LIBS) $(MATH_LIBS) $(NOTIFY_LIBS) $(GDK_PIXBUF_LIBS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(SCENEFX_LIBS) $(WLROOTS_LIBS) $(COMMON_LIBS) $(MATH_LIBS) $(NOTIFY_LIBS) $(GDK_PIXBUF_LIBS)
 
 UI_SRCS := ui.c
 UI_OBJS := $(patsubst %.c,$(BUILD)/obj/ui/%.o,$(UI_SRCS))

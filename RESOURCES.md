@@ -424,3 +424,51 @@ assertion and abort on the unpatched build.
   (1691695), different from the compositor's PGID/SID; still alive when the
   compositor exits.
 - `make test` and `make asan`: ALL TESTS PASSED.
+---
+
+## SceneFX GPU glass prototype (2026-12-29, branch `prototype-gpu-glass`)
+
+Goal: real GPU backdrop blur/rounded corners/shadows behind Polaris chrome and
+windows without the CPU-blurred wallpaper cache, benchmarked against Mango only after
+lifecycle stability is proven. Only `/tmp/opencode` isolated harnesses and the repo
+under `/home/artix/Projects/atlas-wm` were used; the live Mango session was untouched.
+
+- **Library**: SceneFX 0.5 (MIT), `libscenefx-0.5.so`; both it and
+  `libwlroots-0.20.so` export `wlr_scene_*` with different struct layouts.
+  `SCENEFX_LIBS` must precede `WLROOTS_LIBS`. `fx_init_scene()` now checks with
+  `dladdr` that all used scene symbols come from the same object as
+  `wlr_scene_blur_create`; `LD_PRELOAD=/usr/lib/libwlroots-0.20.so build/polaris
+  --headless` exits rc 1 with `scene effects unavailable (SceneFX symbol binding
+  mismatch)` and no crash. Renderer is `fx_renderer_create()` (EGL/GLES2 only; no
+  pixman fallback on this branch).
+- **Crash causes fixed**:
+  - `wlr_scene_blur_set_transparency_mask_source(blur, NULL)` in SceneFX 0.5
+    dereferences NULL when a mask is linked. X11 associate/dissociate now lets
+    scene-tree destruction unlink the mask.
+  - `confirm_start()` built a local `next` struct, copied buffer and timer, then
+    assigned `*c = next`, dropping `shadow`/`blur`; the second
+    `polaris-ctl confirm-display` crashed at `confirm.c:415`. Core
+    `1868318` (`/tmp/opencode/core.1868318`) showed SIGSEGV in
+    `wlr_scene_node_set_enabled` from `libscenefx-0.5.so`. `next` now preserves
+    `shadow` and `blur` too.
+- **Visual fixes**:
+  - Open menu was not redrawn on config reload, so `glass = off` hid the blur but left
+    the tint-only buffer showing a sharp checkerboard through the translucent menu.
+    Added `wm_menu_redraw()` called from `wm_apply_shell_glass()`; dark/light
+    lifecycle screenshots and an automated opaque-redraw check now pass.
+  - Normal translucent windows previously blurred only below the title bar
+    (`by = t->title_offset`), leaving the translucent title bar sharp. Now the full
+    rounded frame (title bar included) is blurred with `corner_radii_all`; masks are
+    used only for `fx_glass` shell clients whose rounded/alpha artwork shapes the blur.
+- **Lifecycle evidence** (`/tmp/opencode/sfx_lifecycle.sh <dark|light> full`,
+  headless 1280x720 software GLES2, isolated HOME/XDG, fake `wpctl`, no real
+  audio/brightness touched): PASS both themes, 16 screenshots per theme under
+  `/tmp/opencode/sfxlife-{dark,light}/shots/` with grids at `grid.png`. Covers window
+  blur on/off/on, menu on/toggle-off/toggle-on, notification on/off, launcher, OSD
+  on/off, display confirm on/off/revert, X11 xmessage blur on/off then `kill -9`,
+  second X11 client `kill -9`, XDG foot `kill -9` and recreate, compositor alive
+  after every client death, idle CPU 0.0% (0.25% in a later dark run), exit 0, no crash/assert lines. Light
+  launcher/bar screenshots inspected. `make -j1 test` ALL TESTS PASSED and
+  `/tmp/opencode/sfx_test.sh` PASS.
+- **Still UNVERIFIED**: real DRM/HD 3000 rendering and drag smoothness vs Mango
+  (Task 4), real login, memory/time on real GPU; prototype not merged or installed.

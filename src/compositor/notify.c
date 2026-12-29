@@ -11,7 +11,7 @@
 #include <string.h>
 #include <time.h>
 #include <wlr/interfaces/wlr_buffer.h>
-#include <wlr/types/wlr_scene.h>
+#include <scenefx/types/wlr_scene.h>
 
 #define NOTIF_VISIBLE 3
 #define NOTIF_PI 3.14159265358979323846
@@ -238,6 +238,20 @@ static void notif_ui_update_timer(struct polaris_server *s) {
 	wl_event_source_timer_update(ui->timer, (int)delay);
 }
 
+static void notify_fx_move(struct polaris_server *s, int x, int y, float alpha) {
+	struct notification_ui *ui = &s->notif_ui;
+	if (ui->shadow) {
+		fx_shadow_sync(ui->shadow, x, y, ui->w, ui->h, ui->fx_radius, 0.0f);
+		fx_shadow_alpha(ui->shadow, alpha);
+		wlr_scene_node_set_enabled(&ui->shadow->node, true);
+	}
+	if (ui->blur) {
+		fx_blur_sync(ui->blur, x, y, ui->w, ui->h, 0);
+		fx_blur_alpha(ui->blur, alpha);
+		wlr_scene_node_set_enabled(&ui->blur->node, s->config.glass);
+	}
+}
+
 static int notif_anim_cb(void *data) {
 	struct polaris_server *s = data;
 	if (!s)
@@ -256,6 +270,8 @@ static int notif_anim_cb(void *data) {
 		wlr_scene_buffer_set_opacity(ui->buffer, 1.0f);
 		wlr_scene_node_set_position(&ui->buffer->node, (int)round(ui->x),
 			(int)round(ui->y));
+		notify_fx_move(s, (int)round(ui->x), (int)round(ui->y), 1.0f);
+		fx_raise(ui->shadow, s->config.glass ? ui->blur : NULL, ui->buffer);
 		wl_event_source_timer_update(ui->anim_timer, 0);
 		return 0;
 	}
@@ -269,6 +285,8 @@ static int notif_anim_cb(void *data) {
 	double dy = inv * inv * ui->slide_y;
 	wlr_scene_node_set_position(&ui->buffer->node, (int)round(ui->x + dx),
 		(int)round(ui->y + dy));
+	notify_fx_move(s, (int)round(ui->x + dx), (int)round(ui->y + dy), (float)ease);
+	fx_raise(ui->shadow, s->config.glass ? ui->blur : NULL, ui->buffer);
 	wl_event_source_timer_update(ui->anim_timer, 16);
 	return 0;
 }
@@ -286,6 +304,10 @@ static void notify_ui_hide(struct polaris_server *s) {
 		wlr_scene_node_set_enabled(&ui->buffer->node, false);
 		wlr_scene_buffer_set_buffer(ui->buffer, NULL);
 	}
+	if (ui->shadow)
+		wlr_scene_node_set_enabled(&ui->shadow->node, false);
+	if (ui->blur)
+		wlr_scene_node_set_enabled(&ui->blur->node, false);
 	if (ui->timer)
 		wl_event_source_timer_update(ui->timer, 0);
 }
@@ -487,8 +509,13 @@ static void notify_ui_render(struct polaris_server *s) {
 	cairo_destroy(cr);
 	cairo_surface_destroy(surf);
 
-	if (!ui->buffer)
+	if (!ui->buffer) {
 		ui->buffer = wlr_scene_buffer_create(s->layer_overlay, NULL);
+		if (ui->buffer) {
+			ui->shadow = fx_shadow_create(s->layer_overlay, 0.0f);
+			ui->blur = fx_blur_create(s->layer_overlay, ui->buffer);
+		}
+	}
 	if (!ui->buffer) {
 		wlr_buffer_drop(&sb->base);
 		notify_ui_hide(s);
@@ -498,6 +525,7 @@ static void notify_ui_render(struct polaris_server *s) {
 	ui->y = y;
 	ui->w = buf_w;
 	ui->h = buf_h;
+	ui->fx_radius = (int)lround((compact ? 9.0 : 12.0) * sc);
 	ui->count = nc;
 	wlr_scene_buffer_set_buffer(ui->buffer, &sb->base);
 	wlr_buffer_drop(&sb->base);
@@ -522,14 +550,17 @@ static void notify_ui_render(struct polaris_server *s) {
 		wlr_scene_buffer_set_opacity(ui->buffer, 0.0f);
 		wlr_scene_node_set_position(&ui->buffer->node,
 			(int)round(x + ui->slide_x), (int)round(y + ui->slide_y));
+		notify_fx_move(s, (int)round(x + ui->slide_x),
+			(int)round(y + ui->slide_y), 0.0f);
 		wl_event_source_timer_update(ui->anim_timer, 16);
 	} else {
 		ui->animating = false;
 		wlr_scene_buffer_set_opacity(ui->buffer, 1.0f);
 		wlr_scene_node_set_position(&ui->buffer->node, (int)round(x), (int)round(y));
+		notify_fx_move(s, (int)round(x), (int)round(y), 1.0f);
 	}
 	wlr_scene_node_set_enabled(&ui->buffer->node, true);
-	wlr_scene_node_raise_to_top(&ui->buffer->node);
+	fx_raise(ui->shadow, s->config.glass ? ui->blur : NULL, ui->buffer);
 }
 
 void notifications_ui_init(struct polaris_server *s) {
@@ -557,6 +588,14 @@ void notifications_ui_fini(struct polaris_server *s) {
 	if (s->notif_ui.buffer) {
 		wlr_scene_node_destroy(&s->notif_ui.buffer->node);
 		s->notif_ui.buffer = NULL;
+	}
+	if (s->notif_ui.blur) {
+		wlr_scene_node_destroy(&s->notif_ui.blur->node);
+		s->notif_ui.blur = NULL;
+	}
+	if (s->notif_ui.shadow) {
+		wlr_scene_node_destroy(&s->notif_ui.shadow->node);
+		s->notif_ui.shadow = NULL;
 	}
 }
 

@@ -360,6 +360,169 @@ static struct wlr_box desktop_geometry(struct polaris_server *s) {
 	return (struct wlr_box){0, 0, 1280, 800};
 }
 
+#define POLARIS_FX_WINDOW_RADIUS 10.0
+#define POLARIS_FX_CARD_RADIUS 12.0
+
+static double fx_ui_scale(const struct polaris_server *s) {
+	double sc = s ? s->config.ui_scale : 1.0;
+	if (sc < 0.75)
+		sc = 0.75;
+	if (sc > 2.0)
+		sc = 2.0;
+	return sc;
+}
+
+/* Effective scene opacity for a toplevel (shell UI stays opaque; normal windows
+ * follow window_transparency / per-window rules). */
+static float toplevel_opacity_value(const struct polaris_toplevel *t) {
+	if (!t || !t->server)
+		return 1.0f;
+	const struct polaris_server *s = t->server;
+	float opacity = 1.0f;
+	if (!t->override_redirect && !t->is_bar && !t->is_launcher && !t->is_panel &&
+			!t->is_desktop && !t->is_settings && !t->is_picker && !t->is_clip) {
+		if (t->rule_opacity >= 0) {
+			opacity = (float)t->rule_opacity / 100.0f;
+		} else {
+			int pct = s->config.window_transparency;
+			if (pct < 0)
+				pct = 0;
+			if (pct > 80)
+				pct = 80;
+			opacity = (float)(1.0 - (double)pct / 100.0);
+		}
+	}
+	return opacity;
+}
+
+static int toplevel_fx_radius(const struct polaris_toplevel *t) {
+	if (!t || t->fx_glass)
+		return 0;
+	if (t->is_desktop || t->is_bar)
+		return 0;
+	double sc = fx_ui_scale(t->server);
+	return (int)lround(POLARIS_FX_WINDOW_RADIUS * sc);
+}
+
+static bool toplevel_blur_enabled(const struct polaris_toplevel *t) {
+	if (!t || !t->server || !t->server->config.glass)
+		return false;
+	if (t->is_desktop || t->override_redirect || t->fullscreen)
+		return false;
+	if (t->fx_glass)
+		return t->fx_mask != NULL;
+	return toplevel_opacity_value(t) < 0.999f;
+}
+
+static bool toplevel_shadow_enabled(const struct polaris_toplevel *t) {
+	if (!t || !t->server || t->is_desktop || t->is_bar || t->override_redirect)
+		return false;
+	if (t->fullscreen)
+		return false;
+	if (t->fx_glass)
+		return true;
+	return t->floating && !t->maximized;
+}
+
+static void wm_toplevel_fx_update_enabled(struct polaris_toplevel *t) {
+	if (!t)
+		return;
+	if (t->fx_blur)
+		wlr_scene_node_set_enabled(&t->fx_blur->node, toplevel_blur_enabled(t));
+	if (t->fx_shadow)
+		wlr_scene_node_set_enabled(&t->fx_shadow->node, toplevel_shadow_enabled(t));
+}
+
+/* Keep effects beside the frame content, clipped to the same rounded shape. */
+static void wm_toplevel_fx_sync(struct polaris_toplevel *t, int w, int h) {
+	if (!t || (!t->fx_blur && !t->fx_shadow))
+		return;
+	if (w < 1)
+		w = 1;
+	if (h < 1)
+		h = 1;
+	int radius = toplevel_fx_radius(t);
+	if (radius < 0)
+		radius = 0;
+	/* Normal windows blur the full rounded frame (title bar included) so a
+	 * translucent title bar matches the body. Shell glass clients keep their
+	 * client-drawn alpha and are shaped by their transparency mask instead. */
+	struct fx_corner_radii bc = radius > 0 ? corner_radii_all(radius)
+		: corner_radii_none();
+	fx_blur_sync_corners(t->fx_blur, 0, 0, w, h, bc);
+	int srad = t->fx_glass ? (int)lround(POLARIS_FX_CARD_RADIUS * fx_ui_scale(t->server)) : radius;
+	fx_shadow_sync(t->fx_shadow, 0, 0, w, h, srad, 0.0f);
+	wm_toplevel_fx_update_enabled(t);
+}
+
+struct fx_corner_data {
+	struct fx_corner_radii corners;
+};
+
+static void fx_set_corners_cb(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+	(void)sx;
+	(void)sy;
+	struct fx_corner_data *d = data;
+	struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(buffer);
+	if (!ss)
+		return;
+	if (wlr_subsurface_try_from_wlr_surface(ss->surface))
+		return;
+	wlr_scene_buffer_set_corner_radii(buffer, d->corners);
+}
+
+static void wm_toplevel_fx_apply_corners(struct polaris_toplevel *t) {
+	if (!t)
+		return;
+	int radius = toplevel_fx_radius(t);
+	if (t->titlebar) {
+		struct fx_corner_radii tc = t->title_offset > 0 && radius > 0
+			? corner_radii_top(radius) : corner_radii_none();
+		wlr_scene_buffer_set_corner_radii(t->titlebar, tc);
+	}
+	if (!t->scene_tree)
+		return;
+	struct fx_corner_data d;
+	if (radius > 0)
+		d.corners = t->title_offset > 0 ? corner_radii_bottom(radius)
+			: corner_radii_all(radius);
+	else
+		d.corners = corner_radii_none();
+	wlr_scene_node_for_each_buffer(&t->scene_tree->node, fx_set_corners_cb, &d);
+}
+
+struct fx_mask_find {
+	struct polaris_toplevel *t;
+};
+
+static void fx_mask_find_cb(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+	(void)sx;
+	(void)sy;
+	struct fx_mask_find *f = data;
+	if (f->t->fx_mask)
+		return;
+	struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(buffer);
+	if (!ss)
+		return;
+	if (wlr_subsurface_try_from_wlr_surface(ss->surface))
+		return;
+	f->t->fx_mask = buffer;
+	if (f->t->fx_blur)
+		wlr_scene_blur_set_transparency_mask_source(f->t->fx_blur, buffer);
+}
+
+static void wm_toplevel_fx_refresh_mask(struct polaris_toplevel *t) {
+	if (!t || !t->scene_tree || !t->fx_glass)
+		return;
+	/* Shell glass clients draw their own rounded/alpha artwork; use the first
+	 * root surface buffer's alpha to shape the backdrop blur. Normal windows
+	 * use the full-frame rounded blur geometry instead. */
+	if (t->fx_mask)
+		return;
+	struct fx_mask_find f = { .t = t };
+	wlr_scene_node_for_each_buffer(&t->scene_tree->node, fx_mask_find_cb, &f);
+}
+
 void wm_apply_geometry(struct polaris_toplevel *t) {
 	if (!t || (!t->xdg && !t->is_x11))
 		return;
@@ -377,6 +540,8 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		wlr_scene_node_set_enabled(&t->titlebar->node, false);
 		t->title_offset = 0;
 		t->title_w = t->title_h = 0;
+		wm_toplevel_fx_sync(t, t->geom.width, t->geom.height);
+		wm_toplevel_fx_apply_corners(t);
 		return;
 	}
 
@@ -406,6 +571,8 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 			t->last_ph = sh;
 			toplevel_set_size_g(t, ob.width, sh);
 		}
+		wm_toplevel_fx_sync(t, ob.width, sh);
+		wm_toplevel_fx_apply_corners(t);
 		return;
 	}
 
@@ -421,6 +588,8 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 			t->last_ph = b.height;
 			toplevel_set_size_g(t, b.width, b.height);
 		}
+		wm_toplevel_fx_sync(t, b.width, b.height);
+		wm_toplevel_fx_apply_corners(t);
 		return;
 	}
 
@@ -438,6 +607,8 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 			t->last_ph = b.height;
 			toplevel_set_size_g(t, b.width, b.height);
 		}
+		wm_toplevel_fx_sync(t, b.width, b.height);
+		wm_toplevel_fx_apply_corners(t);
 		return;
 	}
 
@@ -453,6 +624,8 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 			t->last_ph = b.height;
 			toplevel_set_size_g(t, b.width, b.height);
 		}
+		wm_toplevel_fx_sync(t, b.width, b.height);
+		wm_toplevel_fx_apply_corners(t);
 		return;
 	}
 
@@ -537,6 +710,8 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		t->last_tiled_edges = edges;
 		toplevel_set_tiled_g(t, edges);
 	}
+	wm_toplevel_fx_sync(t, box.width, box.height);
+	wm_toplevel_fx_apply_corners(t);
 }
 
 /* ------------------------------------------------------------------ create / destroy */
@@ -751,8 +926,11 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 static void handle_map(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_toplevel *t = wl_container_of(listener, t, map);
+	wm_toplevel_fx_refresh_mask(t);
 	wm_toplevel_map(t);
+	wm_toplevel_fx_refresh_mask(t);
 	wm_toplevel_apply_opacity(t);
+	wm_toplevel_fx_apply_corners(t);
 }
 
 static void handle_unmap(struct wl_listener *listener, void *data) {
@@ -945,6 +1123,12 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 			t->is_clip = true;
 		else if (strcmp(xdg->app_id, "polaris-wallpaper") == 0)
 			t->is_picker = true;
+		if (strcmp(xdg->app_id, "polaris-bar") == 0 ||
+				strcmp(xdg->app_id, "polaris-launcher") == 0 ||
+				strcmp(xdg->app_id, "polaris-panel") == 0 ||
+				strcmp(xdg->app_id, "polaris-clock") == 0 ||
+				strcmp(xdg->app_id, "polaris-wallpaper") == 0)
+			t->fx_glass = true;
 	}
 
 	t->frame_tree = wlr_scene_tree_create(s->layer_windows);
@@ -954,6 +1138,10 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 		return NULL;
 	}
 	t->frame_tree->node.data = t;
+	/* Effect nodes stay below the surface/titlebar so they provide the
+	 * backdrop blur and drop shadow behind the frame. */
+	t->fx_shadow = fx_shadow_create(t->frame_tree, 0.0f);
+	t->fx_blur = fx_blur_create(t->frame_tree, NULL);
 	t->scene_tree = wlr_scene_xdg_surface_create(t->frame_tree, xdg->base);
 	if (!t->scene_tree) {
 		LOG_ERR("failed to create xdg scene surface");
@@ -1079,6 +1267,12 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			t->is_panel = true;
 		else if (strcmp(app_id, "polaris-desktop") == 0)
 			t->is_desktop = true;
+		if (strcmp(app_id, "polaris-bar") == 0 ||
+				strcmp(app_id, "polaris-launcher") == 0 ||
+				strcmp(app_id, "polaris-panel") == 0 ||
+				strcmp(app_id, "polaris-clock") == 0 ||
+				strcmp(app_id, "polaris-wallpaper") == 0)
+			t->fx_glass = true;
 		if (t->xdg->title) {
 			snprintf(t->title, sizeof(t->title), "%s", t->xdg->title);
 			t->title_dirty = true;
@@ -1333,22 +1527,34 @@ static void scene_node_set_opacity(struct wlr_scene_node *node, float opacity) {
 void wm_toplevel_apply_opacity(struct polaris_toplevel *t) {
 	if (!t || !t->frame_tree || !t->server)
 		return;
-	struct polaris_server *s = t->server;
-	float opacity = 1.0f;
-	if (!t->override_redirect && !t->is_bar && !t->is_launcher && !t->is_panel &&
-			!t->is_desktop && !t->is_settings && !t->is_picker && !t->is_clip) {
-		if (t->rule_opacity >= 0) {
-			opacity = (float)t->rule_opacity / 100.0f;
-		} else {
-			int pct = s->config.window_transparency;
-			if (pct < 0)
-				pct = 0;
-			if (pct > 80)
-				pct = 80;
-			opacity = (float)(1.0 - (double)pct / 100.0);
-		}
-	}
+	float opacity = toplevel_opacity_value(t);
 	scene_node_set_opacity(&t->frame_tree->node, opacity);
+	wm_toplevel_fx_update_enabled(t);
+}
+
+static void wm_apply_shell_glass(struct polaris_server *s) {
+	bool on = s->config.glass;
+	struct polaris_menu *m = &s->menu;
+	if (m->open && m->buffer)
+		wm_menu_redraw(s);
+	struct notification_ui *ui = &s->notif_ui;
+	if (ui->buffer && ui->buffer->buffer && ui->count > 0) {
+		if (ui->blur)
+			wlr_scene_node_set_enabled(&ui->blur->node, on);
+		fx_raise(ui->shadow, on ? ui->blur : NULL, ui->buffer);
+	}
+	struct osd_state *o = &s->osd;
+	if (o->visible && o->buffer) {
+		if (o->blur)
+			wlr_scene_node_set_enabled(&o->blur->node, on);
+		fx_raise(o->shadow, on ? o->blur : NULL, o->buffer);
+	}
+	struct display_confirm *c = &s->confirm;
+	if (c->active && c->buffer) {
+		if (c->blur)
+			wlr_scene_node_set_enabled(&c->blur->node, on);
+		fx_raise(c->shadow, on ? c->blur : NULL, c->buffer);
+	}
 }
 
 void wm_apply_window_transparency(struct polaris_server *s) {
@@ -1357,6 +1563,7 @@ void wm_apply_window_transparency(struct polaris_server *s) {
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link)
 		wm_toplevel_apply_opacity(t);
+	wm_apply_shell_glass(s);
 }
 
 /* Window rules that only affect the frame/opacity (no-titlebar, opacity) are
@@ -1384,7 +1591,9 @@ void wm_window_rules_refresh(struct polaris_server *s) {
 void wm_toplevel_commit(struct polaris_toplevel *t) {
 	if (!t || !t->xdg)
 		return;
+	wm_toplevel_fx_refresh_mask(t);
 	wm_toplevel_apply_opacity(t);
+	wm_toplevel_fx_apply_corners(t);
 	if (!toplevel_ready(t))
 		return;
 	issue_initial_configure(t);
@@ -2319,6 +2528,10 @@ static void handle_x11_associate(struct wl_listener *listener, void *data) {
 	if (!xs || !xs->surface)
 		return;
 	if (t->scene_tree) {
+		/* SceneFX 0.5's set_transparency_mask_source(blur, NULL) dereferences
+		 * the NULL source when a mask is linked. Destroying the scene tree
+		 * unlinks the mask through the buffer's own destroy path instead. */
+		t->fx_mask = NULL;
 		wlr_scene_node_destroy(&t->scene_tree->node);
 		t->scene_tree = NULL;
 		t->scene_surface = NULL;
@@ -2341,8 +2554,11 @@ static void handle_x11_associate(struct wl_listener *listener, void *data) {
 	t->x11_surface_attached = true;
 	x11_sync_title(t);
 	if (xs->surface->mapped) {
+		wm_toplevel_fx_refresh_mask(t);
 		wm_toplevel_map(t);
+		wm_toplevel_fx_refresh_mask(t);
 		wm_toplevel_apply_opacity(t);
+		wm_toplevel_fx_apply_corners(t);
 	}
 }
 
@@ -2357,6 +2573,8 @@ static void handle_x11_dissociate(struct wl_listener *listener, void *data) {
 	if (t->mapped)
 		wm_toplevel_unmap(t);
 	if (t->scene_tree) {
+		/* See handle_x11_associate: let scene-tree destruction unlink the mask. */
+		t->fx_mask = NULL;
 		wlr_scene_node_destroy(&t->scene_tree->node);
 		t->scene_tree = NULL;
 	}
@@ -2495,6 +2713,8 @@ static void wm_x11_toplevel_create(struct polaris_server *s, struct wlr_xwayland
 		return;
 	}
 	t->frame_tree->node.data = t;
+	t->fx_shadow = fx_shadow_create(t->frame_tree, 0.0f);
+	t->fx_blur = fx_blur_create(t->frame_tree, NULL);
 	t->titlebar = wlr_scene_buffer_create(t->frame_tree, NULL);
 	if (t->titlebar) {
 		wlr_scene_node_set_enabled(&t->titlebar->node, false);

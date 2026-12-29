@@ -151,3 +151,13 @@ Real GPU/GLES2 performance was not measured.
    provided for foreign-toplevel-management + screencopy?
 4. Anything you want adjusted after trying the reinstalled session (window rules feel,
    glass strength/transparency, touchpad feel, Super hold/tap, cursor, OSD)?
+## Round 4 prototype note — GPU glass (branch `prototype-gpu-glass`, not merged)
+
+The prototype on `prototype-gpu-glass` adds real SceneFX 0.5 GPU blur, rounded corners
+and shadows behind Polaris chrome and translucent app windows (full rounded frame
+including title bar; shell glass clients keep alpha masks). It removes the CPU-blurred
+wallpaper cache while GPU glass is on, fixes the SceneFX mask-detach crash and the
+second-confirm crash, adds a `dladdr` symbol-binding guard at startup, and redraws
+open menus/cards on live `glass` toggles. Headless dark+light lifecycle PASS, unit
+tests PASS, idle CPU ~0% (0.0–0.25% samples); real HD 3000 drag smoothness vs Mango is still unverified,
+so the branch is committed but not pushed/merged to `main`.

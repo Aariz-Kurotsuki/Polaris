@@ -23,7 +23,8 @@
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/drm_format_set.h>
-#include <wlr/types/wlr_scene.h>
+#include <wlr/render/wlr_texture.h>
+#include <scenefx/types/wlr_scene.h>
 #include <wlr/types/wlr_output.h>
 
 /* ------------------------------------------------------------------ output buffering */
@@ -395,17 +396,50 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 	void *data = NULL;
 	uint32_t format = 0;
 	size_t stride = 0;
+	bool owned_data = false;
 	if (!wlr_buffer_begin_data_ptr_access(state.buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
 			&data, &format, &stride) || !data) {
-		wlr_output_state_finish(&state);
-		snprintf(err, errcap, "buffer access failed");
-		return false;
+		/* GLES2/FX output buffers (dmabuf or GL FBO) cannot be mapped
+		 * directly: import the rendered buffer as a texture and read it back. */
+		int bw0 = state.buffer->width;
+		int bh0 = state.buffer->height;
+		if (bw0 <= 0 || bh0 <= 0 || bw0 > 16384 || bh0 > 16384) {
+			wlr_output_state_finish(&state);
+			snprintf(err, errcap, "bad buffer");
+			return false;
+		}
+		struct wlr_texture *tex = wlr_texture_from_buffer(s->renderer, state.buffer);
+		size_t st = (size_t)bw0 * 4;
+		unsigned char *pixels = tex ? calloc(1, st * (size_t)bh0) : NULL;
+		struct wlr_texture_read_pixels_options ro = {
+			.data = pixels,
+			.format = DRM_FORMAT_ARGB8888,
+			.stride = (uint32_t)st,
+			.dst_x = 0, .dst_y = 0,
+			.src_box = { .x = 0, .y = 0, .width = bw0, .height = bh0 },
+		};
+		bool read_ok = pixels && tex && wlr_texture_read_pixels(tex, &ro);
+		if (tex)
+			wlr_texture_destroy(tex);
+		if (!read_ok) {
+			free(pixels);
+			wlr_output_state_finish(&state);
+			snprintf(err, errcap, "buffer access failed");
+			return false;
+		}
+		data = pixels;
+		format = DRM_FORMAT_ARGB8888;
+		stride = st;
+		owned_data = true;
 	}
 	int bw = state.buffer->width;
 	int bh = state.buffer->height;
 	if (bw <= 0 || bh <= 0 || bw > 16384 || bh > 16384 ||
 		stride < (size_t)bw * 4) {
-		wlr_buffer_end_data_ptr_access(state.buffer);
+		if (!owned_data)
+			wlr_buffer_end_data_ptr_access(state.buffer);
+		else
+			free(data);
 		wlr_output_state_finish(&state);
 		snprintf(err, errcap, "bad buffer");
 		return false;
@@ -423,7 +457,10 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 	}
 	if (surface)
 		cairo_surface_destroy(surface);
-	wlr_buffer_end_data_ptr_access(state.buffer);
+	if (owned_data)
+		free(data);
+	else
+		wlr_buffer_end_data_ptr_access(state.buffer);
 	wlr_output_state_finish(&state);
 	if (!ok) {
 		snprintf(err, errcap, "write failed");

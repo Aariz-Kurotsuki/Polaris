@@ -11,6 +11,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+bool pglass_gpu_enabled(void) {
+	const char *v = getenv("POLARIS_GPU_GLASS");
+	return v && v[0] == '1' && v[1] == 0;
+}
+
 void pglass_dir(char *out, size_t cap) {
 	if (!out || cap == 0)
 		return;
@@ -215,6 +220,11 @@ void pglass_free(struct pglass *g) {
 bool pglass_refresh(struct pglass *g, bool force) {
 	if (!g)
 		return false;
+	if (pglass_gpu_enabled()) {
+		pglass_free(g);
+		g->ok = true;
+		return true;
+	}
 	time_t now = time(NULL);
 	if (!force && g->checked == now)
 		return g->ok;
@@ -356,6 +366,12 @@ void pglass_fill(struct pglass *g, cairo_t *cr, double gx, double gy, double loc
 	double gg = (double)((tint >> 16) & 0xff) / 255.0;
 	double b = (double)((tint >> 8) & 0xff) / 255.0;
 	double a = (double)(tint & 0xff) / 255.0;
+	if (glass_on && pglass_gpu_enabled()) {
+		/* Real compositor-side blur draws the backdrop; paint only the tint. */
+		cairo_set_source_rgba(cr, r, gg, b, a * tint_alpha);
+		cairo_paint(cr);
+		return;
+	}
 	if (glass_on && g && g->ok) {
 		pglass_paint(g, cr, gx, gy, local_scale);
 		cairo_set_source_rgba(cr, r, gg, b, a * tint_alpha);

@@ -241,3 +241,24 @@ host load still noticeable):
 
 Only bar drawing changed (radii/outlines); geometry, hit regions, IPC and memory use are
 unchanged within noise.
+### Round 2/4 prototype: SceneFX GPU glass (branch `prototype-gpu-glass`)
+
+Measured 2026-12-29 headless 1280x720 software GLES2 (`WLR_RENDERER=gles2
+LIBGL_ALWAYS_SOFTWARE=1`, isolated HOME/XDG, high-contrast checkerboard wallpaper;
+host load high). This is a functional/lifecycle measurement only, **not** the real
+HD 3000 GPU drag benchmark.
+
+| Check | Result |
+| --- | --- |
+| Build (`make -j1`, `-Werror`) | clean |
+| Unit tests (`make -j1 test`) | ALL TESTS PASSED |
+| GPU-glass lifecycle (`sfx_lifecycle.sh dark full`, `light full`) | PASS both themes, 16 screenshots each |
+| Window blur on/off/on, full rounded frame + title bar | screenshot diff confirms blur; off shows sharp backdrop through tint |
+| Menu glass toggle off while open | opaque redraw verified (interior stddev < 8 and mean changed) |
+| Notification / OSD / confirm glass on/off | cards redraw opaque when off, blur when on |
+| X11 + XDG client `kill -9` isolation | clients removed, compositor alive, new clients open; exit 0 |
+| Idle CPU (4 s samples with nothing happening) | 0.0–0.25% compositor CPU (host noise), exit 0, no crash/assert lines |
+
+SceneFX blur nodes are only rendered for damaged regions and are disabled when hidden;
+idle CPU stayed near zero (0.0% in the first dark/light runs, 0.25% in a later dark run). Real-GPU drag smoothness vs Mango and memory numbers on the
+HD 3000 are **UNVERIFIED** and must be measured before merging to `main`.

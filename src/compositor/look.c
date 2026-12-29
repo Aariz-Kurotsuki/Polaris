@@ -16,7 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wlr/interfaces/wlr_buffer.h>
-#include <wlr/types/wlr_scene.h>
+#include <scenefx/types/wlr_scene.h>
 
 /* Phase F "look": the wallpaper image shown behind everything (config path, Mira's
  * active wallpaper or the built-in default) and the blurred copy published as the
@@ -289,12 +289,17 @@ static bool look_load_candidate(struct polaris_server *s, const struct wp_cand *
 		snprintf(lk->wp_resolved, sizeof(lk->wp_resolved), "%s", cand->path);
 	snprintf(lk->wp_loaded, sizeof(lk->wp_loaded), "%s", cand->id);
 
-	/* Publish the blurred backdrop from the same fitted image. */
-	if (s->config.glass) {
+	/* Publish the blurred backdrop from the same fitted image, unless the
+	 * compositor provides real GPU backdrop blur (SceneFX). */
+	if (s->config.glass && !pglass_gpu_enabled()) {
 		char dir[256];
 		pglass_dir(dir, sizeof(dir));
 		bool ok = pglass_publish(img, rx, ry, rw, rh, fit, PGLASS_DEFAULT_BLUR, bg_rgb, dir);
 		lk->glass_published = ok;
+		lk->want_glass = true;
+		pglass_refresh(&lk->glass, true);
+	} else if (s->config.glass) {
+		lk->glass_published = false;
 		lk->want_glass = true;
 		pglass_refresh(&lk->glass, true);
 	} else {

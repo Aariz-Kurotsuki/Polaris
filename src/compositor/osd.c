@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <wlr/interfaces/wlr_buffer.h>
-#include <wlr/types/wlr_scene.h>
+#include <scenefx/types/wlr_scene.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 /* Volume and brightness media-key handling with a small on-screen display.
@@ -1374,8 +1374,13 @@ static void osd_render(struct polaris_server *s) {
 	cairo_destroy(cr);
 	cairo_surface_destroy(surf);
 
-	if (!o->buffer)
+	if (!o->buffer) {
 		o->buffer = wlr_scene_buffer_create(s->layer_overlay, NULL);
+		if (o->buffer) {
+			o->shadow = fx_shadow_create(s->layer_overlay, 0.0f);
+			o->blur = fx_blur_create(s->layer_overlay, o->buffer);
+		}
+	}
 	if (!o->buffer) {
 		wlr_buffer_drop(&sb->base);
 		return;
@@ -1389,14 +1394,23 @@ static void osd_render(struct polaris_server *s) {
 	wlr_scene_buffer_set_dest_size(o->buffer, buf_w, buf_h);
 	wlr_scene_node_set_position(&o->buffer->node, o->x, o->y);
 	wlr_scene_node_set_enabled(&o->buffer->node, true);
-	wlr_scene_node_raise_to_top(&o->buffer->node);
+	int fx_rad = (int)lround(14.0 * sc);
+	fx_shadow_sync(o->shadow, o->x, o->y, o->w, o->h, fx_rad, 0.0f);
+	wlr_scene_node_set_enabled(&o->shadow->node, true);
+	fx_blur_sync(o->blur, o->x, o->y, o->w, o->h, 0);
+	wlr_scene_node_set_enabled(&o->blur->node, s->config.glass);
 	if (o->fading_in && o->fade_timer) {
 		wlr_scene_buffer_set_opacity(o->buffer, 0.0f);
+		fx_blur_alpha(o->blur, 0.0f);
+		fx_shadow_alpha(o->shadow, 0.0f);
 		wl_event_source_timer_update(o->fade_timer, 16);
 	} else {
 		o->fading_in = false;
 		wlr_scene_buffer_set_opacity(o->buffer, 1.0f);
+		fx_blur_alpha(o->blur, 1.0f);
+		fx_shadow_alpha(o->shadow, 1.0f);
 	}
+	fx_raise(o->shadow, s->config.glass ? o->blur : NULL, o->buffer);
 }
 
 #define OSD_FADE_MS 130
@@ -1417,6 +1431,8 @@ static int osd_fade_cb(void *data) {
 	if (t >= 1.0) {
 		o->fading_in = false;
 		wlr_scene_buffer_set_opacity(o->buffer, 1.0f);
+		fx_blur_alpha(o->blur, 1.0f);
+		fx_shadow_alpha(o->shadow, 1.0f);
 		wl_event_source_timer_update(o->fade_timer, 0);
 		return 0;
 	}
@@ -1424,6 +1440,8 @@ static int osd_fade_cb(void *data) {
 		t = 0;
 	double ease = 1.0 - (1.0 - t) * (1.0 - t);
 	wlr_scene_buffer_set_opacity(o->buffer, (float)ease);
+	fx_blur_alpha(o->blur, (float)ease);
+	fx_shadow_alpha(o->shadow, (float)ease);
 	wl_event_source_timer_update(o->fade_timer, 16);
 	return 0;
 }
@@ -1444,6 +1462,10 @@ static int osd_timeout_cb(void *data) {
 		wlr_scene_node_set_enabled(&o->buffer->node, false);
 		wlr_scene_buffer_set_buffer(o->buffer, NULL);
 	}
+	if (o->shadow)
+		wlr_scene_node_set_enabled(&o->shadow->node, false);
+	if (o->blur)
+		wlr_scene_node_set_enabled(&o->blur->node, false);
 	if (o->timer)
 		wl_event_source_timer_update(o->timer, 0);
 	server_notify_changed(s);
@@ -1526,6 +1548,14 @@ void osd_fini(struct polaris_server *s) {
 	if (o->buffer) {
 		wlr_scene_node_destroy(&o->buffer->node);
 		o->buffer = NULL;
+	}
+	if (o->blur) {
+		wlr_scene_node_destroy(&o->blur->node);
+		o->blur = NULL;
+	}
+	if (o->shadow) {
+		wlr_scene_node_destroy(&o->shadow->node);
+		o->shadow = NULL;
 	}
 	o->visible = false;
 	o->hide_deadline_ms = 0;

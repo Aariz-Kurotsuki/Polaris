@@ -1661,3 +1661,41 @@
     the updated `window_rules` after `set-config`. **UNVERIFIED on real hardware:**
     real apps matching app_id/title/role (X11 role via Xwayland), look and feel of
     per-window opacity/no-titlebar and live reload on the actual desktop.
+- **SceneFX GPU glass prototype (2026-12-29, branch `prototype-gpu-glass`, headless-verified only)**:
+  - New `src/compositor/fx.{c,h}` links SceneFX 0.5 (`fx_renderer_create`,
+    `fx_init_scene`, blur/shadow wrappers, `fx_raise`). `SCENEFX_LIBS` precedes
+    `WLROOTS_LIBS` because both libraries export `wlr_scene_*` with different struct
+    layouts; `fx_init_scene()` checks with `dladdr` that every used scene symbol
+    resolved to the same shared object as SceneFX's blur API and exits cleanly with
+    `scene effects unavailable (SceneFX symbol binding mismatch)` on mismatch (verified
+    by `LD_PRELOAD=/usr/lib/libwlroots-0.20.so build/polaris --headless` → rc 1 and a
+    clear error, no crash).
+  - `src/common/glass.c/.h`: `POLARIS_GPU_GLASS=1` (set by the compositor for its
+    children) switches `pglass_refresh`/`pglass_fill` to tint-only output; `look.c`
+    stops publishing the CPU-blurred `glass.meta/raw` cache when GPU glass is active.
+  - `src/compositor/wm.c`: toplevel shadow/blur nodes; normal translucent windows blur
+    the full rounded frame (title bar included, `corner_radii_all`), while shell glass
+    clients (`fx_glass` app_ids bar/launcher/panel/clock/wallpaper) keep their
+    client-drawn alpha shaped by the SceneFX transparency mask. X11 associate/dissociate
+    no longer calls the unsafe `wlr_scene_blur_set_transparency_mask_source(blur, NULL)`
+    (SceneFX 0.5 NULL-derefs it); destroying the scene tree unlinks the mask instead.
+    `wm_apply_shell_glass()` refreshes menu/notify/OSD/confirm on reload; menu now
+    redraws through `wm_menu_redraw()` so toggling `glass` off switches an open menu to
+    the opaque card immediately.
+  - `src/compositor/{menu,notify,osd,confirm}.c`: glass blur+shadow cards, blur/shadow
+    alpha follows fade; `confirm_start()` preserves existing buffer/shadow/blur/timer
+    across its local `next` struct (fixed second-confirm SIGSEGV at `confirm.c:415`);
+    `notifications_ui_fini` and `osd_fini` destroy blur/shadow nodes.
+  - `src/compositor/ipc.c`: screenshot readback fallback for GLES2/FX non-mappable
+    output buffers via `wlr_texture_from_buffer` + `wlr_texture_read_pixels`.
+  - Verification: `make -j1` clean with `-Werror`; `make -j1 test` ALL TESTS PASSED;
+    `/tmp/opencode/sfx_test.sh` PASS; `/tmp/opencode/sfx_lifecycle.sh dark full` and
+    `... light full` both PASS (16 screenshots each: window blur on/off/on, menu
+    on/toggle-off/toggle-on with an automated opaque-redraw check, notification on/off,
+    launcher, fake-`wpctl` OSD on/off, display confirm on/off/revert, X11 xmessage
+    on/off + `kill -9` + second X11 client `kill -9`, XDG foot `kill -9` and recreate;
+    compositor idle CPU 0.0% (0.25% in a later dark run), exit code 0, no crash/assert lines). Contact sheets and
+    comparison crops inspected for both themes. Full ASan/stress not run (HDD limit).
+    **UNVERIFIED:** real HD 3000/DRM rendering, real display-manager/TTY login, real
+    frame-time feel and the real-GPU drag benchmark vs Mango (Task 4); the prototype
+    branch is not merged or installed system-wide.
