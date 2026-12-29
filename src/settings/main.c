@@ -1372,7 +1372,7 @@ static void draw_value_cell(cairo_t *cr, const struct settings_state *st, const 
 		return;
 	}
 	if (row->kind == K_INT || row->kind == K_FLOAT || row->kind == K_ENUM) {
-		char shown[1088];
+		char shown[1100];
 		if (row->kind == K_ENUM) {
 			char cap[1088];
 			display_enum(val, cap, sizeof(cap));
