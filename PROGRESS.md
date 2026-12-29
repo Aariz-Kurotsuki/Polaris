@@ -1483,3 +1483,15 @@
     during these scripted scale changes were 100-260 ms in the headless backend (each
     confirm start/revert writes config and reloads). **UNVERIFIED on real hardware:**
     perceived overlay smoothness and legibility at real output scales on the HD 3000.
+
+- **Super tap-vs-hold launcher guard (2026-12-29, verified headless)**:
+  - `src/compositor/input.c`: modifier release now opens/toggles the launcher only when
+    the modifier press-to-release interval is within `POLARIS_MOD_TAP_MS` (250 ms), no
+    binding was triggered (`super_combo`) and no Super+drag/Super+click occurred
+    (`super_used`, also set on pointer-button press while Super is held). Holding Super
+    for any longer leaves the launcher closed. The modifier is still forwarded for
+    Super shortcuts as before.
+  - Headless verification (virtual keyboard): quick tap opened the launcher (`False ->
+    True`), a second quick tap closed it (`True -> False`), holding 600 ms left it closed,
+    holding 350 ms left it closed. `make -j1` compiles clean. **UNVERIFIED on real
+    hardware:** perceived tap threshold comfort on the user's keyboard.

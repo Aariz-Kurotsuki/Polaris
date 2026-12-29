@@ -12,6 +12,12 @@
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-names.h>
 
+/* A Super (or Alt in nested mode) tap opens the launcher only when pressed and
+ * released within this window. Holding the modifier does nothing on release,
+ * so users can hold Super for a shortcut or while clicking without the launcher
+ * popping up unexpectedly. */
+#define POLARIS_MOD_TAP_MS 250
+
 /* ------------------------------------------------------------------ modifier helpers */
 
 bool server_mod_active(struct polaris_server *s, struct wlr_keyboard *kb) {
@@ -303,6 +309,9 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	server_activity(s);
 	double clx = s->cursor->x;
 	double cly = s->cursor->y;
+	if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED && !s->use_alt &&
+			s->super_pressed)
+		s->super_used = true; /* Super+click is not a Super tap */
 	if (confirm_pointer_button(s, clx, cly, ev->button,
 			ev->state == WL_POINTER_BUTTON_STATE_PRESSED))
 		return;
@@ -752,7 +761,11 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			s->super_time = ev->time_msec;
 		} else if (s->super_pressed) {
 			s->super_pressed = false;
-			if (!s->super_used && !s->super_combo)
+			uint32_t elapsed = ev->time_msec >= s->super_time
+				? ev->time_msec - s->super_time : 0;
+			if (!s->super_used && !s->super_combo &&
+					ev->time_msec >= s->super_time &&
+					elapsed <= POLARIS_MOD_TAP_MS)
 				server_toggle_launcher(s, true);
 			s->super_used = false;
 			s->super_combo = false;

@@ -6,7 +6,7 @@ key overrides this.
 
 | Keys | Action |
 | --- | --- |
-| `Super` (tap) | open the start menu (launcher in menu mode) |
+| `Super` (quick tap, under 250 ms) | open the start menu (launcher in menu mode); holding `Super` never opens it |
 | `Super+D` | toggle the launcher (type to find, Enter runs, Esc closes) |
 | `Super+Enter` | open the terminal (`terminal` config key, default `foot`) |
 | `Super+Q` | close the focused window |

@@ -175,7 +175,7 @@ minute, then waits and retries.
 
 ### Start menu and launcher (`polaris-launcher`)
 
-The start button (or tapping `Super`) opens the **start menu**:
+The start button (or a quick tap of `Super` under 250 ms) opens the **start menu**; holding `Super` does not open it on release, so it is safe to hold for shortcuts or Super+click:
 
 - Top search field; empty query shows a **Pinned** grid (up to 10 apps) and **All apps**
   list; typing filters apps and hides the headings. Entries with `NoDisplay`, `Hidden`,
