@@ -277,6 +277,7 @@ static char *ipc_snapshot_text(struct polaris_server *s) {
 	}
 	strbuf_appendf(&sb, "workspace %d %d\n", s->current_workspace + 1,
 		s->workspaces[s->current_workspace].tiling ? 1 : 0);
+	strbuf_appendf(&sb, "edit %d\n", s->bar_edit ? 1 : 0);
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link) {
 		if (!t->mapped || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
@@ -963,6 +964,27 @@ static void handle_command(struct ipc_client *c, char *line) {
 		confirm_status_line(s, line, sizeof(line));
 		client_reply(c, "%s\n", line);
 		client_ok(c);
+	} else if (strcmp(cmd, "edit-taskbar") == 0) {
+		bool want = !s->bar_edit;
+		bool ok = true;
+		if (argc >= 2) {
+			if (strcmp(argv[1], "on") == 0)
+				want = true;
+			else if (strcmp(argv[1], "off") == 0)
+				want = false;
+			else if (strcmp(argv[1], "toggle") == 0)
+				want = !s->bar_edit;
+			else
+				ok = false;
+		}
+		if (!ok) {
+			client_err(c, "usage: edit-taskbar on|off|toggle");
+		} else {
+			s->bar_edit = want;
+			ipc_broadcast_snapshot(s);
+			server_notify_changed(s);
+			client_ok(c);
+		}
 	} else if (strcmp(cmd, "set-config") == 0) {
 		if (argc < 2) {
 			client_err(c, "usage: set-config <key> <value>");

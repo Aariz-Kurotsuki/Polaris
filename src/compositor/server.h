@@ -509,6 +509,7 @@ struct polaris_server {
 	time_t bar_restart_window;
 	int bar_restarts;
 	bool bar_mapped;
+	bool bar_edit;
 	struct polaris_toplevel *bar_toplevel;
 	bool launcher_open;
 	bool launcher_menu;

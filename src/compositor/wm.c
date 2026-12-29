@@ -154,6 +154,12 @@ struct wlr_box wm_toplevel_box(struct polaris_toplevel *t) {
 		int h = s->bar_height_px > 0 ? s->bar_height_px : t->bar_h;
 		if (h < 8)
 			h = 8;
+		const char *pos = s->config.bar_position;
+		if (strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0) {
+			int bx = strcmp(pos, "left") == 0 ? ob.x : ob.x + ob.width - h;
+			return (struct wlr_box){ .x = bx, .y = ob.y, .width = h,
+				.height = ob.height };
+		}
 		int tip = h >= 12 ? server_bar_tip_px(s) : 0;
 		int sh = h + tip;
 		int by = server_bar_is_top(s) ? ob.y : ob.y + ob.height - sh;
@@ -553,6 +559,25 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		int h = s->bar_height_px > 0 ? s->bar_height_px : t->bar_h;
 		if (h < 8)
 			h = 8;
+		const char *pos = s->config.bar_position;
+		if (strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0) {
+			int bx = strcmp(pos, "left") == 0 ? ob.x : ob.x + ob.width - h;
+			wlr_scene_node_set_position(&t->frame_tree->node, bx, ob.y);
+			wlr_scene_node_set_position(&t->scene_tree->node, 0, 0);
+			wlr_scene_node_set_enabled(&t->titlebar->node, false);
+			t->title_offset = 0;
+			t->title_w = t->title_h = 0;
+			t->bar_w = h;
+			t->bar_h = h;
+			if (ob.height > 0 && (h != t->last_pw || ob.height != t->last_ph)) {
+				t->last_pw = h;
+				t->last_ph = ob.height;
+				toplevel_set_size_g(t, h, ob.height);
+			}
+			wm_toplevel_fx_sync(t, h, ob.height);
+			wm_toplevel_fx_apply_corners(t);
+			return;
+		}
 		/* The bar surface is the taskbar strip plus a transparent tooltip strip on
 		 * the inner side; the compositor reserves only the taskbar strip in the
 		 * work area and positions the surface flush with the output edge. */

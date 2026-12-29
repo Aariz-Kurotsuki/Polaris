@@ -37,6 +37,7 @@ enum {
 	ACT_SETTINGS,
 	ACT_TERMINAL,
 	ACT_CLEAR_NOTIF,
+	ACT_EDIT_TASKBAR,
 };
 
 struct soft_buffer {
@@ -552,6 +553,7 @@ void wm_menu_open_taskbar(struct polaris_server *s) {
 	menu_add(s, "Quick Settings", ACT_QUICKSETTINGS, true, false);
 	menu_add(s, "Calendar", ACT_CALENDAR, true, false);
 	menu_add(s, s->showdesktop ? "Restore Windows" : "Show Desktop", ACT_SHOW_DESKTOP, true, false);
+	menu_add(s, s->bar_edit ? "Done Editing Taskbar" : "Edit Taskbar", ACT_EDIT_TASKBAR, true, false);
 	menu_add_sep(s);
 	menu_add(s, "Settings", ACT_SETTINGS, true, false);
 	menu_add(s, "Open Terminal", ACT_TERMINAL, true, false);
@@ -686,6 +688,11 @@ static void menu_run(struct polaris_server *s, int action, int target_id, const 
 	}
 	case ACT_CLEAR_NOTIF:
 		services_notifications_clear(s);
+		server_notify_changed(s);
+		break;
+	case ACT_EDIT_TASKBAR:
+		s->bar_edit = !s->bar_edit;
+		ipc_broadcast_snapshot(s);
 		server_notify_changed(s);
 		break;
 	default:

@@ -262,7 +262,14 @@ static void layer_configure(struct layer_ctx *ctx) {
 	struct wlr_box full = server_output_box(s, wo);
 	struct wlr_box usable = full;
 	int reserve = s->bar_height_px;
-	if (reserve > 0 && reserve < usable.height) {
+	const char *pos = s->config.bar_position;
+	if (reserve > 0 && (strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0)) {
+		if (reserve < usable.width) {
+			usable.width -= reserve;
+			if (strcmp(pos, "left") == 0)
+				usable.x += reserve;
+		}
+	} else if (reserve > 0 && reserve < usable.height) {
 		usable.height -= reserve;
 		if (server_bar_is_top(s))
 			usable.y += reserve;

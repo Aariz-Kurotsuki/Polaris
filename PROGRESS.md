@@ -1708,3 +1708,33 @@
     `docs/benchmarks.md`. **UNVERIFIED:** real DRM/HD 3000 session output, real
     display-manager/TTY login, long-session memory and real desktop feel; full
     ASan/stress not rerun (HDD constraint).
+
+- **Polaris UI Round 1 — Nova/Orbit/Custom + free taskbar (2026-12-29, headless verified)**:
+  - Config schema (`2f1aa0b`): removed the legacy OS-style layout names from
+    UI/config/docs; exactly three layouts remain: `Nova` (current bottom
+    taskbar), `Orbit` (top bar with tiling), `Custom` (live config). Default window buttons
+    are minimize/maximize/close. New bar keys: `bar_position` (top/bottom/left/right),
+    `bar_arrangement` (`left:<tokens>;center:<tokens>;right:<tokens>` with tokens `start`,
+    `showdesk`, `apps`, `tray`, `notifications`, `mesh`, `clock`), `bar_show_*` for every
+    token and tray icon (`volume`, `network`, `battery`), `bar_blur`, `bar_autohide`,
+    `bar_grouping`, `bar_per_screen`, `bar_icon_size`, `bar_labels`, `bar_length`,
+    `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_spacing`,
+    `bar_floating`, plus `window_*`, `desktop_*`, `focus_policy`, `settings_advanced`.
+  - Bar (`src/bar/main.c`): layout-zone renderer with glass body, equal button size and
+    padding, hover/active states, tooltips, app labels, tray/notifications/mesh/clock
+    widgets with popups; missing-clock clipping bug fixed. Left/right vertical edge bars
+    render a compact stacked icon layout.
+  - Edit mode: taskbar menu "Edit Taskbar" or IPC `edit-taskbar on|off|toggle`; snapshot
+    carries `edit <0|1>`. Horizontal edit shows every token as a chip per zone; click
+    toggles visibility (`set-config bar_show_*`), drag moves tokens across zones/order and
+    persists `bar_arrangement`; `Edge: <pos>`, `Reset`, `Save` controls. Vertical edit uses
+    icon chips with icon controls (Edge/Reset/Save). Compositor work area, layer reserve and
+    bar geometry support top/bottom/left/right edges.
+  - Verified in isolated headless 1280×720 (own HOME/XDG/runtime, no live Mango):
+    screenshots inspected for default, custom arrangement, hidden clock/tray battery, top
+    bar labels, left/right vertical bars, edit mode, and `ui_scale` 0.75/1.0/1.5; virtual
+    pointer tests confirmed click toggle, drag cross-zone reorder (e.g. Start from left to
+    right, vertical zone moves), edge cycle bottom→top→left, Reset, Save, and persistence
+    after compositor restart. `make -j1` clean with `-Werror`; `make -j1 test` ALL TESTS
+    PASSED; no crash/assert lines. **UNVERIFIED:** real DRM/HD 3000 session, real drag
+    feel, Settings Normal/Advanced UI and remaining window/desktop key wiring (next).
