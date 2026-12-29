@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -1065,6 +1066,7 @@ bool pui_run_capture(char *const argv[], char *out, size_t cap, int timeout_ms) 
 	int pipefd[2];
 	if (pipe(pipefd) < 0)
 		return false;
+	pid_t parent = getppid();
 	pid_t pid = fork();
 	if (pid < 0) {
 		close(pipefd[0]);
@@ -1072,6 +1074,13 @@ bool pui_run_capture(char *const argv[], char *out, size_t cap, int timeout_ms) 
 		return false;
 	}
 	if (pid == 0) {
+		/* If the panel/settings process is killed while a tool (bluetoothctl,
+		 * nmcli, ...) is blocked, the child must not survive as an orphan.
+		 * PDEATHSIG survives execve; the getppid check closes the race where
+		 * the parent died between fork() and prctl(). */
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		if (getppid() != parent)
+			_exit(127);
 		close(pipefd[0]);
 		int devnull = open("/dev/null", O_RDWR);
 		if (devnull >= 0) {

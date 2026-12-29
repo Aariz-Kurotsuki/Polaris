@@ -283,3 +283,30 @@ Mango blur-on. All runs exited 0 with no crash/assert lines. Smoothness passed; 
 SceneFX branch was merged to `main`. **UNVERIFIED:** real DRM output/session, real
 display-manager/TTY login, long-session memory and desktop feel on installed binaries
 (still not installed system-wide).
+
+### Round 6 step 2 — repeated-action memory/CPU/wakeups stress (2026-12-30)
+
+Isolated headless GLES2 1280×720 session (software Mesa), isolated HOME/XDG under
+`/tmp/opencode/r5/res`, PSS from `smaps_rollup`, CPU from `/proc/PID/stat`, voluntary
+context switches as wakeups. Harness: `/tmp/opencode/r5/res/stress.py`,
+`plateau.py`, `panelrun.py`.
+
+| Action | PSS change (compositor) | CPU during action | Wakeups | Result |
+| --- | --- | --- | --- | --- |
+| idle 5 s | 0 KB | 0.00% | 44 (compositor 3, bar 37, desktop 4) | baseline: compositor 34.9 MB, bar 9.0 MB, desktop 1.3 MB |
+| launcher open/close ×30 | first +1.5 MB, then 0 KB over 3 more rounds | 5.6% | 1237 | one-time font/Pango/GL cache; plateaus |
+| taskbar menu open/close ×30 | first +2.1–2.4 MB, then 0 KB over 3 more rounds | 2.7% | 666 | one-time cache; menu buffer freed/replaced each open |
+| panel open/close ×20 (before fix) | +1.8 MB plus 20 orphan `bluetoothctl show` processes (~8.3 MB, PPID 1) | 1.7% | 589 | real leak: orphaned tool children |
+| panel open/close ×20 (after fix, 3 rounds) | 0 KB each round | 5.0% | ~820 | 0 orphans, memory flat |
+| window open/close ×100 | +0–106 KB | 14.3% | 2007 | no growth |
+| drag ×30 | 0 KB | 0.4% | 1392 | no growth |
+| blur/glass toggle ×20 | first +1.7 MB, then plateaus (36.4→39.4 MB max) | 14.3% | 676 | one-time SceneFX/GLES buffer caches; no further growth |
+| wallpaper change ×15 | −0.4 to −0.7 MB | 4.9% | 345 | old wallpaper cache freed |
+| idle after all actions | 0 KB | 0.00% | 44 | no residual timers/wakeups |
+
+Bounded caches checked statically: clipboard history (8 compositor / 64 clip window),
+notifications (`POLARIS_NOTIF_MAX`), pinned apps (32), desktop entries, menu items.
+The only real leak found was `pui_run_capture()` leaving tool children (`bluetoothctl`,
+`nmcli`, `powerprofilesctl`, volume tools) alive when the panel/settings process was
+killed during a lookup; it now sets `PR_SET_PDEATHSIG=SIGKILL` in the child (with a
+`getppid()` race check) so the tool dies with its parent.

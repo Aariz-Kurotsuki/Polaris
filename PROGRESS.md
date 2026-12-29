@@ -1971,3 +1971,21 @@
     four edges, vertical edit icon layout and trailing spacer; no log errors; `make -j1
     test` passes (ALL TESTS PASSED). **UNVERIFIED:** real DRM/HD 3000 drag feel and scale.
 
+
+- **Round 6 (2026-12-30 overnight list) — step 2 DONE: RAM/CPU/wakeup stress + orphan fix**:
+  - Built an isolated headless GLES2 stress harness (menu/panel/launcher/window/drag/
+    blur/wallpaper cycles, PSS via `smaps_rollup`, CPU ticks, voluntary context switches)
+    and measured before/after; full table in `docs/benchmarks.md`.
+  - Found and fixed a real leak: `pui_run_capture()` (`src/ui/ui.c`) forked tools such as
+    `bluetoothctl show` with a 1.5 s timeout; closing the panel killed the parent and left
+    each tool as an orphan (20 orphans, ~8.3 MB, PPID 1, after 20 panel opens). Child now
+    sets `PR_SET_PDEATHSIG = SIGKILL` and checks `getppid()` before exec.
+  - After: 20 panel open/close cycles leave 0 orphan processes and 0 KB PSS growth across
+    3 repeated rounds; launcher/menu/blur first-use growth (+1.5/+2.3/+1.7 MB) plateaus to
+    0 KB on subsequent rounds (Mesa GLES2 + Pango/cairo caches, allocator retention), not
+    linear. Window ×100, drag ×30 and wallpaper ×15 show no growth; idle remains 0.00% CPU
+    with 44 wakeups. Clipboard/notifications/pins/etc. confirmed bounded. `make -j1 test`
+    passes. **UNVERIFIED:** real DRM/GPU session memory behaviour (headless software GLES2
+    only); six older `bluetoothctl` processes with HOME=/home/artix (from earlier real
+    session, not test-owned) were left untouched.
+
