@@ -117,6 +117,8 @@ scheduled outside the `polaris-clock` process.
 | `default_file_manager` | empty | command line for directories opened with `open-path`; empty = `xdg-open` |
 | `default_editor` | empty | command line for text files opened with `open-path`; empty = `xdg-open` |
 | `bar_height` | `45` | bar height in logical pixels before `ui_scale` |
+| `bar_blur` | `on` | blurred backdrop behind the bar (`glass` must also be `on`; `off` draws the flat opaque tint in both taskbar styles and disables the compositor blur behind the bar) |
+| `bar_grouping` | `on` | group running windows of the same app into one taskbar tile with a count badge (`off` shows one tile per window) |
 | `taskbar_style` | `modern` | `modern` (floating rounded glass pill, drawn tray glyphs) or `classic` (full-width strip, text tray labels) |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |

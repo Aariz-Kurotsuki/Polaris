@@ -108,7 +108,9 @@ struct edit_chip {
 
 struct bar_item {
 	int kind;          /* 0 = pinned app, 1 = running window that is not pinned */
-	int index;         /* pin index or window index */
+	int index;         /* pin index or representative window index (kind 1) */
+	unsigned char members[BAR_MAX_WINDOWS]; /* kind 1: indices into st->windows */
+	int nmembers;      /* kind 1: number of grouped windows (>= 1) */
 	double x, y, w, h;
 	char label[192];   /* tooltip text */
 	char badge[8];     /* letter(s) drawn in the icon tile */
@@ -1379,10 +1381,31 @@ static void collect_items(struct bar_state *st) {
 		}
 		if (pinned)
 			continue;
+		if (st->config.bar_grouping && w->app_id[0]) {
+			/* Group windows of the same app into one taskbar tile. Windows
+			 * without an app_id are never merged with each other. */
+			struct bar_item *grp = NULL;
+			for (int k = st->npins; k < st->nitems; k++) {
+				struct bar_item *cand = &st->items[k];
+				if (cand->kind != 1 || cand->nmembers <= 0)
+					continue;
+				if (strcmp(st->windows[cand->members[0]].app_id, w->app_id) == 0) {
+					grp = cand;
+					break;
+				}
+			}
+			if (grp) {
+				if (grp->nmembers < BAR_MAX_WINDOWS)
+					grp->members[grp->nmembers++] = (unsigned char)wi;
+				continue;
+			}
+		}
 		struct bar_item *it = &st->items[st->nitems];
 		memset(it, 0, sizeof(*it));
 		it->kind = 1;
 		it->index = wi;
+		it->nmembers = 1;
+		it->members[0] = (unsigned char)wi;
 		it->running = true;
 		it->active = w->active;
 		it->minimized = w->minimized;
@@ -1398,6 +1421,54 @@ static void collect_items(struct bar_state *st) {
 			(w->app_id[0] ? w->app_id : it->label), it->badge, sizeof(it->badge));
 		item_icon_name(st, NULL, w->app_id, it->icon, sizeof(it->icon));
 		st->nitems++;
+	}
+	/* Finalize grouped tiles: pick the active (or first unminimized) window as
+	 * the representative so click, menu and middle-click target what the user
+	 * expects, and derive the label/badge from the app rather than one title. */
+	for (int k = st->npins; k < st->nitems; k++) {
+		struct bar_item *it = &st->items[k];
+		if (it->kind != 1 || it->nmembers <= 1)
+			continue;
+		int rep = -1, first = -1, first_unmin = -1, active_wi = -1;
+		bool all_min = true;
+		for (int m = 0; m < it->nmembers; m++) {
+			int wi = it->members[m];
+			if (wi < 0 || wi >= st->nwindows)
+				continue;
+			struct bar_window *w = &st->windows[wi];
+			if (first < 0)
+				first = wi;
+			if (first_unmin < 0 && !w->minimized)
+				first_unmin = wi;
+			if (w->active)
+				active_wi = wi;
+			if (!w->minimized)
+				all_min = false;
+		}
+		if (active_wi >= 0)
+			rep = active_wi;
+		else if (first_unmin >= 0)
+			rep = first_unmin;
+		else
+			rep = first;
+		if (rep < 0)
+			continue;
+		struct bar_window *rw = &st->windows[rep];
+		it->index = rep;
+		it->active = active_wi >= 0;
+		it->minimized = all_min;
+		const char *app_name = pin_is_settings(rw->app_id) ? "Settings"
+			: (rw->app_id[0] ? rw->app_id : (rw->title[0] ? rw->title : "(untitled)"));
+		copy_label(it->label, sizeof(it->label), app_name);
+		if (active_wi >= 0 && st->windows[active_wi].title[0]) {
+			char joined[BAR_TITLE_LEN + 32];
+			join_label(joined, sizeof(joined), app_name, " \xe2\x80\x94 ",
+				st->windows[active_wi].title);
+			copy_label(it->label, sizeof(it->label), joined);
+		}
+		first_badge_char(pin_is_settings(rw->app_id) ? "Settings" :
+			(rw->app_id[0] ? rw->app_id : it->label), it->badge, sizeof(it->badge));
+		item_icon_name(st, NULL, rw->app_id, it->icon, sizeof(it->icon));
 	}
 }
 
@@ -1434,6 +1505,26 @@ static bool item_is_settings_icon(const struct bar_item *it) {
 	return it && it->icon[0] && strcasecmp(it->icon, "preferences-system") == 0;
 }
 
+/* Small accent count pill on the icon corner when a tile groups 2+ windows. */
+static void draw_count_badge(struct bar_state *st, cairo_t *cr, const char *font,
+		double sc, double cx, double cy, int count) {
+	if (!st || !cr || count <= 1)
+		return;
+	double r = fmax(5.5 * sc, 1.0);
+	double ar, ag, ab, aa;
+	ptheme_rgba(st->theme.accent, &ar, &ag, &ab, &aa);
+	cairo_set_source_rgba(cr, ar, ag, ab, aa > 0.0 ? aa : 1.0);
+	cairo_arc(cr, cx, cy, r, 0, 2 * BAR_PI);
+	cairo_fill(cr);
+	char txt[16];
+	if (count > 9)
+		snprintf(txt, sizeof(txt), "9+");
+	else
+		snprintf(txt, sizeof(txt), "%d", count);
+	pui_draw_text(cr, font, sc * 0.70, txt, cx - r, cy - r, 2.0 * r, 2.0 * r,
+		st->theme.bg, 1, false);
+}
+
 static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
 	struct bar_state *st = user;
 	double sc = ui_scale_of(st);
@@ -1454,7 +1545,7 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 
 	/* Taskbar strip: blurred-wallpaper glass tinted with the theme background,
 	 * plus a hairline on the edge facing the windows. */
-	bool glass_on = st->config.glass;
+	bool glass_on = st->config.glass && st->config.bar_blur;
 	if (glass_on) {
 		pui_glass_sync(&st->glass, "polaris-bar", false);
 		glass_on = st->glass.have_rect;
@@ -1732,6 +1823,11 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 			}
 			uint32_t fcol = it->active ? st->theme.accent : (it->minimized || it->other_ws ? st->theme.fg_dim : st->theme.fg);
 			pui_draw_text(cr, font, sc, it->badge, tx, ty, tile, tile, fcol, 2, false);
+		}
+		if (it->nmembers > 1) {
+			double isz = fmin(bh * 0.76, bw * 0.76);
+			draw_count_badge(st, cr, font, sc, bx + bw / 2.0 + isz * 0.42,
+				cy + isz * 0.38, it->nmembers);
 		}
 
 		/* Running indicator: accent pill when active, small dim dash otherwise. */
@@ -2529,6 +2625,9 @@ static void bar_draw_apps(struct bar_draw *d, double x, double limit) {
 				: (it->minimized || it->other_ws ? st->theme.fg_dim : st->theme.fg);
 			pui_draw_text(cr, d->font, sc, it->badge, tx, ty, tile, tile, fcol, 1, false);
 		}
+		if (it->nmembers > 1)
+			draw_count_badge(st, cr, d->font, sc, icx + d->icon_sz * 0.42,
+				d->cy + d->icon_sz * 0.38, it->nmembers);
 		if (labels) {
 			double lx = bx + bh + 4.0 * sc;
 			double lw = bw - bh - 8.0 * sc;
@@ -3455,6 +3554,10 @@ static void draw_modern_vertical(struct bar_draw *d) {
 								tile, tile, fcol, 1, false);
 						}
 					}
+					if (it->nmembers > 1)
+						draw_count_badge(st, cr, d->font, sc,
+							bx + bw / 2.0 + d->icon_sz * 0.42,
+							y + bw / 2.0 + d->icon_sz * 0.38, it->nmembers);
 					if (it->running) {
 						double ind = it->active ? fmin(12.0 * sc, bw * 0.4) : 3.0 * sc;
 						double ind_x = bx + bw - ind - 1.0 * sc;
@@ -4175,7 +4278,7 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 60000)
 			timeout = 60000;
-		if (st->config.glass && !st->glass.have_rect) {
+		if (st->config.glass && st->config.bar_blur && !st->glass.have_rect) {
 			if (pui_glass_sync(&st->glass, "polaris-bar", false))
 				pui_app_request_redraw(st->app);
 			if (timeout > 80)

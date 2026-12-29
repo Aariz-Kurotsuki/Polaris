@@ -426,6 +426,8 @@ static int toplevel_fx_radius(const struct polaris_toplevel *t) {
 static bool toplevel_blur_enabled(const struct polaris_toplevel *t) {
 	if (!t || !t->server || !t->server->config.glass)
 		return false;
+	if (t->is_bar && !t->server->config.bar_blur)
+		return false;
 	if (t->is_desktop || t->override_redirect || t->fullscreen)
 		return false;
 	if (t->fx_glass)

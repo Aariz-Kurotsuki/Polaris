@@ -1795,6 +1795,29 @@
     (`docs/keybinds.md`, `docs/user-guide.md`). **UNVERIFIED:** real DRM/HD 3000
     session and drag feel; desktop and bar key wiring is next.
 
+- **Polaris UI Round 2a — bar grouping and blur wired (2026-12-29, headless verified)**:
+  - `bar_grouping` (default on): unpinned running windows with the same non-empty
+    `app_id` now share one taskbar tile. The tile picks the active window (else the
+    first unminimized, else the first) as its representative, so left-click
+    minimize/focus, right-click window menu and middle-click close target the expected
+    window; its label/badge/icon come from the app and a small accent count pill (2..9,
+    `9+`) is drawn on the icon corner in modern horizontal, modern vertical and classic
+    styles. `bar_grouping = off` keeps one tile per window.
+  - `bar_blur`: the classic style and the glass cache resync in the main loop now honour
+    `bar_blur` like the modern style, and the compositor's blur gate
+    (`toplevel_blur_enabled`) disables the SceneFX backdrop blur behind the bar when
+    `bar_blur = off`; the bar then falls back to the flat opaque tint (both `glass` and
+    `bar_blur` must be on for glass).
+  - Verified isolated headless 1280×720 with two `wdrag` windows plus one `wother`
+    window: grouping on produced two tiles (the shared `wdrag` tile with a "2" badge),
+    grouping off produced three; toggling on again matched the first on frames
+    pixel-for-pixel. Classic style likewise differed only by the grouped tile. Turning
+    `bar_blur` off changed the bar backdrop in modern (2,074 px in the strip) and
+    classic (1,211 px) styles and toggling it back matched the blur-on frame exactly.
+    Screenshot crops inspected for both styles and blur states; no crash/assert/error
+    lines in the compositor log; `make -j1 test` passes. **UNVERIFIED:** real DRM
+    session and GPU scaling; `bar_autohide` and `bar_per_screen` are next.
+
 - **Polaris UI Round 1d — desktop keys wired (2026-12-29, headless verified)**:
   - `desktop_icon_size` (24–128 logical, default 48) now drives the icon tile and grid
     cell: cell = tile + 48×56 (96×104 at default, unchanged grid for 48), clamped to at
