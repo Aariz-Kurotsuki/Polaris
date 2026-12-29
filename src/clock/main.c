@@ -1120,7 +1120,8 @@ static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, 
 	double pad = 18.0 * sc;
 
 	/* Glass card background, matching the picker/settings chrome. */
-	pui_glass_sync(&st->glass, "polaris-clock", false);
+	if (pconfig_glass_active(&st->config))
+		pui_glass_sync(&st->glass, "polaris-clock", false);
 	double radius = 12.0 * sc;
 	double pulse = 0.0;
 	if (st->ringing)
@@ -1128,7 +1129,7 @@ static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, 
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, w, h, radius);
 	cairo_clip(cr);
-	if (st->config.glass && st->glass.have_rect) {
+	if (pconfig_glass_active(&st->config) && st->glass.have_rect) {
 		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
 			st->theme.bg, pglass_tint_alpha(0.74, st->config.glass_strength), st->glass.g.ok);
 	} else {

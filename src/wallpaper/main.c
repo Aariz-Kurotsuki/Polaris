@@ -294,12 +294,13 @@ static void draw_picker(struct pui_app *app, cairo_t *cr, int width, int height,
 	clamp_scroll(st, &g);
 
 	/* Glass card background. */
-	pui_glass_sync(&st->glass, "polaris-wallpaper", false);
+	if (pconfig_glass_active(&st->config))
+		pui_glass_sync(&st->glass, "polaris-wallpaper", false);
 	double radius = 12.0 * sc;
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, width, height, radius);
 	cairo_clip(cr);
-	if (st->config.glass && st->glass.have_rect) {
+	if (pconfig_glass_active(&st->config) && st->glass.have_rect) {
 		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
 			st->theme.bg, pglass_tint_alpha(0.74, st->config.glass_strength), st->glass.g.ok);
 	} else {
@@ -688,7 +689,7 @@ int main(int argc, char **argv) {
 			st->msg[0] = 0;
 			pui_app_request_redraw(st->app);
 		}
-		if (st->config.glass && !st->glass.have_rect && now >= next_glass) {
+		if (pconfig_glass_active(&st->config) && !st->glass.have_rect && now >= next_glass) {
 			if (pui_glass_sync(&st->glass, "polaris-wallpaper", false))
 				pui_app_request_redraw(st->app);
 			next_glass = now + 150;

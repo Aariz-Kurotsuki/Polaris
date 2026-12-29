@@ -308,7 +308,7 @@ void confirm_redraw(struct polaris_server *s) {
 		pglass_fill(&s->look.glass, cr, box_x, box_y,
 			CONF_BASE_W / (double)lw, s->theme.bg_alt,
 			pglass_tint_alpha(0.90, s->config.glass_strength),
-			s->config.glass && s->look.glass.ok);
+			pconfig_glass_active(&s->config) && s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, CONF_PANEL_X + 0.75, CONF_PANEL_Y + 0.75,
 			CONF_PANEL_W - 1.5, CONF_PANEL_H - 1.5, 16.0);

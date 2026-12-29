@@ -81,6 +81,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->glass = true;
 	c->glass_strength = 50;
 	c->window_transparency = 0;
+	c->performance_mode = false;
 	c->animations = true;
 	copy_str(c->night_light, sizeof(c->night_light), "off");
 	c->night_light_temp = 3500;
@@ -457,6 +458,8 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->glass_strength = parse_int(value, c->glass_strength, 0, 100);
 	} else if (strcmp(key, "window_transparency") == 0) {
 		c->window_transparency = parse_int(value, c->window_transparency, 0, 80);
+	} else if (strcmp(key, "performance_mode") == 0) {
+		c->performance_mode = parse_bool(value, c->performance_mode);
 	} else if (strcmp(key, "animations") == 0) {
 		c->animations = parse_bool(value, c->animations);
 	} else if (strcmp(key, "night_light") == 0) {
@@ -579,6 +582,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "glass") == 0) copy_str(out, cap, c->glass ? "on" : "off");
 	else if (strcmp(key, "glass_strength") == 0) snprintf(out, cap, "%d", c->glass_strength);
 	else if (strcmp(key, "window_transparency") == 0) snprintf(out, cap, "%d", c->window_transparency);
+	else if (strcmp(key, "performance_mode") == 0) copy_str(out, cap, c->performance_mode ? "on" : "off");
 	else if (strcmp(key, "animations") == 0) copy_str(out, cap, c->animations ? "on" : "off");
 	else if (strcmp(key, "night_light") == 0) copy_str(out, cap, c->night_light);
 	else if (strcmp(key, "night_light_temp") == 0) snprintf(out, cap, "%d", c->night_light_temp);
@@ -587,6 +591,10 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "window_rules") == 0) copy_str(out, cap, c->window_rules);
 	else return false;
 	return true;
+}
+
+bool pconfig_glass_active(const struct pconfig *c) {
+	return c && c->glass && !c->performance_mode;
 }
 
 bool pconfig_write_key(const char *path, const char *key, const char *value) {

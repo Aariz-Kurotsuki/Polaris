@@ -93,6 +93,7 @@ static const struct srow rows_appearance[] = {
 	{ "Glass effects", "glass", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Glass strength", "glass_strength", K_INT, 0, 100, 5, NULL, 0 },
 	{ "Window transparency", "window_transparency", K_INT, 0, 80, 5, NULL, 0 },
+	{ "Performance mode", "performance_mode", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Animations", "animations", K_BOOL, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_display[] = {
@@ -170,7 +171,7 @@ static const struct spage pages[PG_COUNT] = {
 		"Per-window rules: app_id/title/role matches, float, tile, maximize, opacity, workspace and geometry",
 		rows_rules, S_NROWS(rows_rules) },
 	[PG_APPEARANCE] = { "Personalization", "Appearance",
-		"Theme, glass, transparency, scale, font and wallpaper",
+		"Theme, glass, transparency, performance mode, scale, font and wallpaper",
 		rows_appearance, S_NROWS(rows_appearance) },
 	[PG_DISPLAY] = { "Display", NULL, "Outputs and compatibility",
 		rows_display, S_NROWS(rows_display) },

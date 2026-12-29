@@ -348,7 +348,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	 * painting the blurred backdrop; the main loop polls for the rect and asks
 	 * for a redraw as soon as it is available. */
 	bool glass_on = false;
-	if (st->config.glass && st->glass.have_rect) {
+	if (pconfig_glass_active(&st->config) && st->glass.have_rect) {
 		pui_glass_sync(&st->glass, "polaris-launcher", false);
 		glass_on = st->glass.g.ok;
 	}
@@ -1057,7 +1057,7 @@ int main(int argc, char **argv) {
 		/* While the glass backdrop is still missing, poll until the compositor
 		 * reports our rect (forced, short interval) and the blur cache is loaded,
 		 * then let the draw callback take over. */
-		if (st->config.glass && (!st->glass.have_rect || !st->glass.g.ok)) {
+		if (pconfig_glass_active(&st->config) && (!st->glass.have_rect || !st->glass.g.ok)) {
 			bool changed = pui_glass_sync(&st->glass, "polaris-launcher",
 				!st->glass.have_rect);
 			if (changed && st->glass.have_rect)

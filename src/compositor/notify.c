@@ -410,7 +410,7 @@ static void notify_ui_render(struct polaris_server *s) {
 			cairo_clip(cr);
 			pglass_fill(&s->look.glass, cr, x, y, sc, s->theme.bg_alt,
 				pglass_tint_alpha(0.82, s->config.glass_strength),
-				s->config.glass && s->look.glass.ok);
+				pconfig_glass_active(&s->config) && s->look.glass.ok);
 			cairo_restore(cr);
 			rounded_rect(cr, 1.0, cy + 1.0, card_w - 2.0, ch - 2.0, rad);
 			set_source_hex(cr, s->theme.border, 0.9);

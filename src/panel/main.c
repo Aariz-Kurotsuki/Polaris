@@ -488,8 +488,11 @@ static void fill_tinted(cairo_t *cr, uint32_t color, double alpha) {
 
 static void draw_card(struct panel_state *st, cairo_t *cr, int width, int height, double sc) {
 	double radius = 12.0 * sc;
-	pui_glass_sync(&st->glass, "polaris-panel", false);
-	bool glass_on = st->config.glass && st->glass.have_rect;
+	bool glass_on = pconfig_glass_active(&st->config);
+	if (glass_on) {
+		pui_glass_sync(&st->glass, "polaris-panel", false);
+		glass_on = st->glass.have_rect;
+	}
 	/* Rounded glass card: blurred wallpaper aligned with our layout origin,
 	 * tinted with the theme background; opaque fallback when glass is off. */
 	cairo_save(cr);
@@ -1277,7 +1280,7 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 1000)
 			timeout = 1000;
-		if (st->config.glass && !st->glass.have_rect) {
+		if (pconfig_glass_active(&st->config) && !st->glass.have_rect) {
 			/* The window is mapped a moment after its first frame; retry soon
 			 * so the first visible frame already has the aligned backdrop. */
 			if (pui_glass_sync(&st->glass, "polaris-panel", false))

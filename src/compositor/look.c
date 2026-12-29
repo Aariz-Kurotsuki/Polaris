@@ -290,7 +290,7 @@ static bool look_load_candidate(struct polaris_server *s, const struct wp_cand *
 	snprintf(lk->wp_loaded, sizeof(lk->wp_loaded), "%s", cand->id);
 
 	/* Publish the blurred backdrop from the same fitted image. */
-	if (s->config.glass) {
+	if (pconfig_glass_active(&s->config)) {
 		char dir[256];
 		pglass_dir(dir, sizeof(dir));
 		bool ok = pglass_publish(img, rx, ry, rw, rh, fit, PGLASS_DEFAULT_BLUR, bg_rgb, dir);
@@ -318,7 +318,7 @@ static void look_refresh(struct polaris_server *s) {
 		fit = PWALL_FIT_COVER;
 	uint32_t bg_rgb = s->theme.bg & 0xFFFFFFu;
 	bool live = pwall_mira_live_active();
-	bool glass_on = s->config.glass;
+	bool glass_on = pconfig_glass_active(&s->config);
 
 	lk->rx = rx; lk->ry = ry; lk->rw = rw; lk->rh = rh;
 	lk->have_geom = true;
