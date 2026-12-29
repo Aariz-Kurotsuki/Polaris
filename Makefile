@@ -174,17 +174,17 @@ $(BUILD)/polaris-bar: $(BUILD)/obj/bar/main.o $(UI_OBJS) $(ICON_OBJ) $(BUILD)/li
 $(BUILD)/polaris-launcher: $(BUILD)/obj/launcher/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
-$(BUILD)/polaris-settings: $(BUILD)/obj/settings/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+$(BUILD)/polaris-settings: $(BUILD)/obj/settings/main.o $(UI_OBJS) $(ICON_OBJ) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(ICON_LIBS)
 
-$(BUILD)/polaris-panel: $(BUILD)/obj/panel/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+$(BUILD)/polaris-panel: $(BUILD)/obj/panel/main.o $(UI_OBJS) $(ICON_OBJ) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(ICON_LIBS)
 
 $(BUILD)/polaris-clip: $(BUILD)/obj/clip/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
 
-$(BUILD)/polaris-desktop: $(BUILD)/obj/desktop/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+$(BUILD)/polaris-desktop: $(BUILD)/obj/desktop/main.o $(UI_OBJS) $(ICON_OBJ) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(ICON_LIBS)
 
 $(BUILD)/polaris-clock: $(BUILD)/obj/clock/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
@@ -221,6 +221,7 @@ PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 SESSIONDIR ?= $(PREFIX)/share/wayland-sessions
 APPDIR ?= $(PREFIX)/share/applications
+ICONDIR ?= $(PREFIX)/share/polaris/icons/fluent
 DESTDIR ?=
 
 install: all
@@ -230,14 +231,20 @@ install: all
 	@sed -e 's|^Exec=.*|Exec=$(BINDIR)/polaris-session|' 		-e 's|^TryExec=.*|TryExec=$(BINDIR)/polaris-session|' 		contrib/polaris.desktop > "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	@chmod 644 "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	install -Dm644 contrib/polaris-settings.desktop "$(DESTDIR)$(APPDIR)/polaris-settings.desktop"
+	@for f in assets/icons/fluent/*.svg assets/icons/fluent/LICENSE assets/icons/fluent/README.md; do \
+		install -Dm644 "$$f" "$(DESTDIR)$(ICONDIR)/$${f##*/}" || exit 1; \
+	done
 	@echo "installed $(BINS) and polaris-session in $(DESTDIR)$(BINDIR)"
 	@echo "installed session entry $(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	@echo "installed app entry $(DESTDIR)$(APPDIR)/polaris-settings.desktop"
+	@echo "installed bundled icons in $(DESTDIR)$(ICONDIR)"
 
 uninstall:
 	@for b in $(BINS) polaris-session; do rm -f "$(DESTDIR)$(BINDIR)/$$b"; done
 	rm -f "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	rm -f "$(DESTDIR)$(APPDIR)/polaris-settings.desktop"
+	rm -f "$(DESTDIR)$(ICONDIR)"/*.svg "$(DESTDIR)$(ICONDIR)/LICENSE" "$(DESTDIR)$(ICONDIR)/README.md"
+	-rmdir "$(DESTDIR)$(ICONDIR)" 2>/dev/null || true
 
 clean:
 	rm -rf $(BUILD) $(BUILD)-asan

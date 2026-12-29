@@ -4,6 +4,7 @@
 #include "config.h"
 #include "theme.h"
 #include "ipc.h"
+#include "icons.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -59,6 +60,7 @@ struct panel_state {
 	struct pconfig config;
 	struct ptheme theme;
 	struct pui_glass glass;
+	struct pui_icon_cache *icons;
 	bool calendar;
 	int pref_w, pref_h;
 
@@ -480,6 +482,33 @@ static void add_button(struct panel_state *st, int kind, int arg,
 	b->arg = arg;
 }
 
+static bool draw_panel_fluent(const struct panel_state *st, cairo_t *cr, const char *name,
+		double cx, double cy, double s, uint32_t color) {
+	if (!st || !st->icons || !name || s <= 0.0)
+		return false;
+	double sc = st->app ? pui_app_scale(st->app) : 1.0;
+	int px = (int)ceil(s * sc - 0.5);
+	if (px < 8)
+		px = 8;
+	cairo_surface_t *ic = pui_icon_cache_get_builtin((struct pui_icon_cache *)st->icons,
+		name, px, color);
+	if (!ic)
+		return false;
+	int iw = cairo_image_surface_get_width(ic);
+	int ih = cairo_image_surface_get_height(ic);
+	if (iw <= 0 || ih <= 0)
+		return false;
+	double k = s / (double)(iw > ih ? iw : ih);
+	double dw = iw * k, dh = ih * k;
+	cairo_save(cr);
+	cairo_translate(cr, cx - dw / 2.0, cy - dh / 2.0);
+	cairo_scale(cr, k, k);
+	cairo_set_source_surface(cr, ic, 0, 0);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	return true;
+}
+
 static void fill_tinted(cairo_t *cr, uint32_t color, double alpha) {
 	double r, g, b, a;
 	ptheme_rgba(color, &r, &g, &b, &a);
@@ -552,10 +581,13 @@ static void draw_tile(cairo_t *cr, const struct panel_state *st, const char *fon
 		st->theme.fg_dim, 0, true);
 }
 
-/* Small vector glyphs for the toggle cards: Wi-Fi arcs, Bluetooth rune and a
- * power-profile gauge whose needle moves from power saver to performance. */
-static void draw_toggle_icon(cairo_t *cr, double cx, double cy, double s, uint32_t color,
-		int icon, int pp_idx) {
+/* Toggle-card icons use the bundled Fluent UI set (Wi-Fi, Bluetooth, gauge);
+ * the small vector drawing remains as a last-resort fallback. */
+static void draw_toggle_icon(const struct panel_state *st, cairo_t *cr, double cx, double cy,
+		double s, uint32_t color, int icon, int pp_idx) {
+	const char *name = icon == 0 ? "wifi-4" : (icon == 1 ? "bluetooth" : "gauge");
+	if (draw_panel_fluent(st, cr, name, cx, cy, s * 1.25, color))
+		return;
 	double r, g, b, a;
 	ptheme_rgba(color, &r, &g, &b, &a);
 	cairo_set_source_rgba(cr, r, g, b, a);
@@ -619,7 +651,7 @@ static void draw_toggle_card(cairo_t *cr, const struct panel_state *st, const ch
 	double pad = 10.0 * sc;
 	double icon_s = 12.0 * sc;
 	double tx = x + pad + icon_s * 1.45;
-	draw_toggle_icon(cr, x + pad + icon_s * 0.5, y + 15.0 * sc, icon_s,
+	draw_toggle_icon(st, cr, x + pad + icon_s * 0.5, y + 15.0 * sc, icon_s,
 		active ? st->theme.accent : st->theme.fg_dim, icon, pp_idx);
 	pui_draw_text(cr, font, sc * 0.8, title, tx, y + 4.0 * sc, w - pad - (tx - x), 22.0 * sc,
 		active ? st->theme.fg : st->theme.fg_dim, 0, true);
@@ -1203,6 +1235,7 @@ int main(int argc, char **argv) {
 		}
 	}
 	struct panel_state *st = xcalloc(1, sizeof(*st));
+	st->icons = pui_icon_cache_create();
 	if (!st)
 		return 1;
 	st->hover = -1;
@@ -1295,6 +1328,7 @@ int main(int argc, char **argv) {
 	}
 	if (st->app)
 		pui_app_destroy(st->app);
+	pui_icon_cache_destroy(st->icons);
 	pui_glass_free(&st->glass);
 	free(st);
 	return 0;

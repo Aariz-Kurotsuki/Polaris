@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <cairo.h>
 
 /* Lightweight freedesktop icon lookup and caching for Polaris' own UI clients.
@@ -25,6 +26,16 @@ cairo_surface_t *pui_icon_cache_get(struct pui_icon_cache *cache, const char *na
 
 /* Finds the file backing an icon name (absolute path, theme icon or pixmap). */
 bool pui_icon_find(const char *name, char *out, size_t cap);
+/* Bundled Fluent UI System Icons (assets/icons/fluent, installed under
+ * share/polaris/icons/fluent; MIT, see assets/icons/fluent/LICENSE). Looks up a
+ * semantic name (settings, speaker-mute, speaker-0/1/2, wifi-1..4, wifi-off,
+ * ethernet, battery-2/5/8/10, battery-charge, bluetooth, gauge, folder,
+ * document, apps, search) and renders it as a monochrome mask in color
+ * (0xRRGGBBAA) at px×px. Cache-owned surface, or NULL when unavailable. */
+bool pui_icon_builtin_find(const char *name, char *out, size_t cap);
+cairo_surface_t *pui_icon_cache_get_builtin(struct pui_icon_cache *cache,
+	const char *name, int px, uint32_t color);
+
 /* Loads and renders one icon at px×px (ARGB32 image surface, caller owns). */
 cairo_surface_t *pui_icon_load_file(const char *path, int px);
 

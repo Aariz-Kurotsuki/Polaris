@@ -4,6 +4,7 @@
 #include "config.h"
 #include "theme.h"
 #include "ipc.h"
+#include "icons.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -273,6 +274,7 @@ struct sresult {
 
 struct settings_state {
 	struct pui_app *app;
+	struct pui_icon_cache *icons;
 	struct pconfig config;
 	struct ptheme theme;
 
@@ -1584,15 +1586,35 @@ static void draw_search_box(cairo_t *cr, struct settings_state *st, double sc) {
 	cairo_set_line_width(cr, st->search_focus ? 1.6 : 1.0);
 	pui_rrect(cr, x + 0.5, y + 0.5, w - 1.0, h - 1.0, h / 2.0);
 	cairo_stroke(cr);
-	/* Magnifier icon: circle + handle. */
-	double ix = x + 14.0 * sc, iy = y + h / 2.0, ir = 4.6 * sc;
-	pui_rgba(cr, active ? st->theme.fg : st->theme.fg_dim);
-	cairo_set_line_width(cr, 1.6 * sc);
-	cairo_arc(cr, ix, iy, ir, 0, 2 * S_PI);
-	cairo_stroke(cr);
-	cairo_move_to(cr, ix + ir * 0.72, iy + ir * 0.72);
-	cairo_line_to(cr, ix + ir * 1.45, iy + ir * 1.45);
-	cairo_stroke(cr);
+	/* Search icon: bundled Fluent magnifier, vector fallback if missing. */
+	double gs = 16.0 * sc;
+	int gpx = (int)ceil(gs * sc - 0.5);
+	if (gpx < 8)
+		gpx = 8;
+	cairo_surface_t *sic = st->icons ?
+		pui_icon_cache_get_builtin(st->icons, "search", gpx,
+			active ? st->theme.fg : st->theme.fg_dim) : NULL;
+	if (sic && cairo_image_surface_get_width(sic) > 0) {
+		int iw = cairo_image_surface_get_width(sic);
+		int ih = cairo_image_surface_get_height(sic);
+		double k = gs / (double)(iw > ih ? iw : ih);
+		double dw = iw * k, dh = ih * k;
+		cairo_save(cr);
+		cairo_translate(cr, x + 14.0 * sc - dw / 2.0, y + h / 2.0 - dh / 2.0);
+		cairo_scale(cr, k, k);
+		cairo_set_source_surface(cr, sic, 0, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	} else {
+		double ix = x + 14.0 * sc, iy = y + h / 2.0, ir = 4.6 * sc;
+		pui_rgba(cr, active ? st->theme.fg : st->theme.fg_dim);
+		cairo_set_line_width(cr, 1.6 * sc);
+		cairo_arc(cr, ix, iy, ir, 0, 2 * S_PI);
+		cairo_stroke(cr);
+		cairo_move_to(cr, ix + ir * 0.72, iy + ir * 0.72);
+		cairo_line_to(cr, ix + ir * 1.45, iy + ir * 1.45);
+		cairo_stroke(cr);
+	}
 	double tx = x + 26.0 * sc, tw = w - 34.0 * sc;
 	if (st->search[0]) {
 		char shown[S_SEARCH_LEN + 8];
@@ -2893,10 +2915,12 @@ int main(int argc, char **argv) {
 	double sc = ui_scale(st);
 	int pref_w = (int)lround(760.0 * sc);
 	int pref_h = (int)lround(560.0 * sc);
+	st->icons = pui_icon_cache_create();
 	st->app = pui_app_create("polaris-settings", "Polaris Settings", pref_w, pref_h,
 		&settings_callbacks, st);
 	if (!st->app) {
 		LOG_ERR("polaris-settings: cannot create Wayland window");
+		pui_icon_cache_destroy(st->icons);
 		free(st);
 		return 1;
 	}
@@ -2966,6 +2990,7 @@ int main(int argc, char **argv) {
 	 * reverts an applied display change. */
 	if (st->display_armed)
 		display_revert(st);
+	pui_icon_cache_destroy(st->icons);
 	pui_app_destroy(st->app);
 	free(st);
 	return 0;

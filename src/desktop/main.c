@@ -4,6 +4,7 @@
 #include "config.h"
 #include "theme.h"
 #include "ipc.h"
+#include "icons.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -81,6 +82,7 @@ struct dmenu {
 
 struct desktop_state {
 	struct pui_app *app;
+	struct pui_icon_cache *icon_cache;
 	struct pconfig config;
 	struct ptheme theme;
 	char *config_path;
@@ -1551,6 +1553,34 @@ static void draw_app_glyph(cairo_t *cr, double x, double y, double s, uint32_t a
 	cairo_fill(cr);
 }
 
+/* Bundled Fluent UI icon for a desktop entry, centred in the tile; returns
+ * false when the bundled set is unavailable so the vector fallback draws. */
+static bool draw_desktop_fluent(struct desktop_state *st, cairo_t *cr,
+		const char *name, double cx, double cy, double s, uint32_t color) {
+	if (!st->icon_cache || !name || s <= 0.0)
+		return false;
+	double sc = ui_scale_of(st);
+	int px = (int)ceil(s * sc);
+	if (px < 8)
+		px = 8;
+	cairo_surface_t *ic = pui_icon_cache_get_builtin(st->icon_cache, name, px, color);
+	if (!ic)
+		return false;
+	int iw = cairo_image_surface_get_width(ic);
+	int ih = cairo_image_surface_get_height(ic);
+	if (iw <= 0 || ih <= 0)
+		return false;
+	double k = s / (double)(iw > ih ? iw : ih);
+	double dw = iw * k, dh = ih * k;
+	cairo_save(cr);
+	cairo_translate(cr, cx - dw / 2.0, cy - dh / 2.0);
+	cairo_scale(cr, k, k);
+	cairo_set_source_surface(cr, ic, 0, 0);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	return true;
+}
+
 static void draw_desktop_icons(struct desktop_state *st, cairo_t *cr) {
 	if (!st->config.desktop_icons)
 		return;
@@ -1590,12 +1620,17 @@ static void draw_desktop_icons(struct desktop_state *st, cairo_t *cr) {
 		pui_rrect(cr, tx - 3.0 * sc, ty - 3.0 * sc, tile + 6.0 * sc, tile + 6.0 * sc,
 			11.0 * sc);
 		cairo_fill(cr);
+		double gs = tile * 0.72;
+		double gx = tx + tile / 2.0, gy = ty + tile / 2.0;
 		if (ic->is_dir) {
-			draw_folder_glyph(cr, tx, ty, tile, st->theme.accent);
+			if (!draw_desktop_fluent(st, cr, "folder", gx, gy, gs, st->theme.accent))
+				draw_folder_glyph(cr, tx, ty, tile, st->theme.accent);
 		} else if (ic->is_desktop || ic->is_exec) {
-			draw_app_glyph(cr, tx, ty, tile, st->theme.accent);
+			if (!draw_desktop_fluent(st, cr, "apps", gx, gy, gs, st->theme.accent))
+				draw_app_glyph(cr, tx, ty, tile, st->theme.accent);
 		} else {
-			draw_file_glyph(cr, tx, ty, tile, st->theme.fg_dim);
+			if (!draw_desktop_fluent(st, cr, "document", gx, gy, gs, st->theme.fg_dim))
+				draw_file_glyph(cr, tx, ty, tile, st->theme.fg_dim);
 		}
 		double label_y = ty + tile + 4.0 * sc;
 		double label_h = ch - (label_y - y) - 4.0 * sc;
@@ -2490,6 +2525,7 @@ int main(int argc, char **argv) {
 	signal(SIGPIPE, SIG_IGN);
 
 	struct desktop_state *st = xcalloc(1, sizeof(*st));
+	st->icon_cache = pui_icon_cache_create();
 	st->hover = -1;
 	st->anchor = -1;
 	st->editing_idx = -1;
@@ -2518,6 +2554,7 @@ int main(int argc, char **argv) {
 		st->win_h, &desktop_callbacks, st);
 	if (!st->app) {
 		LOG_ERR("polaris-desktop: cannot create Wayland window");
+		pui_icon_cache_destroy(st->icon_cache);
 		free_icons(st);
 		if (st->inotify_fd >= 0)
 			close(st->inotify_fd);
@@ -2574,6 +2611,7 @@ int main(int argc, char **argv) {
 	set_selected_after(st, NULL, 0);
 	if (st->rubber_base)
 		free(st->rubber_base);
+	pui_icon_cache_destroy(st->icon_cache);
 	free_icons(st);
 	saved_pos_free(st);
 	for (int i = 0; i < st->nselected_after; i++)

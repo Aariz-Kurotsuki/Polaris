@@ -2012,3 +2012,29 @@
     screenshot symlink replacement without touching the target.
   - **UNVERIFIED:** real DRM/GPU/live-session behaviour and third-party decoder safety
     (gdk-pixbuf/cairo) beyond bounded inputs; no live Mango session touched.
+
+- **Round 6 (2026-12-30 overnight list) — step 6 DONE: icon library (Fluent UI System Icons, MIT)**:
+  - Bundled 22 official Fluent UI System Icons (24px regular) used by Polaris, with the
+    upstream MIT licence, in `assets/icons/fluent/`; `assets/icons/README.md` records
+    provenance, exact upstream paths, semantic-name mapping and install location.
+  - `src/ui/icons.{h,c}`: built-in semantic lookup (`settings`, `speaker-mute`,
+    `speaker-0/1/2`, `wifi-1..4`, `wifi-off`, `ethernet`, `battery-2/5/8/10`,
+    `battery-charge`, `bluetooth`, `gauge`, `folder`, `document`, `apps`, `search`),
+    search order `$POLARIS_ICON_DIR` then exe-relative `../assets/icons/fluent`,
+    `../share/polaris/icons/fluent`, `../share/polaris/icons`; SVG masks tinted to the
+    theme colour and cached per size/colour (existing 256-entry cache shared);
+    `pui_icon_cache_get` still returns real app/theme icons.
+  - Wired into the bar (settings, volume, Wi-Fi, Ethernet, battery in horizontal and
+    vertical layouts), quick-settings toggle cards (Wi-Fi/Bluetooth/power mode), desktop
+    entries (folder / apps / document) and the Settings search box; old vector glyphs
+    remain only as fallbacks when assets are missing. The Polaris four-point star brand
+    mark is unchanged and all real app icons come from the user's icon theme.
+  - `Makefile`: installs the icons + licence + README to
+    `$(PREFIX)/share/polaris/icons/fluent` (override `ICONDIR=`), removes them on
+    `uninstall`, and links `icons.o` into bar/panel/desktop/settings only.
+  - `make -j1` and `make -j1 test` pass (ALL TESTS PASSED). Headless isolated smoke
+    (`shots.sh icons6`, 1280x720, GLES2 software) showed Fluent magnifier in Settings
+    search, Bluetooth/gauge/Wi-Fi icons in quick settings and Fluent volume/Wi-Fi/battery
+    glyphs in the bar; no new log errors.
+  - **UNVERIFIED:** real-session icon look/scale on the actual display; icon theme app
+    icons unaffected in headless (no icon theme installed in test HOME).

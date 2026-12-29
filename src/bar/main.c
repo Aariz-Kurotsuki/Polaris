@@ -1478,6 +1478,44 @@ static void collect_items(struct bar_state *st) {
 	}
 }
 
+/* Draws a bundled Fluent UI icon as a monochrome mask centred at cx,cy with an
+ * edge length of s (logical px), tinted with color*alpha. Returns false when
+ * the bundled icon is unavailable so callers can keep a minimal fallback. */
+static bool draw_fluent_glyph(struct bar_state *st, cairo_t *cr, const char *name,
+		double cx, double cy, double s, uint32_t color, double alpha) {
+	if (!st || !st->icons || !name || s <= 0.0)
+		return false;
+	double sc = st->app ? pui_app_scale(st->app) : 1.0;
+	int px = (int)ceil(s * sc - 0.5);
+	if (px < 8)
+		px = 8;
+	double base_a = (color & 0xff) / 255.0;
+	double a = base_a * (alpha < 0.0 ? 0.0 : (alpha > 1.0 ? 1.0 : alpha));
+	uint32_t col = (color & 0xffffff00u) |
+		(uint32_t)(a * 255.0 + 0.5);
+	cairo_surface_t *ic = pui_icon_cache_get_builtin(st->icons, name, px, col);
+	if (!ic)
+		return false;
+	int iw = cairo_image_surface_get_width(ic);
+	int ih = cairo_image_surface_get_height(ic);
+	if (iw <= 0 || ih <= 0)
+		return false;
+	double k = s / (double)(iw > ih ? iw : ih);
+	double dw = iw * k, dh = ih * k;
+	cairo_save(cr);
+	cairo_translate(cr, cx - dw / 2.0, cy - dh / 2.0);
+	cairo_scale(cr, k, k);
+	cairo_set_source_surface(cr, ic, 0, 0);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	return true;
+}
+
+/* Bundled settings icon for Settings entries; drawn gear remains only as a
+ * last-resort fallback if the bundled assets are missing. */
+static void draw_settings_glyph(struct bar_state *st, cairo_t *cr, double cx,
+		double cy, double r, uint32_t color, double alpha);
+
 /* Drawn gear fallback for Settings when no theme provides preferences-system. */
 static void draw_gear_glyph(cairo_t *cr, double cx, double cy, double r,
 		uint32_t color, double alpha) {
@@ -1505,6 +1543,13 @@ static void draw_gear_glyph(cairo_t *cr, double cx, double cy, double r,
 		cairo_stroke(cr);
 	}
 	cairo_restore(cr);
+}
+
+static void draw_settings_glyph(struct bar_state *st, cairo_t *cr, double cx,
+		double cy, double r, uint32_t color, double alpha) {
+	if (draw_fluent_glyph(st, cr, "settings", cx, cy, r * 2.15, color, alpha))
+		return;
+	draw_gear_glyph(cr, cx, cy, r, color, alpha);
 }
 
 static bool item_is_settings_icon(const struct bar_item *it) {
@@ -1807,7 +1852,7 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 				cairo_restore(cr);
 			}
 		} else if (item_is_settings_icon(it)) {
-			draw_gear_glyph(cr, bx + bw / 2.0, cy, bh * 0.27,
+			draw_settings_glyph(st, cr, bx + bw / 2.0, cy, bh * 0.27,
 				it->active ? st->theme.accent : st->theme.fg_dim, dim);
 		} else {
 			/* Letter badge tile. */
@@ -2070,8 +2115,13 @@ static void draw_polaris_star(cairo_t *cr, double cx, double cy, double r) {
 	cairo_close_path(cr);
 }
 
-static void draw_volume_glyph(cairo_t *cr, double cx, double cy, double s,
+static void draw_volume_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy, double s,
 		uint32_t color, double alpha, int pct, bool muted, bool known) {
+	const char *icon = muted ? "speaker-mute" :
+		(!known || pct <= 0 ? "speaker-0" :
+		(pct < 34 ? "speaker-1" : "speaker-2"));
+	if (draw_fluent_glyph(st, cr, icon, cx, cy, s * 1.08, color, alpha))
+		return;
 	double u = s / 2.0;
 	cairo_save(cr);
 	set_rgba_alpha(cr, color, alpha);
@@ -2117,8 +2167,13 @@ static void draw_volume_glyph(cairo_t *cr, double cx, double cy, double s,
 	cairo_restore(cr);
 }
 
-static void draw_wifi_glyph(cairo_t *cr, double cx, double cy, double s,
+static void draw_wifi_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy, double s,
 		uint32_t color, double alpha, int pct, bool down, bool known) {
+	const char *icon = (down || !known) ? "wifi-off" :
+		(pct < 25 ? "wifi-1" : (pct < 50 ? "wifi-2" :
+		(pct < 75 ? "wifi-3" : "wifi-4")));
+	if (draw_fluent_glyph(st, cr, icon, cx, cy, s * 1.08, color, alpha))
+		return;
 	double u = s / 2.0;
 	cairo_save(cr);
 	set_rgba_alpha(cr, color, alpha);
@@ -2152,8 +2207,10 @@ static void draw_wifi_glyph(cairo_t *cr, double cx, double cy, double s,
 	cairo_restore(cr);
 }
 
-static void draw_eth_glyph(cairo_t *cr, double cx, double cy, double s,
+static void draw_eth_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy, double s,
 		uint32_t color, double alpha) {
+	if (draw_fluent_glyph(st, cr, "ethernet", cx, cy, s * 1.08, color, alpha))
+		return;
 	double u = s / 2.0;
 	cairo_save(cr);
 	set_rgba_alpha(cr, color, alpha);
@@ -2180,8 +2237,13 @@ static void draw_eth_glyph(cairo_t *cr, double cx, double cy, double s,
 	cairo_restore(cr);
 }
 
-static void draw_battery_glyph(cairo_t *cr, double cx, double cy, double s,
+static void draw_battery_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy, double s,
 		uint32_t color, double alpha, int pct, bool charging, bool known) {
+	const char *icon = charging ? "battery-charge" :
+		(!known ? "battery-5" : (pct <= 15 ? "battery-2" :
+		(pct <= 50 ? "battery-5" : (pct <= 85 ? "battery-8" : "battery-10"))));
+	if (draw_fluent_glyph(st, cr, icon, cx, cy, s * 1.18, color, alpha))
+		return;
 	double u = s / 2.0;
 	double bw = u * 1.62, bh = u * 0.92;
 	double bx = cx - bw / 2.0 - u * 0.10, by = cy - bh / 2.0;
@@ -2628,7 +2690,7 @@ static void bar_draw_apps(struct bar_draw *d, double x, double limit) {
 				cairo_restore(cr);
 			}
 		} else if (item_is_settings_icon(it)) {
-			draw_gear_glyph(cr, icx, d->cy, bh * 0.31,
+			draw_settings_glyph(d->st, cr, icx, d->cy, bh * 0.31,
 				it->active ? st->theme.accent : st->theme.fg_dim, dim);
 		} else {
 			double tile = fmin(bh * 0.58, box_w * 0.58);
@@ -2790,18 +2852,18 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 			double ga_alpha = known || i == 2 ? 1.0 : 0.85;
 			switch (i) {
 			case 0:
-				draw_battery_glyph(cr, gcx, cy, gs, gcol, ga_alpha, pct, flag, known);
+				draw_battery_glyph(st, cr, gcx, cy, gs, gcol, ga_alpha, pct, flag, known);
 				break;
 			case 1:
 				if (st->net_mode == 2)
-					draw_eth_glyph(cr, gcx, cy, gs, gcol, ga_alpha);
+					draw_eth_glyph(st, cr, gcx, cy, gs, gcol, ga_alpha);
 				else if (st->net_mode == 1)
-					draw_wifi_glyph(cr, gcx, cy, gs, gcol, ga_alpha, pct, false, known);
+					draw_wifi_glyph(st, cr, gcx, cy, gs, gcol, ga_alpha, pct, false, known);
 				else
-					draw_wifi_glyph(cr, gcx, cy, gs, gcol, ga_alpha, -1, true, known);
+					draw_wifi_glyph(st, cr, gcx, cy, gs, gcol, ga_alpha, -1, true, known);
 				break;
 			case 2:
-				draw_volume_glyph(cr, gcx, cy, gs, gcol, ga_alpha, pct, flag, known);
+				draw_volume_glyph(st, cr, gcx, cy, gs, gcol, ga_alpha, pct, flag, known);
 				break;
 			default:
 				break;
@@ -3517,7 +3579,7 @@ static void draw_edit_bar(struct bar_draw *d) {
 					break;
 				}
 				case TOK_TRAY:
-					draw_volume_glyph(cr, mcx, mcy, cw2 * 0.46,
+					draw_volume_glyph(st, cr, mcx, mcy, cw2 * 0.46,
 						icol, alpha, st->vol_pct, st->vol_muted, st->vol_known);
 					break;
 				case TOK_NOTIF: {
@@ -3757,7 +3819,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					}
 					if (!drew_icon) {
 						if (item_is_settings_icon(it)) {
-							draw_gear_glyph(cr, bx + bw / 2.0, y + bw / 2.0,
+							draw_settings_glyph(st, cr, bx + bw / 2.0, y + bw / 2.0,
 								bw * 0.31, it->active ? st->theme.accent
 								: st->theme.fg_dim, dim);
 						} else {
@@ -3845,16 +3907,16 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					if (k == 0 && known && pct <= 15 && !flag)
 						gcol = st->theme.urgent;
 					if (k == 0)
-						draw_battery_glyph(cr, gc, gy, gs, gcol, 1.0, pct, flag, known);
+						draw_battery_glyph(d->st, cr, gc, gy, gs, gcol, 1.0, pct, flag, known);
 					else if (k == 1) {
 						if (st->net_mode == 2)
-							draw_eth_glyph(cr, gc, gy, gs, gcol, 1.0);
+							draw_eth_glyph(d->st, cr, gc, gy, gs, gcol, 1.0);
 						else if (st->net_mode == 1)
-							draw_wifi_glyph(cr, gc, gy, gs, gcol, 1.0, pct, false, known);
+							draw_wifi_glyph(d->st, cr, gc, gy, gs, gcol, 1.0, pct, false, known);
 						else
-							draw_wifi_glyph(cr, gc, gy, gs, gcol, 1.0, -1, true, known);
+							draw_wifi_glyph(d->st, cr, gc, gy, gs, gcol, 1.0, -1, true, known);
 					} else
-						draw_volume_glyph(cr, gc, gy, gs, gcol, 1.0, pct, flag, known);
+						draw_volume_glyph(d->st, cr, gc, gy, gs, gcol, 1.0, pct, flag, known);
 					add_hit(st, bx, y, tw, tw, HIT_TRAY, k);
 					y += tw + 3.0 * sc;
 				}

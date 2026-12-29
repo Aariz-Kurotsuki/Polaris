@@ -3,6 +3,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <librsvg/rsvg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -477,6 +478,171 @@ cairo_surface_t *pui_icon_load_file(const char *path, int px) {
 	return surface_fit_square(surf, px);
 }
 
+/* ---- bundled Fluent UI System Icons (assets/icons/fluent) ---- */
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+
+static const struct builtin_icon {
+	const char *name;
+	const char *file;
+} builtin_icons[] = {
+	{ "settings", "ic_fluent_settings_24_regular.svg" },
+	{ "speaker-mute", "ic_fluent_speaker_mute_24_regular.svg" },
+	{ "speaker-0", "ic_fluent_speaker_0_24_regular.svg" },
+	{ "speaker-1", "ic_fluent_speaker_1_24_regular.svg" },
+	{ "speaker-2", "ic_fluent_speaker_2_24_regular.svg" },
+	{ "wifi-1", "ic_fluent_wifi_1_24_regular.svg" },
+	{ "wifi-2", "ic_fluent_wifi_2_24_regular.svg" },
+	{ "wifi-3", "ic_fluent_wifi_3_24_regular.svg" },
+	{ "wifi-4", "ic_fluent_wifi_4_24_regular.svg" },
+	{ "wifi-off", "ic_fluent_wifi_off_24_regular.svg" },
+	{ "ethernet", "ic_fluent_plug_connected_24_regular.svg" },
+	{ "battery-2", "ic_fluent_battery_2_24_regular.svg" },
+	{ "battery-5", "ic_fluent_battery_5_24_regular.svg" },
+	{ "battery-8", "ic_fluent_battery_8_24_regular.svg" },
+	{ "battery-10", "ic_fluent_battery_10_24_regular.svg" },
+	{ "battery-charge", "ic_fluent_battery_charge_24_regular.svg" },
+	{ "bluetooth", "ic_fluent_bluetooth_24_regular.svg" },
+	{ "gauge", "ic_fluent_gauge_24_regular.svg" },
+	{ "folder", "ic_fluent_folder_24_regular.svg" },
+	{ "document", "ic_fluent_document_24_regular.svg" },
+	{ "apps", "ic_fluent_apps_24_regular.svg" },
+	{ "search", "ic_fluent_search_24_regular.svg" },
+};
+
+static const char *builtin_icon_file(const char *name) {
+	if (!name || !*name)
+		return NULL;
+	for (size_t i = 0; i < sizeof(builtin_icons) / sizeof(builtin_icons[0]); i++)
+		if (strcmp(builtin_icons[i].name, name) == 0)
+			return builtin_icons[i].file;
+	return NULL;
+}
+
+bool pui_icon_builtin_find(const char *name, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return false;
+	out[0] = 0;
+	const char *file = builtin_icon_file(name);
+	if (!file)
+		return false;
+	const char *env = getenv("POLARIS_ICON_DIR");
+	if (env && *env) {
+		char p[PATH_MAX];
+		int n = snprintf(p, sizeof(p), "%s/%s", env, file);
+		if (n > 0 && (size_t)n < sizeof(p) && file_ok(p)) {
+			snprintf(out, cap, "%s", p);
+			return true;
+		}
+	}
+	char exe[PATH_MAX];
+	ssize_t r = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	if (r > 0) {
+		exe[r] = 0;
+		char *slash = strrchr(exe, '/');
+		if (slash) {
+			*slash = 0;
+			static const char *const rel[] = {
+				"%s/../assets/icons/fluent/%s",
+				"%s/../share/polaris/icons/fluent/%s",
+				"%s/../share/polaris/icons/%s",
+			};
+			for (size_t i = 0; i < sizeof(rel) / sizeof(rel[0]); i++) {
+				char p[PATH_MAX * 2];
+				int n = snprintf(p, sizeof(p), rel[i], exe, file);
+				if (n > 0 && (size_t)n < sizeof(p) && file_ok(p)) {
+					snprintf(out, cap, "%s", p);
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+static cairo_surface_t *tint_mask(cairo_surface_t *src, uint32_t color) {
+	if (!src)
+		return NULL;
+	int w = cairo_image_surface_get_width(src);
+	int h = cairo_image_surface_get_height(src);
+	if (w < 1 || h < 1) {
+		cairo_surface_destroy(src);
+		return NULL;
+	}
+	cairo_surface_t *dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	if (cairo_surface_status(dst) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(dst);
+		cairo_surface_destroy(src);
+		return NULL;
+	}
+	cairo_t *cr = cairo_create(dst);
+	bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+	if (ok) {
+		cairo_set_source_rgba(cr, ((color >> 24) & 0xff) / 255.0,
+			((color >> 16) & 0xff) / 255.0, ((color >> 8) & 0xff) / 255.0,
+			(color & 0xff) / 255.0);
+		cairo_mask_surface(cr, src, 0, 0);
+		cairo_surface_flush(dst);
+		ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+	}
+	cairo_destroy(cr);
+	cairo_surface_destroy(src);
+	if (!ok) {
+		cairo_surface_destroy(dst);
+		return NULL;
+	}
+	return dst;
+}
+
+static cairo_surface_t *cache_store(struct pui_icon_cache *cache, const char *key,
+		cairo_surface_t *surf) {
+	if (cache->count >= ICON_MAX_ENTRIES) {
+		entry_clear(&cache->entries[0]);
+		memmove(&cache->entries[0], &cache->entries[1],
+			(size_t)(ICON_MAX_ENTRIES - 1) * sizeof(cache->entries[0]));
+		memset(&cache->entries[ICON_MAX_ENTRIES - 1], 0, sizeof(cache->entries[0]));
+		cache->count = ICON_MAX_ENTRIES - 1;
+	}
+	struct icon_entry *e = &cache->entries[cache->count];
+	e->key = xstrdup(key);
+	e->surface = surf;
+	if (!e->key) {
+		if (e->surface)
+			cairo_surface_destroy(e->surface);
+		e->surface = NULL;
+		return NULL;
+	}
+	cache->count++;
+	return surf;
+}
+
+cairo_surface_t *pui_icon_cache_get_builtin(struct pui_icon_cache *cache,
+		const char *name, int px, uint32_t color) {
+	if (!cache || !name || !*name)
+		return NULL;
+	if (px < 1)
+		px = 1;
+	if (px > ICON_MAX_PX)
+		px = ICON_MAX_PX;
+	char key[512];
+	int kn = snprintf(key, sizeof(key), "%d	%08x	b	%s", px, (unsigned)color, name);
+	if (kn < 0 || (size_t)kn >= sizeof(key))
+		return NULL;
+	for (int i = 0; i < cache->count; i++)
+		if (strcmp(cache->entries[i].key, key) == 0)
+			return cache->entries[i].surface;
+	cairo_surface_t *surf = NULL;
+	char path[1200];
+	if (pui_icon_builtin_find(name, path, sizeof(path))) {
+		cairo_surface_t *mask = pui_icon_load_file(path, px);
+		if (mask)
+			surf = tint_mask(mask, color);
+	}
+	return cache_store(cache, key, surf);
+}
+
 cairo_surface_t *pui_icon_cache_get(struct pui_icon_cache *cache, const char *name, int px) {
 	if (!cache || !name || !*name)
 		return NULL;
@@ -496,24 +662,7 @@ cairo_surface_t *pui_icon_cache_get(struct pui_icon_cache *cache, const char *na
 	cairo_surface_t *surf = NULL;
 	if (pui_icon_find(name, path, sizeof(path)))
 		surf = pui_icon_load_file(path, px);
-	if (cache->count >= ICON_MAX_ENTRIES) {
-		entry_clear(&cache->entries[0]);
-		memmove(&cache->entries[0], &cache->entries[1],
-			(size_t)(ICON_MAX_ENTRIES - 1) * sizeof(cache->entries[0]));
-		memset(&cache->entries[ICON_MAX_ENTRIES - 1], 0, sizeof(cache->entries[0]));
-		cache->count = ICON_MAX_ENTRIES - 1;
-	}
 	/* Store misses as entries with a NULL surface so an unknown icon is only
 	 * searched once per size instead of rescanning every theme on every frame. */
-	struct icon_entry *e = &cache->entries[cache->count];
-	e->key = xstrdup(key);
-	e->surface = surf;
-	if (!e->key) {
-		if (e->surface)
-			cairo_surface_destroy(e->surface);
-		e->surface = NULL;
-		return NULL;
-	}
-	cache->count++;
-	return surf;
+	return cache_store(cache, key, surf);
 }
