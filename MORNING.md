@@ -1,59 +1,52 @@
 # Polaris — final report
 
-_Last updated: 2026-12-29 (Round 3). Everything is committed and pushed to `origin/main`
-(HEAD `33584b5`). Built and tested under `/home/artix/Projects/atlas-wm` per `PLAN.md`
+_Last updated: 2026-12-29 (Round 4). Everything is committed and pushed to `origin/main`
+(HEAD `9271480`). Built and tested under `/home/artix/Projects/atlas-wm` per `PLAN.md`
 and `AGENTS.md`; per-step details and earlier rounds are in `PROGRESS.md`._
 
 ## Current state (short)
 
-- **All planned phases A–H are implemented, unit-tested, headless-verified and pushed**,
-  including this round's fixes/features: popup SIGABRT fix, launcher entry filtering and
-  smoother open, deferred startup, async media-key OSD, Settings taskbar pin + desktop
-  entry, modern/classic taskbar styles, notification timeout/position/style/urgency
-  settings, and the **Phase H constellation mesh** (peer discovery, Polaris status
-  publishing, `mesh` IPC/state/bar/tray menu).
-- `make -j1` builds clean (no warnings) and `make -j1 test` passes (ALL TESTS PASSED,
-  including the new `test_mesh`).
-- **The installed system binaries are older than this tree.** The fixes/features above
-  (notably the popup crash fix) take effect only after reinstalling — command below.
+- **All planned phases A–H are implemented, unit-tested, headless-verified and pushed.**
+  This tree also carries the later real-use fixes: modal display confirm overlay, Settings
+  numeric clicks and 45 px bar, drag/resize from tiled/maximized with Super drag, cursor
+  restore, Super tap vs hold, coalesced/optimistic brightness OSD, Settings
+  Personalization page with pointer/touchpad controls, glass strength, window
+  transparency, client-side decoration support (no duplicate browser headers), and
+  **KDE-style per-window rules** (`window_rules`).
+- `make -j1` builds clean (no warnings) and `make -j1 test` passes (ALL TESTS PASSED).
+- **The installed system binaries are older than this tree.** All fixes/features above
+  take effect only after reinstalling — command below.
 
-## What changed in Round 3
+## What changed since the last report (HEAD `33584b5` → `9271480`)
 
-1. **Popup crash fix** — the SIGABRT in the coredump was a Polaris bug, not hardware:
-   `handle_new_popup()` unconstrained the xdg popup before wlroots 0.20 finished its first
-   configure. `server_popup_new()` now defers unconstraining until the popup's first
-   commit (recursing into child popups, cleaning listener state on destroy); used by both
-   xdg and layer-shell popups. Standalone client `/tmp/opencode/popup`: popup created,
-   compositor alive, clean quit rc 0.
-2. **Launcher** — real freedesktop visibility rules (`Type`, `NoDisplay`, `Hidden`,
-   `OnlyShowIn`, `NotShowIn`, `TryExec`, shadowing by id), tokenize-once search, config/
-   theme re-read only when file stats change, glass deferred until the layer rect exists,
-   synthetic Settings entry when no desktop file provides one. Steady open median ~75–80 ms.
-3. **Startup** — wallpaper/glass, D-Bus notification init and the portal/theme probe moved
-   out of the pre-event-loop path into a 90 ms startup timer (with a 450 ms theme re-check).
-4. **Media keys / OSD** — volume keys use a non-blocking event-loop child state machine
-   with coalesced requests and optimistic OSD/cache; logind brightness writes are detached.
-   IPC `volume`/`brightness` stay synchronous.
-5. **Settings discoverability** — pinned by default when no pinned file / `pinned =` exists
-   (unpinning still sticks), `server_spawn_settings()` fallback, installed
-   `polaris-settings.desktop` entry (`make install` with `APPDIR`).
-6. **Taskbar styles** — `taskbar_style = modern|classic` (default modern: floating glass
-   pill, star start button, rounded app tiles, drawn tray glyphs; classic: square strip
-   with text tray), validated in config, applied live after the bar's 2 s poll.
-7. **Notification settings** — `notifications_timeout` (0–60 s, 0 = stay open),
-   `notifications_position` (`top-right` default, `top-left`, `bottom-right`,
-   `bottom-left`), `notifications_style` (`card`/`compact`), `notifications_urgency`
-   (`all`/`normal`/`critical`); filtered popups still go to history; Settings rows added.
-8. **Phase H constellation mesh** — on-demand scan of sibling `<cache>/<node>/status.json`
-   files (atlas-terminal/Terminal, atfind/AT-Find, atlas-bg/Mira, atlas-sigil/Sigil,
-   atlas-edit/Lyra, atlas-disk/Quasar, atlas-monitor/Orion, atex/ATEX; strict contract/
-   present/pid validation, cached parse with pid liveness rechecked every scan). Polaris
-   publishes its own `<cache>/polaris/status.json` (contract 1; atomic; removed on clean
-   exit when the pid matches). Peers appear in `state.json`/`status --json` as `"mesh"`,
-   in `polaris-ctl mesh [--json]` and `polaris-ctl status` (`mesh N labels`), the cached
-   stopped-state text, the bar (modern three-dot glyph / classic `mesh N`, tooltip lists
-   labels, click opens the tray menu) and the tray menu's **Constellation** section
-   (up to six peers + `+N more`, or `No peers detected`).
+- **Stall logging, coalesced state updates, cursor restore** (`106a88d`) — reduced
+  event-loop stalls, coalesced notification/state writes, cursor restored on focus/app
+  changes.
+- **Drag/resize from tiled/maximized, edge zones, Super drag** (`e7f666e`) — move or
+  resize any normal window with modifier+drag, including tiled/maximized ones.
+- **Display confirm overlay, Settings numeric clicks, 45 px bar** (`33883ba`) —
+  centred modal Keep/Revert card at constant physical size; clicking the left/right half
+  of Settings numeric cells decrements/increments; default taskbar height 45.
+- **Super tap vs hold** (`9593b61`) — Super opens the launcher only on a quick
+  tap; holding Super for shortcuts never opens it.
+- **Brightness OSD** (`d6b5456`) — optimistic target with serialized, coalesced
+  logind writes so rapid brightness presses no longer leave the OSD stuck.
+- **Personalization + pointer/touchpad + glass/transparency** (`06f1722`) —
+  Appearance renamed Personalization (alias Appearance) with `glass_strength` and
+  `window_transparency`; Input adds pointer speed, acceleration, scroll factor,
+  touchpad tap-and-drag and disable-while-typing; all live via `set-config`.
+- **Client-side decorations** (`336da0e`) — honour explicit CLIENT_SIDE
+  `xdg-decoration` requests so browsers with their own header are not wrapped in a
+  second Polaris titlebar; server-side/undecorated clients keep the Polaris titlebar.
+- **Window rules** (`9271480`) — new `window_rules` key (one line, `;`-separated
+  rules, comma clauses). Match `app_id`, `title` or `role` (case-insensitive `*`/`?`
+  globs); actions `float`, `tile`, `maximize`, `no-titlebar`, `opacity=10..100`,
+  `workspace=1..9` and initial geometry `x`/`y` (work-area relative), `w`/`h`.
+  Later matching rules override earlier ones. Placement runs on window open;
+  `no-titlebar` and `opacity` refresh open windows on config reload. New
+  Settings page **Window rules** (alias `Rules`) edits the line. The compositor also
+  now arranges the target workspace on switch so windows placed on another workspace get
+  tile geometry.
 
 ## Install command (not run — needs sudo)
 
@@ -67,73 +60,94 @@ make -j1 && sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-se
 ```
 
 After installing, start a new Polaris session (or log out and pick **Polaris** at the
-display manager) to pick up the popup crash fix and new features.
+display manager) to pick up this build.
 
-## Verified on this tree
+## Verified on this tree (headless, isolated temp HOME/XDG)
 
-- `make -j1` clean; `make -j1 test` ALL TESTS PASSED (includes `test_mesh`, expanded
-  `test_desktop`, `test_config`, `test_state`).
-- Headless mesh run (`/tmp/opencode/mesh.sh`, isolated HOME/XDG, fake live/dead/corrupt/
-  wrong-contract/present-false peers): own `status.json` created with pid + contract 1 and
-  removed on quit; `mesh`, `mesh --json`, status/snapshot lines and `state.json` mesh
-  array correct; killing a live peer's pid drops it on the next scan; modern glyph,
-  classic `mesh 4` and tray Constellation menu inspected in screenshots.
-- Notification settings headless run (`/tmp/opencode/notif.sh`): card/compact layouts at
-  each corner, urgency filter (history kept), timeout auto-hide inspected in crops.
-- Taskbar style screenshots inspected in dark and light themes; startup timings via
-  `/tmp/opencode/tstart.py`; `/tmp/polaris/test-c3.sh` functional checks pass (one
-  recurring OCR string check on the muted `0%` glyph flake; one run also flaked the
-  `ui_scale 2` OSD-reload timing check under concurrent host load — passed on re-runs);
-  popup client rc 0 with compositor alive.
-- Earlier Round 2 suites (M1–M9, clock, settings, services, wallpaper, look, nested,
-  isolation, 19/19 headless login-session smoke) remain in `PROGRESS.md`.
+- `make -j1` clean; `make -j1 test` ALL TESTS PASSED (config tests now cover
+  window-rule defaults/apply/format/newline rejection/glob/parser/clamps/capacity/matcher/
+  file round-trip).
+- **Window rules** (`/tmp/opencode/ruletest/run.sh`, custom Wayland client, 23/23
+  checks): float geometry with 24 px titlebar, `no-titlebar`, later-rule override,
+  title glob match, maximize, default/`tile` tiling and split widths (694/568), `tile`
+  ignored when workspace tiling is off, `workspace=2` placement + switch geometry,
+  opacity 50 blend verified numerically against expected blend and live reload to 100,
+  open-window reload adding `no-titlebar` + opacity 40, invalid rules logged
+  warnings without crashing. Settings `--section Rules` opened and rendered
+  headlessly; `--print` showed updated values after `set-config`.
+- **Glass visibility** (`/tmp/opencode/glassvis/run.sh`): taskbar glass on vs off mean
+  abs diff 24.33 (max 101, 66.3% pixels changed); taskbar menu isolated bbox mean diff
+  18.08 (max 36, 97.3% changed) and tint follows the wallpaper colour. No tuning needed.
+- **CSD** (`/tmp/opencode/csdtest/run.sh`, re-run after window rules): CLIENT_SIDE
+  configured mode 1 with full 320×200 window (no title offset); SERVER_SIDE mode 2 and
+  no-decoration client kept the 24 px titlebar (320×176).
+- **Personalization/Input/glass/transparency**, **Super tap/hold**, **OSD brightness**,
+  **Settings numeric clicks**, **confirm overlay**, **cursor restore**: each verified with
+  its headless harness under `/tmp/opencode/` (details in `PROGRESS.md`) and re-checked
+  where touched; Super tap/hold and CSD re-run clean after the latest changes.
+- Earlier Round 2/3 suites (M1–M9, clock, settings, services, wallpaper, look, nested,
+  isolation, mesh, notification settings, taskbar styles) remain in `PROGRESS.md`.
 
 ## Measured numbers (headless pixman 1280×720, isolated HOME/XDG)
 
-| Metric | Before | After |
+Prior baseline (still representative; numbers fluctuate with host load):
+
+| Metric | Before (early tree) | After (Round 3) |
 | --- | --- | --- |
 | IPC socket ready | 273.8 ms | 24.7 ms |
 | Output ready | 414.7 ms | 157.6 ms |
 | Bar first frame mapped | 1315.1 ms | 326.4–252.9 ms |
-| Launcher visible (steady) | — | median ~79 ms (75–118 ms across runs) |
-| PSS with launcher+desktop | 28.0 MB | 32.9 MB (compositor 14.4, bar 9.0, desktop 2.9, launcher 6.5) |
-| Idle CPU (12 s) | 0.033% | 0.250% (noisy host; same headless stack) |
-| Open/close cycles | — | 60 cycles 4.9 s, rc 0, no crash/sanitizer lines |
+| Launcher visible (steady) | — | median ~79 ms (75–118 ms) |
+| PSS with launcher+desktop | 28.0 MB | 32.9 MB |
+| Idle CPU (12 s) | 0.033% | 0.250% (noisy host) |
+| Open/close cycles | — | 60 cycles 4.9 s, rc 0 |
 
-Numbers fluctuate with host load; the earlier `docs/benchmarks.md` baseline (104 ms bar,
-23.4 MB PSS) was measured on a quieter tree. Real GPU/GLES2 performance was not measured.
+Window rules add one parse on init/reload (<= 32 rules, negligible) and no per-frame work.
+Real GPU/GLES2 performance was not measured.
 
-## UNVERIFIED (not exercised here)
+## UNVERIFIED (not exercised here — need your real session)
 
 - Real display-manager/TTY login and real Polaris session with the **newly installed**
-  binaries; real DRM/GPU behaviour and hardware performance.
-- Real hardware keyboard/pointer/touchpad, lid switch, VT switching, multi-output.
-- Nested Polaris inside the live Mango session since the latest changes; real
-  PipeWire/logind latency for the async media keys.
-- Installed `polaris-settings.desktop` showing up in the live launcher/desktop menus.
-- Bar hover/tooltip feel and tray-menu interaction by hand; mesh with real running
-  neighbour apps (all verification used synthetic status files), 6+ peer overflow path,
-  real D-Bus urgency values, bottom-left/right notification slide feel.
-- Real reboot/poweroff dispatch (tests block it; suspend was verified once earlier).
+  binaries; real DRM/GPU behaviour and HD 3000 smoothness/stutter.
+- Real hardware keyboard/pointer/touchpad feel: pointer speed/acceleration, natural
+  scroll, scroll factor, tap-to-click/tap-drag/disable-while-typing, drag/resize from
+  tiled/maximized, titlebar drag/resize feel, Super tap comfort and hold behaviour.
+- Real cursor behaviour: cursor ghost after closing an app, DRM cursor plane, cursor
+  restoration on focus/app changes.
+- Real brightness/volume OSD with rapid presses (tests block real brightness writes);
+  lid switch, VT switching, multi-output.
+- Display scale prompt (Keep/Revert countdown) feel on the real desktop.
+- Visual look/smoothness of glass strength, window transparency, and the single-header
+  browser window with your actual browser(s) (Wayland vs XWayland).
+- Window rules with real apps: app_id/title matching (and X11 `role` via Xwayland),
+  per-window opacity/no-titlebar look, live reload on the real desktop.
+- Installed `polaris-settings.desktop` in the live launcher/desktop menus; nested Polaris
+  inside the live Mango session; mesh with real neighbour apps; real D-Bus urgency
+  values; real reboot/poweroff dispatch (suspend was verified once earlier).
 
 ## Good to know
 
-- Nested/headless launch commands and escape hatch are in the README/user guide; nested
-  defaults to the Alt modifier and `/tmp/polaris-nested-$(id -u)`.
+- **Live blur behind windows:** deliberately not implemented as a default. wlroots 0.20 has
+  no blur hook for arbitrary surfaces; Polaris glass is a pre-blurred cached wallpaper
+  backdrop, and window transparency uses per-buffer scene opacity. Per-frame backdrop blur
+  would require extra readback/CPU work that is not viable smooth on the HD 3000 with
+  GLES2/software rendering. Windows blend with what is behind them; they do not blur it.
+- Tab/Super and nested/headless launch commands and escape hatch are in the README/user
+  guide; nested defaults to the Alt modifier and `/tmp/polaris-nested-$(id -u)`.
 - `~/Projects/AGENTS.md` and `~/Projects/REPOS.md` were left untouched; Polaris still
   needs adding to `REPOS.md` (and optionally notes in `~/artix/AGENTS.md`).
 - The old `/tmp/opencode/core.polaris` coredump is still on disk and can be deleted.
-- Key commits this round: `5a98a60` popup fix → `64abc96` launcher → `6a2f845`
-  startup/OSD/Settings → `7299f2c` taskbar styles → `d7f6f8d` notification settings →
-  `33584b5` constellation mesh. All pushed to `origin main`.
+- Key commits: `106a88d` → `e7f666e` → `33883ba` → `9593b61` → `d6b5456` →
+  `06f1722` → `336da0e` → `9d3d540` → `f6bbcd9` → `9271480`. All pushed to
+  `origin main`.
 
 ## Questions for you
 
 1. Want me to add Polaris to `~/Projects/REPOS.md` / `~/artix/AGENTS.md` (needs your OK to
    edit them)?
-2. Should the headless/integration scripts under `/tmp/polaris` and `/tmp/opencode` be
-   copied into the repo (e.g. `tests/integration/`) so they survive a reboot?
+2. Should the headless/integration scripts under `/tmp/opencode` be copied into the
+   repo (e.g. `tests/integration/`) so they survive a reboot?
 3. Is IPC sufficient for window-list/screenshot, or do you want `wlr-protocols` XMLs
    provided for foreign-toplevel-management + screencopy?
-4. Anything you want adjusted after trying the reinstalled session (bar/tooltip feel,
-   mesh summaries, notification style, taskbar modern vs classic default)?
+4. Anything you want adjusted after trying the reinstalled session (window rules feel,
+   glass strength/transparency, touchpad feel, Super hold/tap, cursor, OSD)?
