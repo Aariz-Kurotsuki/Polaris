@@ -27,12 +27,11 @@ static int acquire_instance_lock(void) {
 	char *rtdir = polaris_runtime_dir();
 	if (!rtdir)
 		return -1;
-	if (!mkdir_p(rtdir, 0700)) {
-		LOG_ERR("cannot create runtime directory %s", rtdir);
+	if (!polaris_ensure_private_dir(rtdir)) {
+		LOG_ERR("cannot create private runtime directory %s", rtdir);
 		free(rtdir);
 		return -1;
 	}
-	chmod(rtdir, 0700);
 	char *path = path_join(rtdir, "instance.lock");
 	free(rtdir);
 	int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
@@ -334,11 +333,11 @@ int main(int argc, char **argv) {
 			parent_display = rt ? xasprintf("%s/%s", rt, wd) : xstrdup(wd);
 		}
 		char *myrt = xasprintf("/tmp/polaris-nested-%u", (unsigned)getuid());
-		if (!mkdir_p(myrt, 0700)) {
-			LOG_ERR("cannot create %s", myrt);
+		if (!polaris_ensure_private_dir(myrt)) {
+			LOG_ERR("cannot create private %s", myrt);
+			free(myrt);
 			return 1;
 		}
-		chmod(myrt, 0700);
 		setenv("XDG_RUNTIME_DIR", myrt, 1);
 		setenv("WAYLAND_DISPLAY", parent_display, 1);
 		free(myrt);
@@ -462,8 +461,11 @@ int main(int argc, char **argv) {
 
 	/* Ensure our runtime directory is private before exposing IPC/socket. */
 	char *rtdir = polaris_runtime_dir();
-	if (mkdir_p(rtdir, 0700))
-		chmod(rtdir, 0700);
+	if (rtdir && !polaris_ensure_private_dir(rtdir)) {
+		LOG_ERR("runtime directory %s is not private; refusing to expose IPC", rtdir);
+		free(rtdir);
+		return 1;
+	}
 	free(rtdir);
 	server_look_init(s);
 

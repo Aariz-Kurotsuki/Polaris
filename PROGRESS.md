@@ -1989,3 +1989,26 @@
     only); six older `bluetoothctl` processes with HOME=/home/artix (from earlier real
     session, not test-owned) were left untouched.
 
+
+- **Round 6 (2026-12-30 overnight list) — step 4 DONE: whole-WM security/bug audit**:
+  - Audited IPC, config/.desktop parsing, D-Bus, clipboard, notifications, image decoding,
+    /tmp/runtime paths, file operations, spawning and session/install scripts; documented
+    trust model, fixes, tests and residual risks in new `SECURITY.md`.
+  - Hardened runtime/IPC directories with `polaris_ensure_private_dir()` (real dir, owner
+    uid, mode 0700 verified via `lstat`; symlinks/non-dirs rejected) in main.c and ipc.c;
+    IPC now checks `SO_PEERCRED` uid and caps clients at 128, keeps line/length limits.
+  - Replaced predictable-temp/direct PNG writes (screenshots, region shots, built-in
+    wallpaper, glass cache) with atomic `write_png_atomic()` / `write_file_atomic_nosync()`
+    (mkstemp 0600 + rename, symlinks at destination replaced not followed), made default
+    screenshot names collision-safe, `lstat`/`O_NOFOLLOW` on glass cache, and retried
+    atomic temp names.
+  - Added image decode guards in `wallpaper_pix.c` + `pwall_png_dimensions()`: regular
+    files only, ≤ 64 MB, source dims ≤ 16384 checked from PNG IHDR before decode and
+    after, rejecting huge/zero/malformed/symlinked PNGs.
+  - Added runtime ownership check in `contrib/polaris-session`; added tests in
+    `test_util.c` (private dir, atomic PNG/symlink safety) and `test_wallpaper.c`
+    (PNG IHDR guard). `make -j1 test` → ALL TESTS PASSED; headless smoke test verified
+    symlinked runtime dir refused, 0700/0600 modes, unknown/overlong IPC rejection, and
+    screenshot symlink replacement without touching the target.
+  - **UNVERIFIED:** real DRM/GPU/live-session behaviour and third-party decoder safety
+    (gdk-pixbuf/cairo) beyond bounded inputs; no live Mango session touched.

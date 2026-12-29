@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "server.h"
 #include "util.h"
 #include "log.h"
@@ -348,7 +349,17 @@ static char *default_screenshot_path(void) {
 	localtime_r(&now, &tmv);
 	char ts[32];
 	strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &tmv);
-	char *path = xasprintf("%s/polaris-%s.png", dir, ts);
+	char *path = NULL;
+	for (int i = 0; i < 1000; i++) {
+		free(path);
+		if (i == 0)
+			path = xasprintf("%s/polaris-%s.png", dir, ts);
+		else
+			path = xasprintf("%s/polaris-%s-%d.png", dir, ts, i);
+		struct stat est;
+		if (lstat(path, &est) != 0)
+			break;
+	}
 	free(fallback);
 	return path;
 }
@@ -454,7 +465,7 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 	bool ok = false;
 	if (surface && cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
 		cairo_surface_mark_dirty(surface);
-		ok = cairo_surface_write_to_png(surface, path) == CAIRO_STATUS_SUCCESS;
+		ok = write_png_atomic(path, surface);
 	}
 	if (surface)
 		cairo_surface_destroy(surface);
@@ -1354,6 +1365,23 @@ static int ipc_accept_cb(int fd, uint32_t mask, void *data) {
 		}
 		set_nonblock(cfd);
 		set_cloexec(cfd);
+#ifdef SO_PEERCRED
+		struct ucred cred;
+		socklen_t credlen = sizeof(cred);
+		if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &credlen) == 0 &&
+				cred.uid != getuid()) {
+			close(cfd);
+			continue;
+		}
+#endif
+		int nclients = 0;
+		struct ipc_client *it = NULL;
+		wl_list_for_each(it, &s->ipc_clients, link)
+			nclients++;
+		if (nclients >= 128) {
+			close(cfd);
+			continue;
+		}
 		struct ipc_client *c = xcalloc(1, sizeof(*c));
 		c->server = s;
 		c->fd = cfd;
@@ -1377,13 +1405,12 @@ bool ipc_server_start(struct polaris_server *s) {
 	if (!path)
 		return false;
 	char *dir = path_dirname(path);
-	if (!mkdir_p(dir, 0700)) {
-		LOG_ERR("ipc: cannot create %s", dir);
+	if (!polaris_ensure_private_dir(dir)) {
+		LOG_ERR("ipc: cannot create private directory %s", dir);
 		free(dir);
 		free(path);
 		return false;
 	}
-	chmod(dir, 0700);
 	struct stat st;
 	if (lstat(path, &st) == 0 && S_ISSOCK(st.st_mode))
 		unlink(path);

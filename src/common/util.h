@@ -41,6 +41,9 @@ char *polaris_runtime_dir(void);
 char *path_join(const char *a, const char *b);
 char *path_dirname(const char *path);
 bool mkdir_p(const char *path, mode_t mode);
+/* Create/open a directory that must be a real directory owned by this user with
+ * mode 0700 (never follows a final symlink). Used for runtime/IPC directories. */
+bool polaris_ensure_private_dir(const char *path);
 /* Desktop directory from $XDG_CONFIG_HOME/user-dirs.dirs (XDG_DESKTOP_DIR),
  * falling back to $HOME/Desktop. Always heap-allocated and absolute when HOME is. */
 char *user_desktop_dir(void);
@@ -55,6 +58,10 @@ bool write_file_atomic_str(const char *path, const char *data);
  * files where a stall on the main loop would hurt more than a lost update. */
 bool write_file_atomic_nosync(const char *path, const char *data, size_t len);
 bool write_file_atomic_nosync_str(const char *path, const char *data);
+struct _cairo_surface;
+/* Atomically write a PNG via a mkstemp temp file + rename in the target's
+ * directory (does not follow symlinks at the destination). */
+bool write_png_atomic(const char *path, struct _cairo_surface *surface);
 
 char *trim_inplace(char *s);
 bool parse_bool(const char *s, bool fallback);

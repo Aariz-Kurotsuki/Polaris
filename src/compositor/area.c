@@ -302,7 +302,7 @@ static bool area_capture(struct polaris_server *s, const char *path, double lx, 
 				cairo_paint(cr);
 			}
 			cairo_destroy(cr);
-			ok = cairo_surface_write_to_png(out, path) == CAIRO_STATUS_SUCCESS;
+			ok = write_png_atomic(path, out);
 		}
 		if (out)
 			cairo_surface_destroy(out);

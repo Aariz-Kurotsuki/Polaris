@@ -38,6 +38,11 @@ if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
 		echo "polaris-session: XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR does not exist" >&2
 		exit 1
 	fi
+	owner=$(stat -c %u "$XDG_RUNTIME_DIR" 2>/dev/null || true)
+	if [ -n "$owner" ] && [ "$owner" != "$(id -u)" ]; then
+		echo "polaris-session: $XDG_RUNTIME_DIR is not owned by this user" >&2
+		exit 1
+	fi
 	mode=$(stat -c %a "$XDG_RUNTIME_DIR" 2>/dev/null || true)
 	if [ -n "$mode" ] && [ "$mode" != "700" ]; then
 		echo "polaris-session: warning: $XDG_RUNTIME_DIR is mode $mode, expected 700" >&2

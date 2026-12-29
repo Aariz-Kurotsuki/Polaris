@@ -24,38 +24,6 @@ void pglass_dir(char *out, size_t cap) {
 	free(dir);
 }
 
-static bool write_atomic(const char *path, const void *data, size_t len) {
-	char tmp[640];
-	snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-	if (fd < 0)
-		return false;
-	const unsigned char *p = data;
-	size_t off = 0;
-	bool ok = true;
-	while (off < len) {
-		ssize_t n = write(fd, p + off, len - off);
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			ok = false;
-			break;
-		}
-		off += (size_t)n;
-	}
-	if (close(fd) < 0)
-		ok = false;
-	if (!ok) {
-		unlink(tmp);
-		return false;
-	}
-	if (rename(tmp, path) < 0) {
-		unlink(tmp);
-		return false;
-	}
-	return true;
-}
-
 static void box_blur_h(const unsigned char *src, unsigned char *dst, int w, int h, int r) {
 	int win = 2 * r + 1;
 	size_t stride = (size_t)w * 4;
@@ -179,7 +147,7 @@ bool pglass_publish(cairo_surface_t *img, int rx, int ry, int rw, int rh, int fi
 	char raw_path[640], meta_path[640];
 	snprintf(raw_path, sizeof(raw_path), "%s/glass.raw", dir);
 	snprintf(meta_path, sizeof(meta_path), "%s/glass.meta", dir);
-	bool ok = write_atomic(raw_path, a, tight);
+	bool ok = write_file_atomic_nosync(raw_path, (const char *)a, tight);
 	if (ok) {
 		char meta[256];
 		int n = snprintf(meta, sizeof(meta),
@@ -188,7 +156,7 @@ bool pglass_publish(cairo_surface_t *img, int rx, int ry, int rw, int rh, int fi
 		if (n < 0 || (size_t)n >= sizeof(meta))
 			ok = false;
 		else
-			ok = write_atomic(meta_path, meta, (size_t)n);
+			ok = write_file_atomic_nosync(meta_path, meta, (size_t)n);
 	}
 	free(a);
 	free(b);
@@ -239,7 +207,7 @@ bool pglass_refresh(struct pglass *g, bool force) {
 	snprintf(meta_path, sizeof(meta_path), "%s/glass.meta", dir);
 	snprintf(raw_path, sizeof(raw_path), "%s/glass.raw", dir);
 	struct stat st;
-	if (stat(meta_path, &st) < 0 || !S_ISREG(st.st_mode)) {
+	if (lstat(meta_path, &st) < 0 || !S_ISREG(st.st_mode)) {
 		pglass_free(g);
 		return false;
 	}
@@ -266,7 +234,7 @@ bool pglass_refresh(struct pglass *g, bool force) {
 		pglass_free(g);
 		return false;
 	}
-	int fd = open(raw_path, O_RDONLY | O_CLOEXEC);
+	int fd = open(raw_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
 	if (fd < 0) {
 		pglass_free(g);
 		return false;

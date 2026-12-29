@@ -66,6 +66,14 @@ void pwall_mira_state_free(struct pwall_mira_state *st);
 /* Image file name check (extensions Mira indexes, case-insensitive). */
 bool pwall_is_image_name(const char *path);
 
+/* Image decode safety limits (shared by the loader and the UI picker). */
+#define PWALL_IMAGE_MAX_FILE (64u * 1024u * 1024u)
+#define PWALL_IMAGE_MAX_DIM 16384
+/* Reads PNG IHDR dimensions without decoding the image. Returns 1 for a PNG
+ * within PWALL_IMAGE_MAX_DIM, 0 for a PNG with out-of-range dimensions, and
+ * -1 for non-PNG, unreadable or malformed files. w/h receive 0 when unknown. */
+int pwall_png_dimensions(const char *path, int *w, int *h);
+
 /* Walks root (depth <= 3, like Mira's library scan) and returns an alphabetically
  * sorted heap array of image paths (up to max_files). count receives the number.
  * Non-recursive errors are ignored. Free with pwall_list_free. */

@@ -1,16 +1,32 @@
 #include "wallpaper_pix.h"
+#include "wallpaper.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 
 cairo_surface_t *pwall_load_image(const char *path, int max_dim) {
 	if (!path || !*path)
+		return NULL;
+	/* Never hand an unbounded or non-regular file to an image decoder. */
+	struct stat st;
+	if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+			(unsigned long long)st.st_size > (unsigned long long)PWALL_IMAGE_MAX_FILE)
+		return NULL;
+	if (max_dim <= 0 || max_dim > PWALL_IMAGE_MAX_DIM)
+		max_dim = PWALL_IMAGE_MAX_DIM;
+	int png_w = 0, png_h = 0;
+	int png = pwall_png_dimensions(path, &png_w, &png_h);
+	/* A PNG declaring absurd dimensions must never reach a decoder. */
+	if (png == 0)
 		return NULL;
 	GError *err = NULL;
 	GdkPixbuf *pb = NULL;
 	int ow = 0, oh = 0;
 	if (gdk_pixbuf_get_file_info(path, &ow, &oh) && ow > 0 && oh > 0) {
-		if (max_dim > 0 && (ow > max_dim || oh > max_dim)) {
+		if (ow > PWALL_IMAGE_MAX_DIM || oh > PWALL_IMAGE_MAX_DIM)
+			return NULL;
+		if (ow > max_dim || oh > max_dim) {
 			double s = (double)max_dim / (double)(ow > oh ? ow : oh);
 			int nw = (int)(ow * s + 0.5);
 			int nh = (int)(oh * s + 0.5);
@@ -20,26 +36,38 @@ cairo_surface_t *pwall_load_image(const char *path, int max_dim) {
 		} else {
 			pb = gdk_pixbuf_new_from_file(path, &err);
 		}
-	} else {
-		pb = gdk_pixbuf_new_from_file(path, &err);
+	} else if (png == 1) {
+		/* gdk-pixbuf could not identify it; let cairo handle a small PNG. */
+		pb = NULL;
 	}
 	if (!pb) {
-		if (err)
+		if (err) {
 			g_error_free(err);
-		cairo_surface_t *png = cairo_image_surface_create_from_png(path);
-		if (png && cairo_surface_status(png) == CAIRO_STATUS_SUCCESS)
-			return png;
-		if (png)
-			cairo_surface_destroy(png);
+			err = NULL;
+		}
+		if (png != 1)
+			return NULL;
+		cairo_surface_t *pngsurf = cairo_image_surface_create_from_png(path);
+		if (pngsurf && cairo_surface_status(pngsurf) == CAIRO_STATUS_SUCCESS) {
+			int cw = cairo_image_surface_get_width(pngsurf);
+			int ch = cairo_image_surface_get_height(pngsurf);
+			if (cw < 1 || ch < 1 || cw > PWALL_IMAGE_MAX_DIM || ch > PWALL_IMAGE_MAX_DIM) {
+				cairo_surface_destroy(pngsurf);
+				return NULL;
+			}
+			return pngsurf;
+		}
+		if (pngsurf)
+			cairo_surface_destroy(pngsurf);
 		return NULL;
 	}
 	int w = gdk_pixbuf_get_width(pb);
 	int h = gdk_pixbuf_get_height(pb);
-	if (w < 1 || h < 1) {
+	if (w < 1 || h < 1 || w > PWALL_IMAGE_MAX_DIM || h > PWALL_IMAGE_MAX_DIM) {
 		g_object_unref(pb);
 		return NULL;
 	}
-	if (max_dim > 0 && (w > max_dim || h > max_dim)) {
+	if (w > max_dim || h > max_dim) {
 		double s = (double)max_dim / (double)(w > h ? w : h);
 		int nw = (int)(w * s + 0.5);
 		int nh = (int)(h * s + 0.5);

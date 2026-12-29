@@ -211,6 +211,49 @@ int main(void) {
 	/* live.pid that does not exist or is not a live Mira process is not active. */
 	CHECK(pwall_mira_live_active() == false);
 
+	/* PNG IHDR guard: valid small header accepted, huge/malformed rejected. */
+	char pngp[1024], pnglink[1024];
+	snprintf(pngp, sizeof(pngp), "%s/good.png", t);
+	static const unsigned char good_hdr[24] = {
+		0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a,
+		0, 0, 0, 13, 'I', 'H', 'D', 'R',
+		0, 0, 0x04, 0x38, 0, 0, 0x01, 0xe0 /* 1080 x 480 */
+	};
+	FILE *pf = fopen(pngp, "wb");
+	CHECK(pf != NULL);
+	if (pf) { fwrite(good_hdr, 1, sizeof(good_hdr), pf); fclose(pf); }
+	int gw = -1, gh = -1;
+	CHECK(pwall_png_dimensions(pngp, &gw, &gh) == 1);
+	CHECK(gw == 1080 && gh == 480);
+	snprintf(pnglink, sizeof(pnglink), "%s/good-link.png", t);
+	CHECK(symlink(pngp, pnglink) == 0);
+	CHECK(pwall_png_dimensions(pnglink, &gw, &gh) == -1);
+	unlink(pnglink);
+	static const unsigned char huge_hdr[24] = {
+		0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a,
+		0, 0, 0, 13, 'I', 'H', 'D', 'R',
+		0x00, 0x01, 0x00, 0x00, 0, 0, 0x00, 0x10 /* 65536 x 16 */
+	};
+	pf = fopen(pngp, "wb");
+	if (pf) { fwrite(huge_hdr, 1, sizeof(huge_hdr), pf); fclose(pf); }
+	gw = gh = -1;
+	CHECK(pwall_png_dimensions(pngp, &gw, &gh) == 0);
+	CHECK(gw == 65536 && gh == 16);
+	static const unsigned char zero_hdr[24] = {
+		0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a,
+		0, 0, 0, 13, 'I', 'H', 'D', 'R',
+		0, 0, 0, 0, 0, 0, 0, 16
+	};
+	pf = fopen(pngp, "wb");
+	if (pf) { fwrite(zero_hdr, 1, sizeof(zero_hdr), pf); fclose(pf); }
+	CHECK(pwall_png_dimensions(pngp, NULL, NULL) == 0);
+	pf = fopen(pngp, "wb");
+	if (pf) { fputs("not a png at all, just text padding....", pf); fclose(pf); }
+	CHECK(pwall_png_dimensions(pngp, NULL, NULL) == -1);
+	CHECK(pwall_png_dimensions("/nonexistent/x.png", NULL, NULL) == -1);
+	CHECK(pwall_png_dimensions(NULL, NULL, NULL) == -1);
+	unlink(pngp);
+
 	/* Clean up the temp tree. */
 	snprintf(path, sizeof(path), "%s/lib/fake.png", t); rmdir(path);
 	snprintf(path, sizeof(path), "%s/lib/sub/deep/d1/d2/too.png", t); unlink(path);

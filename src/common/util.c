@@ -1,6 +1,7 @@
 #include "util.h"
 #include "log.h"
 
+#include <cairo/cairo.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -195,6 +196,32 @@ bool mkdir_p(const char *path, mode_t mode) {
 	return ok;
 }
 
+bool polaris_ensure_private_dir(const char *path) {
+	if (!path || !*path)
+		return false;
+	struct stat st;
+	if (lstat(path, &st) != 0) {
+		if (!mkdir_p(path, 0700))
+			return false;
+		if (lstat(path, &st) != 0)
+			return false;
+	}
+	if (!S_ISDIR(st.st_mode)) {
+		LOG_WARN("runtime path %s is not a directory", path);
+		return false;
+	}
+	if (st.st_uid != getuid()) {
+		LOG_WARN("runtime path %s is not owned by uid %u", path,
+			(unsigned)getuid());
+		return false;
+	}
+	if (chmod(path, 0700) != 0)
+		return false;
+	if (lstat(path, &st) != 0 || (st.st_mode & 0777) != 0700)
+		return false;
+	return true;
+}
+
 char *user_desktop_dir(void) {
 	const char *home = getenv("HOME");
 	if (!home || home[0] != '/')
@@ -358,11 +385,18 @@ static bool write_file_atomic_impl(const char *path, const char *data, size_t le
 		free(dir);
 		return false;
 	}
-	char *tmp = xasprintf("%s/.tmp.%ld.%u", dir, (long)getpid(),
-		(unsigned)(rand() & 0xffff));
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	char *tmp = NULL;
+	int fd = -1;
+	for (unsigned attempt = 0; attempt < 16; attempt++) {
+		free(tmp);
+		tmp = xasprintf("%s/.tmp.%ld.%u", dir, (long)getpid(),
+			(unsigned)((rand() & 0xffff) + attempt));
+		fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		if (fd >= 0 || errno != EEXIST)
+			break;
+	}
 	if (fd < 0) {
-		LOG_WARN("cannot create %s: %s", tmp, strerror(errno));
+		LOG_WARN("cannot create %s: %s", tmp ? tmp : dir, strerror(errno));
 		free(tmp);
 		free(dir);
 		return false;
@@ -415,6 +449,63 @@ bool write_file_atomic_nosync(const char *path, const char *data, size_t len) {
 
 bool write_file_atomic_nosync_str(const char *path, const char *data) {
 	return write_file_atomic_nosync(path, data, data ? strlen(data) : 0);
+}
+
+struct png_stream_ctx {
+	int fd;
+	bool ok;
+};
+
+static cairo_status_t png_stream_write(void *closure, const unsigned char *data,
+		unsigned int length) {
+	struct png_stream_ctx *ctx = closure;
+	size_t off = 0;
+	while (off < length) {
+		ssize_t n = write(ctx->fd, data + off, length - off);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			ctx->ok = false;
+			return CAIRO_STATUS_WRITE_ERROR;
+		}
+		off += (size_t)n;
+	}
+	return CAIRO_STATUS_SUCCESS;
+}
+
+bool write_png_atomic(const char *path, cairo_surface_t *surface) {
+	if (!path || !*path || !surface)
+		return false;
+	if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS)
+		return false;
+	char *dir = path_dirname(path);
+	if (!dir) {
+		return false;
+	}
+	char *tmpl = xasprintf("%s/.polaris-png-XXXXXX", dir);
+	free(dir);
+	int fd = mkstemp(tmpl);
+	if (fd < 0) {
+		LOG_WARN("cannot create temp PNG for %s: %s", path, strerror(errno));
+		free(tmpl);
+		return false;
+	}
+	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+	struct png_stream_ctx ctx = { .fd = fd, .ok = true };
+	cairo_status_t st = cairo_surface_write_to_png_stream(surface,
+		png_stream_write, &ctx);
+	bool ok = st == CAIRO_STATUS_SUCCESS && ctx.ok;
+	(void)fsync(fd); /* durability is best-effort for screenshots */
+	if (close(fd) != 0)
+		ok = false;
+	if (ok && rename(tmpl, path) < 0) {
+		LOG_WARN("cannot rename temp PNG to %s: %s", path, strerror(errno));
+		ok = false;
+	}
+	if (!ok)
+		unlink(tmpl);
+	free(tmpl);
+	return ok;
 }
 
 char *trim_inplace(char *s) {

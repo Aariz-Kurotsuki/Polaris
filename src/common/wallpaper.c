@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -360,21 +361,16 @@ char *pwall_builtin_png(void) {
 	if (!path)
 		return NULL;
 	struct stat st;
-	if (stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 512)
+	if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 512)
 		return path;
 	cairo_surface_t *surf = pwall_builtin_surface(PWALL_BUILTIN_W, PWALL_BUILTIN_H);
 	if (!surf) {
 		free(path);
 		return NULL;
 	}
-	char tmp[PATH_MAX + 64];
-	snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
-	bool ok = cairo_surface_write_to_png(surf, tmp) == CAIRO_STATUS_SUCCESS;
+	bool ok = write_png_atomic(path, surf);
 	cairo_surface_destroy(surf);
-	if (ok && rename(tmp, path) != 0)
-		ok = false;
 	if (!ok) {
-		unlink(tmp);
 		free(path);
 		return NULL;
 	}
@@ -766,6 +762,48 @@ static void scan_dir(const char *root, const char *rel, int depth, struct scan_l
 static int cmp_str(const void *a, const void *b) {
 	const char *const *x = a, *const *y = b;
 	return strcmp(*x, *y);
+}
+
+int pwall_png_dimensions(const char *path, int *w, int *h) {
+	if (w) *w = 0;
+	if (h) *h = 0;
+	if (!path || !*path)
+		return -1;
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (fd < 0)
+		return -1;
+	unsigned char hdr[24];
+	size_t got = 0;
+	while (got < sizeof(hdr)) {
+		ssize_t n = read(fd, hdr + got, sizeof(hdr) - got);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			close(fd);
+			return -1;
+		}
+		if (n == 0)
+			break;
+		got += (size_t)n;
+	}
+	close(fd);
+	static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+	if (got < sizeof(hdr) || memcmp(hdr, sig, 8) != 0 ||
+			memcmp(hdr + 12, "IHDR", 4) != 0)
+		return -1;
+	/* IHDR length must be 13 for a valid PNG. */
+	if (hdr[8] != 0 || hdr[9] != 0 || hdr[10] != 0 || hdr[11] != 13)
+		return -1;
+	unsigned long pw = ((unsigned long)hdr[16] << 24) | ((unsigned long)hdr[17] << 16) |
+		((unsigned long)hdr[18] << 8) | hdr[19];
+	unsigned long ph = ((unsigned long)hdr[20] << 24) | ((unsigned long)hdr[21] << 16) |
+		((unsigned long)hdr[22] << 8) | hdr[23];
+	if (pw == 0 || ph == 0 || pw > 0x7fffffffUL || ph > 0x7fffffffUL)
+		return 0;
+	if (w) *w = (int)pw;
+	if (h) *h = (int)ph;
+	return (pw <= (unsigned long)PWALL_IMAGE_MAX_DIM &&
+		ph <= (unsigned long)PWALL_IMAGE_MAX_DIM) ? 1 : 0;
 }
 
 char **pwall_scan_images(const char *root, int max_files, int *count) {
