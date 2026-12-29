@@ -310,3 +310,55 @@ The only real leak found was `pui_run_capture()` leaving tool children (`bluetoo
 `nmcli`, `powerprofilesctl`, volume tools) alive when the panel/settings process was
 killed during a lookup; it now sets `PR_SET_PDEATHSIG=SIGKILL` in the child (with a
 `getppid()` race check) so the tool dies with its parent.
+
+### Round 6 step 9 — optional extras idle cost and open/close memory (2026-12-30)
+
+Isolated headless GLES2 1280×720 session (software Mesa), isolated HOME/XDG under
+`/tmp/opencode/r5`, PSS/RSS from `smaps_rollup`, CPU from `/proc/PID/stat` (user+system
+ticks, 10 ms/tick). Harness: `/tmp/opencode/r5/final_measure.sh`. Every extra defaults
+on; overlays are built only when opened and freed on close, with `malloc_trim(0)` on
+close returning the cairo overlay buffer and Alt+Tab screenshot pages to the OS.
+
+**A. Compositor idle cost per extra** (no bar/desktop, 2 s samples):
+
+| State | PSS | RSS | CPU ticks / 2 s |
+| --- | --- | --- | --- |
+| all eight extras off (baseline) | 35 452 kB | 79 472 kB | 0 |
+| each extra turned on individually, 0.7 s settle | 35 452 kB | 79 472 kB | 0 |
+| all eight extras on | 35 452 kB | 79 472 kB | 0 |
+
+Every extra has zero idle RAM delta and zero idle CPU in the compositor; no extra was
+dropped.
+
+**B. Overlay open/close memory** (compositor with two `foot` windows, baseline PSS
+37 265 kB):
+
+| Overlay | Open PSS | Delta open | Closed PSS | Delta from baseline (0.7 s later) |
+| --- | --- | --- | --- | --- |
+| Alt+Tab previews | 48 821 kB | +11 556 kB | 38 024 kB | +759 kB |
+| Workspace overview | 45 369 kB | +8 104 kB | 38 157 kB | +892 kB |
+| Snap layout picker | 45 389 kB | +8 124 kB | 38 184 kB | +919 kB |
+| 5× overview open/close cycles | 45 369 → 45 369 kB | — | 38 189 kB | +924 kB (flat, +5 kB over 5 cycles) |
+
+The +8 MB while open is the full-output ARGB cairo buffer plus its scene buffer/texture;
+Alt+Tab adds the full-output screenshot copy. After close PSS returns within ~0.9 MB of
+baseline (one-time GL/cairo cache warm-up) and does not grow with repeated open/close.
+Before adding `malloc_trim(0)` the same probe stayed ~8 MB above baseline after close
+(heap cache), which is why the close path trims the heap.
+
+**C. Bar workspace switcher and launcher calculator** (bar enabled):
+
+| Component | State | PSS | RSS | CPU ticks / 2 s |
+| --- | --- | --- | --- | --- |
+| `polaris-bar` | `workspace_switcher = on` | 9 227 kB | 25 656 kB | 0 |
+| `polaris-bar` | `workspace_switcher = off` | 9 205 kB | 25 660 kB | 0 |
+| `polaris-launcher` (open) | `launcher_calculator = off` | 6 128 kB | 19 468 kB | 0 |
+| `polaris-launcher` (open) | `launcher_calculator = on` | 6 107 kB | 19 488 kB | 0 |
+
+With the switcher off the dots are hidden and clicks in the bar center no longer switch
+workspaces; with it on each dot switches to its workspace (verified for all nine dots).
+The launcher process exits when closed (no child left, memory fully released) and the
+calculator adds no measurable RAM or CPU while open.
+
+All measurements are headless/software-rendered; real-GPU feel and real touchpad
+gestures remain **UNVERIFIED** in a live session.

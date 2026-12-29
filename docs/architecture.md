@@ -155,6 +155,56 @@ focus and screenshot functionality for its own clients.
 - Launching sends `spawn-desktop <id>` over IPC and closes the launcher on `ok`
   (the compositor runs the entry via fork/exec without a shell).
 
+## Extras (switcher, overview, snap picker, hot corners, gestures, session restore)
+
+`src/compositor/extras.{c,h}` implements the optional step-9 helpers in one module,
+embedded as `struct polaris_extras extras` inside `polaris_server`. Each helper has a
+boolean config key (`src/common/config.{c,h}`, all default `on`) and a switch on the
+Settings → **Extras** page; disabling one makes its entry point return immediately and
+removes its keybinding/bar widget, with no background work attached.
+
+- **On-demand rendering.** `extras_open_*` switches on an overlay mode and paints the
+  whole output through cairo/pango into a temporary CPU `wlr_buffer` (`ex_soft_create`)
+  placed on `s->layer_overlay`. Only Alt+Tab additionally captures the workspace with
+  `wlr_scene_output_build_state` (night-light overlay temporarily hidden; texture read
+  fallback when the buffer is not CPU-accessible) into `ex->shot`, one ARGB copy.
+  `extras_close` frees the screenshot pixels, destroys the scene buffer and calls
+  `malloc_trim(0)` on glibc so freed pages are returned to the OS; no persistent
+  overlays, timers or polling exist. Card rectangles, snap zones and overview tiles are
+  plain arrays in the server struct.
+- **Input.** `input.c` opens Alt+Tab previews on modifier+Tab (`alt_tab_previews`),
+  steps with Tab/Shift+Tab, cancels on Esc, commits on Enter, click or modifier release
+  (`keyboard_modifiers`), and routes pointer motion/click to card and zone hit tests.
+  Pointer motion also checks the hot corners (`hot_corners`): top-left opens the
+  overview and top-right opens the launcher, latched until the pointer moves about 56 px
+  away. Touchpad swipe begin/update/end events on pointer devices drive
+  `touchpad_gestures` (horizontal = workspace switch, upward = overview) when the
+  config key is on. The `overview` and `snap-picker` keybind actions (defaults `o` and
+  `p`) toggle their overlays.
+- **Window operations.** Overview and Alt+Tab focus switches reuse `wm_focus` /
+  workspace switching helpers; snap zones call `wm_toplevel_snap` with the existing
+  halves/quarters constants. The bar gains the `workspaces` arrangement token
+  (`TOK_WORKSPACES`/`HIT_WORKSPACES`): nine dots that send `workspace <n>` over IPC and
+  disappear when `workspace_switcher` is off. The default `bar_arrangement` centers
+  them. `polaris-launcher` parses `+ - * / % ^` and parentheses into a `= result` strip
+  when `launcher_calculator` is on; Enter copies the result to the clipboard through the
+  existing wl-clipboard helper and closes the launcher.
+- **Session restore.** With `session_restore` on, map/unmap events keep the session file
+  in sync by atomically (temp file + rename) writing one tab-separated line per eligible
+  window (`workspace, app_id, floating, maximized, x, y, w, h`) to
+  `polaris_state_dir()/session`. On startup `extras_session_restore` spawns those apps
+  and matches their newly mapped windows to the pending entries to reapply workspace and
+  geometry. `extras_fini` saves the final list and then sets `session_sealed` before
+  client teardown so unmap hooks during shutdown cannot overwrite the saved file with an
+  empty one; `session_restore = off` skips both saving and reopening.
+- **IPC.** `polaris-ctl extras [status|alt-tab|alt-tab-reverse|overview|overview-close|
+  snap-picker|snap-close|close]` drives the overlays and prints
+  `extras <mode> selected <n> hover <n>` or `extras closed`.
+
+Measured idle cost of all eight extras while closed is zero (no PSS/RSS delta, 0 CPU
+ticks over 2 s); overlay open/close costs and the flat residual are in
+`docs/benchmarks.md`.
+
 ## IPC
 
 Socket: `$XDG_RUNTIME_DIR/polaris/ipc.sock` inside a `0700` directory, socket mode `0600`.

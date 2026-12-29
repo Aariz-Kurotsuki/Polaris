@@ -13,7 +13,9 @@ key overrides this.
 | `Super+Left/Right` | snap left / right half |
 | `Super+Up/Down` | maximize (or restore) / minimize |
 | `Super+Shift+Arrows` | snap to quarters and halves |
-| `Alt+Tab` | switch windows (Shift reverses) |
+| `Alt+Tab` | switch windows with preview cards (Shift reverses; `alt_tab_previews`) |
+| `Super+O` | toggle the 3×3 workspace overview (action `overview`) |
+| `Super+P` | toggle the snap layout picker for the focused window (action `snap-picker`) |
 | `Super+T` | toggle tiling on the current workspace |
 | `Super+1..9` | go to workspace 1..9 |
 | `Super+Shift+1..9` | move focused window to workspace 1..9 |
@@ -164,6 +166,14 @@ scheduled outside the `polaris-clock` process.
 | `keyboard_repeat_rate` | `25` | key repeat rate (Hz) |
 | `keyboard_repeat_delay` | `600` | key repeat delay (ms) |
 | `xwayland` | `auto` | `auto` (lazy start) or `off` |
+| `alt_tab_previews` | `on` | Alt+Tab screenshot preview cards (`off` = plain focus cycle) |
+| `snap_layout_picker` | `on` | `Super+P` snap zone layout picker |
+| `workspace_overview` | `on` | `Super+O` 3×3 workspace overview |
+| `workspace_switcher` | `on` | workspace dot switcher in the bar (`workspaces` arrangement token) |
+| `hot_corners` | `on` | top-left corner opens the overview, top-right opens the launcher |
+| `touchpad_gestures` | `on` | 3-finger swipe: horizontal switches workspace, up opens the overview |
+| `session_restore` | `on` | reopen eligible windows on the next Polaris start |
+| `launcher_calculator` | `on` | inline arithmetic with Enter-to-copy in the launcher |
 | `lock_enabled` | `off` | lock screen service (off unless explicitly enabled) |
 | `idle_timeout` | `0` | idle seconds before `state.json` reports `"idle": true`; any input clears it (0 = off) |
 | `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (disabled, logged) when the lid closes |
@@ -195,14 +205,47 @@ back to the `xdg-open` fallback; invalid values are rejected without changing an
 The `keybinds` key overrides the key for the configurable actions. Format:
 `action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
 are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit`,
-`screenshot`, `screenshot-area`, `clipboard` and `keyboard-layout` (defaults `Return`,
-`d`, `q`, `t`, `f`, `Shift+r`, `Shift+e`, `s`, `Shift+s`, `v`, `space`). Example:
+`screenshot`, `screenshot-area`, `clipboard`, `keyboard-layout`, `overview` and
+`snap-picker` (defaults `Return`, `d`, `q`, `t`, `f`, `Shift+r`, `Shift+e`, `s`,
+`Shift+s`, `v`, `space`, `o`, `p`). Example:
 
     keybinds = launcher=w;quit=Shift+x
 
 The active modifier (`Super` or `Alt`) still applies. Unknown actions or keys fall back
 to the default for that action. The Settings window (Keybinds section) captures keys
 and writes this value through `set-config`.
+
+## Extras
+
+The optional helpers can each be switched off in Settings → Extras or with
+`set-config <key> off`; while closed they allocate no buffers, run no timers and cost
+nothing at idle.
+
+- **Alt+Tab previews** — holding the modifier and pressing Tab opens preview cards with
+  thumbnails and titles; Tab/Shift+Tab steps, Enter or releasing the modifier commits,
+  Esc cancels, clicking a card focuses that window.
+- **Workspace overview** (`Super+O`, top-left hot corner, 3-finger swipe up) — 3×3 grid
+  of windows with their workspace layouts; arrows move, Enter switches, click a tile to
+  switch, Esc or the same shortcut closes it.
+- **Snap layout picker** (`Super+P`) — Columns, Rows and Quadrants zone cards; click a
+  zone to snap the focused window, Esc cancels.
+- **Hot corners** — the top-left corner opens the overview, the top-right corner opens
+  the launcher; a corner latches until the pointer moves more than ~56 px away.
+- **Touchpad gestures** — a 3-finger horizontal swipe switches workspace, a 3-finger swipe
+  up opens the overview.
+- **Session restore** — on graceful exit eligible windows (tiled/floating, not
+  settings/transient surfaces) are written atomically to
+  `$XDG_STATE_HOME/polaris/session` (default `~/.local/state/polaris/session`); the next
+  start reopens their apps and reapplies workspace and geometry. `session_restore = off`
+  disables saving and reopening.
+- **Launcher calculator** — type arithmetic with `+ - * / % ^ ( )` (for example
+  `12*(3+4)`) in the launcher; a `= result` strip appears and Enter copies the result to
+  the clipboard and closes the launcher.
+- **Bar workspace switcher** — nine dots in the bar (`workspaces` token, centered by
+  default); click a dot to switch workspace. Turn `workspace_switcher` off to hide it.
+
+`polaris-ctl extras [status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close]`
+drives the overlays and reports `extras <mode> selected <n> hover <n>` or `extras closed`.
 
 ## Keyboard layouts
 

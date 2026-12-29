@@ -28,6 +28,11 @@ read-only Mira (`atlas-bg`) library/live-state support (F); rebuilt clock with a
 off by default, timer, stopwatch, saved state and desktop notifications (G). KDE-style
 per-window rules (`window_rules`) match `app_id`/`title`/`role` globs and set
 float/tile, maximize, no-titlebar, opacity, workspace and initial geometry.
+Optional extras — Alt+Tab preview cards, 3×3 workspace overview (`Super+O`), snap layout
+picker (`Super+P`), bar workspace switcher dots, hot corners, touchpad gestures, session
+restore and a launcher calculator — load only when used, are individually switchable in
+Settings → Extras, and cost zero idle RAM/CPU while closed (measurements in
+`docs/benchmarks.md`).
 Process/D-Bus isolation and the user guide (`docs/user-guide.md`) are included; Phase
 H is tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
 the verified feature list, `docs/benchmarks.md` for measurements and `MORNING.md` for open
@@ -142,8 +147,8 @@ five built-in palettes (Default, Cobalt, Bloom, Ember, Moss) plus your own colou
 and `palette` config keys — see [docs/user-guide.md](docs/user-guide.md#themes).
 
 Run `polaris-settings` inside the session to change settings live. The window has a
-sidebar (Desktop, Bar, Windows, Personalization, Display, Input, Keybinds, Apps,
-Services, Night light, System) and a search box: press `/`, type words such as `night temp`, then Up/Down and
+sidebar (Desktop, Bar, Windows, Tiled windows, Window rules, Personalization, Display,
+Input, Keybinds, Apps, Services, Extras, Night light, System) and a search box: press `/`, type words such as `night temp`, then Up/Down and
 Enter to jump straight to a setting. Desktop has one-click layout cards (Nova, Orbit, Custom) that rewrite the bar and window options below
 them. Arrows select and adjust, Enter edits text or captures a keybinding, clicking the
 left/right side of a row adjusts it, Tab switches pages and Esc closes. Changes are sent

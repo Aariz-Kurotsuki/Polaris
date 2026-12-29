@@ -180,6 +180,9 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
 - **Window tiles**: current-workspace windows with the app's icon and active highlight;
   click to focus, click the active tile again to minimize, right-click for actions
   (focus/restore, minimize, maximize, fullscreen, float/tile, close).
+- **Workspace switcher**: nine dots (centered by default via the `workspaces` token in
+  `bar_arrangement`); click a dot to switch workspace. Hide it with
+  `workspace_switcher = off` (also in Settings → Extras).
 - **Notification pill** (`N  Title` in accent) when unread notifications exist.
 - **Tray items** (volume, network, battery, clock) -> click opens Quick Settings; clock
   opens the calendar. Sources that are missing are hidden rather than showing fake data.
@@ -212,6 +215,45 @@ The start button (or a quick tap of `Super` under 250 ms) opens the **start menu
 
 `Super+D` (or `polaris-ctl launcher open|toggle`) opens the compact **apps launcher** with
 the same search and list, sized `620×400 * ui_scale` (menu is `620×480 * ui_scale`).
+
+With `launcher_calculator = on` (default), typing an arithmetic expression such as
+`12*(3+4)` into the search field shows a `= 84` result strip above the app results.
+Enter copies the result to the clipboard and closes the launcher (the expression supports
+`+ - * / % ^ ( )` and unary minus). Toggle it in Settings → Extras or with
+`set-config launcher_calculator off`.
+
+### Extras: previews, overview, snap picker, hot corners and gestures
+
+These helpers are opt-out extras; each has its own key (default `on`) and a switch on
+the Settings → Extras page. Overlay buffers and screenshots are created only while an
+overlay is open and released when it closes, and no timers run for them at idle. Turn
+one off when you do not want it — nothing else changes.
+
+- **Alt+Tab window previews** (`alt_tab_previews`): hold the modifier and press Tab to
+  open a card switcher with a screenshot of the workspace, window thumbnails and titles;
+  Tab/Shift+Tab moves the selection, Enter, a click or releasing the modifier commits,
+  Esc cancels. With it off, Alt+Tab is the plain focus cycle.
+- **Workspace overview** (`workspace_overview`, `Super+O` or top-left hot corner, or a
+  3-finger swipe up): a 3×3 grid showing each workspace with its windows and tiling
+  layout; arrow keys select, Enter or a click switches workspace, Esc closes.
+- **Snap layout picker** (`snap_layout_picker`, `Super+P`): Columns, Rows and Quadrants
+  cards; click a zone to snap the focused window there, Esc cancels.
+- **Hot corners** (`hot_corners`): top-left opens the overview, top-right opens the
+  launcher. A corner stays latched until the pointer moves about 56 px away.
+- **Touchpad gestures** (`touchpad_gestures`): a 3-finger horizontal swipe switches
+  workspace, a 3-finger swipe up opens the overview.
+- **Session restore** (`session_restore`): on graceful exit Polaris writes the eligible
+  normal windows (not Settings/transient popups) atomically to
+  `$XDG_STATE_HOME/polaris/session`; on the next start it reopens their apps and restores
+  workspace and geometry. Turning it off stops both saving and reopening.
+- **Bar workspace switcher** (`workspace_switcher`): the nine-dot switcher described
+  under Taskbar.
+- **Calculator in the launcher** (`launcher_calculator`): the `= result` strip described
+  under Launcher.
+
+Overlays can also be driven over IPC:
+`polaris-ctl extras [status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close]`.
+`extras status` prints `extras closed` or `extras <mode> selected <n> hover <n>`.
 
 ### Quick settings and calendar (`polaris-panel`)
 
@@ -671,6 +713,14 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `keyboard_layout` | `us` | one layout or comma list (`us,de`, max 4); `Super+Space` cycles |
 | `pinned`, `autostart` | empty | comma-separated ids/commands |
 | `xwayland` | `auto` | lazy XWayland or `off` |
+| `alt_tab_previews` | `on` | Alt+Tab preview cards (`off` = plain focus cycle) |
+| `snap_layout_picker` | `on` | `Super+P` snap layout picker |
+| `workspace_overview` | `on` | `Super+O` workspace overview |
+| `workspace_switcher` | `on` | bar workspace switcher dots |
+| `hot_corners` | `on` | top-left overview / top-right launcher hot corners |
+| `touchpad_gestures` | `on` | 3-finger swipe workspace/overview gestures |
+| `session_restore` | `on` | reopen eligible windows on next start |
+| `launcher_calculator` | `on` | inline calculator with Enter-to-copy in the launcher |
 
 ### Themes
 
@@ -813,6 +863,7 @@ polaris-ctl brightness up|down|set <0-100>
 polaris-ctl notify "Title" ["Body"] | notifications [--json] | notifications-clear
 polaris-ctl clipboard [--json] | clipboard-view | clipboard-set <index> | clipboard-clear
 polaris-ctl keyboard-layout [next | set <index|name>]
+polaris-ctl extras [status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close]
 polaris-ctl night-light [on|off|auto | temp <1500-6500>]
 polaris-ctl mesh [--json]                # detected ATLAS constellation peers
 polaris-ctl screenshot [path] | screenshot-area [path]
