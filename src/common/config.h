@@ -10,6 +10,7 @@
 #define PCONFIG_LAYOUT_LEN 16
 #define PCONFIG_MAX_RULES 32
 #define PCONFIG_RULE_PAT 128
+#define PCONFIG_ARRANGEMENT_LEN 256
 
 /* One KDE-style window rule parsed from `window_rules`.
  * Syntax: rules separated by ';', clauses by ','.
@@ -42,9 +43,31 @@ struct pconfig {
 	char default_file_manager[256];
 	char default_editor[256];
 	int bar_height;
-	char bar_position[8];       /* bottom | top */
+	char bar_position[8];       /* bottom | top | left | right */
 	char bar_alignment[8];      /* center | left | right */
 	char taskbar_style[16];     /* modern | classic */
+	bool bar_floating;
+	bool bar_blur;
+	bool bar_autohide;
+	bool bar_labels;
+	bool bar_grouping;
+	bool bar_per_screen;
+	int bar_length;             /* px along the edge, 0 = full length */
+	int bar_margin;
+	int bar_radius;
+	int bar_opacity;            /* 0..100 */
+	int bar_icon_size;          /* px, 0 = automatic from bar height */
+	int bar_spacing;
+	char bar_arrangement[PCONFIG_ARRANGEMENT_LEN]; /* left:...;center:...;right:... */
+	bool bar_show_start;
+	bool bar_show_showdesk;
+	bool bar_show_apps;
+	bool bar_show_clock;
+	bool bar_show_tray_volume;
+	bool bar_show_tray_network;
+	bool bar_show_tray_battery;
+	bool bar_show_notifications;
+	bool bar_show_mesh;
 	char font[128];
 	double ui_scale;
 	int gaps;
@@ -88,6 +111,17 @@ struct pconfig {
 	int night_light_temp;        /* Kelvin, 1500..6500 */
 	char night_light_from[8];    /* "HH:MM" local time */
 	char night_light_to[8];      /* "HH:MM" local time */
+	bool window_titlebar;
+	char window_button_order[32]; /* comma list: min, max, close */
+	int window_radius;
+	bool window_shadows;
+	bool window_borders;
+	int window_animation_ms;     /* 0..1000 */
+	char focus_policy[16];       /* click | follow */
+	bool desktop_icons;
+	int desktop_icon_size;
+	bool desktop_auto_arrange;
+	bool settings_advanced;
 	/* Per-window rules; see struct pwindow_rule for the syntax. */
 	char window_rules[1024];
 };

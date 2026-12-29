@@ -35,7 +35,7 @@ HOME/XDG under /tmp, then committed and pushed.
    multi-monitor, emoji picker. (Autostart exists from M4; extend if needed.)
 3. ~~**Phase D — settings rebuild**~~ — DONE (core): sidebar + search, nine pages (Desktop,
    Appearance, Display, Input, Keybinds, Apps, Services, Night light, System), Desktop
-   layout cards (Windows 11, Plasma, macOS-like, Hyprland presets + live Custom card),
+   layout cards (Nova, Orbit presets + live Custom card),
    live night-light status line, service action rows and power confirm. Theme work DONE
    (after user feedback dropped the custom editor): White/Black/System(default) theme
    cards with palette-aware miniature previews (System split light/dark, portal

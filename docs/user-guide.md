@@ -261,10 +261,10 @@ sidebar switches between ten pages and the search box at the top filters every s
   also refresh on open windows when the config reloads. Invalid clauses are ignored with
   a warning in the log. Edit the line in Settings → Window rules or with
   `polaris-ctl set-config window_rules '...'`.
-- **Desktop layout cards** — Windows 11, Plasma, macOS-like and Hyprland each apply a
-  bundle of bar/tiling keys in one click; the active card has an accent outline and
-  "Custom" lights up when the current values match no preset. The five options below
-  fine-tune the same keys.
+- **Desktop layout cards** — Nova (bottom taskbar), Orbit (top bar or dock with tiling)
+  and Custom each apply a bundle of bar/tiling keys in one click; the active card has
+  an accent outline and "Custom" lights up when the current values match no preset. The
+  options below fine-tune the same keys.
 - **Editing rows** — click a row to select it. `Left`/`Right` (or the scroll wheel, or
   clicking the left/right half of the value cell) adjust numbers and enums; toggles
   and action rows activate with `Enter`/`Space` or a click on the value; text rows open

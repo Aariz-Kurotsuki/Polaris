@@ -26,7 +26,7 @@
 #define S_MAX_BINDS 12
 #define S_MAX_RESULTS 48
 #define S_SEARCH_LEN 96
-#define S_NPRESETS 4
+#define S_NPRESETS 2
 #define S_PI 3.14159265358979323846
 #define S_NCARDS (S_NPRESETS + 1) /* presets followed by "Custom" */
 
@@ -50,11 +50,11 @@ struct spage {
 };
 
 enum page_id {
-	PG_DESKTOP = 0, PG_RULES, PG_APPEARANCE, PG_DISPLAY, PG_INPUT, PG_KEYBINDS,
-	PG_APPS, PG_SERVICES, PG_NIGHT, PG_SYSTEM, PG_COUNT
+	PG_DESKTOP = 0, PG_BAR, PG_WINDOWS, PG_RULES, PG_APPEARANCE, PG_DISPLAY,
+	PG_INPUT, PG_KEYBINDS, PG_APPS, PG_SERVICES, PG_NIGHT, PG_SYSTEM, PG_COUNT
 };
 
-static const char *const enum_barpos[] = { "bottom", "top" };
+static const char *const enum_barpos[] = { "bottom", "top", "left", "right" };
 static const char *const enum_baralign[] = { "center", "left", "right" };
 static const char *const enum_modifier[] = { "auto", "super", "alt" };
 static const char *const enum_xwayland[] = { "auto", "off" };
@@ -62,6 +62,8 @@ static const char *const enum_lid[] = { "ignore", "suspend", "lock" };
 static const char *const enum_night[] = { "off", "on", "auto" };
 static const char *const enum_theme[] = { "white", "black", "system" };
 static const char *const enum_accel[] = { "adaptive", "flat" };
+static const char *const enum_taskbar_style[] = { "modern", "classic" };
+static const char *const enum_focus[] = { "click", "follow" };
 static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
 static const char *const enum_notif_pos[] = { "top-right", "top-left", "bottom-right", "bottom-left" };
 static const char *const enum_notif_style[] = { "card", "compact" };
@@ -71,11 +73,49 @@ static const char *const theme_card_ids[S_TCARDS] = { "white", "black", "system"
 static const char *const theme_card_labels[S_TCARDS] = { "White", "Black", "System (default)" };
 
 static const struct srow rows_desktop[] = {
-	{ "Bar position", "bar_position", K_ENUM, 0, 0, 1, enum_barpos, 2 },
-	{ "Bar alignment", "bar_alignment", K_ENUM, 0, 0, 1, enum_baralign, 3 },
-	{ "Bar height", "bar_height", K_INT, 16, 96, 2, NULL, 0 },
-	{ "Window gaps", "gaps", K_INT, 0, 64, 2, NULL, 0 },
 	{ "Tiling by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Window gaps", "gaps", K_INT, 0, 64, 2, NULL, 0 },
+	{ "Desktop icons", "desktop_icons", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Desktop icon size", "desktop_icon_size", K_INT, 24, 128, 4, NULL, 0 },
+	{ "Auto-arrange desktop icons", "desktop_auto_arrange", K_BOOL, 0, 0, 0, NULL, 0 },
+};
+static const struct srow rows_bar[] = {
+	{ "Floating bar", "bar_floating", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Bar position", "bar_position", K_ENUM, 0, 0, 1, enum_barpos, 4 },
+	{ "Bar height", "bar_height", K_INT, 16, 96, 2, NULL, 0 },
+	{ "Bar length (0 = full)", "bar_length", K_INT, 0, 2000, 20, NULL, 0 },
+	{ "Bar alignment", "bar_alignment", K_ENUM, 0, 0, 1, enum_baralign, 3 },
+	{ "Bar margin", "bar_margin", K_INT, 0, 64, 1, NULL, 0 },
+	{ "Bar corner radius", "bar_radius", K_INT, 0, 64, 1, NULL, 0 },
+	{ "Bar opacity", "bar_opacity", K_INT, 0, 100, 5, NULL, 0 },
+	{ "Bar blur", "bar_blur", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Auto-hide bar", "bar_autohide", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Icon size (0 = auto)", "bar_icon_size", K_INT, 0, 96, 2, NULL, 0 },
+	{ "Icon spacing", "bar_spacing", K_INT, 0, 32, 1, NULL, 0 },
+	{ "Show app labels", "bar_labels", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Group windows by app", "bar_grouping", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Bar on every screen", "bar_per_screen", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Taskbar style", "taskbar_style", K_ENUM, 0, 0, 1, enum_taskbar_style, 2 },
+	{ "Arrangement (left:..;center:..;right:..)", "bar_arrangement", K_TEXT, 0, 0, 0, NULL, 0 },
+	{ "Show Start", "bar_show_start", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Show Show desktop", "bar_show_showdesk", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Show app icons", "bar_show_apps", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Show clock", "bar_show_clock", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Show volume icon", "bar_show_tray_volume", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Show network icon", "bar_show_tray_network", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Show battery icon", "bar_show_tray_battery", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Show notifications", "bar_show_notifications", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Show constellation widget", "bar_show_mesh", K_BOOL, 0, 0, 0, NULL, 0 },
+};
+static const struct srow rows_windows[] = {
+	{ "Show title bar", "window_titlebar", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Button order (min,max,close)", "window_button_order", K_TEXT, 0, 0, 0, NULL, 0 },
+	{ "Corner radius", "window_radius", K_INT, 0, 32, 1, NULL, 0 },
+	{ "Window shadows", "window_shadows", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Window borders", "window_borders", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Window transparency", "window_transparency", K_INT, 0, 80, 5, NULL, 0 },
+	{ "Animation speed (ms)", "window_animation_ms", K_INT, 0, 1000, 25, NULL, 0 },
+	{ "Focus behaviour", "focus_policy", K_ENUM, 0, 0, 1, enum_focus, 2 },
 };
 static const struct srow rows_rules[] = {
 	{ "Window rules", "window_rules", K_TEXT, 0, 0, 0, NULL, 0 },
@@ -92,7 +132,6 @@ static const struct srow rows_appearance[] = {
 	{ "Wallpaper fit", "wallpaper_fit", K_ENUM, 0, 0, 1, enum_fit, 5 },
 	{ "Glass effects", "glass", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Glass strength", "glass_strength", K_INT, 0, 100, 5, NULL, 0 },
-	{ "Window transparency", "window_transparency", K_INT, 0, 80, 5, NULL, 0 },
 	{ "Animations", "animations", K_BOOL, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_display[] = {
@@ -166,6 +205,10 @@ static const struct srow rows_system[] = {
 static const struct spage pages[PG_COUNT] = {
 	[PG_DESKTOP] = { "Desktop", NULL, "Desktop layout and your own bar and window options",
 		rows_desktop, S_NROWS(rows_desktop) },
+	[PG_BAR] = { "Bar", "Taskbar", "Bar shape, items, arrangement and visibility",
+		rows_bar, S_NROWS(rows_bar) },
+	[PG_WINDOWS] = { "Windows", NULL, "Title bar, buttons, corners, shadows, gaps and focus",
+		rows_windows, S_NROWS(rows_windows) },
 	[PG_RULES] = { "Window rules", "Rules",
 		"Per-window rules: app_id/title/role matches, float, tile, maximize, opacity, workspace and geometry",
 		rows_rules, S_NROWS(rows_rules) },
@@ -196,7 +239,7 @@ static const char *const bind_defaults[S_MAX_BINDS] = {
 	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space", NULL
 };
 
-/* COSMIC-style desktop layout presets; each one is a bundle of existing config keys. */
+/* Desktop layout presets; each one is a bundle of existing config keys. */
 struct layout_preset {
 	const char *name;
 	const char *bar_position;
@@ -204,13 +247,15 @@ struct layout_preset {
 	int bar_height;
 	int gaps;
 	bool tiling;
+	bool floating;
+	const char *arrangement;
 };
 
 static const struct layout_preset presets[S_NPRESETS] = {
-	{ "Windows 11", "bottom", "center", 32, 8, false },
-	{ "Plasma", "bottom", "center", 36, 6, false },
-	{ "macOS-like", "top", "left", 28, 10, false },
-	{ "Hyprland", "top", "left", 28, 10, true },
+	{ "Nova", "bottom", "center", 45, 6, false, true,
+	  "left:start,showdesk,apps;center:;right:tray,notifications,mesh,clock" },
+	{ "Orbit", "top", "center", 34, 8, true, false,
+	  "left:start,showdesk;center:apps;right:tray,notifications,mesh,clock" },
 };
 
 struct sresult {
@@ -857,7 +902,9 @@ static int active_layout(const struct settings_state *st) {
 		    strcmp(st->config.bar_alignment, p->bar_alignment) == 0 &&
 		    st->config.bar_height == p->bar_height &&
 		    st->config.gaps == p->gaps &&
-		    st->config.tiling == p->tiling)
+		    st->config.tiling == p->tiling &&
+		    st->config.bar_floating == p->floating &&
+		    strcmp(st->config.bar_arrangement, p->arrangement) == 0)
 			return i;
 	}
 	return S_NPRESETS;
@@ -875,6 +922,8 @@ static void apply_layout(struct settings_state *st, int idx) {
 	char num[32];
 	apply_value(st, "bar_position", p->bar_position);
 	apply_value(st, "bar_alignment", p->bar_alignment);
+	apply_value(st, "bar_floating", p->floating ? "on" : "off");
+	apply_value(st, "bar_arrangement", p->arrangement);
 	snprintf(num, sizeof(num), "%d", p->bar_height);
 	apply_value(st, "bar_height", num);
 	snprintf(num, sizeof(num), "%d", p->gaps);

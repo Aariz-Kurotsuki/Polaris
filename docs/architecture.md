@@ -67,11 +67,10 @@ clients using reserved app_ids:
   wallpaper… or `polaris-ctl wallpaper-picker`; single instance, drawn as a glass card
   with fit chips and a 3-column tile grid; see "Wallpaper and Mira (Phase F)".
 - `polaris-settings`: ordinary floating window (760x560 before `ui_scale`) with a
-  sidebar, a `/` search box and ten pages (Desktop, Window rules (alias Rules), Personalization
-  (alias Appearance), Display, Input, Keybinds, Apps, Services, Night light, System). Desktop draws five layout cards
-  (Windows 11, Plasma, macOS-like, Hyprland presets plus a live Custom card); a preset
-  click calls `set-config` for `bar_position`, `bar_alignment`, `bar_height`, `gaps` and
-  `tiling` one key at a time. Rows come from small per-page tables (`K_FLOAT`, `K_INT`,
+  sidebar, a `/` search box and twelve pages (Desktop, Bar, Windows, Window rules (alias
+  Rules), Personalization (alias Appearance), Display, Input, Keybinds, Apps, Services,
+  Night light, System). Desktop draws three layout cards (Nova, Orbit and a live Custom
+  card); a preset click calls `set-config` for the bar/tiling keys one at a time. Rows come from small per-page tables (`K_FLOAT`, `K_INT`,
   `K_BOOL`, `K_ENUM`, `K_TEXT`, `K_KEYBIND`, `K_POWER`, `K_IPC`); draw caches the
   geometry needed by the pointer handler (`rows_y`, `row_h`, card/search boxes). Search
   AND-matches whitespace words against "page label key" (lowercased) into at most 48

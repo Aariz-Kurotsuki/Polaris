@@ -54,9 +54,9 @@ lightweight services for the ATLAS constellation. It is built to the project sta
   normal window.
 - Details are tracked in `docs/architecture.md`, `README.md` and `MORNING.md`.
 
-## 11. Round 2 — Windows 11 / Plasma quality (overrides earlier sections on conflict)
+## 11. Round 2 — polished reference-class desktop quality (overrides earlier sections on conflict)
 
-Goal: Windows 11 / Plasma-class features and polish while staying fast, light, safe, stable
+Goal: polished reference-class features while staying fast, light, safe, stable
 and reliable. Inspiration only, no copied code or assets. Do not break what works. Each new
 library must be justified in `docs/dependencies.md`; missing packages are listed in
 `MORNING.md` (no sudo, no installs).
@@ -81,8 +81,7 @@ startup, idle CPU and memory, committed and pushed; untested things marked UNVER
   (not installed); snap assist, Alt+Tab previews, drag and drop, multi-monitor, keyboard
   layout switching, emoji picker.
 - **D. Settings rebuild** — sidebar and search, a page for every service above, and
-  COSMIC-style Desktop Layout cards with live previews: Windows, Plasma, macOS-like,
-  Hyprland tiling, and Custom (panel position, size, alignment, items, gaps, layout).
+  Desktop Layout cards with live previews: Nova, Orbit and Custom (panel position, size, alignment, items, gaps, layout).
   Display changes: Apply, "Keep these changes?" prompt, revert after 15 seconds or on Esc.
 - **E. Look** — dark, light and custom themes, glass, rounded corners, shadows, optional
   short animations. Glass uses blur prepared once from the wallpaper.

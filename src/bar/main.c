@@ -37,7 +37,7 @@
 
 /* Taskbar presentation styles (config key "taskbar_style"):
  *   modern  - default: floating rounded glass pill with centred app tiles,
- *             smooth hover fades and drawn tray glyphs (Win11/Plasma inspired)
+ *             smooth hover fades and drawn tray glyphs
  *   classic - the original full-width boxy strip with text tray labels */
 enum {
 	BAR_STYLE_MODERN = 0,

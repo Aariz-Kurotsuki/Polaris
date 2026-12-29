@@ -138,10 +138,9 @@ five built-in palettes (Default, Cobalt, Bloom, Ember, Moss) plus your own colou
 and `palette` config keys — see [docs/user-guide.md](docs/user-guide.md#themes).
 
 Run `polaris-settings` inside the session to change settings live. The window has a
-sidebar (Desktop, Personalization, Display, Input, Keybinds, Apps, Services, Night light,
-System) and a search box: press `/`, type words such as `night temp`, then Up/Down and
-Enter to jump straight to a setting. Desktop has one-click layout cards (Windows 11,
-Plasma, macOS-like, Hyprland, Custom) that rewrite the bar and window options below
+sidebar (Desktop, Bar, Windows, Personalization, Display, Input, Keybinds, Apps,
+Services, Night light, System) and a search box: press `/`, type words such as `night temp`, then Up/Down and
+Enter to jump straight to a setting. Desktop has one-click layout cards (Nova, Orbit, Custom) that rewrite the bar and window options below
 them. Arrows select and adjust, Enter edits text or captures a keybinding, clicking the
 left/right side of a row adjusts it, Tab switches pages and Esc closes. Changes are sent
 through the compositor's `set-config` IPC and written to the config file (with no

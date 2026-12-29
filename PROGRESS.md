@@ -799,8 +799,7 @@
   `src/settings/main.c` (~1900 lines) around a sidebar, a `/` search box and nine pages:
   Desktop, Appearance, Display, Input, Keybinds, Apps, Services (alias `Notifications`),
   Night light (aliases `night-light`/`nightlight`) and System. Desktop shows five layout
-  cards in one row (Windows 11 bottom/center/32/8/floating, Plasma bottom/center/36/6/
-  floating, macOS-like top/left/28/10/floating, Hyprland top/left/28/10/tiling, plus a
+  cards in one row (Nova bottom/center/45/6/floating, Orbit top/center/34/8/tiling, plus a
   live Custom card that mirrors the current config); clicking a preset writes
   `bar_position`, `bar_alignment`, `bar_height`, `gaps` and `tiling` through
   `set-config`. Rows are table-driven (`K_FLOAT`, `K_INT`, `K_BOOL`, `K_ENUM`, `K_TEXT`,

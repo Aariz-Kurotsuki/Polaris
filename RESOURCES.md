@@ -250,7 +250,7 @@ the nested window is **not** included in Polaris's PID CPU.
 
 ---
 
-## 5. Same drag test on mango (and Plasma status)
+## 5. Same drag test on mango (and KWin status)
 
 Harness: `/tmp/opencode/perfmeasure/mango_drag.py` drives the live mango
 session through `mmsg` and a virtual pointer (`wdrag2`, 360x240 client,
@@ -273,13 +273,13 @@ pattern. Mango config at measurement time had `blur=0`, `layer_blur=0`,
   Polaris titlebar/chrome and glass backdrop cached. The similar 7.0% vs
   4.1-4.6% numbers only show order of magnitude; each measures only the
   compositor's own PID CPU.
-- **Plasma:** installed (`/usr/bin/kwin_wayland`, `plasmashell`,
-  `startplasma-wayland`, `/usr/share/wayland-sessions/plasma.desktop`) but
-  **not measured**. Running a nested KWin/Plasma session and driving the same
+- **KWin reference compositor:** installed (`/usr/bin/kwin_wayland`,
+  `kwin_wayland`) but
+  **not measured**. Running a nested KWin session and driving the same
   virtual-pointer drag would require a separate Wayland/D-Bus session and a
   protocol KWin accepts for virtual pointer injection; the current harness
   uses `zwlr_virtual_pointer_manager.v1`, which is a wlroots protocol and is
-  not exposed by KWin. Measuring Plasma would need a different input
+  not exposed by KWin. Measuring KWin would need a different input
   injection mechanism (e.g. a dedicated test seat/uinput) and risks touching
   the live session, so it was left unmeasured rather than run unsafely.
 

@@ -46,6 +46,29 @@ void pconfig_defaults(struct pconfig *c) {
 	copy_str(c->bar_position, sizeof(c->bar_position), "bottom");
 	copy_str(c->bar_alignment, sizeof(c->bar_alignment), "center");
 	copy_str(c->taskbar_style, sizeof(c->taskbar_style), "modern");
+	c->bar_floating = true;
+	c->bar_blur = true;
+	c->bar_autohide = false;
+	c->bar_labels = false;
+	c->bar_grouping = true;
+	c->bar_per_screen = false;
+	c->bar_length = 0;
+	c->bar_margin = 8;
+	c->bar_radius = 18;
+	c->bar_opacity = 78;
+	c->bar_icon_size = 0;
+	c->bar_spacing = 6;
+	copy_str(c->bar_arrangement, sizeof(c->bar_arrangement),
+		"left:start,showdesk,apps;center:;right:tray,notifications,mesh,clock");
+	c->bar_show_start = true;
+	c->bar_show_showdesk = true;
+	c->bar_show_apps = true;
+	c->bar_show_clock = true;
+	c->bar_show_tray_volume = true;
+	c->bar_show_tray_network = true;
+	c->bar_show_tray_battery = true;
+	c->bar_show_notifications = true;
+	c->bar_show_mesh = true;
 	copy_str(c->font, sizeof(c->font), "Sans 10");
 	c->ui_scale = 1.0;
 	c->gaps = 6;
@@ -86,6 +109,17 @@ void pconfig_defaults(struct pconfig *c) {
 	c->night_light_temp = 3500;
 	copy_str(c->night_light_from, sizeof(c->night_light_from), "19:00");
 	copy_str(c->night_light_to, sizeof(c->night_light_to), "07:00");
+	c->window_titlebar = true;
+	copy_str(c->window_button_order, sizeof(c->window_button_order), "min,max,close");
+	c->window_radius = 10;
+	c->window_shadows = true;
+	c->window_borders = true;
+	c->window_animation_ms = 150;
+	copy_str(c->focus_policy, sizeof(c->focus_policy), "click");
+	c->desktop_icons = true;
+	c->desktop_icon_size = 48;
+	c->desktop_auto_arrange = true;
+	c->settings_advanced = false;
 	c->window_rules[0] = 0;
 }
 
@@ -283,12 +317,68 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	} else if (strcmp(key, "bar_height") == 0) {
 		c->bar_height = parse_int(value, c->bar_height, 16, 96);
 	} else if (strcmp(key, "bar_position") == 0) {
-		if (strcmp(value, "bottom") == 0 || strcmp(value, "top") == 0)
+		if (strcmp(value, "bottom") == 0 || strcmp(value, "top") == 0 ||
+		    strcmp(value, "left") == 0 || strcmp(value, "right") == 0)
 			copy_str(c->bar_position, sizeof(c->bar_position), value);
 		else {
-			LOG_WARN("config: invalid bar_position '%s' (bottom|top)", value);
+			LOG_WARN("config: invalid bar_position '%s' (bottom|top|left|right)", value);
 			return false;
 		}
+	} else if (strcmp(key, "bar_floating") == 0) {
+		c->bar_floating = parse_bool(value, c->bar_floating);
+	} else if (strcmp(key, "bar_blur") == 0) {
+		c->bar_blur = parse_bool(value, c->bar_blur);
+	} else if (strcmp(key, "bar_autohide") == 0) {
+		c->bar_autohide = parse_bool(value, c->bar_autohide);
+	} else if (strcmp(key, "bar_labels") == 0) {
+		c->bar_labels = parse_bool(value, c->bar_labels);
+	} else if (strcmp(key, "bar_grouping") == 0) {
+		c->bar_grouping = parse_bool(value, c->bar_grouping);
+	} else if (strcmp(key, "bar_per_screen") == 0) {
+		c->bar_per_screen = parse_bool(value, c->bar_per_screen);
+	} else if (strcmp(key, "bar_length") == 0) {
+		c->bar_length = parse_int(value, c->bar_length, 0, 4000);
+	} else if (strcmp(key, "bar_margin") == 0) {
+		c->bar_margin = parse_int(value, c->bar_margin, 0, 64);
+	} else if (strcmp(key, "bar_radius") == 0) {
+		c->bar_radius = parse_int(value, c->bar_radius, 0, 64);
+	} else if (strcmp(key, "bar_opacity") == 0) {
+		c->bar_opacity = parse_int(value, c->bar_opacity, 0, 100);
+	} else if (strcmp(key, "bar_icon_size") == 0) {
+		c->bar_icon_size = parse_int(value, c->bar_icon_size, 0, 96);
+	} else if (strcmp(key, "bar_spacing") == 0) {
+		c->bar_spacing = parse_int(value, c->bar_spacing, 0, 32);
+	} else if (strcmp(key, "bar_arrangement") == 0) {
+		bool ok = *value && strlen(value) < sizeof(c->bar_arrangement);
+		for (const char *p = value; ok && *p; p++) {
+			unsigned char ch = (unsigned char)*p;
+			ok = isalnum(ch) || ch == ',' || ch == ';' || ch == ':' || ch == '_' || ch == '-';
+		}
+		if (ok)
+			copy_str(c->bar_arrangement, sizeof(c->bar_arrangement), value);
+		else {
+			LOG_WARN("config: invalid bar_arrangement (single line under %zu chars)",
+				sizeof(c->bar_arrangement));
+			return false;
+		}
+	} else if (strcmp(key, "bar_show_start") == 0) {
+		c->bar_show_start = parse_bool(value, c->bar_show_start);
+	} else if (strcmp(key, "bar_show_showdesk") == 0) {
+		c->bar_show_showdesk = parse_bool(value, c->bar_show_showdesk);
+	} else if (strcmp(key, "bar_show_apps") == 0) {
+		c->bar_show_apps = parse_bool(value, c->bar_show_apps);
+	} else if (strcmp(key, "bar_show_clock") == 0) {
+		c->bar_show_clock = parse_bool(value, c->bar_show_clock);
+	} else if (strcmp(key, "bar_show_tray_volume") == 0) {
+		c->bar_show_tray_volume = parse_bool(value, c->bar_show_tray_volume);
+	} else if (strcmp(key, "bar_show_tray_network") == 0) {
+		c->bar_show_tray_network = parse_bool(value, c->bar_show_tray_network);
+	} else if (strcmp(key, "bar_show_tray_battery") == 0) {
+		c->bar_show_tray_battery = parse_bool(value, c->bar_show_tray_battery);
+	} else if (strcmp(key, "bar_show_notifications") == 0) {
+		c->bar_show_notifications = parse_bool(value, c->bar_show_notifications);
+	} else if (strcmp(key, "bar_show_mesh") == 0) {
+		c->bar_show_mesh = parse_bool(value, c->bar_show_mesh);
 	} else if (strcmp(key, "bar_alignment") == 0) {
 		if (one_of(value, "center", "left", "right"))
 			copy_str(c->bar_alignment, sizeof(c->bar_alignment), value);
@@ -483,6 +573,54 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid %s '%s' (HH:MM)", key, value);
 			return false;
 		}
+	} else if (strcmp(key, "window_titlebar") == 0) {
+		c->window_titlebar = parse_bool(value, c->window_titlebar);
+	} else if (strcmp(key, "window_button_order") == 0) {
+		unsigned seen = 0;
+		bool ok = *value && strlen(value) < sizeof(c->window_button_order);
+		const char *p = value;
+		while (ok && *p) {
+			const char *comma = strchr(p, ',');
+			size_t n = comma ? (size_t)(comma - p) : strlen(p);
+			int bit = -1;
+			if (n == 3 && strncasecmp(p, "min", 3) == 0) bit = 1;
+			else if (n == 3 && strncasecmp(p, "max", 3) == 0) bit = 2;
+			else if (n == 5 && strncasecmp(p, "close", 5) == 0) bit = 4;
+			if (bit < 0 || (seen & bit)) { ok = false; break; }
+			seen |= bit;
+			if (!comma) break;
+			p = comma + 1;
+			if (!*p) ok = false;
+		}
+		if (ok && seen)
+			copy_str(c->window_button_order, sizeof(c->window_button_order), value);
+		else {
+			LOG_WARN("config: invalid window_button_order (comma list of min,max,close)");
+			return false;
+		}
+	} else if (strcmp(key, "window_radius") == 0) {
+		c->window_radius = parse_int(value, c->window_radius, 0, 32);
+	} else if (strcmp(key, "window_shadows") == 0) {
+		c->window_shadows = parse_bool(value, c->window_shadows);
+	} else if (strcmp(key, "window_borders") == 0) {
+		c->window_borders = parse_bool(value, c->window_borders);
+	} else if (strcmp(key, "window_animation_ms") == 0) {
+		c->window_animation_ms = parse_int(value, c->window_animation_ms, 0, 1000);
+	} else if (strcmp(key, "focus_policy") == 0) {
+		if (strcmp(value, "click") == 0 || strcmp(value, "follow") == 0)
+			copy_str(c->focus_policy, sizeof(c->focus_policy), value);
+		else {
+			LOG_WARN("config: invalid focus_policy '%s' (click|follow)", value);
+			return false;
+		}
+	} else if (strcmp(key, "desktop_icons") == 0) {
+		c->desktop_icons = parse_bool(value, c->desktop_icons);
+	} else if (strcmp(key, "desktop_icon_size") == 0) {
+		c->desktop_icon_size = parse_int(value, c->desktop_icon_size, 24, 128);
+	} else if (strcmp(key, "desktop_auto_arrange") == 0) {
+		c->desktop_auto_arrange = parse_bool(value, c->desktop_auto_arrange);
+	} else if (strcmp(key, "settings_advanced") == 0) {
+		c->settings_advanced = parse_bool(value, c->settings_advanced);
 	} else if (strcmp(key, "window_rules") == 0) {
 		if (*value && !single_line_command(value, c->window_rules, sizeof(c->window_rules))) {
 			LOG_WARN("config: invalid window_rules (single line under %zu chars)",
@@ -544,6 +682,28 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "bar_position") == 0) copy_str(out, cap, c->bar_position);
 	else if (strcmp(key, "bar_alignment") == 0) copy_str(out, cap, c->bar_alignment);
 	else if (strcmp(key, "taskbar_style") == 0) copy_str(out, cap, c->taskbar_style);
+	else if (strcmp(key, "bar_floating") == 0) copy_str(out, cap, c->bar_floating ? "on" : "off");
+	else if (strcmp(key, "bar_blur") == 0) copy_str(out, cap, c->bar_blur ? "on" : "off");
+	else if (strcmp(key, "bar_autohide") == 0) copy_str(out, cap, c->bar_autohide ? "on" : "off");
+	else if (strcmp(key, "bar_labels") == 0) copy_str(out, cap, c->bar_labels ? "on" : "off");
+	else if (strcmp(key, "bar_grouping") == 0) copy_str(out, cap, c->bar_grouping ? "on" : "off");
+	else if (strcmp(key, "bar_per_screen") == 0) copy_str(out, cap, c->bar_per_screen ? "on" : "off");
+	else if (strcmp(key, "bar_length") == 0) snprintf(out, cap, "%d", c->bar_length);
+	else if (strcmp(key, "bar_margin") == 0) snprintf(out, cap, "%d", c->bar_margin);
+	else if (strcmp(key, "bar_radius") == 0) snprintf(out, cap, "%d", c->bar_radius);
+	else if (strcmp(key, "bar_opacity") == 0) snprintf(out, cap, "%d", c->bar_opacity);
+	else if (strcmp(key, "bar_icon_size") == 0) snprintf(out, cap, "%d", c->bar_icon_size);
+	else if (strcmp(key, "bar_spacing") == 0) snprintf(out, cap, "%d", c->bar_spacing);
+	else if (strcmp(key, "bar_arrangement") == 0) copy_str(out, cap, c->bar_arrangement);
+	else if (strcmp(key, "bar_show_start") == 0) copy_str(out, cap, c->bar_show_start ? "on" : "off");
+	else if (strcmp(key, "bar_show_showdesk") == 0) copy_str(out, cap, c->bar_show_showdesk ? "on" : "off");
+	else if (strcmp(key, "bar_show_apps") == 0) copy_str(out, cap, c->bar_show_apps ? "on" : "off");
+	else if (strcmp(key, "bar_show_clock") == 0) copy_str(out, cap, c->bar_show_clock ? "on" : "off");
+	else if (strcmp(key, "bar_show_tray_volume") == 0) copy_str(out, cap, c->bar_show_tray_volume ? "on" : "off");
+	else if (strcmp(key, "bar_show_tray_network") == 0) copy_str(out, cap, c->bar_show_tray_network ? "on" : "off");
+	else if (strcmp(key, "bar_show_tray_battery") == 0) copy_str(out, cap, c->bar_show_tray_battery ? "on" : "off");
+	else if (strcmp(key, "bar_show_notifications") == 0) copy_str(out, cap, c->bar_show_notifications ? "on" : "off");
+	else if (strcmp(key, "bar_show_mesh") == 0) copy_str(out, cap, c->bar_show_mesh ? "on" : "off");
 	else if (strcmp(key, "font") == 0) copy_str(out, cap, c->font);
 	else if (strcmp(key, "ui_scale") == 0) snprintf(out, cap, "%.2f", c->ui_scale);
 	else if (strcmp(key, "gaps") == 0) snprintf(out, cap, "%d", c->gaps);
@@ -584,6 +744,17 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "night_light_temp") == 0) snprintf(out, cap, "%d", c->night_light_temp);
 	else if (strcmp(key, "night_light_from") == 0) copy_str(out, cap, c->night_light_from);
 	else if (strcmp(key, "night_light_to") == 0) copy_str(out, cap, c->night_light_to);
+	else if (strcmp(key, "window_titlebar") == 0) copy_str(out, cap, c->window_titlebar ? "on" : "off");
+	else if (strcmp(key, "window_button_order") == 0) copy_str(out, cap, c->window_button_order);
+	else if (strcmp(key, "window_radius") == 0) snprintf(out, cap, "%d", c->window_radius);
+	else if (strcmp(key, "window_shadows") == 0) copy_str(out, cap, c->window_shadows ? "on" : "off");
+	else if (strcmp(key, "window_borders") == 0) copy_str(out, cap, c->window_borders ? "on" : "off");
+	else if (strcmp(key, "window_animation_ms") == 0) snprintf(out, cap, "%d", c->window_animation_ms);
+	else if (strcmp(key, "focus_policy") == 0) copy_str(out, cap, c->focus_policy);
+	else if (strcmp(key, "desktop_icons") == 0) copy_str(out, cap, c->desktop_icons ? "on" : "off");
+	else if (strcmp(key, "desktop_icon_size") == 0) snprintf(out, cap, "%d", c->desktop_icon_size);
+	else if (strcmp(key, "desktop_auto_arrange") == 0) copy_str(out, cap, c->desktop_auto_arrange ? "on" : "off");
+	else if (strcmp(key, "settings_advanced") == 0) copy_str(out, cap, c->settings_advanced ? "on" : "off");
 	else if (strcmp(key, "window_rules") == 0) copy_str(out, cap, c->window_rules);
 	else return false;
 	return true;
