@@ -8,6 +8,30 @@
 #define PCONFIG_MAX_LINE 1024
 #define PCONFIG_MAX_LAYOUTS 4
 #define PCONFIG_LAYOUT_LEN 16
+#define PCONFIG_MAX_RULES 32
+#define PCONFIG_RULE_PAT 128
+
+/* One KDE-style window rule parsed from `window_rules`.
+ * Syntax: rules separated by ';', clauses by ','.
+ *   app_id=firefox, float, x=40, y=30, w=900, h=600;
+ *   title=*Picture in Picture*, float, no-titlebar, opacity=90
+ * Match keys: app_id, title, role (case-insensitive glob with * and ?).
+ * Action keys: float, tile, maximize, no-titlebar, opacity=10..100,
+ *   workspace=1..9, x, y (from work-area origin), w, h.
+ * Later matching rules override earlier ones. */
+struct pwindow_rule {
+	bool has_match;
+	char app_id[PCONFIG_RULE_PAT];
+	char title[PCONFIG_RULE_PAT];
+	char role[64];
+	int floating;      /* -1 unset, 0 tile, 1 float */
+	int maximize;      /* -1 unset, 1 maximize */
+	bool hide_titlebar;
+	int opacity;       /* -1 unset, 10..100 percent opaque */
+	int workspace;     /* -1 unset, 1..9 */
+	bool has_x, has_y, has_w, has_h;
+	int x, y, w, h;
+};
 
 struct pconfig {
 	char modifier[16];          /* auto | super | alt */
@@ -64,6 +88,8 @@ struct pconfig {
 	int night_light_temp;        /* Kelvin, 1500..6500 */
 	char night_light_from[8];    /* "HH:MM" local time */
 	char night_light_to[8];      /* "HH:MM" local time */
+	/* Per-window rules; see struct pwindow_rule for the syntax. */
+	char window_rules[1024];
 };
 
 void pconfig_defaults(struct pconfig *c);
@@ -93,5 +119,14 @@ bool pconfig_notification_shown(const struct pconfig *c, int urgency);
 /* Seconds from now (now_min:now_sec) until the next schedule boundary, or -1
  * when there is no boundary (from == to). Always >= 1. */
 int pconfig_night_next_change(int from_min, int to_min, int now_min, int now_sec);
+
+/* Parses `window_rules` into out (at most max entries). Invalid rules are skipped
+ * with a warning; returns the number of valid rules stored (0 for empty/invalid). */
+int pconfig_parse_window_rules(const char *spec, struct pwindow_rule *out, int max);
+/* Case-insensitive glob match supporting '*' and '?'. Empty pattern matches all. */
+bool pconfig_glob_match(const char *pattern, const char *text);
+/* True when every non-empty match pattern of the rule matches the window. */
+bool pconfig_window_rule_matches(const struct pwindow_rule *r, const char *app_id,
+	const char *title, const char *role);
 
 #endif

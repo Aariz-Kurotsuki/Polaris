@@ -1616,3 +1616,48 @@
     underlying wallpaper just like the taskbar. No compositor errors.
     **UNVERIFIED on real hardware:** subjective look and readability at the user's
     actual wallpaper/theme and glass strength setting.
+
+- **KDE-style window rules (2026-12-29, verified headless)**:
+  - `src/common/config.h/.c`: new `window_rules` config key (single line, 1024 bytes,
+    empty default), `struct pwindow_rule`, `pconfig_parse_window_rules`,
+    `pconfig_glob_match` (case-insensitive `*`/`?`, iterative backtracking) and
+    `pconfig_window_rule_matches`. Rules split on `;`, clauses on `,`; match on
+    `app_id`, `title`, `role`; actions `float`, `tile`, `maximize`, `no-titlebar`,
+    `opacity=10..100`, `workspace=1..9`, `x`, `y` (from the work-area origin), `w`, `h`.
+    Invalid clauses/rules without a match criterion are skipped with a log warning and
+    numeric values are clamped; up to 32 rules (`PCONFIG_MAX_RULES`). `format_value`
+    and `--print` support the key.
+  - `src/compositor/server.h/.c` + `wm.c`: server caches parsed rules on init and every
+    reload (`server_parse_window_rules`). `wm_toplevel_map` evaluates rules for normal
+    windows (later rules override earlier ones) and applies workspace, floating/tiling,
+    initial geometry clamped to the work area (geometry implies float unless `tile`,
+    `maximize` wins over float, `tile` only when the target workspace tiling is on),
+    `no-titlebar` (`hide_titlebar` honored in `wm_apply_geometry` alongside CSD and
+    fullscreen) and per-window opacity (`rule_opacity` in `wm_toplevel_apply_opacity`).
+    `wm_window_rules_refresh` on reload re-evaluates open windows and refreshes only
+    titlebar visibility and opacity. `wm_arrange` is now a wrapper around
+    `wm_arrange_ws(s, wsi)`; `wm_workspace_switch` arranges the target workspace so
+    windows placed on another workspace get tile geometry immediately.
+  - `src/settings/main.c`: new **Window rules** page (alias `Rules` for `--section`),
+    one `K_TEXT` row for `window_rules`; inline edit buffer enlarged to 1024 bytes; help
+    text updated; sidebar shows ten pages.
+  - Tests/measurements: `make -j1` clean with `-Wall -Wextra -Werror`;
+    `make -j1 test` ALL TESTS PASSED (unit tests for defaults, apply/format/empty,
+    newline rejection, glob matching, parser fields/clamps/order/capacity, matcher
+    semantics and config-file round-trip). Headless `/tmp/opencode/ruletest/run.sh`
+    (temp HOME/XDG, headless 1280×720, custom Wayland client with configurable
+    app_id/title, 23/23 checks passed): float geometry `rect` (100,104,420,276) with
+    24 px titlebar; `no-titlebar` (50,50,300,200); later-rule override
+    (200,174,360,196); `title=*PIP*` match (210,214,260,156); maximize state/size
+    (0,0,1280,675) and rect (0,24,1280,651); default and `tile` rule tiled with split
+    widths 694/568; `tile` ignored when workspace tiling off (floating); `workspace=2`
+    placed on ws2, rect after switch (40,64,320,216); opacity 50 blended pixel
+    `[25,69,119]` vs expected `[25.0,69.5,120.5]` over background `[10,19,41]` and
+    live reload to 100 gave `[40,120,200]`; open-window reload added `no-titlebar`
+    (rect changed from (300,224,400,276) to (300,200,400,300)) and opacity 40
+    (center pixel `[40,120,200]` → `[27,70,122]`); invalid rules logged warnings
+    without crashing. Headless Settings UI (`/tmp/opencode/ruletest/ui.sh`): `--section
+    Rules` opened the 760×560 floating window, rendered content, and `--print` showed
+    the updated `window_rules` after `set-config`. **UNVERIFIED on real hardware:**
+    real apps matching app_id/title/role (X11 role via Xwayland), look and feel of
+    per-window opacity/no-titlebar and live reload on the actual desktop.

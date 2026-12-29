@@ -361,6 +361,104 @@ int main(void) {
 	CHECK_STR(c.default_file_manager, "");
 	CHECK(pconfig_format_value(&c, "default_file_manager", val, sizeof(val)) && strcmp(val, "") == 0);
 
+
+	/* Window rules: key handling, glob matcher and parser. */
+	char rval[1024];
+	pconfig_defaults(&c);
+	CHECK_STR(c.window_rules, "");
+	CHECK(pconfig_apply_kv(&c, "window_rules",
+		"app_id=firefox, float, x=40, y=30, w=900, h=600; title=*Picture in Picture*, no-titlebar, opacity=90") == true);
+	CHECK(strstr(c.window_rules, "app_id=firefox") != NULL);
+	CHECK(pconfig_format_value(&c, "window_rules", rval, sizeof(rval)) == true);
+	CHECK(strcmp(rval, c.window_rules) == 0);
+	CHECK(pconfig_apply_kv(&c, "window_rules", "app_id=a\napp_id=b") == false);
+	CHECK(strstr(c.window_rules, "app_id=firefox") != NULL);
+	CHECK(pconfig_apply_kv(&c, "window_rules", "") == true);
+	CHECK_STR(c.window_rules, "");
+	CHECK(pconfig_format_value(&c, "window_rules", rval, sizeof(rval)) && strcmp(rval, "") == 0);
+
+	/* Glob match: case-insensitive, * and ?, empty pattern matches all. */
+	CHECK(pconfig_glob_match("", "anything"));
+	CHECK(pconfig_glob_match("*", ""));
+	CHECK(pconfig_glob_match("*", "firefox"));
+	CHECK(pconfig_glob_match("fire*", "Firefox"));
+	CHECK(pconfig_glob_match("FIREFOX", "firefox"));
+	CHECK(!pconfig_glob_match("fire", "firefox"));
+	CHECK(pconfig_glob_match("*fox", "FireFox"));
+	CHECK(pconfig_glob_match("f?refox", "firefox"));
+	CHECK(!pconfig_glob_match("f?refox", "ffirefox"));
+	CHECK(pconfig_glob_match("*Picture in*", "My Picture in Picture"));
+	CHECK(pconfig_glob_match("a*b*c", "axxbyycc"));
+	CHECK(!pconfig_glob_match("a*b*c", "axxbyy"));
+	CHECK(pconfig_glob_match("**x**", "x"));
+	CHECK(pconfig_glob_match("*?*", "a"));
+	CHECK(!pconfig_glob_match("*?*", ""));
+
+	struct pwindow_rule rules[PCONFIG_MAX_RULES];
+	pconfig_defaults(&c);
+	CHECK(pconfig_apply_kv(&c, "window_rules",
+		"app_id=firefox, float, x=40, y=30, w=900, h=600; "
+		"title=*Picture in Picture*, no-titlebar, opacity=90, workspace=2; "
+		"role=popup?, maximize, tile; "
+		"app_id=gem*, opacity=150, workspace=99, w=10, h=5, x=-20, y=100000") == true);
+	int nr = pconfig_parse_window_rules(c.window_rules, rules, PCONFIG_MAX_RULES);
+	CHECK(nr == 4);
+	if (nr == 4) {
+		CHECK_STR(rules[0].app_id, "firefox");
+		CHECK(rules[0].floating == 1);
+		CHECK(rules[0].has_x && rules[0].x == 40);
+		CHECK(rules[0].has_y && rules[0].y == 30);
+		CHECK(rules[0].has_w && rules[0].w == 900);
+		CHECK(rules[0].has_h && rules[0].h == 600);
+		CHECK(!rules[0].hide_titlebar && rules[0].opacity == -1);
+		CHECK_STR(rules[1].title, "*Picture in Picture*");
+		CHECK(rules[1].hide_titlebar && rules[1].opacity == 90);
+		CHECK(rules[1].workspace == 2 && rules[1].floating == -1);
+		CHECK_STR(rules[2].role, "popup?");
+		CHECK(rules[2].maximize == 1 && rules[2].floating == 0);
+		CHECK_STR(rules[3].app_id, "gem*");
+		CHECK(rules[3].opacity == 100);   /* clamped 150 -> 100 */
+		CHECK(rules[3].workspace == 9);   /* clamped 99 -> 9 */
+		CHECK(rules[3].w == 50);          /* min width */
+		CHECK(rules[3].h == 40);          /* min height */
+		CHECK(rules[3].x == -20);
+		CHECK(rules[3].y == 100000);
+		/* Matchers: all non-empty match patterns must match. */
+		CHECK(pconfig_window_rule_matches(&rules[0], "FireFox", "anything", ""));
+		CHECK(!pconfig_window_rule_matches(&rules[0], "chrome", "anything", ""));
+		CHECK(pconfig_window_rule_matches(&rules[1], "any", "My Picture in Picture", ""));
+		CHECK(!pconfig_window_rule_matches(&rules[1], "any", "Video", ""));
+		CHECK(pconfig_window_rule_matches(&rules[2], "any", "any", "popup1"));
+		CHECK(!pconfig_window_rule_matches(&rules[2], "any", "any", "dialog"));
+		CHECK(pconfig_window_rule_matches(&rules[2], "any", "any", "POPUP1"));
+	}
+
+	/* Invalid rules are skipped; lower/upper opacity clamps to 10. */
+	CHECK(pconfig_parse_window_rules(
+		"app_id=x, bogus; app_id=y, opacity=1; float, tile; "
+		"title=t, no-titlebar=1; app_id=q, tile, float, w=320",
+		rules, PCONFIG_MAX_RULES) == 2);
+	CHECK_STR(rules[0].app_id, "y");
+	CHECK(rules[0].opacity == 10);
+	CHECK_STR(rules[1].app_id, "q");
+	CHECK(rules[1].floating == 1); /* later clause in the same rule wins */
+	CHECK(rules[1].w == 320);
+	CHECK(pconfig_parse_window_rules("", rules, PCONFIG_MAX_RULES) == 0);
+	CHECK(pconfig_parse_window_rules("   ;  ; ", rules, PCONFIG_MAX_RULES) == 0);
+	/* Capacity is respected. */
+	CHECK(pconfig_parse_window_rules(
+		"app_id=a; app_id=b; app_id=c", rules, 2) == 2);
+	CHECK_STR(rules[0].app_id, "a");
+	CHECK_STR(rules[1].app_id, "b");
+
+	/* Rules round-trip through the config file. */
+	pconfig_defaults(&c);
+	snprintf(path, sizeof(path), "%s/rules-config", dir);
+	CHECK(write_file_atomic_str(path,
+		"window_rules = app_id=firefox, float, w=800; title=*PiP*, no-titlebar\n"));
+	CHECK(pconfig_load(&c, path) == true);
+	CHECK(strcmp(c.window_rules, "app_id=firefox, float, w=800; title=*PiP*, no-titlebar") == 0);
+	unlink(path);
 	unlink(path);
 	rmdir(dir);
 	TEST_MAIN_END();

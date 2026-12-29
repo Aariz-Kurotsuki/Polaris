@@ -129,6 +129,7 @@ scheduled outside the `polaris-clock` process.
 | `glass` | `on` | blurred-wallpaper glass; `off` = flat opaque tint |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80) |
+| `window_rules` | (empty) | per-window rules: `app_id`/`title`/`role` globs; `float`, `tile`, `maximize`, `no-titlebar`, `opacity=10..100`, `workspace=1..9`, `x`, `y`, `w`, `h`; rules separated by `;` |
 | `animations` | `on` | short menu/notification/OSD animations |
 | `pinned` | `polaris-settings.desktop` on first run | comma-separated desktop ids pinned to the bar |
 | `autostart` | (empty) | comma-separated desktop ids or commands started at login |
@@ -204,4 +205,6 @@ Mouse and touchpad keys (`pointer_speed`, `pointer_accel`, `mouse_natural_scroll
 and via `set-config` to existing libinput devices, and stored for devices connected later.
 Glass strength and window transparency are also live: `glass_strength` scales the tint
 alpha of the shared glass helper (`pglass_tint_alpha`), and `window_transparency`
-updates scene opacity on every mapped toplevel.
+updates scene opacity on every mapped toplevel. `window_rules` reloads immediately:
+`no-titlebar` and per-window `opacity` refresh on open windows, while workspace,
+geometry, float/tile and maximize actions apply when a window next opens.

@@ -50,7 +50,7 @@ struct spage {
 };
 
 enum page_id {
-	PG_DESKTOP = 0, PG_APPEARANCE, PG_DISPLAY, PG_INPUT, PG_KEYBINDS,
+	PG_DESKTOP = 0, PG_RULES, PG_APPEARANCE, PG_DISPLAY, PG_INPUT, PG_KEYBINDS,
 	PG_APPS, PG_SERVICES, PG_NIGHT, PG_SYSTEM, PG_COUNT
 };
 
@@ -76,6 +76,9 @@ static const struct srow rows_desktop[] = {
 	{ "Bar height", "bar_height", K_INT, 16, 96, 2, NULL, 0 },
 	{ "Window gaps", "gaps", K_INT, 0, 64, 2, NULL, 0 },
 	{ "Tiling by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0 },
+};
+static const struct srow rows_rules[] = {
+	{ "Window rules", "window_rules", K_TEXT, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_appearance[] = {
 	/* Rows 0-1 are drawn as theme cards and palette pellets; the rest are
@@ -163,6 +166,9 @@ static const struct srow rows_system[] = {
 static const struct spage pages[PG_COUNT] = {
 	[PG_DESKTOP] = { "Desktop", NULL, "Desktop layout and your own bar and window options",
 		rows_desktop, S_NROWS(rows_desktop) },
+	[PG_RULES] = { "Window rules", "Rules",
+		"Per-window rules: app_id/title/role matches, float, tile, maximize, opacity, workspace and geometry",
+		rows_rules, S_NROWS(rows_rules) },
 	[PG_APPEARANCE] = { "Personalization", "Appearance",
 		"Theme, glass, transparency, scale, font and wallpaper",
 		rows_appearance, S_NROWS(rows_appearance) },
@@ -241,7 +247,7 @@ struct settings_state {
 
 	/* Editable values */
 	char editing_key[64];
-	char edit_buf[512];
+	char edit_buf[1024];
 	char capturing_action[32];
 	char confirm_action[32];
 
@@ -991,7 +997,7 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 	case K_TEXT:
 		if (activate) {
 			snprintf(st->editing_key, sizeof(st->editing_key), "%s", row->key);
-			snprintf(st->edit_buf, sizeof(st->edit_buf), "%.511s", cur);
+			snprintf(st->edit_buf, sizeof(st->edit_buf), "%.1023s", cur);
 			st->capturing_action[0] = 0;
 			st->confirm_action[0] = 0;
 			set_message(st, "ok", "Editing %s. Enter saves, Esc cancels", row->label);
@@ -1323,7 +1329,7 @@ static void draw_value_cell(cairo_t *cr, const struct settings_state *st, const 
 		row->kind == K_KEYBIND;
 
 	if (editing) {
-		char shown[560];
+		char shown[1100];
 		snprintf(shown, sizeof(shown), "%s|", st->edit_buf);
 		pui_rgba(cr, st->theme.bg);
 		pui_rrect(cr, vx, y + 5.0 * sc, vw, row_h - 10.0 * sc, 6.0 * sc);
@@ -2530,8 +2536,8 @@ static const struct pui_callbacks settings_callbacks = {
 
 static void usage(void) {
 	printf("Usage: polaris-settings [options]\n"
-		"  --section NAME   open Desktop|Personalization|Display|Input|Keybinds|Apps|"
-		"Services|Night light|System (Appearance is an alias for Personalization)\n"
+		"  --section NAME   open Desktop|Rules|Personalization|Display|Input|Keybinds|Apps|"
+		"Services|Night light|System (Rules is Window rules; Appearance is Personalization)\n"
 		"  --print          print current config values and exit\n"
 		"  --version        print version\n"
 		"  --help           show this help\n");

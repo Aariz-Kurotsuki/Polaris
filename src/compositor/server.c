@@ -48,6 +48,13 @@ static void pinned_apply_defaults(struct polaris_server *s) {
 
 /* ------------------------------------------------------------------ config and reload */
 
+static void server_parse_window_rules(struct polaris_server *s) {
+	if (!s)
+		return;
+	s->nrules = pconfig_parse_window_rules(s->config.window_rules, s->rules,
+		PCONFIG_MAX_RULES);
+}
+
 static int config_inotify_cb(int fd, uint32_t mask, void *data) {
 	struct polaris_server *s = data;
 	(void)mask;
@@ -117,6 +124,7 @@ void server_init_config(struct polaris_server *s) {
 	free(dir);
 	pconfig_defaults(&s->config);
 	pconfig_load(&s->config, s->config_path);
+	server_parse_window_rules(s);
 	ptheme_load_config(&s->theme, &s->config);
 	pinned_load(&s->pinned);
 	/* Pinned file wins; otherwise config `pinned`, otherwise the Settings default. */
@@ -142,6 +150,7 @@ void server_reload(struct polaris_server *s) {
 	LOG_INFO("reloading configuration");
 	pconfig_defaults(&s->config);
 	pconfig_load(&s->config, s->config_path);
+	server_parse_window_rules(s);
 	ptheme_load_config(&s->theme, &s->config);
 	s->use_alt = s->nested || strcmp(s->config.modifier, "alt") == 0;
 	pinned_list_free(&s->pinned);
@@ -155,6 +164,7 @@ void server_reload(struct polaris_server *s) {
 	server_look_reload(s);
 	nightlight_apply(s);
 	wm_apply_theme(s);
+	wm_window_rules_refresh(s);
 	wm_apply_window_transparency(s);
 	notifications_ui_apply_config(s);
 	osd_apply_config(s);

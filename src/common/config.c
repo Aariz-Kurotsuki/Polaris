@@ -4,6 +4,7 @@
 #include "wallpaper.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,6 +86,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->night_light_temp = 3500;
 	copy_str(c->night_light_from, sizeof(c->night_light_from), "19:00");
 	copy_str(c->night_light_to, sizeof(c->night_light_to), "07:00");
+	c->window_rules[0] = 0;
 }
 
 bool pconfig_parse_time(const char *spec, int *minutes_out) {
@@ -481,6 +483,14 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid %s '%s' (HH:MM)", key, value);
 			return false;
 		}
+	} else if (strcmp(key, "window_rules") == 0) {
+		if (*value && !single_line_command(value, c->window_rules, sizeof(c->window_rules))) {
+			LOG_WARN("config: invalid window_rules (single line under %zu chars)",
+				sizeof(c->window_rules));
+			return false;
+		}
+		if (!*value)
+			c->window_rules[0] = 0;
 	} else {
 		return false;
 	}
@@ -574,6 +584,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "night_light_temp") == 0) snprintf(out, cap, "%d", c->night_light_temp);
 	else if (strcmp(key, "night_light_from") == 0) copy_str(out, cap, c->night_light_from);
 	else if (strcmp(key, "night_light_to") == 0) copy_str(out, cap, c->night_light_to);
+	else if (strcmp(key, "window_rules") == 0) copy_str(out, cap, c->window_rules);
 	else return false;
 	return true;
 }
@@ -662,3 +673,203 @@ void pconfig_parse_font(const char *spec, char *family, size_t family_cap, doubl
 	(void)have_size;
 	free(copy);
 }
+
+static bool rule_parse_int(const char *s, int min, int max, int *out) {
+	if (!s || !*s || !out)
+		return false;
+	char *end = NULL;
+	errno = 0;
+	long v = strtol(s, &end, 10);
+	if (errno || !end || *end != 0)
+		return false;
+	if (v < min)
+		v = min;
+	if (v > max)
+		v = max;
+	*out = (int)v;
+	return true;
+}
+
+bool pconfig_glob_match(const char *pattern, const char *text) {
+	if (!pattern || !*pattern)
+		return true;
+	if (!text)
+		text = "";
+	const char *p = pattern, *s = text;
+	const char *star = NULL, *backtrack = NULL;
+	while (*s) {
+		if (*p == '*') {
+			star = p++;
+			backtrack = s;
+		} else if (*p == '?' ||
+				tolower((unsigned char)*p) == tolower((unsigned char)*s)) {
+			p++;
+			s++;
+		} else if (star) {
+			p = star + 1;
+			s = ++backtrack;
+		} else {
+			return false;
+		}
+	}
+	while (*p == '*')
+		p++;
+	return *p == 0;
+}
+
+bool pconfig_window_rule_matches(const struct pwindow_rule *r, const char *app_id,
+		const char *title, const char *role) {
+	if (!r || !r->has_match)
+		return false;
+	if (r->app_id[0] && !pconfig_glob_match(r->app_id, app_id ? app_id : ""))
+		return false;
+	if (r->title[0] && !pconfig_glob_match(r->title, title ? title : ""))
+		return false;
+	if (r->role[0] && !pconfig_glob_match(r->role, role ? role : ""))
+		return false;
+	return true;
+}
+
+int pconfig_parse_window_rules(const char *spec, struct pwindow_rule *out, int max) {
+	if (!spec || !*spec || !out || max <= 0)
+		return 0;
+	char *copy = xstrdup(spec);
+	int count = 0;
+	bool warned_full = false;
+	char *rsave = NULL;
+	for (char *rtext = strtok_r(copy, ";", &rsave); rtext;
+			rtext = strtok_r(NULL, ";", &rsave)) {
+		rtext = trim_inplace(rtext);
+		if (!*rtext)
+			continue;
+		struct pwindow_rule r;
+		memset(&r, 0, sizeof(r));
+		r.floating = -1;
+		r.maximize = -1;
+		r.opacity = -1;
+		r.workspace = -1;
+		bool ok = true;
+		char *csave = NULL;
+		for (char *cl = strtok_r(rtext, ",", &csave); cl && ok;
+				cl = strtok_r(NULL, ",", &csave)) {
+			cl = trim_inplace(cl);
+			if (!*cl)
+				continue;
+			char *eq = strchr(cl, '=');
+			char *val = NULL;
+			if (eq) {
+				*eq = 0;
+				val = trim_inplace(eq + 1);
+			}
+			char *key = trim_inplace(cl);
+			int v = 0;
+			if (strcasecmp(key, "app_id") == 0) {
+				if (!val || !*val || strlen(val) >= sizeof(r.app_id)) {
+					LOG_WARN("config: window_rules: invalid app_id pattern");
+					ok = false;
+				} else {
+					copy_str(r.app_id, sizeof(r.app_id), val);
+				}
+			} else if (strcasecmp(key, "title") == 0) {
+				if (!val || !*val || strlen(val) >= sizeof(r.title)) {
+					LOG_WARN("config: window_rules: invalid title pattern");
+					ok = false;
+				} else {
+					copy_str(r.title, sizeof(r.title), val);
+				}
+			} else if (strcasecmp(key, "role") == 0) {
+				if (!val || !*val || strlen(val) >= sizeof(r.role)) {
+					LOG_WARN("config: window_rules: invalid role pattern");
+					ok = false;
+				} else {
+					copy_str(r.role, sizeof(r.role), val);
+				}
+			} else if (strcasecmp(key, "float") == 0) {
+				if (val && *val) {
+					LOG_WARN("config: window_rules: float takes no value");
+					ok = false;
+				} else {
+					r.floating = 1;
+				}
+			} else if (strcasecmp(key, "tile") == 0) {
+				if (val && *val) {
+					LOG_WARN("config: window_rules: tile takes no value");
+					ok = false;
+				} else {
+					r.floating = 0;
+				}
+			} else if (strcasecmp(key, "maximize") == 0) {
+				if (val && *val) {
+					LOG_WARN("config: window_rules: maximize takes no value");
+					ok = false;
+				} else {
+					r.maximize = 1;
+				}
+			} else if (strcasecmp(key, "no-titlebar") == 0) {
+				if (val && *val) {
+					LOG_WARN("config: window_rules: no-titlebar takes no value");
+					ok = false;
+				} else {
+					r.hide_titlebar = true;
+				}
+			} else if (strcasecmp(key, "opacity") == 0) {
+				if (!rule_parse_int(val, 10, 100, &v)) {
+					LOG_WARN("config: window_rules: opacity must be 10..100");
+					ok = false;
+				} else {
+					r.opacity = v;
+				}
+			} else if (strcasecmp(key, "workspace") == 0) {
+				if (!rule_parse_int(val, 1, 9, &v)) {
+					LOG_WARN("config: window_rules: workspace must be 1..9");
+					ok = false;
+				} else {
+					r.workspace = v;
+				}
+			} else if (strcasecmp(key, "x") == 0 || strcasecmp(key, "y") == 0 ||
+					strcasecmp(key, "w") == 0 || strcasecmp(key, "h") == 0) {
+				int min = strcasecmp(key, "w") == 0 ? 50 :
+					(strcasecmp(key, "h") == 0 ? 40 : -100000);
+				int vmax = (strcasecmp(key, "x") == 0 || strcasecmp(key, "y") == 0)
+					? 100000 : 10000;
+				if (!rule_parse_int(val, min, vmax, &v)) {
+					LOG_WARN("config: window_rules: invalid %s value", key);
+					ok = false;
+				} else if (strcasecmp(key, "x") == 0) {
+					r.x = v;
+					r.has_x = true;
+				} else if (strcasecmp(key, "y") == 0) {
+					r.y = v;
+					r.has_y = true;
+				} else if (strcasecmp(key, "w") == 0) {
+					r.w = v;
+					r.has_w = true;
+				} else {
+					r.h = v;
+					r.has_h = true;
+				}
+			} else {
+				LOG_WARN("config: window_rules: unknown clause '%.60s'", key);
+				ok = false;
+			}
+		}
+		if (!ok)
+			continue;
+		if (!r.app_id[0] && !r.title[0] && !r.role[0]) {
+			LOG_WARN("config: window_rules: rule ignored (needs app_id, title or role)");
+			continue;
+		}
+		r.has_match = true;
+		if (count >= max) {
+			if (!warned_full) {
+				LOG_WARN("config: window_rules: only the first %d rules are used", max);
+				warned_full = true;
+			}
+			continue;
+		}
+		out[count++] = r;
+	}
+	free(copy);
+	return count;
+}
+

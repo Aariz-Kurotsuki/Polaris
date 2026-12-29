@@ -119,6 +119,9 @@ struct polaris_toplevel {
 	/* True when the client asked for client-side decorations (CSD): the client
 	 * draws its own header/titlebar, so Polaris hides its title bar buffer. */
 	bool csd;
+	/* Window-rule overrides applied when the window opened. */
+	bool hide_titlebar;
+	int rule_opacity;          /* -1 = use global window_transparency, else 10..100 */
 	/* frame_tree holds the title bar buffer and the xdg scene tree (content). */
 	struct wlr_scene_tree *frame_tree;
 	struct wlr_scene_tree *scene_tree;
@@ -539,6 +542,8 @@ struct polaris_server {
 
 	/* Config / theme / state. */
 	struct pconfig config;
+	struct pwindow_rule rules[PCONFIG_MAX_RULES];
+	int nrules;
 	struct ptheme theme;
 	struct pinned_list pinned;
 	char *config_path;
@@ -735,6 +740,7 @@ void wm_toplevel_destroy(struct polaris_toplevel *t);
 void wm_toplevel_map(struct polaris_toplevel *t);
 void wm_toplevel_apply_opacity(struct polaris_toplevel *t);
 void wm_apply_window_transparency(struct polaris_server *s);
+void wm_window_rules_refresh(struct polaris_server *s);
 void wm_toplevel_unmap(struct polaris_toplevel *t);
 void wm_toplevel_commit(struct polaris_toplevel *t);
 struct polaris_toplevel *wm_toplevel_at(struct polaris_server *s, double lx, double ly,

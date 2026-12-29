@@ -464,7 +464,7 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		box.height = 1;
 
 	bool show_title = false;
-	if (t->csd || t->fullscreen)
+	if (t->csd || t->hide_titlebar || t->fullscreen)
 		show_title = false;
 	else if (t->maximized)
 		show_title = true;
@@ -934,6 +934,7 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 	t->tiled = !t->floating;
 	t->geom = (struct wlr_box){0, 0, 800, 560};
 	t->title_dirty = true;
+	t->rule_opacity = -1;
 	xdg->base->data = t;
 	if (xdg->app_id) {
 		if (strcmp(xdg->app_id, "polaris-bar") == 0)
@@ -1006,6 +1007,57 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 	LOG_DEBUG("new toplevel id=%d app_id=%s", t->id, xdg->app_id ? xdg->app_id : "(null)");
 	return t;
 }
+
+struct wm_rule_decision {
+	int floating;      /* -1 unset, 0 tile, 1 float */
+	int maximize;      /* -1 unset, 1 maximize */
+	bool hide_titlebar;
+	int opacity;       /* -1 unset, 10..100 */
+	int workspace;     /* -1 unset, 0-based */
+	bool has_x, has_y, has_w, has_h;
+	int x, y, w, h;
+};
+
+static bool rule_eligible_toplevel(struct polaris_toplevel *t) {
+	if (!t || t->override_redirect)
+		return false;
+	return !t->is_bar && !t->is_launcher && !t->is_settings && !t->is_panel &&
+		!t->is_desktop && !t->is_clip && !t->is_picker;
+}
+
+static struct wm_rule_decision wm_eval_rules(struct polaris_server *s,
+		struct polaris_toplevel *t) {
+	struct wm_rule_decision d = {
+		.floating = -1, .maximize = -1, .opacity = -1, .workspace = -1 };
+	if (!s || !t || s->nrules <= 0 || !rule_eligible_toplevel(t))
+		return d;
+	const char *app_id = wm_toplevel_app_id(t);
+	const char *title = t->title;
+	const char *role = (t->is_x11 && t->xsurface && t->xsurface->role)
+		? t->xsurface->role : "";
+	for (int i = 0; i < s->nrules; i++) {
+		const struct pwindow_rule *r = &s->rules[i];
+		if (!pconfig_window_rule_matches(r, app_id, title, role))
+			continue;
+		if (r->floating >= 0)
+			d.floating = r->floating;
+		if (r->maximize >= 0)
+			d.maximize = r->maximize;
+		if (r->hide_titlebar)
+			d.hide_titlebar = true;
+		if (r->opacity >= 0)
+			d.opacity = r->opacity;
+		if (r->workspace >= 1)
+			d.workspace = r->workspace - 1;
+		if (r->has_x) { d.has_x = true; d.x = r->x; }
+		if (r->has_y) { d.has_y = true; d.y = r->y; }
+		if (r->has_w) { d.has_w = true; d.w = r->w; }
+		if (r->has_h) { d.has_h = true; d.h = r->h; }
+	}
+	return d;
+}
+
+static void wm_arrange_ws(struct polaris_server *s, int wsi);
 
 void wm_toplevel_map(struct polaris_toplevel *t) {
 	if (!t || t->mapped)
@@ -1138,17 +1190,34 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	}
 
 	/* Normal window (or settings). */
+	bool rule_ok = rule_eligible_toplevel(t);
+	struct wm_rule_decision rd = wm_eval_rules(s, t);
 	t->workspace = s->current_workspace;
+	if (rd.workspace >= 0 && rd.workspace < POLARIS_WORKSPACES)
+		t->workspace = rd.workspace;
 	struct polaris_workspace *ws = &s->workspaces[t->workspace];
 	bool transient = t->xdg ? (t->xdg->parent != NULL)
 		: (t->xsurface && t->xsurface->parent != NULL);
-	if (t->is_settings || t->is_clip || t->is_picker || transient || !ws->tiling) {
+	bool floating = t->is_settings || t->is_clip || t->is_picker || transient ||
+		!ws->tiling;
+	bool has_rule_geom = rd.has_x || rd.has_y || rd.has_w || rd.has_h;
+	if (rule_ok) {
+		if (rd.floating == 1)
+			floating = true;
+		else if (rd.floating == 0 && ws->tiling)
+			floating = false;
+		if (has_rule_geom && rd.floating != 0 && rd.maximize != 1)
+			floating = true;
+	}
+	if (floating) {
 		t->floating = true;
 		t->tiled = false;
 	} else {
 		t->floating = false;
 		t->tiled = true;
 	}
+	t->hide_titlebar = rd.hide_titlebar;
+	t->rule_opacity = rd.opacity;
 	wl_list_insert(ws->windows.prev, &t->ws_link);
 	t->in_ws_list = true;
 	t->visible = true;
@@ -1176,12 +1245,51 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			};
 		} else {
 			cascade_geom(s, t);
+			if (rule_ok && has_rule_geom && rd.floating != 0 && rd.maximize != 1) {
+				struct polaris_output *po = server_primary_output(s);
+				struct wlr_box wa = po ? server_work_area(s, po->wlr_output)
+					: (struct wlr_box){0, 0, 1280, 800};
+				if (rd.has_w) {
+					int w = rd.w;
+					if (w > wa.width) w = wa.width;
+					if (w < 50) w = 50;
+					t->geom.width = w;
+				}
+				if (rd.has_h) {
+					int h = rd.h;
+					if (h > wa.height) h = wa.height;
+					if (h < 40) h = 40;
+					t->geom.height = h;
+				}
+				if (rd.has_x) {
+					int maxx = wa.width - t->geom.width;
+					if (maxx < 0) maxx = 0;
+					int x = rd.x < 0 ? 0 : (rd.x > maxx ? maxx : rd.x);
+					t->geom.x = wa.x + x;
+				}
+				if (rd.has_y) {
+					int maxy = wa.height - t->geom.height;
+					if (maxy < 0) maxy = 0;
+					int y = rd.y < 0 ? 0 : (rd.y > maxy ? maxy : rd.y);
+					t->geom.y = wa.y + y;
+				}
+			}
 		}
 	}
 	t->last_pw = t->last_ph = 0;
-	wm_arrange(s);
-	wm_apply_geometry(t);
-	wm_focus(s, t);
+	if (t->workspace == s->current_workspace) {
+		wm_arrange(s);
+		wm_apply_geometry(t);
+	} else {
+		wm_arrange_ws(s, t->workspace);
+		if (t->floating || t->maximized || t->fullscreen)
+			wm_apply_geometry(t);
+	}
+	if (rule_ok && rd.maximize == 1)
+		wm_toplevel_set_maximized(t, true);
+	if (t->workspace == s->current_workspace)
+		wm_focus(s, t);
+	wm_update_visibility(s);
 	foreign_toplevel_map(t);
 	server_notify_changed(s);
 }
@@ -1233,12 +1341,16 @@ void wm_toplevel_apply_opacity(struct polaris_toplevel *t) {
 	float opacity = 1.0f;
 	if (!t->override_redirect && !t->is_bar && !t->is_launcher && !t->is_panel &&
 			!t->is_desktop && !t->is_settings && !t->is_picker && !t->is_clip) {
-		int pct = s->config.window_transparency;
-		if (pct < 0)
-			pct = 0;
-		if (pct > 80)
-			pct = 80;
-		opacity = (float)(1.0 - (double)pct / 100.0);
+		if (t->rule_opacity >= 0) {
+			opacity = (float)t->rule_opacity / 100.0f;
+		} else {
+			int pct = s->config.window_transparency;
+			if (pct < 0)
+				pct = 0;
+			if (pct > 80)
+				pct = 80;
+			opacity = (float)(1.0 - (double)pct / 100.0);
+		}
 	}
 	scene_node_set_opacity(&t->frame_tree->node, opacity);
 }
@@ -1249,6 +1361,28 @@ void wm_apply_window_transparency(struct polaris_server *s) {
 	struct polaris_toplevel *t;
 	wl_list_for_each(t, &s->toplevels, link)
 		wm_toplevel_apply_opacity(t);
+}
+
+/* Window rules that only affect the frame/opacity (no-titlebar, opacity) are
+ * refreshed for open windows on config reload; placement actions still apply
+ * when a window opens. */
+void wm_window_rules_refresh(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!t->mapped || !rule_eligible_toplevel(t))
+			continue;
+		struct wm_rule_decision rd = wm_eval_rules(s, t);
+		bool old_hide = t->hide_titlebar;
+		int old_op = t->rule_opacity;
+		t->hide_titlebar = rd.hide_titlebar;
+		t->rule_opacity = rd.opacity;
+		if (old_hide != t->hide_titlebar)
+			wm_apply_geometry(t);
+		if (old_op != t->rule_opacity || old_hide != t->hide_titlebar)
+			wm_toplevel_apply_opacity(t);
+	}
 }
 
 void wm_toplevel_commit(struct polaris_toplevel *t) {
@@ -1721,6 +1855,7 @@ void wm_workspace_switch(struct polaris_server *s, int ws) {
 			s->focused = NULL;
 	}
 	wm_update_visibility(s);
+	wm_arrange_ws(s, ws);
 	if (!s->focused || !s->focused->visible) {
 		struct polaris_toplevel *best = topmost_in_workspace(s, ws, NULL);
 		wm_focus(s, best);
@@ -1824,10 +1959,10 @@ void wm_toggle_tiling(struct polaris_server *s) {
 	server_notify_changed(s);
 }
 
-void wm_arrange(struct polaris_server *s) {
-	if (!s)
+static void wm_arrange_ws(struct polaris_server *s, int wsi) {
+	if (!s || wsi < 0 || wsi >= POLARIS_WORKSPACES)
 		return;
-	struct polaris_workspace *ws = &s->workspaces[s->current_workspace];
+	struct polaris_workspace *ws = &s->workspaces[wsi];
 	struct polaris_toplevel *t;
 	int n = 0;
 	wl_list_for_each(t, &ws->windows, ws_link) {
@@ -1904,9 +2039,15 @@ void wm_arrange(struct polaris_server *s) {
 	}
 	/* Re-apply maximized windows (work area may have changed). */
 	wl_list_for_each(t, &s->toplevels, link) {
-		if (t->mapped && t->maximized && t->workspace == s->current_workspace)
+		if (t->mapped && t->maximized && t->workspace == wsi)
 			wm_apply_geometry(t);
 	}
+}
+
+void wm_arrange(struct polaris_server *s) {
+	if (!s)
+		return;
+	wm_arrange_ws(s, s->current_workspace);
 }
 
 void wm_update_bar(struct polaris_server *s) {
@@ -2347,6 +2488,7 @@ static void wm_x11_toplevel_create(struct polaris_server *s, struct wlr_xwayland
 		t->geom.height = xs->height;
 	}
 	t->title_dirty = true;
+	t->rule_opacity = -1;
 	xs->data = t;
 	t->frame_tree = wlr_scene_tree_create(t->override_redirect ? s->layer_overlay : s->layer_windows);
 	if (!t->frame_tree) {

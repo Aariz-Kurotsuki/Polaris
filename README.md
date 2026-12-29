@@ -25,7 +25,9 @@ apps (C); settings rebuild with themes/palettes and a compositor-owned Display K
 blurred-wallpaper glass cards, rounded surfaces, shadows and short animations (E);
 always-on wallpaper with a procedural built-in night sky, fit modes, a picker window and
 read-only Mira (`atlas-bg`) library/live-state support (F); rebuilt clock with alarms
-off by default, timer, stopwatch, saved state and desktop notifications (G).
+off by default, timer, stopwatch, saved state and desktop notifications (G). KDE-style
+per-window rules (`window_rules`) match `app_id`/`title`/`role` globs and set
+float/tile, maximize, no-titlebar, opacity, workspace and initial geometry.
 Process/D-Bus isolation and the user guide (`docs/user-guide.md`) are included; Phase
 H is tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
 the verified feature list, `docs/benchmarks.md` for measurements and `MORNING.md` for open

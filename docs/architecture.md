@@ -67,8 +67,8 @@ clients using reserved app_ids:
   wallpaper… or `polaris-ctl wallpaper-picker`; single instance, drawn as a glass card
   with fit chips and a 3-column tile grid; see "Wallpaper and Mira (Phase F)".
 - `polaris-settings`: ordinary floating window (760x560 before `ui_scale`) with a
-  sidebar, a `/` search box and nine pages (Desktop, Personalization (alias Appearance), Display, Input,
-  Keybinds, Apps, Services, Night light, System). Desktop draws five layout cards
+  sidebar, a `/` search box and ten pages (Desktop, Window rules (alias Rules), Personalization
+  (alias Appearance), Display, Input, Keybinds, Apps, Services, Night light, System). Desktop draws five layout cards
   (Windows 11, Plasma, macOS-like, Hyprland presets plus a live Custom card); a preset
   click calls `set-config` for `bar_position`, `bar_alignment`, `bar_height`, `gaps` and
   `tiling` one key at a time. Rows come from small per-page tables (`K_FLOAT`, `K_INT`,
@@ -464,10 +464,32 @@ for the look pass.
 - **Window transparency**: `scene_node_set_opacity` walks a toplevel's frame scene tree
   (title bar buffer, client surface buffer and subtree children) and sets
   `wlr_scene_buffer_set_opacity` on every buffer. `wm_toplevel_apply_opacity` computes
-  `1 - window_transparency/100` for normal windows and 1.0 for override-redirect and
+  `t->rule_opacity/100` when a window rule set an opacity, otherwise
+  `1 - window_transparency/100`, for normal windows and 1.0 for override-redirect and
   reserved shell/desktop/settings/picker/clip surfaces; `wm_apply_window_transparency`
   reapplies to all toplevels from `server_reload`. It runs on map, commit and X11
   surface attach when already mapped.
+- **Window rules** (`window_rules`): `pconfig_parse_window_rules` (`src/common/config.c`)
+  splits the config string on `;` and clauses on `,` into up to `PCONFIG_MAX_RULES` (32)
+  `struct pwindow_rule` entries stored on the server (`server_parse_window_rules`, run on
+  init and reload). Match fields are `app_id`, `title` and `role` globs
+  (`pconfig_glob_match`, case-insensitive `*`/`?`, iterative backtracking) and
+  `pconfig_window_rule_matches` requires every non-empty pattern to match. Invalid
+  clauses or rules without a match criterion are skipped with a warning; numeric values
+  are clamped (opacity 10..100, workspace 1..9, w >= 50, h >= 40, x/y within ±100000).
+  `wm_toplevel_map` evaluates matching rules once for normal windows
+  (`wm_eval_rules`, later rules override earlier ones): workspace selects the target
+  workspace (then `wm_arrange_ws` lays that workspace out), float/tile/geometry set the
+  initial state (geometry forces floating unless `tile` is set, clamped to
+  `server_work_area`), `no-titlebar` sets `t->hide_titlebar` (checked in
+  `wm_apply_geometry` alongside CSD/fullscreen), `opacity` sets `t->rule_opacity`, and
+  `maximize` calls `wm_toplevel_set_maximized` after placement. On reload
+  `wm_window_rules_refresh` re-evaluates open normal toplevels and refreshes only
+  `hide_titlebar` and `rule_opacity` (re-running `wm_apply_geometry` when the titlebar
+  visibility changes); placement/workspace actions only apply when a window opens.
+  `wm_arrange` is a wrapper around `wm_arrange_ws(s, s->current_workspace)`; it is also
+  called for the target workspace from `wm_workspace_switch` so windows placed on another
+  workspace get tile geometry.
 - **Limits**: glass only blurs the wallpaper cache; there is no server-side backdrop blur
   of arbitrary windows behind a surface, and third-party toplevels are not rounded
   (the wlroots 0.20 scene API has no corner-radius property). `window_transparency`

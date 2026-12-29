@@ -233,11 +233,12 @@ Outside click or `Esc` closes the panel and returns focus; `polaris-ctl panel
 Settings is pinned on the taskbar by default, appears in the launcher/start menu, and is
 available from the desktop, taskbar and tray right-click menus. Run `polaris-settings`
 inside the Polaris session for a graphical settings window. A
-sidebar switches between nine pages and the search box at the top filters every setting:
+sidebar switches between ten pages and the search box at the top filters every setting:
 
 | Page | What it changes |
 | --- | --- |
 | Desktop | layout cards + `bar_position`, `bar_alignment`, `bar_height`, `gaps`, `tiling` |
+| Window rules (alias Rules) | `window_rules` — per-window matching and placement/size/opacity rules |
 | Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations` |
 | Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |
 | Input | `pointer_speed`, `pointer_accel`, mouse/touchpad natural scroll, `scroll_factor`, tap-to-click, `touchpad_tap_drag`, `touchpad_dwt`, `keyboard_layout`, key repeat rate/delay |
@@ -247,6 +248,19 @@ sidebar switches between nine pages and the search box at the top filters every 
 | Night light | `night_light` mode, temperature, from/to schedule + live status line |
 | System | `idle_timeout`, `lid_action`, log out, suspend, reboot, power off |
 
+- **Window rules** — the `window_rules` key holds one line of rules separated by `;`, each a
+  comma list of clauses. Match clauses: `app_id=`, `title=` or `role=` with case-insensitive
+  `*` and `?` globs (at least one is required). Action clauses: `float`, `tile`,
+  `maximize`, `no-titlebar`, `opacity=10..100`, `workspace=1..9`, and initial geometry
+  `x=`, `y=` (relative to the work-area origin), `w=`, `h=` (pixels; clamped to the work
+  area, minimum 50x40). Example:
+  `window_rules = app_id=firefox, float, x=40, y=30, w=900, h=600; title=*Picture in Picture*, float, no-titlebar, opacity=90`.
+  Later matching rules override earlier ones; geometry implies floating unless `tile` is
+  given, `maximize` wins over floating, and `tile` only applies when the target workspace
+  has tiling on. Placement rules run when a window opens; `no-titlebar` and `opacity`
+  also refresh on open windows when the config reloads. Invalid clauses are ignored with
+  a warning in the log. Edit the line in Settings → Window rules or with
+  `polaris-ctl set-config window_rules '...'`.
 - **Desktop layout cards** — Windows 11, Plasma, macOS-like and Hyprland each apply a
   bundle of bar/tiling keys in one click; the active card has an accent outline and
   "Custom" lights up when the current values match no preset. The five options below
@@ -601,6 +615,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque tint, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80); shell/desktop surfaces stay opaque |
+| `window_rules` | empty | one line of per-window rules (`;` separated, comma clauses); see Window rules above |
 | `animations` | `on` | short menu fade, notification slide and OSD fade; `off` = instant |
 | `font` | `Sans 10` | UI font family and size |
 | `notifications_dnd` | `off` | do not disturb |
