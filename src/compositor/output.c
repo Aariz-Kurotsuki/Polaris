@@ -35,8 +35,14 @@ struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *ou
 
 struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out) {
 	struct wlr_box box = server_output_box(s, out);
-	/* Auto-hidden bars never reserve work area; the bar overlays on reveal. */
-	int reserve = s ? s->bar_reserve_px : 0;
+	/* Reserve this output's bar height unless the bar is auto-hidden (the bar
+	 * then overlays on reveal and windows keep the full screen). */
+	int reserve = 0;
+	if (s && !s->config.bar_autohide) {
+		struct polaris_output *oo = server_output_of(s, out);
+		if (oo && server_output_has_bar(s, oo))
+			reserve = server_bar_height_px(s);
+	}
 	if (reserve < 0)
 		reserve = 0;
 	const char *pos = s ? s->config.bar_position : "bottom";
@@ -200,6 +206,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 		return;
 	server_update_bg(s);
 	server_look_layout(s);
+	server_sync_bars(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	wm_update_desktop(s);
@@ -249,6 +256,7 @@ void server_handle_new_output(struct wl_listener *listener, void *data) {
 
 	server_update_bg(s);
 	server_look_layout(s);
+	server_sync_bars(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	wm_update_desktop(s);

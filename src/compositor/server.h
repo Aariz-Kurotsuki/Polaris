@@ -141,6 +141,8 @@ struct polaris_toplevel {
 
 	/* Scale-independent bar geometry. */
 	int bar_w, bar_h;
+	/* Per-output bar: wlr_output name from app_id "polaris-bar:<name>". */
+	char bar_output[64];
 
 	struct wl_listener map;
 	struct wl_listener unmap;
@@ -395,6 +397,19 @@ struct polaris_pointer {
 	struct wl_listener destroy;
 };
 
+#define POLARIS_MAX_BARS 8
+
+/* One bar process, normally one per output when bar_per_screen is on.
+ * In single-bar mode the slot has output[0] == 0 and lives on the primary output. */
+struct polaris_bar {
+	pid_t pid;
+	struct polaris_toplevel *toplevel;
+	char output[64];
+	bool hidden;
+	int restarts;
+	time_t restart_window;
+};
+
 struct ipc_client {
 	struct wl_list link;
 	struct polaris_server *server;
@@ -513,17 +528,18 @@ struct polaris_server {
 	struct wl_event_source *theme_timer;
 	char applied_system_base[8];
 	int bar_retry_ms;
+	/* Primary-bar mirrors kept in sync by server_bar_sync_mirrors(). */
 	pid_t bar_pid;
-	time_t bar_restart_window;
-	int bar_restarts;
 	bool bar_mapped;
 	bool bar_edit;
-	/* Auto-hide (bar_autohide): bar is tucked offscreen until the pointer
-	 * touches its screen edge; the work area then never reserves bar space. */
+	/* Auto-hide (bar_autohide): bars are tucked offscreen until the pointer
+	 * touches their screen edge; the work area then never reserves bar space. */
 	bool bar_hidden;
 	bool bar_autohide_was_on;
-	int bar_reserve_px;
 	struct polaris_toplevel *bar_toplevel;
+	/* Per-output bar slots (bar_per_screen). */
+	struct polaris_bar bars[POLARIS_MAX_BARS];
+	int nbars;
 	bool launcher_open;
 	bool launcher_menu;
 	int bar_height_px;
@@ -671,6 +687,8 @@ void notif_dbus_init(struct polaris_server *s);
 void notif_dbus_fini(struct polaris_server *s);
 void notif_dbus_emit_closed(struct polaris_server *s, uint64_t id, uint32_t reason);
 bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out);
+bool server_spawn_argv_env(struct polaris_server *s, char *const argv[],
+	const char *env_name, const char *env_val, pid_t *pid_out);
 bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_out);
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id);
 /* Launches the built-in settings app from the sibling binary or PATH. */
@@ -685,6 +703,16 @@ void server_toggle_launcher(struct polaris_server *s, bool menu_mode);
 void server_close_launcher(struct polaris_server *s);
 void server_start_bar(struct polaris_server *s);
 void server_stop_bar(struct polaris_server *s);
+void server_sync_bars(struct polaris_server *s);
+struct polaris_bar *server_bar_slot_by_pid(struct polaris_server *s, pid_t pid);
+struct polaris_bar *server_bar_slot_for_toplevel(struct polaris_server *s, struct polaris_toplevel *t);
+struct polaris_bar *server_bar_primary_slot(struct polaris_server *s);
+struct polaris_output *server_bar_output(struct polaris_server *s, struct polaris_toplevel *bar);
+void server_bar_attach_toplevel(struct polaris_server *s, struct polaris_toplevel *t);
+void server_bar_detach_toplevel(struct polaris_server *s, struct polaris_toplevel *t);
+void server_bar_sync_mirrors(struct polaris_server *s);
+bool server_output_has_bar(struct polaris_server *s, struct polaris_output *o);
+int server_bar_height_px(struct polaris_server *s);
 void server_toggle_panel(struct polaris_server *s, const char *mode);
 void server_close_panel(struct polaris_server *s);
 char *server_default_terminal(struct polaris_server *s);

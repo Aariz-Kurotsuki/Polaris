@@ -169,6 +169,7 @@ void server_reload(struct polaris_server *s) {
 	wm_apply_window_transparency(s);
 	notifications_ui_apply_config(s);
 	osd_apply_config(s);
+	server_sync_bars(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	server_publish_appearance(s);
@@ -256,7 +257,8 @@ void server_close_extra_fds(void) {
 		close(fd);
 }
 
-bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out) {
+bool server_spawn_argv_env(struct polaris_server *s, char *const argv[],
+		const char *env_name, const char *env_val, pid_t *pid_out) {
 	if (!argv || !argv[0] || !argv[0][0])
 		return false;
 	pid_t pid = fork();
@@ -283,12 +285,22 @@ bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_
 			setenv("DISPLAY", s->xwayland->display_name, 1);
 		else
 			unsetenv("DISPLAY");
+		if (env_name) {
+			if (env_val)
+				setenv(env_name, env_val, 1);
+			else
+				unsetenv(env_name);
+		}
 		execvp(argv[0], argv);
 		_exit(127);
 	}
 	if (pid_out)
 		*pid_out = pid;
 	return true;
+}
+
+bool server_spawn_argv(struct polaris_server *s, char *const argv[], pid_t *pid_out) {
+	return server_spawn_argv_env(s, argv, NULL, NULL, pid_out);
 }
 
 /* Splits a command line into argv without invoking a shell. Supports single/double quotes
@@ -686,30 +698,260 @@ void server_close_launcher(struct polaris_server *s) {
 	server_notify_changed(s);
 }
 
-void server_start_bar(struct polaris_server *s) {
-	if (!s || s->no_bar || s->bar_pid > 0)
+static struct polaris_bar *bar_find_output(struct polaris_server *s, const char *output) {
+	if (!s || !output)
+		return NULL;
+	for (int i = 0; i < s->nbars; i++) {
+		if (strcmp(s->bars[i].output, output) == 0)
+			return &s->bars[i];
+	}
+	return NULL;
+}
+
+static struct polaris_bar *bar_alloc_slot(struct polaris_server *s, const char *output) {
+	if (!s)
+		return NULL;
+	struct polaris_bar *slot = bar_find_output(s, output);
+	if (slot)
+		return slot;
+	if (s->nbars >= POLARIS_MAX_BARS)
+		return NULL;
+	slot = &s->bars[s->nbars++];
+	memset(slot, 0, sizeof(*slot));
+	snprintf(slot->output, sizeof(slot->output), "%s", output ? output : "");
+	/* A bar created while auto-hide is already active starts tucked away. */
+	slot->hidden = s->config.bar_autohide && s->bar_autohide_was_on;
+	return slot;
+}
+
+static void bar_free_slot(struct polaris_server *s, struct polaris_bar *slot) {
+	if (!s || !slot)
 		return;
-	if (!s->bar_path || access(s->bar_path, X_OK) != 0) {
+	if (slot->pid > 0)
+		kill(slot->pid, SIGTERM);
+	slot->pid = 0;
+	slot->toplevel = NULL;
+	slot->hidden = false;
+	slot->restarts = 0;
+	slot->restart_window = 0;
+	slot->output[0] = 0;
+}
+
+static bool bar_output_exists(struct polaris_server *s, const char *output) {
+	if (!output || !*output)
+		return !s->config.bar_per_screen;
+	struct polaris_output *o;
+	wl_list_for_each(o, &s->outputs, link) {
+		const char *name = o->wlr_output && o->wlr_output->name ? o->wlr_output->name : "";
+		if (strcmp(name, output) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool bar_spawn_slot(struct polaris_server *s, struct polaris_bar *slot) {
+	if (!s || !slot || !s->bar_path || access(s->bar_path, X_OK) != 0) {
 		LOG_WARN("bar binary not available at %s", s->bar_path ? s->bar_path : "?");
-		return;
+		return false;
 	}
 	char *argv[] = { s->bar_path, NULL };
-	if (server_spawn_argv(s, argv, &s->bar_pid)) {
-		LOG_INFO("started bar (pid %d)", (int)s->bar_pid);
-	} else if (s->bar_retry_timer) {
-		s->bar_pid = 0;
-		wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
+	const char *env = slot->output[0] ? slot->output : NULL;
+	if (server_spawn_argv_env(s, argv, "POLARIS_BAR_OUTPUT", env, &slot->pid)) {
+		LOG_INFO("started bar for %s (pid %d)", slot->output[0] ? slot->output : "primary",
+			(int)slot->pid);
+		return true;
 	}
+	slot->pid = 0;
+	return false;
+}
+
+struct polaris_bar *server_bar_slot_by_pid(struct polaris_server *s, pid_t pid) {
+	if (!s || pid <= 0)
+		return NULL;
+	for (int i = 0; i < s->nbars; i++) {
+		if (s->bars[i].pid == pid)
+			return &s->bars[i];
+	}
+	return NULL;
+}
+
+struct polaris_bar *server_bar_slot_for_toplevel(struct polaris_server *s, struct polaris_toplevel *t) {
+	if (!s || !t)
+		return NULL;
+	for (int i = 0; i < s->nbars; i++) {
+		if (s->bars[i].toplevel == t)
+			return &s->bars[i];
+	}
+	return bar_find_output(s, t->bar_output[0] ? t->bar_output : "");
+}
+
+struct polaris_bar *server_bar_primary_slot(struct polaris_server *s) {
+	if (!s)
+		return NULL;
+	if (!s->config.bar_per_screen)
+		return bar_find_output(s, "");
+	struct polaris_output *po = server_primary_output(s);
+	if (!po || !po->wlr_output || !po->wlr_output->name)
+		return NULL;
+	return bar_find_output(s, po->wlr_output->name);
+}
+
+struct polaris_output *server_bar_output(struct polaris_server *s, struct polaris_toplevel *bar) {
+	if (!s || !bar)
+		return NULL;
+	if (bar->bar_output[0]) {
+		struct polaris_output *o;
+		wl_list_for_each(o, &s->outputs, link) {
+			const char *name = o->wlr_output && o->wlr_output->name ? o->wlr_output->name : "";
+			if (strcmp(name, bar->bar_output) == 0)
+				return o;
+		}
+		return server_primary_output(s);
+	}
+	return server_primary_output(s);
+}
+
+void server_bar_sync_mirrors(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_bar *primary = server_bar_primary_slot(s);
+	/* Never leave a slot's toplevel dangling after a teardown. */
+	s->bar_toplevel = primary ? primary->toplevel : NULL;
+	s->bar_pid = primary ? primary->pid : 0;
+	s->bar_mapped = primary && primary->toplevel && primary->toplevel->mapped;
+	s->bar_hidden = primary ? primary->hidden : false;
+}
+
+void server_bar_attach_toplevel(struct polaris_server *s, struct polaris_toplevel *t) {
+	if (!s || !t)
+		return;
+	const char *name = t->bar_output[0] ? t->bar_output : "";
+	struct polaris_bar *slot = bar_find_output(s, name);
+	if (!slot) {
+		/* A bar without a matching slot (e.g. a stale process from an older
+		 * config): adopt it so it still gets sized and tracked. */
+		slot = bar_alloc_slot(s, name);
+	}
+	if (slot)
+		slot->toplevel = t;
+	server_bar_sync_mirrors(s);
+}
+
+void server_bar_detach_toplevel(struct polaris_server *s, struct polaris_toplevel *t) {
+	if (!s || !t)
+		return;
+	for (int i = 0; i < s->nbars; i++) {
+		if (s->bars[i].toplevel == t)
+			s->bars[i].toplevel = NULL;
+	}
+	server_bar_sync_mirrors(s);
+}
+
+int server_bar_height_px(struct polaris_server *s) {
+	if (!s)
+		return 0;
+	double sc = s->config.ui_scale;
+	if (sc < 0.5)
+		sc = 0.5;
+	if (sc > 2.0)
+		sc = 2.0;
+	int base = s->config.bar_height;
+	if (base < 16)
+		base = 16;
+	if (base > 96)
+		base = 96;
+	int h = (int)lround(base * sc);
+	if (h < 12)
+		h = 12;
+	if (h > 200)
+		h = 200;
+	return h;
+}
+
+bool server_output_has_bar(struct polaris_server *s, struct polaris_output *o) {
+	if (!s || !o || !o->wlr_output)
+		return false;
+	const char *name = o->wlr_output->name ? o->wlr_output->name : "";
+	struct polaris_bar *slot = NULL;
+	if (!s->config.bar_per_screen) {
+		if (o != server_primary_output(s))
+			return false;
+		slot = bar_find_output(s, "");
+	} else {
+		slot = bar_find_output(s, name);
+	}
+	if (!slot)
+		return false;
+	return slot->pid > 0 || (slot->toplevel && slot->toplevel->mapped);
+}
+
+/* Make the set of running bar processes match the current outputs and the
+ * bar_per_screen setting: one primary bar normally, one per output when on. */
+void server_sync_bars(struct polaris_server *s) {
+	if (!s)
+		return;
+	if (s->no_bar) {
+		for (int i = 0; i < s->nbars; i++)
+			bar_free_slot(s, &s->bars[i]);
+		s->nbars = 0;
+		server_bar_sync_mirrors(s);
+		return;
+	}
+	bool perscreen = s->config.bar_per_screen;
+	/* Drop slots that no longer match the mode or a present output. */
+	for (int i = 0; i < s->nbars; i++) {
+		struct polaris_bar *slot = &s->bars[i];
+		bool keep;
+		if (!perscreen)
+			keep = slot->output[0] == 0;
+		else
+			keep = slot->output[0] != 0 && bar_output_exists(s, slot->output);
+		if (!keep) {
+			bar_free_slot(s, slot);
+			/* Shift the remaining slots down. */
+			s->bars[i] = s->bars[s->nbars - 1];
+			s->nbars--;
+			i--;
+		}
+	}
+	if (!perscreen) {
+		struct polaris_bar *slot = bar_alloc_slot(s, "");
+		if (slot && slot->pid <= 0 && !slot->toplevel) {
+			if (!bar_spawn_slot(s, slot) && s->bar_retry_timer)
+				wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
+		}
+	} else {
+		struct polaris_output *o;
+		wl_list_for_each(o, &s->outputs, link) {
+			const char *name = o->wlr_output && o->wlr_output->name ? o->wlr_output->name : "";
+			if (!*name)
+				continue;
+			struct polaris_bar *slot = bar_alloc_slot(s, name);
+			if (!slot)
+				continue;
+			if (slot->pid <= 0 && !slot->toplevel) {
+				if (!bar_spawn_slot(s, slot) && s->bar_retry_timer)
+					wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
+			}
+		}
+	}
+	server_bar_sync_mirrors(s);
+}
+
+void server_start_bar(struct polaris_server *s) {
+	if (!s || s->no_bar)
+		return;
+	server_sync_bars(s);
 	wm_update_bar(s);
 }
 
 void server_stop_bar(struct polaris_server *s) {
-	if (!s || s->bar_pid <= 0)
+	if (!s)
 		return;
-	kill(s->bar_pid, SIGTERM);
-	s->bar_pid = 0;
-	s->bar_mapped = false;
-	s->bar_toplevel = NULL;
+	for (int i = 0; i < s->nbars; i++)
+		bar_free_slot(s, &s->bars[i]);
+	s->nbars = 0;
+	server_bar_sync_mirrors(s);
 }
 
 /* ------------------------------------------------------------------ panels */

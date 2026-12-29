@@ -64,10 +64,13 @@ static int bar_retry_cb(void *data) {
 	if (!s || !s->running || s->terminating)
 		return 0;
 	LOG_INFO("bar crash-limit window elapsed; retrying");
-	s->bar_restarts = 0;
-	s->bar_restart_window = time(NULL);
-	if (!s->no_bar && s->bar_pid <= 0)
-		server_start_bar(s);
+	time_t now = time(NULL);
+	for (int i = 0; i < s->nbars; i++) {
+		s->bars[i].restarts = 0;
+		s->bars[i].restart_window = now;
+	}
+	if (!s->no_bar)
+		server_sync_bars(s);
 	return 0;
 }
 
@@ -123,25 +126,49 @@ static int sigchld_handler(int signal, void *data) {
 		pid_t pid = waitpid(-1, &status, WNOHANG);
 		if (pid <= 0)
 			break;
-		if (pid == s->bar_pid) {
-			LOG_WARN("bar process %d exited (status %d)", (int)pid, status);
-			s->bar_pid = 0;
-			s->bar_mapped = false;
-			/* Restart policy: at most 5 times per minute. */
+		struct polaris_bar *bslot = server_bar_slot_by_pid(s, pid);
+		if (bslot) {
+			char oname[64];
+			snprintf(oname, sizeof(oname), "%s", bslot->output[0] ? bslot->output : "primary");
+			LOG_WARN("bar process %d (%s) exited (status %d)", (int)pid, oname, status);
+			bslot->pid = 0;
+			/* Restart policy: at most 5 times per minute per bar. */
 			time_t now = time(NULL);
-			if (now - s->bar_restart_window > 60) {
-				s->bar_restart_window = now;
-				s->bar_restarts = 0;
+			if (now - bslot->restart_window > 60) {
+				bslot->restart_window = now;
+				bslot->restarts = 0;
 			}
-			if (!s->no_bar && s->bar_restarts < 5 && s->running) {
-				s->bar_restarts++;
-				LOG_INFO("restarting bar (%d/5 this minute)", s->bar_restarts);
+			bool wanted = !s->no_bar && s->running;
+			if (wanted && bslot->output[0]) {
+				wanted = s->config.bar_per_screen;
+				if (wanted) {
+					bool found = false;
+					struct polaris_output *o;
+					wl_list_for_each(o, &s->outputs, link) {
+						const char *on = o->wlr_output && o->wlr_output->name ? o->wlr_output->name : "";
+						if (strcmp(on, bslot->output) == 0) {
+							found = true;
+							break;
+						}
+					}
+					wanted = found;
+				}
+			} else if (wanted) {
+				wanted = !s->config.bar_per_screen;
+			}
+			if (wanted && bslot->restarts < 5) {
+				bslot->restarts++;
+				LOG_INFO("restarting bar %s (%d/5 this minute)", oname, bslot->restarts);
 				char *argv[] = { s->bar_path, NULL };
-				server_spawn_argv(s, argv, &s->bar_pid);
-			} else if (s->bar_restarts >= 5) {
-				LOG_ERR("bar crashed too often; retrying in %d ms", s->bar_retry_ms);
+				const char *env = bslot->output[0] ? bslot->output : NULL;
+				if (!server_spawn_argv_env(s, argv, "POLARIS_BAR_OUTPUT", env, &bslot->pid))
+					bslot->pid = 0;
+			} else if (wanted) {
+				LOG_ERR("bar %s crashed too often; retrying in %d ms", oname, s->bar_retry_ms);
 				if (s->bar_retry_timer)
 					wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
+			} else if (s->running && !s->terminating) {
+				server_sync_bars(s);
 			}
 			wm_update_bar(s);
 			server_notify_changed(s);

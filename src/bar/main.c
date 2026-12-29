@@ -4217,7 +4217,16 @@ int main(int argc, char **argv) {
 	int pref_w = bar_is_vertical(st) ? (st->config.bar_height > 0 ? st->config.bar_height : 32) : 1024;
 	if (bar_is_vertical(st))
 		pref_h = 800;
-	st->app = pui_app_create("polaris-bar", "Polaris Bar", pref_w, pref_h,
+	/* With bar_per_screen the compositor spawns one bar per output and passes
+	 * POLARIS_BAR_OUTPUT; the output name rides in the app_id so the
+	 * compositor can map this bar to its own output. */
+	char bar_app_id[160];
+	const char *bar_out = getenv("POLARIS_BAR_OUTPUT");
+	if (bar_out && bar_out[0])
+		snprintf(bar_app_id, sizeof(bar_app_id), "polaris-bar:%s", bar_out);
+	else
+		snprintf(bar_app_id, sizeof(bar_app_id), "polaris-bar");
+	st->app = pui_app_create(bar_app_id, "Polaris Bar", pref_w, pref_h,
 		&bar_callbacks, st);
 	if (!st->app) {
 		LOG_ERR("polaris-bar: cannot create Wayland window");

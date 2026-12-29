@@ -1795,6 +1795,30 @@
     (`docs/keybinds.md`, `docs/user-guide.md`). **UNVERIFIED:** real DRM/HD 3000
     session and drag feel; desktop and bar key wiring is next.
 
+- **Polaris UI Round 2c — bar on every screen (2026-12-29, headless verified)**:
+  - `bar_per_screen = on` now spawns one bar process per connected output
+    (`POLARIS_BAR_OUTPUT=<wlr_output name>`; the bar carries its output in the app_id
+    `polaris-bar:<name>` so the compositor maps it to that output). Bars are tracked in
+    per-output slots (`server_sync_bars`, `server_bar_*` helpers) and are added/removed
+    on output hotplug, on config reload, and restarted individually after a crash
+    (same 5-per-minute limit per bar). `bar_per_screen = off` keeps one bar on the
+    primary output.
+  - Each bar is positioned on its own output (all four `bar_position` edges), reserves
+    work area only on its own output, and auto-hide (`bar_autohide`) is per bar: a bar
+    reveals when the pointer touches its own output's edge strip and hides when the
+    pointer leaves its box. `polaris-ctl status` keeps the existing `bar ...` line and
+    adds `bar-output <name|primary> mapped|down pid N hidden 0|1 geom WxH+X+Y` lines.
+  - Verified isolated headless with `WLR_HEADLESS_OUTPUTS=2` (outputs at x=0 and
+    x=1280): off gave one bar on the primary output; on gave two bars with one process
+    each and `geom 1280x73+0+647` / `1280x73+1280+647`; toggling off returned to one.
+    Killing the second bar (`SIGKILL`) restarted only that bar with the same output env.
+    With `bar_per_screen` and `bar_autohide` both on, both bars started hidden and the
+    edge strip on each output revealed only that output's bar (verified for both the
+    x=0 and x=1280 outputs) and hid again on leave; single-bar auto-hide regression
+    test still passes with identical hidden/reveal frames. No log errors;
+    `make -j1 test` passes. **UNVERIFIED:** real DRM multi-monitor hotplug and mixed-DPI
+    outputs.
+
 - **Polaris UI Round 2b — auto-hide bar wired (2026-12-29, headless verified)**:
   - `bar_autohide = on` hides the bar offscreen (its scene node is disabled so it takes
     no input) and stops reserving work area, so tiled and maximized windows use the whole

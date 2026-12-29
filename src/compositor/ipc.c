@@ -571,6 +571,16 @@ static void handle_command(struct ipc_client *c, char *line) {
 					po->wlr_output->width, po->wlr_output->height, (double)po->wlr_output->scale);
 			client_reply(c, "bar %s height %d pid %d\n", s->bar_mapped ? "mapped" : "down",
 				s->bar_height_px, (int)s->bar_pid);
+			for (int bi = 0; bi < s->nbars; bi++) {
+				struct polaris_bar *bs = &s->bars[bi];
+				struct polaris_toplevel *bt = bs->toplevel;
+				bool bm = bt && bt->mapped;
+				struct wlr_box bb = bm ? wm_toplevel_box(bt) : (struct wlr_box){0};
+				client_reply(c, "bar-output %s %s pid %d hidden %d geom %dx%d+%d+%d\n",
+					bs->output[0] ? bs->output : "primary",
+					bm ? "mapped" : "down", (int)bs->pid, bs->hidden ? 1 : 0,
+					bb.width, bb.height, bb.x, bb.y);
+			}
 			client_reply(c, "launcher %s\n", s->launcher_open ? "open" : "closed");
 			if (s->panel_open && s->panel_mode[0])
 				client_reply(c, "panel open mode %s\n", s->panel_mode);

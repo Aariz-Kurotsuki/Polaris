@@ -120,6 +120,7 @@ scheduled outside the `polaris-clock` process.
 | `bar_blur` | `on` | blurred backdrop behind the bar (`glass` must also be `on`; `off` draws the flat opaque tint in both taskbar styles and disables the compositor blur behind the bar) |
 | `bar_grouping` | `on` | group running windows of the same app into one taskbar tile with a count badge (`off` shows one tile per window) |
 | `bar_autohide` | `off` | hide the bar offscreen until the pointer touches its screen edge; the work area is never shrunk while auto-hide is on, and the bar reveals on the edge strip for every `bar_position` (`bottom`, `top`, `left`, `right`) |
+| `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area, and (with `bar_autohide`) reveals independently on its own edge |
 | `taskbar_style` | `modern` | `modern` (floating rounded glass pill, drawn tray glyphs) or `classic` (full-width strip, text tray labels) |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |

@@ -261,7 +261,12 @@ static void layer_configure(struct layer_ctx *ctx) {
 		return;
 	struct wlr_box full = server_output_box(s, wo);
 	struct wlr_box usable = full;
-	int reserve = s->bar_reserve_px;
+	int reserve = 0;
+	if (!s->config.bar_autohide) {
+		struct polaris_output *oo = server_output_of(s, wo);
+		if (oo && server_output_has_bar(s, oo))
+			reserve = server_bar_height_px(s);
+	}
 	const char *pos = s->config.bar_position;
 	if (reserve > 0 && (strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0)) {
 		if (reserve < usable.width) {
