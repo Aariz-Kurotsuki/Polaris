@@ -2481,7 +2481,21 @@ int main(int argc, char **argv) {
 		}
 		if (redraw)
 			pui_app_request_redraw(st->app);
-		if (pui_app_iterate(st->app, 500) < 0)
+		/* Sleep until the next real deadline instead of waking 2x/s just to
+		 * re-check the clock. Wayland and inotify events still wake us early. */
+		int64_t wait = st->next_config_check - now;
+		if (wait < 1)
+			wait = 1;
+		if (st->msg[0]) {
+			int64_t msg_in = st->msg_until - now;
+			if (msg_in < 1)
+				msg_in = 1;
+			if (msg_in < wait)
+				wait = msg_in;
+		}
+		if (wait > 60000)
+			wait = 60000;
+		if (pui_app_iterate(st->app, (int)wait) < 0)
 			break;
 	}
 
