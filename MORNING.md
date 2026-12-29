@@ -1,188 +1,165 @@
-# Polaris — final report
+# Polaris — overnight list final report (Round 6)
 
-_Last updated: 2026-12-29 (Round 4). Everything is committed and pushed to `origin/main`
-(HEAD `9271480`). Built and tested under `/home/artix/Projects/atlas-wm` per `PLAN.md`
-and `AGENTS.md`; per-step details and earlier rounds are in `PROGRESS.md`._
+_Last updated: 2026-12-30. All nine items in the overnight list are implemented, tested
+and committed; Polaris is pushed to `origin/main` and ATeX to `origin/main`. Details
+and older rounds are in `PROGRESS.md`; measurements in `docs/benchmarks.md`._
 
-## Current state (short)
+## Summary
 
-- **All planned phases A–H are implemented, unit-tested, headless-verified and pushed.**
-  This tree also carries the later real-use fixes: modal display confirm overlay, Settings
-  numeric clicks and 45 px bar, drag/resize from tiled/maximized with Super drag, cursor
-  restore, Super tap vs hold, coalesced/optimistic brightness OSD, Settings
-  Personalization page with pointer/touchpad controls, glass strength, window
-  transparency, client-side decoration support (no duplicate browser headers), and
-  **KDE-style per-window rules** (`window_rules`).
-- `make -j1` builds clean (no warnings) and `make -j1 test` passes (ALL TESTS PASSED).
-- **The installed system binaries are older than this tree.** All fixes/features above
-  take effect only after reinstalling — command below.
+- **Items 1–9: DONE.** None of the step 9 extras had to be dropped: with every extra
+  closed the compositor has **0 KB idle RAM delta and 0 idle CPU**; overlays free their
+  memory on close.
+- **Polaris:** `make -j1` builds clean, `make -j1 test` prints **ALL TESTS PASSED**;
+  headless functional suite for the extras passes **35/35**.
+- **AteX:** item 8 committed at `b06a27c`; working tree clean.
+- **Installed system binaries are older than this tree** — reinstall (commands below)
+  before judging anything in a real session.
 
-## What changed since the last report (HEAD `33584b5` → `9271480`)
+### Commit map
 
-- **Stall logging, coalesced state updates, cursor restore** (`106a88d`) — reduced
-  event-loop stalls, coalesced notification/state writes, cursor restored on focus/app
-  changes.
-- **Drag/resize from tiled/maximized, edge zones, Super drag** (`e7f666e`) — move or
-  resize any normal window with modifier+drag, including tiled/maximized ones.
-- **Display confirm overlay, Settings numeric clicks, 45 px bar** (`33883ba`) —
-  centred modal Keep/Revert card at constant physical size; clicking the left/right half
-  of Settings numeric cells decrements/increments; default taskbar height 45.
-- **Super tap vs hold** (`9593b61`) — Super opens the launcher only on a quick
-  tap; holding Super for shortcuts never opens it.
-- **Brightness OSD** (`d6b5456`) — optimistic target with serialized, coalesced
-  logind writes so rapid brightness presses no longer leave the OSD stuck.
-- **Personalization + pointer/touchpad + glass/transparency** (`06f1722`) —
-  Appearance renamed Personalization (alias Appearance) with `glass_strength` and
-  `window_transparency`; Input adds pointer speed, acceleration, scroll factor,
-  touchpad tap-and-drag and disable-while-typing; all live via `set-config`.
-- **Client-side decorations** (`336da0e`) — honour explicit CLIENT_SIDE
-  `xdg-decoration` requests so browsers with their own header are not wrapped in a
-  second Polaris titlebar; server-side/undecorated clients keep the Polaris titlebar.
-- **Window rules** (`9271480`) — new `window_rules` key (one line, `;`-separated
-  rules, comma clauses). Match `app_id`, `title` or `role` (case-insensitive `*`/`?`
-  globs); actions `float`, `tile`, `maximize`, `no-titlebar`, `opacity=10..100`,
-  `workspace=1..9` and initial geometry `x`/`y` (work-area relative), `w`/`h`.
-  Later matching rules override earlier ones. Placement runs on window open;
-  `no-titlebar` and `opacity` refresh open windows on config reload. New
-  Settings page **Window rules** (alias `Rules`) edits the line. The compositor also
-  now arranges the target workspace on switch so windows placed on another workspace get
-  tile geometry.
+| Item | Commit | What |
+| --- | --- | --- |
+| 1 | `5598fd0` | Multi-scale screenshots and scale/clamp of special windows; launcher clamped to work area |
+| 2 | `610e533` | RAM/CPU/wakeup stress measurements; captured tool children die with parent (no more orphan `bluetoothctl`) |
+| 3 | `58f8cd8` | Scene nodes for xdg popups so app context menus are visible |
+| 4 | `15024b8` | Whole-WM security/bug audit, `SECURITY.md`, private runtime dirs, atomic image writes, IPC peer checks, image limits |
+| 5 | `e8f0526` | Taskbar edit mode (edge/float/height/reset/save), flexible spacers, drag-reorder |
+| 6 | `d2f121d` | 22 official Fluent UI System Icons (MIT) for bar, panel, desktop, settings |
+| 7 | `cc4e098` | Settings: Tiled windows page, Personalization controls, app pickers, numeric rows, keybinds, window rules |
+| 8 | ATeX `b06a27c` | Rubber-band selection, chooser image previews, Enter-always Save/Open, Trash/Delete permanently |
+| 9 | `0e9575c` (docs `7c3152f`) | On-demand extras + toggles + measurements |
 
-## Install command (not run — needs sudo)
+## How to test each item
 
-The binaries currently in `/usr/local/bin` and the session entry are from an earlier
-build. To install this verified tree (keeps the existing `/usr/share/wayland-sessions`
-location; Settings entry goes to `/usr/local/share/applications`):
+Run these inside a **fresh Polaris session** (after reinstalling) or in an isolated
+headless/nested test session; never against the live Mango session.
+
+1. **Multi-scale screenshots** — set `ui_scale = 0.75`, `1.0`, `1.5` (Settings → Display
+   or `polaris-ctl set-config ui_scale 1.5`) and open the launcher, start menu, quick
+   settings, calendar, Settings, clipboard window, wallpaper picker; everything should
+   scale, stay centred and fit inside the work area. Test with Nova/Orbit/Custom layouts.
+2. **RAM/CPU/wakeups + orphan fix** — open and close the quick-settings panel ~20 times in
+   a row, then check `pgrep -fa bluetoothctl` (no pile of orphans), and watch
+   `polaris`/`polaris-bar` RSS in `htop` for growth. Stress table is in
+   `docs/benchmarks.md` (Round 6 step 2).
+3. **xdg popups** — right-click inside GTK/Qt apps (browser page, text editor, Settings
+   list): their own context menus should appear at the pointer and stay above windows.
+4. **Security/bug audit** — read `SECURITY.md`; `make test` covers private runtime dir,
+   atomic PNG writes/symlink safety and PNG dimension guards. Runtime dir / IPC socket
+   must be `0700`/`0600`; a symlinked runtime dir is refused.
+5. **Taskbar edit + spacers** — right-click the taskbar → **Edit Taskbar**: cycle Edge,
+   toggle Float/Flat, H−/H+, add a Spacer chip, drag chips across zones, Reset, Save.
+   Check all four bar edges and that the layout persists after Save.
+6. **Icons** — after install, the Settings search box shows the Fluent magnifier,
+   quick-settings cards show Wi-Fi/Bluetooth/Power icons, the bar shows volume/Wi-Fi/
+   battery/settings Fluent glyphs while real app icons still come from your icon theme
+   (licence in `assets/icons/fluent/LICENSE`).
+7. **Settings** — open `polaris-settings`: **Tiled windows** page (layout, master size,
+   gaps, borders, placement), **Windows** (focus new windows, focus stealing), 
+   **Personalization** (icon/cursor theme, cursor size, accent colour, menu radius,
+   opacity), numeric rows with `[-] value [+]` and footer presets, **Apps** default
+   browser/file manager/editor pickers with icons, **Keybinds** capture, **Window rules**
+   editor (also reachable by `polaris-settings --section Keybinds` / `Window rules`).
+8. **AteX UI** — in `atex-ui`'s main file view drag a rubber band over several files,
+   press Delete (goes to Trash), then right-click → **Delete permanently…** and confirm
+   the prompt. In the file picker / Save As dialog drag-select files, select an image to
+   see its preview, click elsewhere in the dialog and press Enter — Save/Open still
+   triggers for the current selection.
+9. **Extras** — open **Settings → Extras** (eight switches, all on by default) or use
+   `polaris-ctl set-config <key> on|off`:
+   - `alt_tab_previews`: hold Super (or Alt when nested) and press Tab — preview cards
+     with thumbnails/titles; Tab/Shift+Tab steps, Enter/click/release commits, Esc
+     cancels. Off = plain focus cycle.
+   - `workspace_overview`: `Super+O` — 3×3 workspace grid; arrows+Enter or click a tile
+     switches, Esc or `Super+O` closes.
+   - `snap_layout_picker`: `Super+P` — Columns/Rows/Quadrants cards; click a zone snaps
+     the focused window, Esc cancels.
+   - `hot_corners`: push the pointer into the top-left corner (overview) or top-right
+     corner (launcher); move ~56 px away to re-arm.
+   - `touchpad_gestures`: 3-finger horizontal swipe switches workspace; 3-finger swipe
+     up opens the overview (real touchpad needed — see UNVERIFIED).
+   - `session_restore`: open a couple of windows, exit Polaris gracefully
+     (`Super+Shift+E` or `polaris-ctl power logout --yes` after confirmation), start
+     Polaris again — the apps reopen in the same workspaces/geometry. Off = no save or
+     restore. Saved file: `~/.local/state/polaris/session`.
+   - `workspace_switcher`: nine dots centred in the bar; click any dot to switch. Off
+     hides the dots and clicks there do nothing.
+   - `launcher_calculator`: open the launcher (`Super+D`), type `12*(3+4)` — a
+     `= 84` strip appears; Enter copies `84` to the clipboard and closes the launcher.
+   - IPC helpers for testing: `polaris-ctl extras status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close`.
+   - Toggle each switch off and confirm the corresponding shortcut/gesture/widget does
+     nothing and everything else keeps working.
+
+## Measurements (headless GLES2, isolated HOME/XDG, 2026-12-30)
+
+Full table in `docs/benchmarks.md` (Round 6 step 9). Summary:
+
+- **Idle, all extras off vs each individually on vs all on:** compositor PSS 35 452 kB,
+  RSS 79 472 kB, **0 CPU ticks over 2 s** in every state — every extra costs nothing
+  while closed/unused.
+- **Overlays (with two foot windows, baseline PSS 37 265 kB):** open deltas Alt+Tab
+  +11 556 kB, overview +8 104 kB, snap picker +8 124 kB; after close PSS is within
+  +759…+919 kB of baseline (one-time GL/cairo cache warm-up) and stays flat after 5
+  repeated overview open/close cycles (+5 kB). `extras_close` frees the screenshot and
+  overlay buffer and calls `malloc_trim(0)` so pages go back to the OS.
+- **Bar:** `polaris-bar` PSS 9 227 kB with switcher on / 9 205 kB off, 0 CPU ticks/2 s.
+  **Launcher:** 6 128 kB with calculator off / 6 107 kB on, 0 CPU ticks/2 s; the launcher
+  process exits when closed (memory fully released).
+- **Decision:** no extra was left out; none raised idle RAM/CPU noticeably or made the
+  compositor less smooth in headless tests.
+
+## Install commands (not run — need sudo)
+
+**Polaris** (keeps the existing `/usr/share/wayland-sessions` location; icons, licence
+and Settings entry install under `/usr/local`):
 
 ```sh
 cd ~/Projects/atlas-wm
-make -j1 && sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions
+make -j1 && make -j1 test
+sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions
 ```
 
-After installing, start a new Polaris session (or log out and pick **Polaris** at the
-display manager) to pick up this build.
+Then log out and pick **Polaris** at the display manager (or start a new session).
 
-## Verified on this tree (headless, isolated temp HOME/XDG)
+**AteX** (headless CLI + GTK3 UI, desktop entry and icon; needs GTK3 dev packages
+already present on this machine):
 
-- `make -j1` clean; `make -j1 test` ALL TESTS PASSED (config tests now cover
-  window-rule defaults/apply/format/newline rejection/glob/parser/clamps/capacity/matcher/
-  file round-trip).
-- **Window rules** (`/tmp/opencode/ruletest/run.sh`, custom Wayland client, 23/23
-  checks): float geometry with 24 px titlebar, `no-titlebar`, later-rule override,
-  title glob match, maximize, default/`tile` tiling and split widths (694/568), `tile`
-  ignored when workspace tiling is off, `workspace=2` placement + switch geometry,
-  opacity 50 blend verified numerically against expected blend and live reload to 100,
-  open-window reload adding `no-titlebar` + opacity 40, invalid rules logged
-  warnings without crashing. Settings `--section Rules` opened and rendered
-  headlessly; `--print` showed updated values after `set-config`.
-- **Glass visibility** (`/tmp/opencode/glassvis/run.sh`): taskbar glass on vs off mean
-  abs diff 24.33 (max 101, 66.3% pixels changed); taskbar menu isolated bbox mean diff
-  18.08 (max 36, 97.3% changed) and tint follows the wallpaper colour. No tuning needed.
-- **CSD** (`/tmp/opencode/csdtest/run.sh`, re-run after window rules): CLIENT_SIDE
-  configured mode 1 with full 320×200 window (no title offset); SERVER_SIDE mode 2 and
-  no-decoration client kept the 24 px titlebar (320×176).
-- **Personalization/Input/glass/transparency**, **Super tap/hold**, **OSD brightness**,
-  **Settings numeric clicks**, **confirm overlay**, **cursor restore**: each verified with
-  its headless harness under `/tmp/opencode/` (details in `PROGRESS.md`) and re-checked
-  where touched; Super tap/hold and CSD re-run clean after the latest changes.
-- Earlier Round 2/3 suites (M1–M9, clock, settings, services, wallpaper, look, nested,
-  isolation, mesh, notification settings, taskbar styles) remain in `PROGRESS.md`.
+```sh
+cd ~/Projects/atex
+make -j1 && make ui && make test
+sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + icon
+# or only the desktop UI: sudo make install-ui PREFIX=/usr/local
+```
 
-## Measured numbers (headless pixman 1280×720, isolated HOME/XDG)
+## Not done / UNVERIFIED (need your real session)
 
-Prior baseline (still representative; numbers fluctuate with host load):
-
-| Metric | Before (early tree) | After (Round 3) |
-| --- | --- | --- |
-| IPC socket ready | 273.8 ms | 24.7 ms |
-| Output ready | 414.7 ms | 157.6 ms |
-| Bar first frame mapped | 1315.1 ms | 326.4–252.9 ms |
-| Launcher visible (steady) | — | median ~79 ms (75–118 ms) |
-| PSS with launcher+desktop | 28.0 MB | 32.9 MB |
-| Idle CPU (12 s) | 0.033% | 0.250% (noisy host) |
-| Open/close cycles | — | 60 cycles 4.9 s, rc 0 |
-
-Window rules add one parse on init/reload (<= 32 rules, negligible) and no per-frame work.
-Real GPU/GLES2 performance was not measured.
-
-## UNVERIFIED (not exercised here — need your real session)
-
-- Real display-manager/TTY login and real Polaris session with the **newly installed**
-  binaries; real DRM/GPU behaviour and HD 3000 smoothness/stutter.
-- Real hardware keyboard/pointer/touchpad feel: pointer speed/acceleration, natural
-  scroll, scroll factor, tap-to-click/tap-drag/disable-while-typing, drag/resize from
-  tiled/maximized, titlebar drag/resize feel, Super tap comfort and hold behaviour.
-- Real cursor behaviour: cursor ghost after closing an app, DRM cursor plane, cursor
-  restoration on focus/app changes.
-- Real brightness/volume OSD with rapid presses (tests block real brightness writes);
-  lid switch, VT switching, multi-output.
-- Display scale prompt (Keep/Revert countdown) feel on the real desktop.
-- Visual look/smoothness of glass strength, window transparency, and the single-header
-  browser window with your actual browser(s) (Wayland vs XWayland).
-- Window rules with real apps: app_id/title matching (and X11 `role` via Xwayland),
-  per-window opacity/no-titlebar look, live reload on the real desktop.
-- Installed `polaris-settings.desktop` in the live launcher/desktop menus; nested Polaris
-  inside the live Mango session; mesh with real neighbour apps; real D-Bus urgency
-  values; real reboot/poweroff dispatch (suspend was verified once earlier).
+- **Real touchpad 3-finger gestures** — not exercised; the virtual pointer cannot
+  generate touchpad swipe events. The swipe begin/update/end handlers were reviewed and
+  compile clean, but the gesture feel is UNVERIFIED.
+- **Real GPU/DRM visuals and smoothness** of Alt+Tab previews, overview, snap picker,
+  hot corners, cursor/overlay feel, and multi-scale scaling on the actual display.
+- **Real-session session restore** (login → exit → reopen on the actual desktop and
+  display manager), and real apps' transient/settings window exclusion.
+- **Real AteX GTK desktop feel** (rubber-band selection, previews, confirmation dialog
+  layout, focus after clicking elsewhere) — verified headlessly/build-tested only.
+- **Real hardware keyboard/pointer/touchpad feel**, display-manager/TTY login with the
+  newly installed binaries, real brightness/volume OSD, real multi-output, real reboot/
+  poweroff dispatch, real D-Bus urgency, and real GTK/Qt popup grabs on DRM.
+- The live Mango session, real system volume/brightness/network/Bluetooth and real user
+  files were not touched.
 
 ## Good to know
 
-- **Live blur behind windows:** implemented on SceneFX 0.5 and merged to `main`. The
-  compositor blurs the live backdrop on the GPU for Polaris chrome and translucent app
-  windows (rounded frame including title bar), and the shared CPU-blurred wallpaper cache
-  is not generated or published while GPU glass is active. The compositor requires
-  EGL/GLES2 (no pixman renderer fallback). Matched nested real-i915 drag on the HD 3000
-  passed smoothness (~61 fps, p95 gap 17.9–18.1 ms, no gaps >25 ms, within ~1 CPU point of
-  Mango blur-on); real DRM/login remains unverified.
-- Tab/Super and nested/headless launch commands and escape hatch are in the README/user
-  guide; nested defaults to the Alt modifier and `/tmp/polaris-nested-$(id -u)`.
-- `~/Projects/AGENTS.md` and `~/Projects/REPOS.md` were left untouched; Polaris still
-  needs adding to `REPOS.md` (and optionally notes in `~/artix/AGENTS.md`).
-- The old `/tmp/opencode/core.polaris` coredump is still on disk and can be deleted.
-- Key commits: `106a88d` → `e7f666e` → `33883ba` → `9593b61` → `d6b5456` →
-  `06f1722` → `336da0e` → `9d3d540` → `f6bbcd9` → `9271480`. All pushed to
-  `origin main`.
-
-## Questions for you
-
-1. Want me to add Polaris to `~/Projects/REPOS.md` / `~/artix/AGENTS.md` (needs your OK to
-   edit them)?
-2. Should the headless/integration scripts under `/tmp/opencode` be copied into the
-   repo (e.g. `tests/integration/`) so they survive a reboot?
-3. Is IPC sufficient for window-list/screenshot, or do you want `wlr-protocols` XMLs
-   provided for foreign-toplevel-management + screencopy?
-4. Anything you want adjusted after trying the reinstalled session (window rules feel,
-   glass strength/transparency, touchpad feel, Super hold/tap, cursor, OSD)?
-## Round 4 — GPU glass (merged to `main`)
-
-SceneFX 0.5 GPU blur, rounded corners and shadows behind Polaris chrome and translucent
-app windows (full rounded frame including title bar; shell glass clients keep alpha
-masks) are merged to `main`. The CPU-blurred wallpaper cache is not published while GPU
-glass is on; the SceneFX mask-detach and second-confirm crashes are fixed; a `dladdr`
-symbol-binding guard rejects a mismatched SceneFX/wlroots binding at startup; open
-menus/cards redraw on live `glass` toggles. Verification: `make -j1` clean with
-`-Werror`, `make -j1 test` ALL TESTS PASSED, headless dark+light lifecycle PASS,
-`scripts/test-isolation.sh` PASS (Xwayland `kill -9`/lazy respawn, BloomX process-group
-`SIGKILL`/`SIGHUP`), and a matched nested real-i915 drag benchmark passed smoothness
-(Polaris blur-on ~61 fps, p95 gap 17.89–18.12 ms, max 20.71–22.58 ms, zero gaps >25 ms,
-drag CPU 6.4–7.3% vs Mango blur-on 5.1–6.5%; blur-off controls confirm blur active in
-both). Merged and pushed, not installed system-wide. **Still UNVERIFIED:** real
-DRM/HD 3000 session output, real display-manager/TTY login, long-session memory/desktop
- feel on installed binaries; full ASan/stress not rerun (HDD constraint).
-
-## Round 5 — resume point (2026-12-29, HEAD `f76b0e2`)
-
-- `main` pushed to `origin/main`; remote confirms `f76b0e2` (9 commits past
-  `prototype-gpu-glass`).
-- **Install command (not run — needs sudo):**
-  `cd ~/Projects/atlas-wm && make -j1 && sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions`
-  (`/usr/local/bin/polaris*` is still the stale pre-SceneFX build).
-- **Done in Round 5:** taskbar layouts `Nova` / `Orbit` / `Custom`, free taskbar
-  edit mode, Settings Normal/Advanced + search, window/desktop/bar/notification/OSD
-  options, per-output bars, auto-hide, bar depth/hover polish, `drag_pin` hover fix.
-- **Still unverified:** real DRM/HD 3000 session output and desktop feel; real
-  display-manager/TTY login; long-session memory; real multi-monitor/mixed-DPI
-  per-output bars; real notification/OSD appearance feel; blur-drag optimization
-  (baseline only: ~6.0–6.9% drag CPU, ~61 fps, p95 18.25 ms); multi-scale
-  (`ui_scale` 0.75 / 1.0 / 1.5) screenshot review; BloomX-server-kill crash cause
-  still unknown.
+- Extras are all opt-out in **Settings → Extras** and `~/.config/polaris/config`
+  (`alt_tab_previews`, `snap_layout_picker`, `workspace_overview`,
+  `workspace_switcher`, `hot_corners`, `touchpad_gestures`, `session_restore`,
+  `launcher_calculator`; all default `on`).
+- New keybind actions `overview` (default `o`) and `snap-picker` (default `p`) can be
+  changed under `keybinds` or in Settings → Keybinds.
+- The bar's default arrangement now centres the workspace switcher:
+  `left:start,showdesk,apps;center:workspaces;right:tray,notifications,mesh,clock`.
+  Existing configs with an explicit `bar_arrangement` are untouched; add `workspaces`
+  to a zone to enable the dots, or turn `workspace_switcher` off.
+- Docs updated: `README.md`, `docs/keybinds.md`, `docs/user-guide.md`,
+  `docs/architecture.md`, `docs/benchmarks.md`; earlier security notes in `SECURITY.md`.
+- Test harnesses live under `/tmp/opencode/r5/` (temporary; not part of the repo).

@@ -2070,3 +2070,60 @@
     Normal mode, Personalization new rows and the Apps picker overlay.
   - **UNVERIFIED:** live real-GPU feel of new tiling layouts, focus-stealing edge cases, actual
     cursor/icon theme appearance, and numeric custom text-entry via a real keyboard.
+
+- **Round 6 (2026-12-30 overnight list) — step 8 DONE: ATeX rubber-band selection, chooser previews and safe deletion** (`b06a27c` in `~/Projects/atex`):
+  - Main file view (`src/ui/fileview.c`): drag rubber-band selection, multi-select with
+    Shift/Ctrl, Delete moves selected files to Trash, and right-click > Delete permanently
+    asks for confirmation before deleting.
+  - File chooser and Save As (`src/ui/chooser.c`): drag rubber-band selection, image
+    previews for image files, and Enter always triggers Save/Open even after clicking
+    elsewhere in the dialog.
+  - Docs updated (`docs/KEYBINDINGS.md`, `docs/PICKER.md`, `docs/UI.md`,
+    `docs/CONFIGURATION.md`); ATeX working tree clean at `b06a27c`.
+  - **UNVERIFIED:** real GTK desktop visual feel (headless environment only; the ATeX item
+    was built and tested before its commit).
+
+- **Round 6 (2026-12-30 overnight list) — step 9 DONE: optional extras, on-demand and individually switchable** (`0e9575c`, docs `7c3152f`):
+  - New `src/compositor/extras.{c,h}` module (embedded `struct polaris_extras` in
+    `polaris_server`) plus eight boolean config keys (all default `on`,
+    validated/formatted/tested): `alt_tab_previews`, `snap_layout_picker`,
+    `workspace_overview`, `workspace_switcher`, `hot_corners`, `touchpad_gestures`,
+    `session_restore`, `launcher_calculator`.
+  - Alt+Tab previews: workspace screenshot + wrapped window preview cards with thumbnails
+    and titles; Tab/Shift+Tab steps, Enter/click/modifier release commits, Esc cancels.
+    Snap picker (`Super+P` or action `snap-picker`): Columns/Rows/Quadrants cards, click
+    snaps the focused window via `wm_toplevel_snap`. Overview (`Super+O` or action
+    `overview`, top-left hot corner, 3-finger swipe up): 3×3 workspace grid with window
+    rectangles, arrows+Enter or click switches, Esc closes. Hot corners: top-left overview,
+    top-right launcher, latched until the pointer moves >56 px away. 3-finger horizontal
+    swipe switches workspace. Session restore writes eligible windows atomically to
+    `$XDG_STATE_HOME/polaris/session` and reopens them on next start; `extras_fini` seals
+    the session before client teardown so unmap hooks cannot overwrite it with an empty file.
+  - Bar workspace switcher: `workspaces` arrangement token (9 dots, centered in the new
+    default `bar_arrangement` `left:start,showdesk,apps;center:workspaces;right:tray,notifications,mesh,clock`),
+    click switches workspace, hidden and inert when `workspace_switcher = off`.
+  - Launcher calculator: `+ - * / % ^ ( )` parser with `= result` strip; Enter copies the
+    result to the clipboard and closes the launcher; off = Enter does normal launcher
+    behaviour.
+  - Settings → Extras page with all eight toggles; Keybinds page adds overview/snap-picker
+    rows; IPC `extras [status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close]`.
+  - Resource design and measurements (headless GLES2, isolated HOME/XDG; see
+    `docs/benchmarks.md`): with all extras closed the compositor PSS/RSS is identical with
+    all off, each individually on, and all on (35 452 kB PSS / 79 472 kB RSS, 0 CPU ticks
+    over 2 s). Overlay buffers/screenshot are allocated only while open; Alt+Tab open
+    +11.6 MB, overview/snap +8.1 MB, and after close PSS returns within ~0.9 MB of baseline
+    (one-time cache warm-up) flat over 5 cycles after adding `malloc_trim(0)` in
+    `extras_close`. Bar switcher on/off 9 227/9 205 kB PSS, 0 CPU ticks; launcher calculator
+    off/on 6 128/6 107 kB PSS, 0 CPU ticks, launcher process exits on close. No extra was
+    dropped.
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED; isolated headless
+    functional suite `/tmp/opencode/r5/ex9d.sh` 35/35 PASS (Alt+Tab open/step/cancel/commit/
+    toggle, overview keybind+click+toggle, snap picker+geometry+toggle, hot corners+toggle,
+    calculator copy 84+toggle, Settings Extras page, session save survives graceful exit,
+    restore reopens 2 foot windows, `session_restore = off` disables, no log errors);
+    bar dots clicked for all nine workspaces and hidden when off; screenshots reviewed
+    (preview cards, overview grid, snap picker, Settings Extras page, calculator `= 84`).
+  - **UNVERIFIED:** real touchpad 3-finger swipe gestures (cannot be injected with a virtual
+    pointer; code path reviewed only), real-GPU overlay smoothness/hot-corner/cursor feel,
+    and real DRM session restore on the actual desktop (headless isolated tests only; the
+    live Mango session was never touched).
