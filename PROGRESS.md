@@ -1526,3 +1526,52 @@
     0.70; two down -> 60\% / 0.60; OSD hid at 1.5 s. No compositor errors logged.
     **UNVERIFIED on real hardware:** actual logind backlight smoothness/OSD feel on the
     i3-2370M laptop panel, and whether the user's +20-30\% key sequence now advances.
+
+- **Settings Personalization + pointer/touchpad controls, glass strength and window
+  transparency (2026-12-29, verified headless)**:
+  - `src/common/config.h/.c`: new live keys `pointer_speed` (-1.0..1.0, default 0.00),
+    `pointer_accel` (`adaptive|flat`, default adaptive), `scroll_factor` (0.25..2.0,
+    default 1.00), `touchpad_tap_drag` (default on), `touchpad_dwt` (default on),
+    `glass_strength` (0..100, default 50) and `window_transparency` (0..80, default 0),
+    with validation/clamping and `pconfig_format_value` support.
+  - `src/compositor/input.c`: per-device libinput setup in `apply_pointer_dev` detects
+    touchpads via tap finger count (>0) and configures tap-to-click, tap-and-drag,
+    disable-while-typing (when available) and touchpad natural scroll, while mice get
+    `mouse_natural_scroll` through libinput; both apply `pointer_speed` and the
+    adaptive/flat acceleration profile when the device advertises support.
+    `cursor_axis` scales deltas by `scroll_factor` (dropping discrete steps for
+    non-unit factors) and only flips axis events for non-libinput virtual pointers, so
+    libinput natural scroll is not double-inverted.
+  - `src/common/glass.h/.c`: added `pglass_tint_alpha(base, strength)` (0 -> opaque
+    1.0, 50 -> base unchanged, 100 -> half base alpha, clamped) and wired it into every
+    `pglass_fill` call site: context menu, notifications, OSD, confirm overlay, bar
+    (modern + classic dark/light), launcher, clock, panel and wallpaper picker.
+  - `src/compositor/wm.c` + `server.h/.c`: `scene_node_set_opacity` walks a toplevel's
+    frame tree (title bar buffer, client surface buffer and subtree children) and sets
+    `wlr_scene_buffer_set_opacity` on each buffer; `wm_toplevel_apply_opacity` uses
+    `1 - window_transparency/100` for ordinary windows and keeps override-redirect and
+    reserved shell/desktop/settings/picker/clip surfaces opaque. It is applied on map,
+    commit, X11 surface attach and via `wm_apply_window_transparency` from
+    `server_reload`.
+  - `src/settings/main.c`: Appearance page is now **Personalization** (alias
+    "Appearance" for `--section`; sidebar, help and subtitle updated). Personalization
+    has `Glass effects`, `Glass strength` (step 5), `Window transparency` (step 5) and
+    `Animations`; Input adds `Pointer speed` (step 0.1), `Pointer acceleration`
+    (adaptive/flat), `Scroll factor` (step 0.05), `Touchpad tap and drag` and
+    `Touchpad disable while typing` alongside mouse/touchpad natural scroll and
+    tap-to-click.
+  - Tests/measurements: `make -j1 test` ALL TESTS PASSED (new defaults, clamping,
+    formatting and `pglass_tint_alpha` unit checks). Headless `/tmp/opencode/persotest/run.sh`
+    against a fresh temp HOME/XDG and virtual pointer/keyboard: `--section Appearance`
+    opened Personalization and keyboard Down x8/Right moved `glass_strength` 50 -> 55,
+    Down/Right moved `window_transparency` 0 -> 5, Up/Left x2 returned `glass_strength`
+    to 45; Input click right half of Pointer speed -> `pointer_speed 0.10`, click left
+    half -> 0.00, keyboard Right -> 0.10, then accel `flat`, mouse natural `on`, scroll
+    factor `1.05`, touchpad natural `on`, tap-to-click/tap-drag/dwt `off`. `polaris-ctl
+    set-config` for `glass_strength 80`, `window_transparency 25` and `scroll_factor
+    1.50` returned rc 0, persisted to config, reloaded the compositor, and
+    `polaris-settings --print` plus reopening `--section Personalization` remained
+    healthy; no compositor or Settings errors logged. **UNVERIFIED on real hardware:**
+    actual touchpad/pointer feel (speed, flat/adaptive, tap-drag, disable-while-typing),
+    glass strength appearance, and whether window transparency looks right and stays
+    smooth on the HD 3000 (per-buffer scene opacity, no backdrop blur in window content).

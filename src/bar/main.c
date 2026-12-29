@@ -1248,7 +1248,7 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 	cairo_clip(cr);
 	if (glass_on)
 		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, 0.68, true);
+			st->theme.bg, pglass_tint_alpha(0.68, st->config.glass_strength), true);
 	else {
 		pui_rgba(cr, st->theme.bg);
 		cairo_paint(cr);
@@ -1949,7 +1949,7 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 	cairo_clip(cr);
 	if (glass_on)
 		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, tint_alpha, true);
+			st->theme.bg, pglass_tint_alpha(tint_alpha, st->config.glass_strength), true);
 	else {
 		pui_rgba(cr, st->theme.bg);
 		cairo_paint(cr);

@@ -1130,7 +1130,7 @@ static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, 
 	cairo_clip(cr);
 	if (st->config.glass && st->glass.have_rect) {
 		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, 0.74, st->glass.g.ok);
+			st->theme.bg, pglass_tint_alpha(0.74, st->config.glass_strength), st->glass.g.ok);
 	} else {
 		pui_rgba(cr, st->theme.bg);
 		cairo_paint(cr);

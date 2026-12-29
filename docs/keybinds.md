@@ -127,13 +127,20 @@ scheduled outside the `polaris-clock` process.
 | `wallpaper` | (empty) | background image path, or `default` for the built-in image (empty = Mira active wallpaper, then built-in) |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
 | `glass` | `on` | blurred-wallpaper glass; `off` = flat opaque tint |
+| `glass_strength` | `50` | glass tint strength 0–100: 0 opaque, 50 classic, 100 half the base tint alpha |
+| `window_transparency` | `0` | percent opacity removed from normal app windows (0–80) |
 | `animations` | `on` | short menu/notification/OSD animations |
 | `pinned` | `polaris-settings.desktop` on first run | comma-separated desktop ids pinned to the bar |
 | `autostart` | (empty) | comma-separated desktop ids or commands started at login |
 | `output_scale` | `1.0` | output scale factor (separate from `ui_scale`) |
+| `pointer_speed` | `0.00` | libinput pointer speed −1.0–1.0 |
+| `pointer_accel` | `adaptive` | `adaptive` or `flat` libinput acceleration profile |
 | `mouse_natural_scroll` | `off` | invert mouse wheel |
+| `scroll_factor` | `1.00` | scroll delta multiplier 0.25–2.0 |
 | `touchpad_natural_scroll` | `off` | invert touchpad scroll |
 | `touchpad_tap_to_click` | `on` | touchpad tap-to-click |
+| `touchpad_tap_drag` | `on` | touchpad tap-and-drag |
+| `touchpad_dwt` | `on` | disable touchpad while typing (when supported) |
 | `keyboard_layout` | `us` | xkb layout or comma-separated list (`us,de`), up to 4 layouts; spaces/case normalized |
 | `keyboard_repeat_rate` | `25` | key repeat rate (Hz) |
 | `keyboard_repeat_delay` | `600` | key repeat delay (ms) |
@@ -191,6 +198,10 @@ layout:
   and save the keys. `state.json` adds `night_light`, `night_light_active`,
   `night_light_temp`, `night_light_from` and `night_light_to`.
 
-Mouse and touchpad keys (`mouse_natural_scroll`, `touchpad_natural_scroll`,
-`touchpad_tap_to_click`) and keyboard repeat keys are applied live on reload and via
-`set-config` to existing libinput devices, and stored for devices connected later.
+Mouse and touchpad keys (`pointer_speed`, `pointer_accel`, `mouse_natural_scroll`,
+`scroll_factor`, `touchpad_natural_scroll`, `touchpad_tap_to_click`,
+`touchpad_tap_drag`, `touchpad_dwt`) and keyboard repeat keys are applied live on reload
+and via `set-config` to existing libinput devices, and stored for devices connected later.
+Glass strength and window transparency are also live: `glass_strength` scales the tint
+alpha of the shared glass helper (`pglass_tint_alpha`), and `window_transparency`
+updates scene opacity on every mapped toplevel.

@@ -34,8 +34,13 @@ struct pconfig {
 	char keybinds[512];          /* optional action=key;... overrides */
 	double output_scale;
 	bool mouse_natural_scroll;
+	double pointer_speed;        /* -1.0..1.0, 0 = device default */
+	char pointer_accel[16];      /* adaptive | flat */
+	double scroll_factor;        /* 0.25..2.0, 1.0 = unscaled */
 	bool touchpad_natural_scroll;
 	bool touchpad_tap_to_click;
+	bool touchpad_tap_drag;
+	bool touchpad_dwt;           /* disable touchpad while typing */
 	char keyboard_layout[128];
 	int keyboard_repeat_rate;
 	int keyboard_repeat_delay;
@@ -48,8 +53,11 @@ struct pconfig {
 	char notifications_position[16];    /* top-right | top-left | bottom-right | bottom-left */
 	char notifications_style[16];       /* card | compact */
 	char notifications_urgency[16];     /* all | normal | critical */
-	/* Look: blurred-wallpaper glass cards and short UI animations (both on by default). */
+	/* Look: blurred-wallpaper glass cards, glass tint strength (0 opaque..100 clear,
+	 * 50 = the classic tint), window content opacity and short UI animations. */
 	bool glass;
+	int glass_strength;
+	int window_transparency;     /* 0..80 percent transparent */
 	bool animations;
 	/* Night light: warm colour overlay, optional and off by default. */
 	char night_light[8];         /* off | on | auto */

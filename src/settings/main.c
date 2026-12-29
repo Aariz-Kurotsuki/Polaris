@@ -61,6 +61,7 @@ static const char *const enum_xwayland[] = { "auto", "off" };
 static const char *const enum_lid[] = { "ignore", "suspend", "lock" };
 static const char *const enum_night[] = { "off", "on", "auto" };
 static const char *const enum_theme[] = { "white", "black", "system" };
+static const char *const enum_accel[] = { "adaptive", "flat" };
 static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
 static const char *const enum_notif_pos[] = { "top-right", "top-left", "bottom-right", "bottom-left" };
 static const char *const enum_notif_style[] = { "card", "compact" };
@@ -87,6 +88,8 @@ static const struct srow rows_appearance[] = {
 	{ "Choose wallpaper...", "wallpaper-picker", K_IPC, 0, 0, 0, NULL, 0 },
 	{ "Wallpaper fit", "wallpaper_fit", K_ENUM, 0, 0, 1, enum_fit, 5 },
 	{ "Glass effects", "glass", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Glass strength", "glass_strength", K_INT, 0, 100, 5, NULL, 0 },
+	{ "Window transparency", "window_transparency", K_INT, 0, 80, 5, NULL, 0 },
 	{ "Animations", "animations", K_BOOL, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_display[] = {
@@ -95,9 +98,14 @@ static const struct srow rows_display[] = {
 	{ "Modifier key", "modifier", K_ENUM, 0, 0, 1, enum_modifier, 3 },
 };
 static const struct srow rows_input[] = {
+	{ "Pointer speed", "pointer_speed", K_FLOAT, -1.0, 1.0, 0.1, NULL, 0 },
+	{ "Pointer acceleration", "pointer_accel", K_ENUM, 0, 0, 1, enum_accel, 2 },
 	{ "Mouse natural scroll", "mouse_natural_scroll", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Scroll factor", "scroll_factor", K_FLOAT, 0.25, 2.0, 0.05, NULL, 0 },
 	{ "Touchpad natural scroll", "touchpad_natural_scroll", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Touchpad tap to click", "touchpad_tap_to_click", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Touchpad tap and drag", "touchpad_tap_drag", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Touchpad disable while typing", "touchpad_dwt", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Keyboard layout", "keyboard_layout", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Key repeat rate", "keyboard_repeat_rate", K_INT, 1, 100, 1, NULL, 0 },
 	{ "Key repeat delay", "keyboard_repeat_delay", K_INT, 100, 5000, 50, NULL, 0 },
@@ -155,7 +163,8 @@ static const struct srow rows_system[] = {
 static const struct spage pages[PG_COUNT] = {
 	[PG_DESKTOP] = { "Desktop", NULL, "Desktop layout and your own bar and window options",
 		rows_desktop, S_NROWS(rows_desktop) },
-	[PG_APPEARANCE] = { "Appearance", NULL, "Theme, scale, font and wallpaper",
+	[PG_APPEARANCE] = { "Personalization", "Appearance",
+		"Theme, glass, transparency, scale, font and wallpaper",
 		rows_appearance, S_NROWS(rows_appearance) },
 	[PG_DISPLAY] = { "Display", NULL, "Outputs and compatibility",
 		rows_display, S_NROWS(rows_display) },
@@ -2521,8 +2530,8 @@ static const struct pui_callbacks settings_callbacks = {
 
 static void usage(void) {
 	printf("Usage: polaris-settings [options]\n"
-		"  --section NAME   open Desktop|Appearance|Display|Input|Keybinds|Apps|"
-		"Services|Night light|System\n"
+		"  --section NAME   open Desktop|Personalization|Display|Input|Keybinds|Apps|"
+		"Services|Night light|System (Appearance is an alias for Personalization)\n"
 		"  --print          print current config values and exit\n"
 		"  --version        print version\n"
 		"  --help           show this help\n");

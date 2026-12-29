@@ -730,6 +730,8 @@ void server_xwayland_init(struct polaris_server *s);
 void server_xwayland_fini(struct polaris_server *s);
 void wm_toplevel_destroy(struct polaris_toplevel *t);
 void wm_toplevel_map(struct polaris_toplevel *t);
+void wm_toplevel_apply_opacity(struct polaris_toplevel *t);
+void wm_apply_window_transparency(struct polaris_server *s);
 void wm_toplevel_unmap(struct polaris_toplevel *t);
 void wm_toplevel_commit(struct polaris_toplevel *t);
 struct polaris_toplevel *wm_toplevel_at(struct polaris_server *s, double lx, double ly,

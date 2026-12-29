@@ -63,7 +63,7 @@ clients using reserved app_ids:
   wallpaper… or `polaris-ctl wallpaper-picker`; single instance, drawn as a glass card
   with fit chips and a 3-column tile grid; see "Wallpaper and Mira (Phase F)".
 - `polaris-settings`: ordinary floating window (760x560 before `ui_scale`) with a
-  sidebar, a `/` search box and nine pages (Desktop, Appearance, Display, Input,
+  sidebar, a `/` search box and nine pages (Desktop, Personalization (alias Appearance), Display, Input,
   Keybinds, Apps, Services, Night light, System). Desktop draws five layout cards
   (Windows 11, Plasma, macOS-like, Hyprland presets plus a live Custom card); a preset
   click calls `set-config` for `bar_position`, `bar_alignment`, `bar_height`, `gaps` and
@@ -77,7 +77,7 @@ clients using reserved app_ids:
   activations. Theme lookup is config-driven: `ptheme_load_config` resolves the base
   (`theme` = `system|white|black`) then the palette (`palette` = `default`, built-in
   `cobalt`/`bloom`/`ember`/`moss`, or a file in `~/.config/polaris/themes/`). The
-  Appearance page draws its first two rows as custom widgets instead of table rows
+  Personalization page draws its first two rows as custom widgets instead of table rows
   (row_base 2): **theme cards** (White/Black/System miniature-window previews that follow
   the active palette, System split light/dark) and **palette pellets** (up to 10 tiles in
   5 columns, three overlapping dots per tile: bg_alt, fg_dim, accent). Pellets are
@@ -418,8 +418,10 @@ for the look pass.
   wraps it in a cairo ARGB32 surface; any error frees the cache and lets callers fall
   back. `pglass_paint` maps the pattern with origin `(gx, gy)` in layout pixels and
   `local_scale` (cairo units per layout pixel), so compositor buffers drawn in
-  `ui_scale` pixels align with 1:1 client surfaces. `pglass_fill` paints the backdrop and
-  then an alpha-scaled theme tint; with glass off or missing it paints the opaque tint.
+  `ui_scale` pixels align with 1:1 client surfaces. `pglass_tint_alpha(base, strength)` maps the classic base tint alpha by
+  `glass_strength` (0–100): 0 → 1.0 (opaque tint), 50 → base unchanged, 100 → half the
+  base alpha; values are clamped. `pglass_fill` paints the backdrop and then an
+  alpha-scaled theme tint; with glass off or missing it paints the opaque tint.
 - **Compositor look state** (`src/compositor/look.c`): owns the wallpaper scene node and
   publishes/removes the cache on init, `look_reload` (config reload) and
   `server_look_layout` (output resize/layout, called after background updates).
@@ -447,12 +449,26 @@ for the look pass.
   created in `notif_ui_init`, removed in fini, reset on hide); OSD 130 ms fade-in on a
   hidden→visible transition (`osd_fade_cb` timer in `osd_init`/`osd_fini`). All timers
   disable themselves when the animation completes.
-- **Settings**: Appearance page rows `Glass effects` (`glass`, default on) and
-  `Animations` (`animations`, default on) after `Wallpaper path`; both are live config
-  keys (`on`/`off`, also `true`/`false`/`1`/`0`) and written by `set-config`.
+- **Settings**: Personalization (alias Appearance) rows `Glass effects` (`glass`,
+  default on), `Glass strength` (`glass_strength`, K_INT 0–100 step 5, default 50),
+  `Window transparency` (`window_transparency`, K_INT 0–80 step 5, default 0) and
+  `Animations` (`animations`, default on); all are live config keys written by
+  `set-config`. Input has `Pointer speed` (K_FLOAT −1..1 step 0.1), `Pointer
+  acceleration` (K_ENUM adaptive|flat), `Mouse natural scroll`, `Scroll factor`
+  (K_FLOAT 0.25..2.0 step 0.05), `Touchpad natural scroll`, `Touchpad tap to click`,
+  `Touchpad tap and drag` and `Touchpad disable while typing`.
+- **Window transparency**: `scene_node_set_opacity` walks a toplevel's frame scene tree
+  (title bar buffer, client surface buffer and subtree children) and sets
+  `wlr_scene_buffer_set_opacity` on every buffer. `wm_toplevel_apply_opacity` computes
+  `1 - window_transparency/100` for normal windows and 1.0 for override-redirect and
+  reserved shell/desktop/settings/picker/clip surfaces; `wm_apply_window_transparency`
+  reapplies to all toplevels from `server_reload`. It runs on map, commit and X11
+  surface attach when already mapped.
 - **Limits**: glass only blurs the wallpaper cache; there is no server-side backdrop blur
   of arbitrary windows behind a surface, and third-party toplevels are not rounded
-  (the wlroots 0.20 scene API has no corner-radius property). The glass cache is a flat
+  (the wlroots 0.20 scene API has no corner-radius property). `window_transparency`
+  likewise uses per-buffer scene opacity, so translucent windows blend with whatever is
+  behind them without blurring it. The glass cache is a flat
   reduced copy of the wallpaper, not a per-window snapshot. Glass is taken from the same
   decoded image and fit as the wallpaper (see the next section).
 

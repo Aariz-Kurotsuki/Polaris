@@ -497,7 +497,7 @@ static void draw_card(struct panel_state *st, cairo_t *cr, int width, int height
 	cairo_clip(cr);
 	if (glass_on)
 		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, 0.72, true);
+			st->theme.bg, pglass_tint_alpha(0.72, st->config.glass_strength), true);
 	else {
 		pui_rgba(cr, st->theme.bg);
 		cairo_paint(cr);

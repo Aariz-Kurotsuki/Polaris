@@ -257,12 +257,23 @@ static void cursor_axis(struct wl_listener *listener, void *data) {
 		return;
 	if (confirm_active(s))
 		return;
-	/* Scroll events are always forwarded to the focused client. */
-	double delta = ev->delta;
-	if (s->config.mouse_natural_scroll)
+	/* Scroll events are always forwarded to the focused client. Natural scroll
+	 * for real mice/touchpads is applied per device in libinput (apply_pointer_dev);
+	 * non-libinput pointers (virtual test devices) keep the old mouse flip. */
+	double factor = s->config.scroll_factor;
+	if (!(factor >= 0.25))
+		factor = 0.25;
+	if (factor > 2.0)
+		factor = 2.0;
+	double delta = ev->delta * factor;
+	int32_t discrete = ev->delta_discrete;
+	if (factor != 1.0)
+		discrete = 0; /* fractional scaling cannot be expressed in steps */
+	bool libinput = ev->pointer && wlr_input_device_is_libinput(&ev->pointer->base);
+	if (!libinput && s->config.mouse_natural_scroll)
 		delta = -delta;
 	wlr_seat_pointer_notify_axis(s->seat, ev->time_msec, ev->orientation, delta,
-		ev->delta_discrete, ev->source, ev->relative_direction);
+		discrete, ev->source, ev->relative_direction);
 }
 
 static void cursor_frame(struct wl_listener *listener, void *data) {
@@ -942,11 +953,30 @@ static void apply_pointer_dev(struct polaris_server *s, struct wlr_input_device 
 	struct libinput_device *ld = wlr_libinput_get_device_handle(dev);
 	if (!ld)
 		return;
-	if (libinput_device_config_tap_get_finger_count(ld) > 0) {
+	bool touchpad = libinput_device_config_tap_get_finger_count(ld) > 0;
+	if (touchpad) {
 		libinput_device_config_tap_set_enabled(ld, s->config.touchpad_tap_to_click
 			? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
+		libinput_device_config_tap_set_drag_enabled(ld, s->config.touchpad_tap_drag
+			? LIBINPUT_CONFIG_DRAG_ENABLED : LIBINPUT_CONFIG_DRAG_DISABLED);
+		if (libinput_device_config_dwt_is_available(ld))
+			libinput_device_config_dwt_set_enabled(ld, s->config.touchpad_dwt
+				? LIBINPUT_CONFIG_DWT_ENABLED : LIBINPUT_CONFIG_DWT_DISABLED);
 		libinput_device_config_scroll_set_natural_scroll_enabled(ld,
 			s->config.touchpad_natural_scroll);
+	} else {
+		libinput_device_config_scroll_set_natural_scroll_enabled(ld,
+			s->config.mouse_natural_scroll);
+	}
+	if (libinput_device_config_accel_is_available(ld)) {
+		libinput_device_config_accel_set_speed(ld, s->config.pointer_speed);
+		uint32_t profiles = libinput_device_config_accel_get_profiles(ld);
+		enum libinput_config_accel_profile profile =
+			strcmp(s->config.pointer_accel, "flat") == 0
+			? LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT
+			: LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
+		if (profiles & profile)
+			libinput_device_config_accel_set_profile(ld, profile);
 	}
 }
 

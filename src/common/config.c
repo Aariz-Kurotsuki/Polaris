@@ -58,8 +58,13 @@ void pconfig_defaults(struct pconfig *c) {
 	c->keybinds[0] = 0;
 	c->output_scale = 1.0;
 	c->mouse_natural_scroll = false;
+	c->pointer_speed = 0.0;
+	copy_str(c->pointer_accel, sizeof(c->pointer_accel), "adaptive");
+	c->scroll_factor = 1.0;
 	c->touchpad_natural_scroll = false;
 	c->touchpad_tap_to_click = true;
+	c->touchpad_tap_drag = true;
+	c->touchpad_dwt = true;
 	copy_str(c->keyboard_layout, sizeof(c->keyboard_layout), "us");
 	c->keyboard_repeat_rate = 25;
 	c->keyboard_repeat_delay = 600;
@@ -73,6 +78,8 @@ void pconfig_defaults(struct pconfig *c) {
 	copy_str(c->notifications_style, sizeof(c->notifications_style), "card");
 	copy_str(c->notifications_urgency, sizeof(c->notifications_urgency), "all");
 	c->glass = true;
+	c->glass_strength = 50;
+	c->window_transparency = 0;
 	c->animations = true;
 	copy_str(c->night_light, sizeof(c->night_light), "off");
 	c->night_light_temp = 3500;
@@ -364,8 +371,24 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->mouse_natural_scroll = parse_bool(value, c->mouse_natural_scroll);
 	} else if (strcmp(key, "touchpad_natural_scroll") == 0) {
 		c->touchpad_natural_scroll = parse_bool(value, c->touchpad_natural_scroll);
+	} else if (strcmp(key, "pointer_speed") == 0) {
+		c->pointer_speed = parse_double(value, c->pointer_speed, -1.0, 1.0);
+	} else if (strcmp(key, "pointer_accel") == 0) {
+		if (one_of(value, "adaptive", "flat", NULL)) {
+			copy_str(c->pointer_accel, sizeof(c->pointer_accel),
+				strcasecmp(value, "flat") == 0 ? "flat" : "adaptive");
+		} else {
+			LOG_WARN("config: invalid pointer_accel '%s' (adaptive|flat)", value);
+			return false;
+		}
+	} else if (strcmp(key, "scroll_factor") == 0) {
+		c->scroll_factor = parse_double(value, c->scroll_factor, 0.25, 2.0);
 	} else if (strcmp(key, "touchpad_tap_to_click") == 0) {
 		c->touchpad_tap_to_click = parse_bool(value, c->touchpad_tap_to_click);
+	} else if (strcmp(key, "touchpad_tap_drag") == 0) {
+		c->touchpad_tap_drag = parse_bool(value, c->touchpad_tap_drag);
+	} else if (strcmp(key, "touchpad_dwt") == 0) {
+		c->touchpad_dwt = parse_bool(value, c->touchpad_dwt);
 	} else if (strcmp(key, "keyboard_layout") == 0) {
 		char norm[sizeof(c->keyboard_layout)];
 		if (*value && normalize_layouts(value, norm, sizeof(norm)))
@@ -428,6 +451,10 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		}
 	} else if (strcmp(key, "glass") == 0) {
 		c->glass = parse_bool(value, c->glass);
+	} else if (strcmp(key, "glass_strength") == 0) {
+		c->glass_strength = parse_int(value, c->glass_strength, 0, 100);
+	} else if (strcmp(key, "window_transparency") == 0) {
+		c->window_transparency = parse_int(value, c->window_transparency, 0, 80);
 	} else if (strcmp(key, "animations") == 0) {
 		c->animations = parse_bool(value, c->animations);
 	} else if (strcmp(key, "night_light") == 0) {
@@ -521,7 +548,12 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "output_scale") == 0) snprintf(out, cap, "%.2f", c->output_scale);
 	else if (strcmp(key, "mouse_natural_scroll") == 0) copy_str(out, cap, c->mouse_natural_scroll ? "on" : "off");
 	else if (strcmp(key, "touchpad_natural_scroll") == 0) copy_str(out, cap, c->touchpad_natural_scroll ? "on" : "off");
+	else if (strcmp(key, "pointer_speed") == 0) snprintf(out, cap, "%.2f", c->pointer_speed);
+	else if (strcmp(key, "pointer_accel") == 0) copy_str(out, cap, c->pointer_accel);
+	else if (strcmp(key, "scroll_factor") == 0) snprintf(out, cap, "%.2f", c->scroll_factor);
 	else if (strcmp(key, "touchpad_tap_to_click") == 0) copy_str(out, cap, c->touchpad_tap_to_click ? "on" : "off");
+	else if (strcmp(key, "touchpad_tap_drag") == 0) copy_str(out, cap, c->touchpad_tap_drag ? "on" : "off");
+	else if (strcmp(key, "touchpad_dwt") == 0) copy_str(out, cap, c->touchpad_dwt ? "on" : "off");
 	else if (strcmp(key, "keyboard_layout") == 0) copy_str(out, cap, c->keyboard_layout);
 	else if (strcmp(key, "keyboard_repeat_rate") == 0) snprintf(out, cap, "%d", c->keyboard_repeat_rate);
 	else if (strcmp(key, "keyboard_repeat_delay") == 0) snprintf(out, cap, "%d", c->keyboard_repeat_delay);
@@ -535,6 +567,8 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "notifications_style") == 0) copy_str(out, cap, c->notifications_style);
 	else if (strcmp(key, "notifications_urgency") == 0) copy_str(out, cap, c->notifications_urgency);
 	else if (strcmp(key, "glass") == 0) copy_str(out, cap, c->glass ? "on" : "off");
+	else if (strcmp(key, "glass_strength") == 0) snprintf(out, cap, "%d", c->glass_strength);
+	else if (strcmp(key, "window_transparency") == 0) snprintf(out, cap, "%d", c->window_transparency);
 	else if (strcmp(key, "animations") == 0) copy_str(out, cap, c->animations ? "on" : "off");
 	else if (strcmp(key, "night_light") == 0) copy_str(out, cap, c->night_light);
 	else if (strcmp(key, "night_light_temp") == 0) snprintf(out, cap, "%d", c->night_light_temp);

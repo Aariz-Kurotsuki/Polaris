@@ -207,7 +207,8 @@ static void menu_draw(struct polaris_server *s) {
 		cairo_save(cr);
 		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 9.0 * sc);
 		cairo_clip(cr);
-		pglass_fill(&s->look.glass, cr, m->x, m->y, sc, s->theme.bg_alt, 0.84,
+		pglass_fill(&s->look.glass, cr, m->x, m->y, sc, s->theme.bg_alt,
+			pglass_tint_alpha(0.84, s->config.glass_strength),
 			s->config.glass && s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 9.0 * sc);

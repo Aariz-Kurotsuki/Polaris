@@ -1,5 +1,6 @@
 #include "test.h"
 #include "config.h"
+#include "glass.h"
 #include "util.h"
 
 #include <stdlib.h>
@@ -61,6 +62,62 @@ int main(void) {
 	CHECK_STR(c.keyboard_layout, "de");
 	CHECK(c.mouse_natural_scroll == true);
 	CHECK(c.touchpad_tap_to_click == true);
+	CHECK(c.pointer_speed == 0.0);
+	CHECK_STR(c.pointer_accel, "adaptive");
+	CHECK(c.scroll_factor == 1.0);
+	CHECK(c.touchpad_tap_drag == true);
+	CHECK(c.touchpad_dwt == true);
+	CHECK(c.glass == true);
+	CHECK(c.glass_strength == 50);
+	CHECK(c.window_transparency == 0);
+
+	/* Pointer/touchpad and personalization keys: defaults, clamping, formatting. */
+	struct pconfig pc;
+	pconfig_defaults(&pc);
+	CHECK(pconfig_apply_kv(&pc, "pointer_speed", "0.35") == true);
+	CHECK(pc.pointer_speed > 0.349 && pc.pointer_speed < 0.351);
+	CHECK(pconfig_apply_kv(&pc, "pointer_speed", "9") == true);
+	CHECK(pc.pointer_speed == 1.0);
+	CHECK(pconfig_apply_kv(&pc, "pointer_speed", "-9") == true);
+	CHECK(pc.pointer_speed == -1.0);
+	CHECK(pconfig_apply_kv(&pc, "pointer_accel", "FLAT") == true);
+	CHECK_STR(pc.pointer_accel, "flat");
+	CHECK(pconfig_apply_kv(&pc, "pointer_accel", "adaptive") == true);
+	CHECK_STR(pc.pointer_accel, "adaptive");
+	CHECK(pconfig_apply_kv(&pc, "pointer_accel", "warp") == false);
+	CHECK_STR(pc.pointer_accel, "adaptive");
+	CHECK(pconfig_apply_kv(&pc, "scroll_factor", "0.75") == true);
+	CHECK(pc.scroll_factor > 0.749 && pc.scroll_factor < 0.751);
+	CHECK(pconfig_apply_kv(&pc, "scroll_factor", "0.01") == true);
+	CHECK(pc.scroll_factor == 0.25);
+	CHECK(pconfig_apply_kv(&pc, "scroll_factor", "9") == true);
+	CHECK(pc.scroll_factor == 2.0);
+	CHECK(pconfig_apply_kv(&pc, "touchpad_tap_drag", "off") == true);
+	CHECK(pc.touchpad_tap_drag == false);
+	CHECK(pconfig_apply_kv(&pc, "touchpad_dwt", "off") == true);
+	CHECK(pc.touchpad_dwt == false);
+	CHECK(pconfig_apply_kv(&pc, "glass_strength", "120") == true);
+	CHECK(pc.glass_strength == 100);
+	CHECK(pconfig_apply_kv(&pc, "glass_strength", "-5") == true);
+	CHECK(pc.glass_strength == 0);
+	CHECK(pconfig_apply_kv(&pc, "window_transparency", "95") == true);
+	CHECK(pc.window_transparency == 80);
+	CHECK(pconfig_apply_kv(&pc, "window_transparency", "-1") == true);
+	CHECK(pc.window_transparency == 0);
+	CHECK(pconfig_apply_kv(&pc, "window_transparency", "25") == true);
+	CHECK(pc.window_transparency == 25);
+	char npbuf[32];
+	CHECK(pconfig_format_value(&pc, "pointer_speed", npbuf, sizeof(npbuf)) && strcmp(npbuf, "-1.00") == 0);
+	CHECK(pconfig_format_value(&pc, "pointer_accel", npbuf, sizeof(npbuf)) && strcmp(npbuf, "adaptive") == 0);
+	CHECK(pconfig_format_value(&pc, "scroll_factor", npbuf, sizeof(npbuf)) && strcmp(npbuf, "2.00") == 0);
+	CHECK(pconfig_format_value(&pc, "touchpad_tap_drag", npbuf, sizeof(npbuf)) && strcmp(npbuf, "off") == 0);
+	CHECK(pconfig_format_value(&pc, "touchpad_dwt", npbuf, sizeof(npbuf)) && strcmp(npbuf, "off") == 0);
+	CHECK(pconfig_format_value(&pc, "glass_strength", npbuf, sizeof(npbuf)) && strcmp(npbuf, "0") == 0);
+	CHECK(pconfig_format_value(&pc, "window_transparency", npbuf, sizeof(npbuf)) && strcmp(npbuf, "25") == 0);
+	CHECK(pglass_tint_alpha(0.80, 0) == 1.0);
+	CHECK(pglass_tint_alpha(0.80, 50) > 0.799 && pglass_tint_alpha(0.80, 50) < 0.801);
+	CHECK(pglass_tint_alpha(0.80, 100) > 0.399 && pglass_tint_alpha(0.80, 100) < 0.401);
+	CHECK(pglass_tint_alpha(0.80, 75) > 0.599 && pglass_tint_alpha(0.80, 75) < 0.601);
 
 	/* Invalid theme and palette values are ignored; other keys still load. */
 	struct pconfig c2;

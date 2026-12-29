@@ -230,9 +230,9 @@ sidebar switches between nine pages and the search box at the top filters every 
 | Page | What it changes |
 | --- | --- |
 | Desktop | layout cards + `bar_position`, `bar_alignment`, `bar_height`, `gaps`, `tiling` |
-| Appearance | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `animations` |
+| Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations` |
 | Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |
-| Input | natural scroll, tap-to-click, `keyboard_layout`, key repeat rate/delay |
+| Input | `pointer_speed`, `pointer_accel`, mouse/touchpad natural scroll, `scroll_factor`, tap-to-click, `touchpad_tap_drag`, `touchpad_dwt`, `keyboard_layout`, key repeat rate/delay |
 | Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
 | Apps | `pinned`, `autostart`, `terminal`, `default_browser`, `default_file_manager`, `default_editor` |
 | Services (alias Notifications) | do not disturb, notification timeout/position/style/urgency, clear notifications, clipboard history view/clear, screenshot, screenshot area |
@@ -522,7 +522,7 @@ Polaris always shows a wallpaper, even with an empty config:
 - **Fit** — `wallpaper_fit = cover` (default), `contain`, `stretch`, `center` or
   `tile`. Letterboxed modes (`contain`, `center`, and gaps in `tile`) show the theme
   background colour. Invalid values are rejected and fall back to `cover`.
-- **Picker** — Settings → Appearance → **Choose wallpaper…** (or
+- **Picker** — Settings → Personalization → **Choose wallpaper…** (or
   `polaris-ctl wallpaper-picker`) opens an 820×560 window with the current `Fit` chips and
   a three-column tile grid: Built-in default plus the Mira library. Click a tile or press
   Enter to apply it (`wallpaper = default` or the image's absolute path) and close the
@@ -541,7 +541,9 @@ panel, start menu, context menu, notification cards and OSD — with
 also reduced to a small copy (at most 512 px), blurred in three box passes and shared
 through `$XDG_RUNTIME_DIR/polaris/glass.meta` + `glass.raw`. Clients read that cache and paint the blurred backdrop aligned to their own
 window rectangle, then tint it with the active theme so text stays readable and every
-theme/palette applies. The compositor publishes a new cache when the wallpaper, output
+theme/palette applies. `glass_strength` (0–100, default 50) scales that tint alpha:
+0 paints a fully opaque theme tint, 50 keeps the classic look, and 100 halves the base
+tint alpha so the blurred wallpaper shows through most clearly. The compositor publishes a new cache when the wallpaper, output
 layout or theme changes and removes it when glass is off; the cache lives only in the
 runtime directory and is rebuilt at startup.
 
@@ -553,7 +555,12 @@ runtime directory and is rebuilt at startup.
   notification card slides 22 px into place while fading over 150 ms, and the volume or
   brightness OSD fades in over 130 ms. A second card arriving beside an existing one does
   not re-animate it, and animation timers are created only while an animation runs.
-- **Turning it off** — `glass = off` (Settings → Appearance → Glass effects or
+- **Window transparency** — `window_transparency` (0–80%, default 0) lowers the opacity
+  of ordinary application windows through the wlroots scene graph's per-buffer opacity.
+  Polaris shell surfaces (bar, launcher, panel, menus, notifications, OSD), Settings, the
+  wallpaper picker and desktop layer stay fully opaque. The desktop and other windows
+  show through; there is no live backdrop blur inside window content.
+- **Turning it off** — `glass = off` (Settings → Personalization → Glass effects or
   `polaris-ctl set-config glass off`) removes the shared cache and falls back to flat
   opaque theme colours on every card; `animations = off` makes menus, notifications and
   the OSD appear instantly. Neither setting affects input, screenshots or the bar.
@@ -584,6 +591,8 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `wallpaper` | empty | background image path, or `default` for the built-in image; empty = Mira active wallpaper, then built-in |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
 | `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
+| `glass_strength` | `50` | glass tint strength 0–100: 0 opaque tint, 50 classic, 100 half the base tint alpha |
+| `window_transparency` | `0` | percent opacity removed from normal app windows (0–80); shell/desktop surfaces stay opaque |
 | `animations` | `on` | short menu fade, notification slide and OSD fade; `off` = instant |
 | `font` | `Sans 10` | UI font family and size |
 | `notifications_dnd` | `off` | do not disturb |
@@ -597,6 +606,14 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `idle_timeout` | `0` | seconds, 0 = off |
 | `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (disabled) |
 | `keybinds` | defaults | override actions: `action=key;...` |
+| `pointer_speed` | `0.00` | libinput pointer speed −1.0–1.0 (0 = device default) |
+| `pointer_accel` | `adaptive` | `adaptive` or `flat` libinput acceleration profile when supported |
+| `mouse_natural_scroll` | `off` | invert mouse wheel scrolling (per device via libinput) |
+| `scroll_factor` | `1.00` | scroll delta multiplier 0.25–2.0 (non-unit values drop discrete steps) |
+| `touchpad_natural_scroll` | `off` | invert touchpad scrolling |
+| `touchpad_tap_to_click` | `on` | touchpad tap-to-click |
+| `touchpad_tap_drag` | `on` | touchpad tap-and-drag |
+| `touchpad_dwt` | `on` | disable touchpad while typing when the device supports it |
 | `keyboard_layout` | `us` | one layout or comma list (`us,de`, max 4); `Super+Space` cycles |
 | `pinned`, `autostart` | empty | comma-separated ids/commands |
 | `xwayland` | `auto` | lazy XWayland or `off` |
@@ -646,7 +663,7 @@ after changing the desktop's light/dark mode, restart Polaris to re-sample it.
 
 **Choosing in Settings**
 
-Open `polaris-settings` -> **Appearance**:
+Open `polaris-settings` -> **Personalization**:
 
 - **Theme cards** — White, Black and System (default), each drawn as a miniature window
   previewing the active palette; System is split light/dark. The selected card has an
@@ -899,3 +916,7 @@ absent.
   the wallpaper picker's thumbnail cache lives under `$XDG_CACHE_HOME/polaris/`.
 - Third-party application windows are not rounded; rounded corners and shadows cover
   Polaris-drawn surfaces and compositor UI only (see [Look](#look-glass-corners-and-animations)).
+- `window_transparency` uses wlroots per-buffer scene opacity, so translucent windows
+  blend with the desktop/windows behind them rather than a blurred backdrop; it is
+  applied to the title bar and the client surface (including subsurfaces) on map, commit
+  and config reload. Polaris shell surfaces and Settings stay opaque.

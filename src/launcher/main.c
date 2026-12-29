@@ -357,7 +357,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	cairo_clip(cr);
 	if (glass_on)
 		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, 0.74, true);
+			st->theme.bg, pglass_tint_alpha(0.74, st->config.glass_strength), true);
 	else {
 		pui_rgba(cr, st->theme.bg);
 		cairo_paint(cr);

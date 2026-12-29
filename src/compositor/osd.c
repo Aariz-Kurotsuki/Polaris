@@ -1312,7 +1312,8 @@ static void osd_render(struct polaris_server *s) {
 		cairo_save(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
 		cairo_clip(cr);
-		pglass_fill(&s->look.glass, cr, x, y, sc, s->theme.bg_alt, 0.82,
+		pglass_fill(&s->look.glass, cr, x, y, sc, s->theme.bg_alt,
+			pglass_tint_alpha(0.82, s->config.glass_strength),
 			s->config.glass && s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);

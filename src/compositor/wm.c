@@ -753,6 +753,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_toplevel *t = wl_container_of(listener, t, map);
 	wm_toplevel_map(t);
+	wm_toplevel_apply_opacity(t);
 }
 
 static void handle_unmap(struct wl_listener *listener, void *data) {
@@ -1209,9 +1210,51 @@ static void issue_initial_configure(struct polaris_toplevel *t) {
 		toplevel_set_parent_g(t, t->xdg->parent);
 }
 
+/* Scene-graph opacity is per buffer, so walk the toplevel frame tree (title bar
+ * buffer, surface buffer and child subsurface trees) and set it on every
+ * buffer. Shell clients and override-redirect surfaces keep full opacity. */
+static void scene_node_set_opacity(struct wlr_scene_node *node, float opacity) {
+	if (!node)
+		return;
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(node), opacity);
+	} else if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &tree->children, link)
+			scene_node_set_opacity(child, opacity);
+	}
+}
+
+void wm_toplevel_apply_opacity(struct polaris_toplevel *t) {
+	if (!t || !t->frame_tree || !t->server)
+		return;
+	struct polaris_server *s = t->server;
+	float opacity = 1.0f;
+	if (!t->override_redirect && !t->is_bar && !t->is_launcher && !t->is_panel &&
+			!t->is_desktop && !t->is_settings && !t->is_picker && !t->is_clip) {
+		int pct = s->config.window_transparency;
+		if (pct < 0)
+			pct = 0;
+		if (pct > 80)
+			pct = 80;
+		opacity = (float)(1.0 - (double)pct / 100.0);
+	}
+	scene_node_set_opacity(&t->frame_tree->node, opacity);
+}
+
+void wm_apply_window_transparency(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link)
+		wm_toplevel_apply_opacity(t);
+}
+
 void wm_toplevel_commit(struct polaris_toplevel *t) {
 	if (!t || !t->xdg)
 		return;
+	wm_toplevel_apply_opacity(t);
 	if (!toplevel_ready(t))
 		return;
 	issue_initial_configure(t);
@@ -2158,8 +2201,10 @@ static void handle_x11_associate(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xs->surface->events.unmap, &t->unmap);
 	t->x11_surface_attached = true;
 	x11_sync_title(t);
-	if (xs->surface->mapped)
+	if (xs->surface->mapped) {
 		wm_toplevel_map(t);
+		wm_toplevel_apply_opacity(t);
+	}
 }
 
 static void handle_x11_dissociate(struct wl_listener *listener, void *data) {

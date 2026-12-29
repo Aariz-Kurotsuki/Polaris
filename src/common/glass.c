@@ -331,6 +331,23 @@ void pglass_paint(struct pglass *g, cairo_t *cr, double gx, double gy, double lo
 	cairo_restore(cr);
 }
 
+double pglass_tint_alpha(double base, int strength) {
+	if (strength < 0)
+		strength = 0;
+	if (strength > 100)
+		strength = 100;
+	if (base < 0.0)
+		base = 0.0;
+	if (base > 1.0)
+		base = 1.0;
+	if (strength <= 50) {
+		double t = (double)strength / 50.0;
+		return 1.0 + (base - 1.0) * t;
+	}
+	double t = (double)(strength - 50) / 50.0;
+	return base * (1.0 - 0.5 * t);
+}
+
 void pglass_fill(struct pglass *g, cairo_t *cr, double gx, double gy, double local_scale,
 		uint32_t tint, double tint_alpha, bool glass_on) {
 	if (!cr)

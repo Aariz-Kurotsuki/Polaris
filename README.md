@@ -10,7 +10,7 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-panel` — quick settings and calendar popup card opened from the taskbar.
 - `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
 - `polaris-settings` — settings window for appearance, display, input, keybinds, apps and system (live edits; `--print`, `--section NAME`).
-- `polaris-wallpaper` — wallpaper picker opened from Settings → Appearance → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
+- `polaris-wallpaper` — wallpaper picker opened from Settings → Personalization → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
 - `polaris-clock` — clock, alarms, timer and stopwatch app (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client (windows, workspaces, config,
   notifications, clipboard, volume, brightness, screenshots, power).
@@ -129,14 +129,14 @@ Menus are drawn by the compositor above panels and closed with Esc, an outside c
 choosing an item, or Up/Down/Return keyboard navigation.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
-`~/.config/polaris/config`. Appearance has three theme bases — **White**, **Black** and
+`~/.config/polaris/config`. Personalization has three theme bases — **White**, **Black** and
 **System (default)** (follows the desktop light/dark scheme) — and palette "pellets":
 five built-in palettes (Default, Cobalt, Bloom, Ember, Moss) plus your own colour files in
-`~/.config/polaris/themes/`. Pick them with the Appearance cards and tiles or the `theme`
+`~/.config/polaris/themes/`. Pick them with the Personalization cards and tiles or the `theme`
 and `palette` config keys — see [docs/user-guide.md](docs/user-guide.md#themes).
 
 Run `polaris-settings` inside the session to change settings live. The window has a
-sidebar (Desktop, Appearance, Display, Input, Keybinds, Apps, Services, Night light,
+sidebar (Desktop, Personalization, Display, Input, Keybinds, Apps, Services, Night light,
 System) and a search box: press `/`, type words such as `night temp`, then Up/Down and
 Enter to jump straight to a setting. Desktop has one-click layout cards (Windows 11,
 Plasma, macOS-like, Hyprland, Custom) that rewrite the bar and window options below
@@ -145,7 +145,10 @@ left/right side of a row adjusts it, Tab switches pages and Esc closes. Changes 
 through the compositor's `set-config` IPC and written to the config file (with no
 compositor running the file is written directly). `polaris-settings --print` prints every
 setting and binding; `--section Keybinds` opens a section directly (`--section
-Notifications` is an alias for Services).
+Notifications` is an alias for Services and `--section Appearance` for Personalization).
+Personalization also holds glass strength (0–100) and window transparency (0–80%);
+Input covers pointer speed/acceleration, scroll factor and touchpad tap-and-drag and
+disable-while-typing.
 
 ## Services
 

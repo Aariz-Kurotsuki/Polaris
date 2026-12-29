@@ -50,6 +50,10 @@ void pglass_free(struct pglass *g);
  * pixel (1.0 for layout-pixel drawing, ui_scale for ui_scale-sized buffers). */
 void pglass_paint(struct pglass *g, cairo_t *cr, double gx, double gy, double local_scale);
 
+/* Maps a base glass tint alpha (the classic look) by the user's glass_strength
+ * (0 = opaque tint, 50 = base unchanged, 100 = half the base alpha, i.e. clear). */
+double pglass_tint_alpha(double base, int strength);
+
 /* Fills the current clip with the glass backdrop plus a theme tint (tint is
  * 0xRRGGBBAA; tint_alpha scales its opacity). Falls back to the opaque tint when
  * glass is off or no blurred wallpaper is available. */
