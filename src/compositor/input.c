@@ -196,6 +196,11 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	}
 	double lx = s->cursor->x;
 	double ly = s->cursor->y;
+	if (confirm_pointer_motion(s, lx, ly)) {
+		wlr_seat_pointer_notify_clear_focus(s->seat);
+		server_cursor_update(s);
+		return;
+	}
 	if (screenshot_area_active(s)) {
 		screenshot_area_motion(s, lx, ly);
 		wlr_seat_pointer_notify_clear_focus(s->seat);
@@ -243,6 +248,8 @@ static void cursor_axis(struct wl_listener *listener, void *data) {
 	server_activity(s);
 	struct wlr_pointer_axis_event *ev = data;
 	if (!ev || !s->seat)
+		return;
+	if (confirm_active(s))
 		return;
 	/* Scroll events are always forwarded to the focused client. */
 	double delta = ev->delta;
@@ -296,6 +303,9 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	server_activity(s);
 	double clx = s->cursor->x;
 	double cly = s->cursor->y;
+	if (confirm_pointer_button(s, clx, cly, ev->button,
+			ev->state == WL_POINTER_BUTTON_STATE_PRESSED))
+		return;
 	if (screenshot_area_active(s)) {
 		screenshot_area_pointer_button(s, ev->button,
 			ev->state == WL_POINTER_BUTTON_STATE_PRESSED);
@@ -702,6 +712,11 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			return;
 	}
 
+	if (confirm_handle_key(s, (uint32_t)sym, pressed)) {
+		if (pressed)
+			consumed_add(s, ev->keycode);
+		return;
+	}
 	if (screenshot_area_active(s)) {
 		if (pressed) {
 			if (sym == XKB_KEY_Escape)

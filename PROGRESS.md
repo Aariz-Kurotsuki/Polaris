@@ -1448,3 +1448,38 @@
     (250,156) for +100,+80; dragging a maximized 1280x688 titlebar restored the saved 860x436
     window at (290,64). `make -j1 test` ALL TESTS PASSED. **UNVERIFIED on real hardware:**
     perceived drag/resize smoothness with real GTK/Qt/browser clients and real mouse movement.
+
+- **Compositor-owned centred Keep/Revert display confirmation overlay, Settings sync,
+  numeric arrows, 45 px default bar (2026-12-29, verified headless)**:
+  - New `src/compositor/confirm.c` + `struct display_confirm` (added to `COMPOSITOR_SRCS`).
+    The compositor snapshots `output_scale`, `xwayland` and `modifier`, writes new values,
+    reloads and owns a 15 s countdown; the modal card is rendered in a physical-pixel
+    CPU buffer mapped to an integer logical destination on the overlay scene tree, so it
+    keeps a constant physical size (fit-clamped to the work area) at every output scale
+    with crisp cairo/pango text and the shared glass backdrop. Enter/Keep or Esc/Revert,
+    pointer clicks on the card buttons, timer auto-revert on whole-second boundaries,
+    modal pointer/keyboard sweep, focus clear/restore, and merge into an active session
+    preserving the original backup values. New IPC: `confirm-display`, `confirm-keep`,
+    `confirm-revert`, `confirm-status`; `state.json`/`--json status` carry a `confirm`
+    object, and the text status has a one-line `confirm active ...` report.
+  - `src/settings/main.c`: Display Apply now drives `confirm-display` and mirrors the
+    compositor session via `confirm-status` polling (200 ms while armed), with
+    `confirm-keep`/`confirm-revert`, config reload on completion, startup adoption of an
+    active session, and the previous local countdown as fallback for older compositors or
+    no compositor. Fixed numeric/enum row click hit-testing: clicks are resolved inside
+    the right-half value cell, so clicking the `<` half decrements and the `>` half
+    increments (previously both hit `+1`). Boolean/action rows activate on the value cell.
+  - `src/common/config.c`: default `bar_height` raised from 32 to 45 (tests and docs
+    updated; Settings layout presets keep their explicit 32/36/28 values).
+  - Headless verification: `make -j1 test` ALL TESTS PASSED. Overlay tests at output
+    scales 0.5, 1.0, 1.5 and 2.0: timer reverted 1.50 -> 1.25 config and output scale;
+    `confirm-keep` kept 1.50; Esc reverted 1.50 -> 1.25; Enter kept 1.50; pointer clicks
+    on the computed Revert and Keep rects reverted/kept at scale 0.5/1.0/1.5/2.0 (all
+    from coordinates normalised through the virtual-pointer 1280x720 extent); non-display
+    key rejected (`key is not a display setting: volume`). Settings headless: Bar height
+    row click left/right changed 45 -> 43 -> 45 in the config; Display Apply activated
+    the compositor prompt and set scale 1.25, Esc reverted it to 1.00, and a second Apply
+    followed by clicking the overlay Keep button kept 1.25. `server reload` stall logs
+    during these scripted scale changes were 100-260 ms in the headless backend (each
+    confirm start/revert writes config and reloads). **UNVERIFIED on real hardware:**
+    perceived overlay smoothness and legibility at real output scales on the HD 3000.

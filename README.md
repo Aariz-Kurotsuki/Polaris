@@ -21,7 +21,7 @@ Milestones M0–M9, settings, services, clock and Round 2 Phases A–G are imple
 tested: taskbar, quick settings/calendar panel, start menu, desktop icons and context
 menus (A–B); area screenshot, D-Bus notifications with popups/DND, volume/brightness
 media keys with OSD, clipboard, keyboard layouts, panel toggles, night light and default
-apps (C); settings rebuild with themes/palettes and Display Apply/Keep/Revert (D);
+apps (C); settings rebuild with themes/palettes and a compositor-owned Display Keep/Revert overlay (D);
 blurred-wallpaper glass cards, rounded surfaces, shadows and short animations (E);
 always-on wallpaper with a procedural built-in night sky, fit modes, a picker window and
 read-only Mira (`atlas-bg`) library/live-state support (F); rebuilt clock with alarms

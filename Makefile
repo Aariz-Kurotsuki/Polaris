@@ -148,7 +148,7 @@ BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
-COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c systemtheme.c look.c mesh.c stall.c
+COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c systemtheme.c look.c mesh.c stall.c confirm.c
 COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
 
 $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(WALLPAPER_PIX_OBJ) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h

@@ -91,19 +91,32 @@ clients using reserved app_ids:
   immediate `set-config`: `apply_value` writes into a local copy of the config and the
   banner (`draw_display_banner`, height 60 at the top of the page, rows shifted below
   it) shows pending state; struct fields `display_backup`, `display_dirty`,
-  `display_armed`, `display_deadline_ms`, `display_remaining` and cached button rects
-  drive it. The first edit captures `display_backup = config`. Pending **Apply** (or
-  Enter) pushes the differing keys through the old immediate path and arms a 15 s
-  deadline (`CLOCK_MONOTONIC`); while armed the banner asks "Keep these changes?" and
-  counts down (`display_remaining`). **Keep** (Apply while !dirty && armed) clears
-  armed/deadline and sets the backup to the current config; **Revert** (or Esc)
-  pushes only keys differing from the backup when armed, or just discards local edits
-  when only dirty, so a pure discard never writes the config. Editing while armed keeps
-  the backup and countdown and leaves new values staged. The main loop passes the
-  milliseconds to the next deadline (capped at 1000 ms) to `pui_app_iterate`, refreshes
-  `display_remaining` and auto-reverts at zero. `.closed` (xdg close), SIGTERM/SIGINT/
-  SIGHUP and cleanup after the loop all call `display_revert` when armed. Other pages
-  keep immediate `set-config`.
+  `display_armed`, `display_remote`, `display_deadline_ms`, `display_remaining` and
+  cached button rects drive it. Pending **Apply** (or Enter) sends
+  `confirm-display 15000 <key> <value> ...` to the compositor, which snapshots the old
+  values, writes the new config, reloads and owns the 15-second countdown. Settings
+  mirrors the session by polling `confirm-status` in its main loop; **Keep** sends
+  `confirm-keep`, **Revert** (or Esc) sends `confirm-revert` and reloads the config file,
+  and if the compositor times out the settings app syncs `result = reverted`. When an
+  older compositor rejects `confirm-display` (or no compositor is running), Settings
+  falls back to the local `set-config` + local countdown path. `.closed` (xdg close),
+  SIGTERM/SIGINT/SIGHUP and cleanup after the loop all revert an unconfirmed session.
+  Other pages keep immediate `set-config`.
+
+  `src/compositor/confirm.c` implements the compositor-owned prompt: it draws a modal
+  centred card on the overlay scene tree in a physical-pixel CPU buffer mapped to an
+  integer logical destination, keeping constant physical size (fit-clamped to the work
+  area) at every output scale from 0.5 to 4.0 with crisp cairo/pango text and the shared
+  glass backdrop. `confirm-display <timeout_ms> <key> <value> ...` accepts only
+  `output_scale`, `xwayland` and `modifier`; it merges into an active session while
+  keeping the original backup values. While active the prompt is modal: it closes the
+  menu/launcher/panel, cancels an area screenshot or interactive grab, clears pointer and
+  keyboard focus, swallows pointer buttons, motion, axis and keys (Enter keeps, Esc
+  reverts), and restores focus on dismissal. Revert/timeout writes the backup values
+  back and reloads; `confirm-status` reports
+  `confirm active <0|1> remaining <s> result <kept|reverted|none>`, and `state.json`
+  carries the same `confirm` object. Its timer schedules to whole-second boundaries so
+  the countdown redraws only once per second.
 
 Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output clients
 can use the standard protocols directly. Polaris' own IPC still provides window list,
@@ -160,7 +173,9 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `move <id> <x> <y>`, `resize <id> <w> <h>`, `workspace <1-9>`,
 `movetoworkspace <id> <1-9>`, `tiling [on|off]`, `switch [prev]`, `launcher [open|close|menu|toggle]`,
 `pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `reload`, `quit`,
-`screenshot [path]`, `screenshot-area [path]`, `set-config <key> <value>`, `subscribe`,
+`screenshot [path]`, `screenshot-area [path]`,
+`confirm-display <timeout_ms> <key> <value> ...`, `confirm-keep`, `confirm-revert`,
+`confirm-status`, `set-config <key> <value>`, `subscribe`,
 `notify <title>[<TAB>body]`, `notifications [--json]`, `notifications-clear`,
 `clipboard [--json]`, `clipboard-clear`, `keyboard-layout [next|set <index|name>]`,
 `power <action> --yes`.
@@ -198,7 +213,7 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 
 ## Taskbar, panel and start menu (Phase B)
 
-`polaris-bar` is a bottom taskbar by default (`bar_height = 32`, `bar_position = bottom|top`,
+`polaris-bar` is a bottom taskbar by default (`bar_height = 45`, `bar_position = bottom|top`,
 `bar_alignment = center|left|right`):
 
 - left-to-right in the strip: aligned app cluster, flexible space, notification pill

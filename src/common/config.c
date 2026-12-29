@@ -41,7 +41,7 @@ void pconfig_defaults(struct pconfig *c) {
 	memset(c, 0, sizeof(*c));
 	copy_str(c->modifier, sizeof(c->modifier), "auto");
 	copy_str(c->terminal, sizeof(c->terminal), "foot");
-	c->bar_height = 32;
+	c->bar_height = 45;
 	copy_str(c->bar_position, sizeof(c->bar_position), "bottom");
 	copy_str(c->bar_alignment, sizeof(c->bar_alignment), "center");
 	copy_str(c->taskbar_style, sizeof(c->taskbar_style), "modern");

@@ -277,6 +277,29 @@ struct screenshot_area {
 	struct wlr_scene_buffer *buffer;
 };
 
+/* Compositor-owned centred "Keep these display changes?" prompt. Display edits
+ * are applied by the compositor and automatically reverted unless the user
+ * confirms with Keep, Enter or a button click before the countdown ends. */
+#define CONFIRM_MAX_KEYS 8
+struct display_confirm {
+	bool active;
+	char keys[CONFIRM_MAX_KEYS][32];
+	char old_values[CONFIRM_MAX_KEYS][64];
+	char new_values[CONFIRM_MAX_KEYS][64];
+	int nkeys;
+	int timeout_ms;
+	int remaining;
+	int64_t deadline_ms;
+	char result[16]; /* "kept", "reverted" or "" */
+	bool hover_keep;
+	bool hover_revert;
+	double box_x, box_y, box_w, box_h;
+	double keep_x, keep_y, keep_w, keep_h;
+	double revert_x, revert_y, revert_w, revert_h;
+	struct wlr_scene_buffer *buffer;
+	struct wl_event_source *timer;
+};
+
 struct osd_state {
 	bool visible;
 	int kind; /* 0 = volume, 1 = brightness */
@@ -520,6 +543,9 @@ struct polaris_server {
 	/* Interactive area screenshot selection overlay. */
 	struct screenshot_area area;
 
+	/* Scale/display confirmation prompt (compositor-owned, modal). */
+	struct display_confirm confirm;
+
 	/* Notification popups and optional org.freedesktop.Notifications D-Bus service. */
 	struct notification_ui notif_ui;
 	struct sd_bus *notif_bus;
@@ -750,6 +776,21 @@ void screenshot_area_motion(struct polaris_server *s, double x, double y);
 bool screenshot_area_pointer_button(struct polaris_server *s, uint32_t button, bool pressed);
 void screenshot_area_cancel(struct polaris_server *s);
 void screenshot_area_fini(struct polaris_server *s);
+
+/* confirm.c */
+void confirm_fini(struct polaris_server *s);
+bool confirm_active(const struct polaris_server *s);
+bool confirm_start(struct polaris_server *s, int timeout_ms, int argc, char **argv,
+	char *err, size_t errcap);
+bool confirm_keep(struct polaris_server *s);
+bool confirm_revert(struct polaris_server *s);
+void confirm_redraw(struct polaris_server *s);
+bool confirm_pointer_motion(struct polaris_server *s, double lx, double ly);
+bool confirm_pointer_button(struct polaris_server *s, double lx, double ly,
+	uint32_t button, bool pressed);
+bool confirm_handle_key(struct polaris_server *s, uint32_t sym, bool pressed);
+void confirm_status_line(struct polaris_server *s, char *out, size_t cap);
+void confirm_append_state_json(struct polaris_server *s, struct strbuf *sb);
 
 /* osd.c */
 void osd_init(struct polaris_server *s);

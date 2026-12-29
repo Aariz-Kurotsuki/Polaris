@@ -160,6 +160,8 @@ void server_reload(struct polaris_server *s) {
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	server_publish_appearance(s);
+	if (s->confirm.active)
+		confirm_redraw(s);
 	server_notify_changed(s);
 	STALL_END(stall_t0, "server reload");
 }

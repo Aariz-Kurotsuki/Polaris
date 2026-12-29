@@ -509,6 +509,7 @@ int main(int argc, char **argv) {
 	server_look_fini(s);
 	wm_menu_fini(s);
 	screenshot_area_fini(s);
+	confirm_fini(s);
 	osd_fini(s);
 	mesh_fini(s);
 	if (s->startup_timer) {

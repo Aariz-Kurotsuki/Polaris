@@ -230,6 +230,7 @@ char *ipc_state_json(struct polaris_server *s) {
 	services_append_state_json(s, &sb);
 	osd_append_state_json(s, &sb);
 	mesh_append_state_json(s, &sb);
+	confirm_append_state_json(s, &sb);
 	strbuf_appendf(&sb, ",\"timestamp\":%lld}", (long long)time(NULL));
 	return sb.data;
 }
@@ -549,6 +550,10 @@ static void handle_command(struct ipc_client *c, char *line) {
 				client_reply(c, "brightness %d%%\n", s->osd.brightness_pct);
 			client_reply(c, "osd %s\n", s->osd.visible
 				? (s->osd.kind == 0 ? "volume" : "brightness") : "hidden");
+			char confirm_line[128];
+			confirm_status_line(s, confirm_line, sizeof(confirm_line));
+			if (confirm_line[0])
+				client_reply(c, "%s\n", confirm_line);
 			char *ml = mesh_status_line(s);
 			if (ml) {
 				client_write_raw(c, ml, strlen(ml));
@@ -892,6 +897,35 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_ok(c);
 		else
 			client_err(c, err[0] ? err : "screenshot area failed");
+	} else if (strcmp(cmd, "confirm-display") == 0) {
+		if (argc < 4) {
+			client_err(c, "usage: confirm-display <timeout_ms> <key> <value> ...");
+		} else {
+			int timeout_ms = atoi(argv[1]);
+			char err[128] = "";
+			if (confirm_start(s, timeout_ms, argc - 2, argv + 2, err, sizeof(err))) {
+				client_reply(c, "confirm active 1 remaining %d\n",
+					s->confirm.remaining);
+				client_ok(c);
+			} else {
+				client_err(c, err[0] ? err : "confirm failed");
+			}
+		}
+	} else if (strcmp(cmd, "confirm-keep") == 0) {
+		if (confirm_keep(s))
+			client_ok(c);
+		else
+			client_err(c, "no active display confirmation");
+	} else if (strcmp(cmd, "confirm-revert") == 0) {
+		if (confirm_revert(s))
+			client_ok(c);
+		else
+			client_err(c, "no active display confirmation");
+	} else if (strcmp(cmd, "confirm-status") == 0) {
+		char line[128];
+		confirm_status_line(s, line, sizeof(line));
+		client_reply(c, "%s\n", line);
+		client_ok(c);
 	} else if (strcmp(cmd, "set-config") == 0) {
 		if (argc < 2) {
 			client_err(c, "usage: set-config <key> <value>");

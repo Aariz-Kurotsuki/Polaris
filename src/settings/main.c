@@ -258,6 +258,7 @@ struct settings_state {
 	struct pconfig display_backup;
 	bool display_dirty;
 	bool display_armed;
+	bool display_remote; /* compositor owns the active confirmation session */
 	int64_t display_deadline_ms;
 	int display_remaining;
 	double disp_banner_y, disp_banner_h;
@@ -599,13 +600,80 @@ static bool apply_value(struct settings_state *st, const char *key, const char *
 	return true;
 }
 
-/* Pushes the staged Display keys to the compositor, then starts the 15 s Keep
- * countdown. Pressing Apply/Keep again while armed (Enter) confirms the change. */
+/* Reads the compositor's display-confirmation state. Returns false when the
+ * compositor is unreachable or does not support confirmation. */
+static bool display_status_remote(int *active, int *remaining, char *result, size_t rcap) {
+	if (active) *active = 0;
+	if (remaining) *remaining = 0;
+	if (result && rcap) result[0] = 0;
+	char out[512];
+	if (!ipc_query("confirm-status", out, sizeof(out)))
+		return false;
+	const char *p = strstr(out, "confirm active ");
+	if (!p)
+		return false;
+	int a = 0, r = 0;
+	char res[32] = "";
+	if (sscanf(p, "confirm active %d remaining %d result %31s", &a, &r, res) < 2)
+		return false;
+	if (active) *active = a;
+	if (remaining) *remaining = r;
+	if (result && rcap) snprintf(result, rcap, "%s", res);
+	return true;
+}
+
+/* Re-reads the config file into the Settings state (used after the compositor
+ * keeps or reverts a remote display confirmation). */
+static void reload_local_config(struct settings_state *st) {
+	struct pconfig fresh;
+	pconfig_defaults(&fresh);
+	char *path = config_path();
+	if (path) {
+		pconfig_load(&fresh, path);
+		free(path);
+	}
+	st->config = fresh;
+	ptheme_load_config(&st->theme, &st->config);
+}
+
+/* Pushes the staged Display keys to the compositor and starts a 15 s Keep
+ * countdown. The compositor owns the backup values and the modal overlay;
+ * Settings mirrors the session and falls back to a local countdown when an
+ * older compositor does not implement confirm-display. Pressing Apply/Keep
+ * while armed confirms. */
 static bool display_apply(struct settings_state *st) {
 	if (!st->display_dirty) {
 		if (!st->display_armed)
 			return false;
-		/* Keep: confirm the applied change and make it the new backup. */
+		if (st->display_remote) {
+			char out[256] = "";
+			if (!ipc_query("confirm-keep", out, sizeof(out))) {
+				int active = 0, rem = 0;
+				char res[16] = "";
+				if (display_status_remote(&active, &rem, res, sizeof(res)) && !active &&
+				    strcmp(res, "kept") != 0) {
+					/* Already reverted by the compositor timer. */
+					reload_local_config(st);
+					st->display_dirty = false;
+					st->display_armed = false;
+					st->display_remote = false;
+					st->display_remaining = 0;
+					st->display_deadline_ms = 0;
+					set_message(st, "ok", "Display changes reverted");
+					pui_app_request_redraw(st->app);
+					return true;
+				}
+			}
+			reload_local_config(st);
+			st->display_backup = st->config;
+			st->display_armed = false;
+			st->display_remote = false;
+			st->display_remaining = 0;
+			st->display_deadline_ms = 0;
+			set_message(st, "ok", "Display changes kept");
+			pui_app_request_redraw(st->app);
+			return true;
+		}
 		st->display_armed = false;
 		st->display_remaining = 0;
 		st->display_deadline_ms = 0;
@@ -615,13 +683,44 @@ static bool display_apply(struct settings_state *st) {
 		return true;
 	}
 	static const char *const keys[] = { "output_scale", "xwayland", "modifier" };
-	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-		char val[1024];
-		if (pconfig_format_value(&st->config, keys[i], val, sizeof(val)))
-			apply_value_now(st, keys[i], val);
+	char vals[3][64] = { "", "", "" };
+	bool have_all = true;
+	for (size_t i = 0; i < 3; i++) {
+		if (!pconfig_format_value(&st->config, keys[i], vals[i], sizeof(vals[i]))) {
+			have_all = false;
+			break;
+		}
+	}
+	char cmd[512] = "";
+	if (have_all) {
+		snprintf(cmd, sizeof(cmd),
+			"confirm-display 15000 output_scale %.63s xwayland %.63s modifier %.63s",
+			vals[0], vals[1], vals[2]);
+		char out[512] = "";
+		if (ipc_query(cmd, out, sizeof(out))) {
+			int rem = 15;
+			const char *p = strstr(out, "confirm active 1 remaining ");
+			if (p)
+				sscanf(p, "confirm active 1 remaining %d", &rem);
+			if (rem < 0) rem = 0;
+			st->display_dirty = false;
+			st->display_armed = true;
+			st->display_remote = true;
+			st->display_deadline_ms = mono_ms() + (int64_t)rem * 1000;
+			st->display_remaining = rem;
+			set_message(st, "ok", "Display changes applied - keep them?");
+			pui_app_request_redraw(st->app);
+			return true;
+		}
+	}
+	/* Fallback: no compositor confirm support (or no compositor running). */
+	for (size_t i = 0; i < 3; i++) {
+		if (vals[i][0])
+			apply_value_now(st, keys[i], vals[i]);
 	}
 	st->display_dirty = false;
 	st->display_armed = true;
+	st->display_remote = false;
 	st->display_deadline_ms = mono_ms() + 15000;
 	st->display_remaining = 15;
 	set_message(st, "ok", "Display changes applied - keep them?");
@@ -634,6 +733,30 @@ static bool display_apply(struct settings_state *st) {
 static void display_revert(struct settings_state *st) {
 	struct pconfig restore = st->display_backup;
 	bool was_armed = st->display_armed;
+	bool was_remote = st->display_remote;
+	if (was_armed && was_remote) {
+		char out[256] = "";
+		bool ok = ipc_query("confirm-revert", out, sizeof(out));
+		if (!ok) {
+			int active = 0, rem = 0;
+			char res[16] = "";
+			if (display_status_remote(&active, &rem, res, sizeof(res)) &&
+			    !active && strcmp(res, "reverted") == 0)
+				ok = true;
+		}
+		(void)ok;
+		/* The compositor wrote the old values back to the config file. */
+		reload_local_config(st);
+		st->display_dirty = false;
+		st->display_armed = false;
+		st->display_remote = false;
+		st->display_remaining = 0;
+		st->display_deadline_ms = 0;
+		set_message(st, "ok", "Display changes reverted");
+		if (st->app)
+			pui_app_request_redraw(st->app);
+		return;
+	}
 	/* Only touch the compositor/config file when an applied change actually
 	 * needs to be rolled back; otherwise this merely discards local edits. */
 	if (was_armed) {
@@ -650,9 +773,56 @@ static void display_revert(struct settings_state *st) {
 	st->config = restore;
 	st->display_dirty = false;
 	st->display_armed = false;
+	st->display_remote = false;
 	st->display_remaining = 0;
 	st->display_deadline_ms = 0;
 	set_message(st, "ok", was_armed ? "Display changes reverted" : "Display edits discarded");
+	if (st->app)
+		pui_app_request_redraw(st->app);
+}
+
+/* Mirrors the compositor's active confirmation session into Settings and
+ * finishes the local session once the compositor keeps or reverts. */
+static void display_poll_remote(struct settings_state *st) {
+	if (!st || !st->display_armed || !st->display_remote)
+		return;
+	int active = 0, rem = 0;
+	char res[16] = "";
+	if (!display_status_remote(&active, &rem, res, sizeof(res)))
+		return;
+	if (active) {
+		if (rem != st->display_remaining) {
+			st->display_remaining = rem;
+			st->display_deadline_ms = mono_ms() + (int64_t)rem * 1000;
+			if (st->app)
+				pui_app_request_redraw(st->app);
+		}
+		return;
+	}
+	if (strcmp(res, "kept") == 0) {
+		/* Keep the local staged display edits separate from the kept file. */
+		struct pconfig keep;
+		pconfig_defaults(&keep);
+		char *path = config_path();
+		if (path) {
+			pconfig_load(&keep, path);
+			free(path);
+		}
+		st->display_backup = keep;
+		st->display_armed = false;
+		st->display_remote = false;
+		st->display_remaining = 0;
+		st->display_deadline_ms = 0;
+		set_message(st, "ok", "Display changes kept");
+	} else {
+		reload_local_config(st);
+		st->display_dirty = false;
+		st->display_armed = false;
+		st->display_remote = false;
+		st->display_remaining = 0;
+		st->display_deadline_ms = 0;
+		set_message(st, "ok", "Display changes reverted");
+	}
 	if (st->app)
 		pui_app_request_redraw(st->app);
 }
@@ -2211,19 +2381,22 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		st->confirm_action[0] = 0;
 	st->selected = idx;
 	st->message[0] = 0;
-	double rel = (x - st->content_x) / (st->content_w > 1 ? st->content_w : 1);
 	const struct srow *row = &pg->rows[idx];
+	/* The value cell occupies the right half of the row (see draw_value_cell).
+	 * Hit-test the arrows against that cell, not the whole row: clicking the
+	 * left "<" half must decrement and the right ">" half must increment. */
+	double sc = ui_scale(st);
+	double vx = st->content_x + st->content_w * 0.50;
+	double vw = st->content_w * 0.50 - 12.0 * sc;
+	if (vw < 1.0) vw = 1.0;
+	double vrel = (x - vx) / vw;
+	bool in_value = x >= vx;
 	if (row->kind == K_BOOL || row->kind == K_POWER || row->kind == K_IPC) {
-		if (rel > 0.45 && rel < 0.80)
+		if (in_value)
 			adjust_row(st, idx, 0, true);
-		else if (rel <= 0.45)
-			adjust_row(st, idx, -1, false);
-		else
-			adjust_row(st, idx, 1, false);
-	} else if (rel < 0.34) {
-		adjust_row(st, idx, -1, false);
-	} else if (rel > 0.66) {
-		adjust_row(st, idx, 1, false);
+	} else if (row->kind == K_INT || row->kind == K_FLOAT || row->kind == K_ENUM) {
+		if (in_value)
+			adjust_row(st, idx, vrel < 0.5 ? -1 : 1, false);
 	} else if (row->kind == K_TEXT || row->kind == K_KEYBIND) {
 		adjust_row(st, idx, 0, true);
 	}
@@ -2465,33 +2638,53 @@ int main(int argc, char **argv) {
 	sigaction(SIGHUP, &sa, NULL);
 
 	pui_app_request_redraw(st->app);
+	{
+		int active = 0, rem = 0;
+		char res[16] = "";
+		if (display_status_remote(&active, &rem, res, sizeof(res)) && active) {
+			st->display_armed = true;
+			st->display_remote = true;
+			st->display_remaining = rem;
+			st->display_deadline_ms = mono_ms() + (int64_t)rem * 1000;
+			set_message(st, "ok", "Display changes applied - keep them?");
+		}
+	}
 	while (!pui_app_should_quit(st->app) && !g_quit_signal) {
 		int timeout = -1;
 		if (st->display_armed) {
-			int64_t left = st->display_deadline_ms - mono_ms();
-			if (left <= 0) {
-				display_revert(st);
-				continue;
+			if (st->display_remote) {
+				/* Poll the compositor's countdown; it reverts on its own. */
+				timeout = 200;
+			} else {
+				int64_t left = st->display_deadline_ms - mono_ms();
+				if (left <= 0) {
+					display_revert(st);
+					continue;
+				}
+				/* Wake for the countdown (at least once a second) and at the deadline. */
+				int64_t next_tick = left % 1000;
+				if (next_tick == 0)
+					next_tick = 1000;
+				timeout = (int)(next_tick > 1000 ? 1000 : next_tick);
 			}
-			/* Wake for the countdown (at least once a second) and at the deadline. */
-			int64_t next_tick = left % 1000;
-			if (next_tick == 0)
-				next_tick = 1000;
-			timeout = (int)(next_tick > 1000 ? 1000 : next_tick);
 		}
 		if (pui_app_iterate(st->app, timeout) < 0)
 			break;
 		if (g_quit_signal)
 			break;
 		if (st->display_armed) {
-			int64_t left = st->display_deadline_ms - mono_ms();
-			if (left <= 0) {
-				display_revert(st);
+			if (st->display_remote) {
+				display_poll_remote(st);
 			} else {
-				int rem = (int)((left + 999) / 1000);
-				if (rem != st->display_remaining) {
-					st->display_remaining = rem;
-					pui_app_request_redraw(st->app);
+				int64_t left = st->display_deadline_ms - mono_ms();
+				if (left <= 0) {
+					display_revert(st);
+				} else {
+					int rem = (int)((left + 999) / 1000);
+					if (rem != st->display_remaining) {
+						st->display_remaining = rem;
+						pui_app_request_redraw(st->app);
+					}
 				}
 			}
 		}

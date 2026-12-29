@@ -145,7 +145,7 @@ Polaris is intended to be safe beside your normal window manager:
 
 ### Taskbar (`polaris-bar`)
 
-Lives along the bottom edge by default (`bar_height = 32 * ui_scale`). Two styles are
+Lives along the bottom edge by default (`bar_height = 45 * ui_scale`). Two styles are
 available with `taskbar_style = modern|classic` (default `modern`; changes apply live):
 `modern` is a floating rounded glass pill with a Polaris-star Start button, rounded app
 tiles, smooth hover fades and drawn status glyphs (battery, network, volume); `classic`
@@ -244,25 +244,29 @@ sidebar switches between nine pages and the search box at the top filters every 
   "Custom" lights up when the current values match no preset. The five options below
   fine-tune the same keys.
 - **Editing rows** — click a row to select it. `Left`/`Right` (or the scroll wheel, or
-  clicking the left third and right third of the row) adjust numbers and enums; toggles
-  and action rows activate with `Enter`/`Space` or a click in the middle; text rows open
+  clicking the left/right half of the value cell) adjust numbers and enums; toggles
+  and action rows activate with `Enter`/`Space` or a click on the value; text rows open
   an inline editor (`Enter` saves, `Esc` cancels, `Backspace` deletes); keybinding rows
   capture the next key press (`Esc` cancels).
 - **Display changes (Apply / Keep / Revert)** — editing `output_scale`, `xwayland`
   or `modifier` on the Display page only *stages* the value: nothing is sent to the
   compositor and no config file is written yet. A banner appears ("Display changes
   pending") with **Apply** and **Revert** buttons; `Revert` (or `Esc`) discards the
-  staged edits without closing the window. Pressing **Apply** (or `Enter`) pushes all
-  staged values through `set-config` and starts a 15-second **"Keep these changes?"**
-  countdown; the banner shows the remaining seconds and the primary button becomes
-  **Keep changes**. Press **Keep changes** (or `Enter`) to confirm, or **Revert** (or
-  `Esc`) to roll the display keys back to the last kept values immediately. If the
-  countdown reaches zero the changes are reverted automatically. Closing the window
-  (`Esc` is captured as Revert while pending, the title-bar close button, or
-  `polaris-ctl close`) and SIGTERM/SIGINT/SIGHUP while the changes are still unconfirmed
-  also revert them. Editing another display row while the countdown is running keeps
-  the countdown and the pre-Apply backup; the new edits stay staged until the next
-  Apply. Everything else on the other pages still saves immediately.
+  staged edits without closing the window. Pressing **Apply** (or `Enter`) sends all
+  staged values to the compositor and starts a 15-second **"Keep these display
+  changes?"** countdown. The compositor itself shows a centred modal card on top of
+  every window, at a constant physical size on every output scale, with a progress bar
+  and **Keep** / **Revert** buttons; the Settings banner also counts down and its primary
+  button becomes **Keep changes**. Press **Keep** (or `Enter`) to confirm, or **Revert**
+  (or `Esc`) to roll the display keys back to the last kept values immediately. If the
+  countdown reaches zero the compositor reverts the changes automatically. Closing the
+  Settings window (`Esc` is captured as Revert while pending, the title-bar close button,
+  or `polaris-ctl close`), SIGTERM/SIGINT/SIGHUP, or pressing **Revert** while waiting for
+  Keep also revert them. The prompt is modal: while it is visible, clicks and keys go to
+  the prompt (Enter keeps, Esc reverts), not to the window underneath. Editing another
+  display row while the countdown is running keeps the original backup; the new edits
+  stay staged until the next Apply. Everything else on the other pages still saves
+  immediately.
 - **Keyboard shortcuts on Display** — while edits are pending or waiting for Keep:
   `Enter` applies or keeps, `Esc` discards or reverts; the footer shows the active
   hint.
@@ -286,9 +290,9 @@ sidebar switches between nine pages and the search box at the top filters every 
 - **Saving** — edits other than Display are sent to the running compositor via
   `set-config` and written to the config file; if no compositor is running the settings
   app writes the file directly. Offline edits apply the next time Polaris starts.
-  Display keys are staged and written only when you press Apply (Keep merely confirms
-  the already-applied values; Revert, timeout or closing while unconfirmed restores the
-  last kept values).
+  Display keys are staged and written only when you press Apply; the compositor keeps
+  the pre-Apply backup and restores it on Revert, timeout, or Settings closing while
+  unconfirmed.
 - `polaris-settings --print` prints every current setting and keybinding.
 - `polaris-settings --section Keybinds` opens the window on that section (page names are
   case-insensitive; `Notifications` is accepted for Services).
@@ -570,7 +574,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `default_browser` | empty | command for HTML files opened via `open-path` (`xdg-open` when empty) |
 | `default_file_manager` | empty | command for folders opened via `open-path` |
 | `default_editor` | empty | command for text files opened via `open-path` |
-| `bar_height` / `bar_position` / `bar_alignment` | `32` / `bottom` / `center` | bar size, edge and content alignment |
+| `bar_height` / `bar_position` / `bar_alignment` | `45` / `bottom` / `center` | bar size, edge and content alignment |
 | `taskbar_style` | `modern` | `modern` (floating glass pill, drawn tray glyphs) or `classic` (original full-width strip, text tray labels) |
 | `ui_scale` | `1.0` | UI scale 0.75–2.0; affects bar, launcher, panel, desktop, OSD, settings |
 | `gaps` | `6` | tiling gap in logical pixels |
@@ -742,6 +746,7 @@ polaris-ctl night-light [on|off|auto | temp <1500-6500>]
 polaris-ctl mesh [--json]                # detected ATLAS constellation peers
 polaris-ctl screenshot [path] | screenshot-area [path]
 polaris-ctl set-config <key> <value> | reload   (empty value clears default_* keys)
+polaris-ctl confirm-display <ms> <key> <value> ... | confirm-keep | confirm-revert | confirm-status
 polaris-ctl power logout|suspend|reboot|poweroff --yes
 polaris-ctl subscribe                # live event stream
 polaris-ctl quit                     # same as power logout --yes
