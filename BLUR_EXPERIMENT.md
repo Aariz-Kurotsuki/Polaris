@@ -32,3 +32,55 @@ already committed (`be97d20`).
 
 - 2026-12-30: created log; starting isolated nested real-i915 measurements and
   screenshot comparisons of pass/radius/effects combinations.
+
+### 2026-12-30 — nested real-i915 harness results
+
+Harness (outside git): `/tmp/opencode/blurexp/{bench.sh,static.sh,anim.c}`, isolated
+HOME/XDG under `/tmp/opencode/blurexp`, headless sway (GLES2, i915) running Polaris
+nested, full-window animated client (`anim`, 1200x640, every pixel changes per frame),
+2 s settled frame-times window. Nested is 60 Hz vsync-capped, so compare CPU cost/max
+frame CPU rather than fps.
+
+| mode | passes | radius | CPU avg ms | CPU max ms |
+|---|---|---|---|---|
+| live | 3 | 8 | 1.34 | 9.10 |
+| live | 2 | 8 | 1.08 | 5.37 |
+| live | 2 | 5 | 0.94 | 4.43 |
+| live | 1 | 16 | 0.83 | 2.88 |
+| live | 1 | 8 | 0.71 | 1.94 |
+| cached | 3 | 8 | 0.49 | 0.99 |
+
+4 overlapping blur nodes (no rules): live 3/8 CPU avg 2.78 max 15.19; live 1/16 avg
+1.70 max 4.83; cached avg 0.90 max 1.86. So passes/effects are the dominant cost on
+this driver; dropping from 3 to 2 passes roughly halves max frame CPU, 3→1 cuts it
+~3x.
+
+Screenshot comparison against baseline 3/8 (same wallpaper/client, mean gradient and
+mean absolute difference inside the client area):
+- 2 passes/radius 16: grad 0.750, MAD 0.88 — visually closest to 3/8.
+- 2 passes/radius 12: grad 0.732, MAD 1.22.
+- 2 passes/radius 8: grad 0.729, MAD 3.34; 2/5 MAD 7.41.
+- 1 pass (r4..r32): grad 1.27–1.82, MAD 4.9–14.3 — visibly too sharp, not a match.
+- 3 passes/radius 5: MAD 1.62.
+
+Effects-pass test (temporarily set noise 0, brightness/contrast/saturation neutral in
+`fx.c`, then reverted; tree clean): removing the effects draw makes the blur much
+smoother (grad 0.31 vs 0.69) and brighter by ~+11 RGB (MAD 10.5 vs baseline), i.e. a
+visible look change, not a free win. It also removes the darkening under text. Good
+candidate for a user-facing `blur_effects = off` / old-GPU auto mode, but not a silent
+default.
+
+### Conclusions / candidates
+
+1. Best quality-preserving saving: default 2 passes with radius ~12–16 (or scale radius
+   with passes); ~half the max CPU at near-identical look.
+2. For old GL renderers: auto profile of passes=2, radius=16 (or an `auto` blur mode
+   that picks it from GL renderer) with existing `hybrid` caching during motion.
+3. Optional `blur_effects = off` gives another draw saved and fixes darkening, but must
+   be opt-in.
+4. SceneFX-side optimization (single-pass shader / cached blur) needs a local patched
+   build; system libscenefx-0.5.so is root-owned so install/update implications must be
+   documented first.
+
+Next: implement candidate 1/2 or test a patched SceneFX blur locally, then full tests,
+real-laptop verification (UNVERIFIED until user checks), docs, commit/push.
