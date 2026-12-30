@@ -52,6 +52,8 @@ void pconfig_defaults(struct pconfig *c) {
 	c->bar_floating = true;
 	c->bar_blur = true;
 	c->bar_autohide = false;
+	copy_str(c->bar_visibility, sizeof(c->bar_visibility), "always");
+	c->bar_hide_delay_ms = 300;
 	c->bar_labels = false;
 	c->bar_grouping = true;
 	c->bar_per_screen = false;
@@ -113,6 +115,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->osd_opacity = 85;
 	c->osd_radius = 14;
 	c->glass = true;
+	c->window_solid_fullscreen = true;
 	c->glass_strength = 50;
 	c->window_transparency = 0;
 	c->blur_passes = 2;
@@ -390,7 +393,20 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	} else if (strcmp(key, "bar_blur") == 0) {
 		c->bar_blur = parse_bool(value, c->bar_blur);
 	} else if (strcmp(key, "bar_autohide") == 0) {
-		c->bar_autohide = parse_bool(value, c->bar_autohide);
+		bool v = parse_bool(value, c->bar_autohide);
+		c->bar_autohide = v;
+		copy_str(c->bar_visibility, sizeof(c->bar_visibility), v ? "autohide" : "always");
+	} else if (strcmp(key, "bar_visibility") == 0) {
+		if (one_of(value, "always", "visible", "on")) copy_str(c->bar_visibility, sizeof(c->bar_visibility), "always");
+		else if (one_of(value, "autohide", "auto-hide", NULL) || one_of(value, "auto_hide", NULL, NULL)) copy_str(c->bar_visibility, sizeof(c->bar_visibility), "autohide");
+		else if (one_of(value, "dodge", "dodge-windows", NULL) || one_of(value, "dodge_windows", NULL, NULL)) copy_str(c->bar_visibility, sizeof(c->bar_visibility), "dodge");
+		else if (one_of(value, "below", "windows-below", NULL) || one_of(value, "windows_below", "under", NULL)) copy_str(c->bar_visibility, sizeof(c->bar_visibility), "below");
+		else { LOG_WARN("config: invalid bar_visibility '%s' (always|autohide|dodge|below)", value); return false; }
+		c->bar_autohide = strcmp(c->bar_visibility, "autohide") == 0;
+	} else if (strcmp(key, "bar_hide_delay_ms") == 0) {
+		c->bar_hide_delay_ms = parse_int(value, c->bar_hide_delay_ms, 0, 5000);
+	} else if (strcmp(key, "window_solid_fullscreen") == 0) {
+		c->window_solid_fullscreen = parse_bool(value, c->window_solid_fullscreen);
 	} else if (strcmp(key, "bar_labels") == 0) {
 		c->bar_labels = parse_bool(value, c->bar_labels);
 	} else if (strcmp(key, "bar_grouping") == 0) {
@@ -887,6 +903,9 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "bar_floating") == 0) copy_str(out, cap, c->bar_floating ? "on" : "off");
 	else if (strcmp(key, "bar_blur") == 0) copy_str(out, cap, c->bar_blur ? "on" : "off");
 	else if (strcmp(key, "bar_autohide") == 0) copy_str(out, cap, c->bar_autohide ? "on" : "off");
+	else if (strcmp(key, "bar_visibility") == 0) copy_str(out, cap, c->bar_visibility);
+	else if (strcmp(key, "bar_hide_delay_ms") == 0) snprintf(out, cap, "%d", c->bar_hide_delay_ms);
+	else if (strcmp(key, "window_solid_fullscreen") == 0) copy_str(out, cap, c->window_solid_fullscreen ? "on" : "off");
 	else if (strcmp(key, "bar_labels") == 0) copy_str(out, cap, c->bar_labels ? "on" : "off");
 	else if (strcmp(key, "bar_grouping") == 0) copy_str(out, cap, c->bar_grouping ? "on" : "off");
 	else if (strcmp(key, "bar_per_screen") == 0) copy_str(out, cap, c->bar_per_screen ? "on" : "off");

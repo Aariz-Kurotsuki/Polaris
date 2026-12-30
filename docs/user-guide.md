@@ -213,7 +213,7 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
   (focus/restore, minimize, maximize, fullscreen, float/tile, close).
 - **Workspace switcher**: nine dots (centered by default via the `workspaces` token in
   `bar_arrangement`); click a dot to switch workspace. Hide it with
-  `workspace_switcher = off` (also in Settings → Extras).
+  `workspace_switcher = off` (also in Settings → Taskbar → Items).
 - **Notification bell**: always shown on the right side of the bar (before the tray); a
   red dot marks unread notifications and the tooltip shows `Notifications (N)`. Left click
   opens the notification panel.
@@ -227,7 +227,16 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
 - Hover tooltips work on icon/tile labels. The bar polls config mtime every 2 seconds and
   updates the clock/status every few seconds.
 
-`bar_position = bottom|top|left|right`, `bar_alignment = center|left|right` are config keys. Right-click the taskbar and choose **Taskbar Settings** (or `polaris-ctl panel taskbarsettings`) for a dedicated panel with **Length** (Fill/Fit content/Custom), **Background** (Default/Opaque/Translucent; only the bar background changes, icons stay sharp) and **Extra panels** (toggle `top`/`left`/`right`/`bottom` bars on the same screens; the main edge is marked `*`). The same settings are `bar_length_mode`, `bar_background` and `bar_extra_edges` in the config file.
+`bar_position = bottom|top|left|right`, `bar_alignment = center|left|right` are config keys. Right-click the taskbar and choose **Taskbar Settings...** (or run `polaris-ctl panel taskbarsettings`) to open **Settings → Taskbar**; there is no separate taskbar settings window. The **General** tab holds **Length** (Fill the screen / Fit the items / Custom), **Extra panels**, **Visibility** and the bar position/size options; **Look** has **Background** (Default/Opaque/Translucent; only the bar background changes, icons stay sharp); **Items** has the element switches. The same settings are `bar_visibility`, `bar_length_mode`, `bar_background` and `bar_extra_edges` in the config file.
+
+**Taskbar visibility** (`bar_visibility`, General tab) has four modes:
+
+- **Always visible** (default) — the bar stays on screen and reserves its edge, so tiled and maximized windows do not cover it.
+- **Auto-hide** — the bar is tucked off the screen edge and slides back in when the pointer touches a thin strip along that edge. It stays visible while the pointer is on the bar or a bar menu/popup is open, and hides again after the pointer leaves. Windows use the full screen, so hiding never moves or resizes them.
+- **Dodge windows** — the bar stays visible until a normal window on the same screen and workspace overlaps its area; it hides after the overlap appears and returns when the window moves away or closes. Windows are not reflowed.
+- **Windows go below** — the bar never hides, but normal windows are allowed to cover it; it reappears when they move away.
+
+In every mode a fullscreen window covers the bar. Auto-hide and Dodge use `bar_hide_delay_ms` (0–5000 ms, default 300; **Hide delay** is in Advanced mode) and a short slide when `animations = on` (instant when animations are off). The legacy `bar_autohide = on` still works and selects **Auto-hide** (and saving Auto-hide writes `bar_autohide = on` for older tools).
 If the bar exits unexpectedly the compositor restarts it at most five times in a rolling
 minute, then waits and retries.
 
@@ -236,7 +245,7 @@ minute, then waits and retries.
 The start button (or a quick tap of `Super` under 250 ms) opens the **start menu**; holding `Super` does not open it on release, so it is safe to hold for shortcuts or Super+click.
 
 Two start menu styles are available, chosen by `start_menu_style = auto|nova|orbit`
-(default `nova`, the compact Menu 11 layout; also Settings → Extras → Start menu style):
+(default `nova`, the compact Menu 11 layout; also Settings → Layout → Start menu style):
 
 - **Nova** — the compact Menu 11-style two-column menu (640×440 logical px) inspired by
   Plasma's "Menu 11 Enhanced" arrangement: search field and calculator strip at the top, a
@@ -289,13 +298,16 @@ the same search and list.
 With `launcher_calculator = on` (default), typing an arithmetic expression such as
 `12*(3+4)` into the search field shows a `= 84` result strip above the app results.
 Enter copies the result to the clipboard and closes the launcher (the expression supports
-`+ - * / % ^ ( )` and unary minus). Toggle it in Settings → Extras or with
+`+ - * / % ^ ( )` and unary minus). Toggle it in Settings → Apps → Launcher calculator or with
 `set-config launcher_calculator off`.
 
 ### Extras: previews, overview, snap picker, hot corners and gestures
 
-These helpers are opt-out extras; each has its own key (default `on`) and a switch on
-the Settings → Extras page. Overlay buffers and screenshots are created only while an
+These helpers are opt-out extras; each has its own key (default `on`) and a switch on its
+logical Settings page (Taskbar → Items for workspace dots, Windows → Tiling for the snap
+picker, Windows → Focus for Alt+Tab previews and the overview, Shortcuts → Hot corners,
+Mouse & Keyboard → Touchpad → Touchpad gestures, Power & Session → Restore session,
+Apps → Launcher calculator). Overlay buffers and screenshots are created only while an
 overlay is open and released when it closes, and no timers run for them at idle. Turn
 one off when you do not want it — nothing else changes.
 
@@ -371,28 +383,58 @@ Outside click or `Esc` closes the panel and returns focus; `polaris-ctl panel
 
 Settings is pinned on the taskbar by default, appears in the launcher/start menu, and is
 available from the desktop, taskbar and tray right-click menus. Run `polaris-settings`
-inside the Polaris session for a graphical settings window. A
-sidebar switches between twelve pages and the search box at the top filters settings by
-page name or config key. The `Normal` / `Advanced` switch in the content header (keyboard
+inside the Polaris session for the graphical settings window. Everything is in one
+window: a sidebar switches between thirteen pages, pages with many options have tabs
+under the header, and the search box at the top filters settings by page name, setting
+name or description. The `Normal` / `Advanced` switch in the content header (keyboard
 `m`; persisted as `settings_advanced`) controls how many rows are shown: Normal keeps the
-common options and every taskbar item toggle, while Advanced shows every key on the page.
-Search only matches rows visible in the current mode.
+common options, while Advanced adds the `[Adv]` rows (and shows the System page). Search
+only matches rows visible in the current mode.
 
-| Page | What it changes |
+The window opens at 760×560 (times `ui_scale`). If it is made smaller, the whole layout
+(sidebar, controls and text) scales down to fit, down to a legibility floor of 0.55; at
+the preferred size or larger it uses the configured interface scale. The page body is
+clipped above the footer, so no row or card can draw over the footer strip.
+
+| Page | Tabs and what it changes |
 | --- | --- |
-| Desktop | layout cards (Nova, Orbit, Custom) + `tiling`, `gaps`, `desktop_icons`, `desktop_icon_size`, `desktop_auto_arrange` |
-| Bar (alias Taskbar) | `bar_floating`, `bar_position`, `bar_height`, `bar_length`, `bar_length_mode` (fill|fit|custom), `bar_background` (default|opaque|translucent), `bar_extra_edges` (comma list, e.g. `top`), `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_blur` (backdrop blur in both styles), `bar_autohide` (tucked away until the pointer touches the bar's screen edge; windows use the full screen), `bar_icon_size`, `bar_spacing`, `bar_labels`, `bar_grouping` (one taskbar tile per app with a count badge), `bar_per_screen` (one bar on every connected output), `taskbar_style`, `bar_arrangement` and every `bar_show_*` item toggle |
-| Windows | `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`, `window_borders`, `window_transparency`, `window_animation_ms`, `focus_policy`, `focus_stealing`, `focus_rise_delay_ms` |
-| Window rules (alias Rules) | `window_rules` — per-window matching and placement/size/opacity/transparency/blur rules |
-| Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations`, `app_icon`; Advanced adds `blur_mode`, `blur_passes`, `blur_radius`, `frame_log` |
-| Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |
-| Input | `pointer_speed`, `pointer_accel`, mouse/touchpad natural scroll, `scroll_factor`, tap-to-click, `touchpad_tap_drag`, `touchpad_dwt`, `keyboard_layout`, key repeat rate/delay |
-| Keybinds | the configurable Polaris shortcuts, including Lock screen (capture a new key with Enter) |
-| Apps | `pinned`, `autostart`, `terminal`, `default_browser`, `default_file_manager`, `default_editor` |
-| Services (alias Notifications) | do not disturb, notification timeout/position/style/urgency, clear notifications, clipboard history view/clear, screenshot, screenshot area; Advanced mode adds notification opacity/width/radius/shadow and OSD visibility/opacity/radius |
-| Night light | `night_light` mode, temperature, from/to schedule + live status line |
-| System | `idle_timeout`, `lid_action` (with a `lock` choice), `lock_enabled` (Lock screen toggle), log out, suspend, reboot, power off |
+| Layout | layout cards (Nova, Orbit, Custom) and `start_menu_style` |
+| Appearance | **Theme**: theme cards (White, Black, System default), palette tiles and the **Accent colour** picker (`accent_color`); **Effects**: `glass`, `glass_strength`, `animations`, `blur_mode`, `window_solid_fullscreen` (**Solid when fullscreen**); Advanced `blur_passes`, `blur_radius`, `menu_radius`, `menu_opacity`; **Fonts & icons**: `font`, `icon_theme`, `app_icon`, `cursor_theme`, `cursor_size` |
+| Wallpaper & Desktop | `wallpaper`, Choose wallpaper… picker, `wallpaper_fit`, `desktop_icons`; Advanced `desktop_icon_size`, `desktop_auto_arrange` |
+| Taskbar | **General**: `taskbar_style`, `bar_position`, `bar_alignment`, `bar_height`, `bar_floating`, `bar_visibility` (Always visible / Auto-hide / Dodge windows / Windows go below); Advanced `bar_hide_delay_ms` (**Hide delay**), `bar_length`, `bar_length_mode`, `bar_extra_edges`, `bar_per_screen`; **Look**: `bar_background`, `bar_opacity`, `bar_blur`, `bar_icon_size`, `bar_labels`; Advanced `bar_margin`, `bar_radius`, `bar_spacing`; **Items**: Edit taskbar, `bar_show_*` and `workspace_switcher` switches; Advanced `bar_grouping`, `bar_arrangement` |
+| Windows | **General**: `window_titlebar`, `window_borders`, `window_shadows`; Advanced `window_button_order`, `window_transparency`, `window_radius`, `window_animation_ms`; **Tiling**: `tiling`, `tiling_layout`, `tiling_master_size`, `gaps`, `new_window_placement`, `snap_layout_picker`; **Focus**: `focus_new_windows`, `focus_stealing`, `focus_rise_delay_ms`, `alt_tab_previews`, `workspace_overview`; Advanced `focus_policy`; **Rules**: `window_rules` |
+| Display | `output_scale` (staged; see below), `ui_scale`, `night_light`, `night_light_temp`, `night_light_from`, `night_light_to` |
+| Mouse & Keyboard | **Mouse**: `pointer_speed`, `pointer_accel`, `mouse_natural_scroll`, `scroll_factor`; **Touchpad**: `touchpad_natural_scroll`, `touchpad_tap_to_click`, `touchpad_tap_drag`, `touchpad_dwt`, `touchpad_gestures`; **Keyboard**: `keyboard_layout`, `keyboard_repeat_rate`, `keyboard_repeat_delay` |
+| Shortcuts | `modifier`, `hot_corners` and the rebindable Polaris shortcuts, including Lock screen (`lock`), screenshots and clipboard history |
+| Notifications | `notifications_dnd`, `notifications_timeout`, `notifications_position`, `notifications_style`, `notifications_urgency`, Clear notifications; Advanced `notifications_opacity`, `notifications_width`, `notifications_radius`, `notifications_shadow` |
+| Quick Settings & OSD | `quicksettings_clipboard`, clipboard history view/clear, screenshot, screenshot area; Advanced `osd`, `osd_opacity`, `osd_radius` |
+| Apps | `default_browser`, `default_file_manager`, `default_editor`, `terminal`, `autostart`, `launcher_calculator`, `pinned` |
+| Power & Session | `idle_timeout`, `lid_action`, `lock_enabled`, `session_restore`, Log out, Suspend, Reboot, Power off |
+| System | Advanced only: `xwayland`, `frame_log`, About |
 
+- **Editing rows** — click a row to select it. `Left`/`Right` (or clicking the left/right
+  half of the value cell) adjust numbers and enums; the mouse wheel scrolls the list
+  (`Up`/`Down` selection, never changing a value); switches and action rows activate with
+  `Enter`/`Space` or a click on the value; text rows open an inline editor (`Enter`
+  saves, `Esc` cancels, `Backspace` deletes); keybinding rows capture the next key press
+  (`Esc` cancels). Rows that change a number or scale show a slider with a number box:
+  drag or click the slider, or click the number box and type an exact value.
+- **Accent colour picker** — on Appearance → Theme, click the Accent colour swatch to
+  open the picker. Click the saturation/value square and the hue strip to choose a colour
+  (applied live), then **Apply** (or `Enter`) to keep it. **Use palette** clears the custom
+  colour so the palette accent is used again; `Esc` or a click outside closes the picker
+  and keeps what is already applied.
+- **Reset page** — the button at the top right of every page restores every setting on
+  that page (all of its tabs, including hidden Advanced rows) to its default. It does not
+  touch other pages. On Display, resetting `output_scale` is staged like any other edit
+  and still needs Apply/Keep.
+- **Theme cards and palette tiles** — three cards pick **White**, **Black** or
+  **System (default)** and preview the active palette (System shows a split light/dark
+  preview). Palette tiles — Default, Cobalt, Bloom, Ember, Moss, Deep Black and any theme
+  files you add — each show three overlapping dots (background alt, dim foreground,
+  accent). Cards and tiles have a fixed size and wrap onto new rows when the window is
+  narrow. Click a card or tile to apply it; changes recolour Settings at once and the rest
+  of Polaris on reload/next open. See [Themes](#themes).
 - **Window rules** — the `window_rules` key holds one line of rules separated by `;`, each a
   comma list of clauses. Match clauses: `app_id=`, `title=` or `role=` with case-insensitive
   `*` and `?` globs (at least one is required). Action clauses: `float`, `tile`,
@@ -407,74 +449,65 @@ Search only matches rows visible in the current mode.
   even when global glass is off, and `blur=off` disables it for that window. Placement
   rules run when a window opens; `no-titlebar`, `opacity`, `transparency` and `blur`
   also refresh on open windows when the config reloads. Invalid clauses are ignored with
-  a warning in the log. Edit the line in Settings → Window rules or with
+  a warning in the log. Edit the line in Settings → Windows → Rules or with
   `polaris-ctl set-config window_rules '...'`.
-- **Desktop layout cards** — Nova (bottom taskbar), Orbit (top bar or dock with tiling)
-  and Custom each apply a bundle of bar/tiling keys in one click; the active card has
-  an accent outline and "Custom" lights up when the current values match no preset. The
-  options below fine-tune the same keys.
-- **Editing rows** — click a row to select it. `Left`/`Right` (or clicking the left/right
-  half of the value cell) adjust numbers and enums; the mouse wheel scrolls the list
-  (`Up`/`Down` selection, never changing a value); toggles and action rows activate with
-  `Enter`/`Space` or a click on the value; text rows open
-  an inline editor (`Enter` saves, `Esc` cancels, `Backspace` deletes); keybinding rows
-  capture the next key press (`Esc` cancels).
-- **Display changes (Apply / Keep / Revert)** — editing `output_scale`, `xwayland`
-  or `modifier` on the Display page only *stages* the value: nothing is sent to the
+- **Solid when fullscreen** — Appearance → Effects → **Solid when fullscreen**
+  (`window_solid_fullscreen`, on by default) makes a fullscreen window fully opaque and
+  removes its backdrop blur. Transparency and blur come back when the window leaves
+  fullscreen, and the rule applies to windows matched by a `window_rules` entry as well.
+- **Layout cards** — Nova (bottom taskbar) and Orbit (top bar with tiling) apply a bundle
+  of bar/tiling keys in one click; Custom lights up when the current values match no
+  preset. Changing a preset key by hand switches the active card to Custom.
+- **Display changes (Apply / Keep / Revert)** — editing **Display scaling**
+  (`output_scale`) on the Display page only *stages* the value: nothing is sent to the
   compositor and no config file is written yet. A banner appears ("Display changes
   pending") with **Apply** and **Revert** buttons; `Revert` (or `Esc`) discards the
-  staged edits without closing the window. Pressing **Apply** (or `Enter`) sends all
-  staged values to the compositor and starts a 15-second **"Keep these display
-  changes?"** countdown. The compositor itself shows a centred modal card on top of
-  every window, at a constant physical size on every output scale, with a progress bar
-  and **Keep** / **Revert** buttons; the Settings banner also counts down and its primary
-  button becomes **Keep changes**. Press **Keep** (or `Enter`) to confirm, or **Revert**
-  (or `Esc`) to roll the display keys back to the last kept values immediately. If the
-  countdown reaches zero the compositor reverts the changes automatically. Closing the
-  Settings window (`Esc` is captured as Revert while pending, the title-bar close button,
-  or `polaris-ctl close`), SIGTERM/SIGINT/SIGHUP, or pressing **Revert** while waiting for
-  Keep also revert them. The prompt is modal: while it is visible, clicks and keys go to
-  the prompt (Enter keeps, Esc reverts), not to the window underneath. Editing another
-  display row while the countdown is running keeps the original backup; the new edits
-  stay staged until the next Apply. Everything else on the other pages still saves
-  immediately.
-- **Keyboard shortcuts on Display** — while edits are pending or waiting for Keep:
-  `Enter` applies or keeps, `Esc` discards or reverts; the footer shows the active
-  hint.
+  staged edit without closing the window. Pressing **Apply** (or `Enter`) sends the staged
+  value to the compositor and starts a 15-second **"Keep these display changes?"**
+  countdown. The compositor itself shows a centred modal card on top of every window, at
+  a constant physical size on every output scale, with a progress bar and **Keep** /
+  **Revert** buttons; the Settings banner also counts down and its primary button becomes
+  **Keep changes**. Press **Keep** (or `Enter`) to confirm, or **Revert** (or `Esc`) to roll
+  the display scale back to the last kept value immediately. If the countdown reaches zero
+  the compositor reverts the change automatically. Closing the Settings window (`Esc` is
+  captured as Revert while pending, the title-bar close button, or `polaris-ctl close`),
+  SIGTERM/SIGINT/SIGHUP, or pressing **Revert** while waiting for Keep also revert it. The
+  prompt is modal: while it is visible, clicks and keys go to the prompt (Enter keeps, Esc
+  reverts), not to the window underneath. Editing again while the countdown is running
+  keeps the original backup; the new edit stays staged until the next Apply. Everything
+  else on the Display page and other pages saves immediately.
+- **Keyboard shortcuts on Display** — while an edit is pending or waiting for Keep:
+  `Enter` applies or keeps, `Esc` discards or reverts; the footer shows the active hint.
 - **Search** — press `/` (or click the search box), type one or more words (`night temp`,
-  `default browser`); every word must match the page, label or key. `Up`/`Down` choose a
-  result, `Enter` jumps to the row on its page, `Esc`/`Backspace` clear the search.
-- **Theme cards and palette pellets** — three cards pick **White**, **Black** or
-  **System (default)** and preview the active palette (System shows a split light/dark
-  preview). Below them, palette tiles ("pellets") — Default, Cobalt, Bloom, Ember, Moss,
-  Deep Black and any theme files you add — each show three overlapping dots (background alt, dim
-  foreground, accent). Click a card or pellet to apply it; changes recolour Settings at
-  once and the rest of Polaris on reload/next open. See [Themes](#themes).
-- **Night light** — the page shows the live state from the compositor
-  (`Now: on, active - 3500K - from 19:00 to 07:00`) and refreshes after every change.
-- **Services** — action rows send IPC commands to the compositor (`Clear notifications`,
-  `Show clipboard history`, `Clear clipboard history`, `Take screenshot`,
-  `Screenshot area`); the footer reports the result.
-- **Lock screen** — the System page has a `Lock screen` toggle (`lock_enabled`, off by
-  default) and the Keybinds page has a `Lock screen` row (default `Shift+L`, i.e.
+  `default browser`); every word must match the page name, setting label or description.
+  Results cover every visible row on every tab of the current mode. `Up`/`Down` choose a
+  result, `Enter` jumps to the row (switching to its page and tab), `Esc`/`Backspace`
+  clear the search.
+- **Notifications and Quick Settings & OSD** — action rows send IPC commands to the
+  compositor (`Clear notifications`, `Show clipboard history`, `Clear clipboard history`,
+  `Take screenshot`, `Screenshot area`); the footer reports the result.
+- **Lock screen** — Power & Session has a `Lock screen` switch (`lock_enabled`, off by
+  default) and Shortcuts has a `Lock screen` row (default `Shift+L`, i.e.
   `Super+Shift+L`). Changing `lock_enabled` in the running session only logs that it
   takes effect after Polaris is restarted; see [Idle, lid and power](#idle-lid-and-power).
 - **System power rows** — Log out, Suspend, Reboot and Power off arm on the first
   `Enter`/click and run only on a second one; any other key or click disarms them. The
   footer shows "Press Enter again to confirm: ...".
-- **Saving** — edits other than Display are sent to the running compositor via
-  `set-config` and written to the config file; if no compositor is running the settings
-  app writes the file directly. Offline edits apply the next time Polaris starts.
-  Display keys are staged and written only when you press Apply; the compositor keeps
-  the pre-Apply backup and restores it on Revert, timeout, or Settings closing while
-  unconfirmed.
+- **Saving** — edits other than the staged Display scaling are sent to the running
+  compositor via `set-config` and written to the config file; if no compositor is running
+  the settings app writes the file directly. Offline edits apply the next time Polaris
+  starts. Display scaling is staged and written only when you press Apply; the compositor
+  keeps the pre-Apply backup and restores it on Revert, timeout, or Settings closing
+  while unconfirmed. Footer messages use the setting's plain name, never its config key.
 - `polaris-settings --print` prints every current setting and keybinding.
-- `polaris-settings --section Keybinds` opens the window on that section (page names are
-  case-insensitive; `Notifications` is accepted for Services).
+- `polaris-settings --section NAME` opens the window on that page (case-insensitive;
+  aliases: `Personalization` = Appearance, `Wallpaper` = Wallpaper & Desktop, `Bar` =
+  Taskbar, `Input` = Mouse & Keyboard, `Keybinds` = Shortcuts, `Services` = Quick
+  Settings & OSD, `System` = Power & Session).
 
-`Esc` closes the window when you are not editing, searching or holding unconfirmed
-Display changes (then it discards or reverts them instead); the title bar close button
-works too.
+`Esc` closes the window when you are not editing, searching, in the colour picker, or
+holding unconfirmed Display changes (then it discards or reverts them instead); the title
+bar close button works too.
 
 ## Media keys, OSD and services
 
@@ -673,8 +706,9 @@ line under 256 characters; invalid values are rejected and leave the old value i
   application (handy for terminal copy shortcuts). While the session is locked both
   commands (and their IPC forms) are refused with `err session is locked` so the lock
   screen cannot be captured.
-- Without a path, files go to `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it
-  exists, else `$HOME`, named `polaris-YYYYMMDD-HHMMSS.png`.
+- Without a path, files go to `~/Pictures/Screenshots`, which is created automatically
+  (if that cannot be created, `~/Pictures` is tried, then `$HOME`), named
+  `polaris-YYYYMMDD-HHMMSS.png` (with a `-1`, `-2`, ... suffix if that name already exists).
 
 ### Idle, lid and power
 
@@ -742,7 +776,7 @@ Polaris always shows a wallpaper, even with an empty config:
 - **Fit** — `wallpaper_fit = cover` (default), `contain`, `stretch`, `center` or
   `tile`. Letterboxed modes (`contain`, `center`, and gaps in `tile`) show the theme
   background colour. Invalid values are rejected and fall back to `cover`.
-- **Picker** — Settings → Personalization → **Choose wallpaper…** (or
+- **Picker** — Settings → Wallpaper & Desktop → **Choose wallpaper…** (or
   `polaris-ctl wallpaper-picker`) opens an 820×560 window with the current `Fit` chips and
   a three-column tile grid: Built-in default plus the Mira library. Click a tile or press
   Enter to apply it (`wallpaper = default` or the image's absolute path) and close the
@@ -808,7 +842,7 @@ uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
   stacking raise when a window gains focus by that many milliseconds; activation,
   keyboard focus and the rest of focus handling stay immediate, so a click or key press
   never waits.
-- **Turning it off** — `glass = off` (Settings → Personalization → Glass effects or
+- **Turning it off** — `glass = off` (Settings → Appearance → Effects → Glass effects or
   `polaris-ctl set-config glass off`) disables blur/shadow nodes, removes the shared
   cache if one was published, redraws open cards/menus as flat opaque theme colours and
   leaves translucent windows unblurred; `animations = off` makes menus, notifications
@@ -835,6 +869,8 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `bar_length_mode` | `fill` | bar length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length` px) |
 | `bar_background` | `default` | bar background only: `default` (existing `bar_opacity`/glass), `opaque` (solid), `translucent` (capped alpha); icons unchanged |
 | `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` (primary edge excluded), e.g. `top` |
+| `bar_visibility` | `always` | taskbar visibility: `always` (reserves its edge), `autohide` (reveal from the screen edge), `dodge` (hide while a window overlaps it) or `below` (normal windows may cover it); fullscreen covers the bar in every mode. `bar_autohide = on` is the legacy alias for `autohide` |
+| `bar_hide_delay_ms` | `300` | delay before an auto-hide or dodge bar hides, 0–5000 ms |
 | `taskbar_style` | `modern` | `modern` (floating glass pill, drawn tray glyphs) or `classic` (original full-width strip, text tray labels) |
 | `ui_scale` | `1.0` | UI scale 0.75–2.0; affects bar, launcher, panel, desktop, OSD, settings |
 | `gaps` | `6` | tiling gap in logical pixels |
@@ -849,6 +885,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque tint, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80); shell/desktop surfaces stay opaque |
+| `window_solid_fullscreen` | `on` | fullscreen windows are fully opaque with no backdrop blur (applies to window rules too); transparency and blur return when the window leaves fullscreen |
 | `blur_mode` | `cached` | `cached` (pre-blurred frosted background reused; default), `live` (re-blur every frame, optional) or `hybrid` (cached while dragging, live when still) |
 | `blur_passes` | `2` | blur kernel passes, clamped to 1–6 (lower is faster; 2 with radius 16 matches the old 3/8 look at about half the cost) |
 | `blur_radius` | `16` | blur kernel radius, clamped to 1–32 (radius barely changes cost; lower is sharper) |
@@ -940,7 +977,7 @@ after changing the desktop's light/dark mode, restart Polaris to re-sample it.
 
 **Choosing in Settings**
 
-Open `polaris-settings` -> **Personalization**:
+Open `polaris-settings` -> **Appearance** -> **Theme**:
 
 - **Theme cards** — White, Black and System (default), each drawn as a miniature window
   previewing the active palette; System is split light/dark. The selected card has an
@@ -1028,7 +1065,7 @@ polaris-ctl workspace <1-9> | movetoworkspace <1-9> [id]
 polaris-ctl snap left|right|... | maximize | fullscreen | minimize | restore
 polaris-ctl float | tile | move <x> <y> | resize <w> <h> | tiling on|off|toggle
 polaris-ctl switch [next|prev] | launcher open|close|toggle|menu
-polaris-ctl panel [quicksettings|calendar|notifications|taskbarsettings|close] | showdesktop [on|off|toggle]
+polaris-ctl panel [quicksettings|calendar|notifications|close] | showdesktop [on|off|toggle]
 polaris-ctl wallpaper-picker                    # open the wallpaper picker window
 polaris-ctl pin <desktop-id> | unpin <desktop-id> | pinned | pin-order <ids...>
 polaris-ctl volume up|down|mute|set <0-100>

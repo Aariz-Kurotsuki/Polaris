@@ -149,11 +149,12 @@ scheduled outside the `polaris-clock` process.
 | `bar_height` | `45` | bar height in logical pixels before `ui_scale` |
 | `bar_blur` | `on` | blurred backdrop behind the bar (`glass` must also be `on`; `off` draws the flat opaque tint in both taskbar styles and disables the compositor blur behind the bar) |
 | `bar_grouping` | `on` | group running windows of the same app into one taskbar tile with a count badge (`off` shows one tile per window) |
-| `bar_autohide` | `off` | hide the bar offscreen until the pointer touches its screen edge; the work area is never shrunk while auto-hide is on, and the bar reveals on the edge strip for every `bar_position` (`bottom`, `top`, `left`, `right`) |
-| `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area, and (with `bar_autohide`) reveals independently on its own edge |
-| `bar_length_mode` | `fill` | panel length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length`); also in Taskbar Settings (right-click taskbar) |
-| `bar_background` | `default` | panel background only: `default`, `opaque`, `translucent`; icons are unchanged, also in Taskbar Settings |
-| `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` excluding the main edge, e.g. `top`; toggled live in Taskbar Settings (`*` = main edge) |
+| `bar_visibility` | `always` | taskbar visibility for every `bar_position`: `always` (reserves its edge in the work area), `autohide` (hidden offscreen until the pointer touches the screen-edge strip, stays while the pointer is on the bar or a bar menu/popup is open), `dodge` (hides after a window on the same screen/workspace overlaps the bar and returns when clear) or `below` (never hides, but normal windows may cover it). Only `always` shrinks the work area, so hiding never reflows windows; fullscreen covers the bar in every mode. Legacy `bar_autohide = on` maps to `autohide` and stays in sync |
+| `bar_hide_delay_ms` | `300` | delay before an auto-hide or dodge bar hides, 0–5000 ms (the same delay is used before a dodge bar hides; reveal from the edge is immediate) |
+| `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area in `always` mode, and reveals/hides independently under `autohide`/`dodge` |
+| `bar_length_mode` | `fill` | panel length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length`); also in Settings → Taskbar (right-click taskbar → Taskbar Settings…) |
+| `bar_background` | `default` | panel background only: `default`, `opaque`, `translucent`; icons are unchanged; also in Settings → Taskbar → Look |
+| `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` excluding the main edge, e.g. `top`; also in Settings → Taskbar → General (Advanced) |
 | `taskbar_style` | `modern` | `modern` (floating rounded glass pill, drawn tray glyphs) or `classic` (full-width strip, text tray labels) |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |
@@ -171,6 +172,7 @@ scheduled outside the `polaris-clock` process.
 | `glass` | `on` | blurred-wallpaper glass; `off` = flat opaque tint |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80) |
+| `window_solid_fullscreen` | `on` | fullscreen windows are fully opaque with no backdrop blur; transparency and blur return when the window leaves fullscreen (window rules included) |
 | `blur_mode` | `hybrid` | `live`, `cached` (reuse a wallpaper-only blur) or `hybrid` (cached while dragging/resizing, live when still) |
 | `blur_passes` | `2` | blur kernel passes, clamped to 1–6 (2 passes with radius 16 matches the older 3/8 look at ~half the cost) |
 | `blur_radius` | `16` | blur kernel radius, clamped to 1–32 |
@@ -256,14 +258,17 @@ above. Example:
     keybinds = launcher=w;quit=Shift+x
 
 The active modifier (`Super` or `Alt`) still applies. Unknown actions or keys fall back
-to the default for that action. The Settings window (Keybinds section) captures keys
+to the default for that action. The Settings window (Shortcuts page) captures keys
 and writes this value through `set-config`.
 
 ## Extras
 
-The optional helpers can each be switched off in Settings → Extras or with
-`set-config <key> off`; while closed they allocate no buffers, run no timers and cost
-nothing at idle.
+The optional helpers can each be switched off on their Settings page (Taskbar → Items
+for workspace dots, Windows → Tiling for the snap picker, Windows → Focus for Alt+Tab
+previews and the overview, Shortcuts → Hot corners, Mouse & Keyboard → Touchpad →
+Touchpad gestures, Power & Session → Restore session, Apps → Launcher calculator) or
+with `set-config <key> off`; while closed they allocate no buffers, run no timers and
+cost nothing at idle.
 
 - **Alt+Tab previews** — holding the modifier and pressing Tab opens preview cards with
   thumbnails and titles; Tab/Shift+Tab steps, Enter or releasing the modifier commits,

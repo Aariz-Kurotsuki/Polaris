@@ -297,12 +297,14 @@ struct wlr_box wm_toplevel_box(struct polaris_toplevel *t) {
 		const char *pos = server_toplevel_bar_edge(s, t);
 		if (strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0) {
 			int bx = strcmp(pos, "left") == 0 ? ob.x : ob.x + ob.width - h;
+		{ struct polaris_bar *bslot = server_bar_slot_for_toplevel(s, t); int off = (bslot && !bslot->hidden) ? bslot->vis_offset : 0; if (off) bx += (strcmp(pos, "left") == 0 ? -off : off); }
 			return (struct wlr_box){ .x = bx, .y = ob.y, .width = h,
 				.height = ob.height };
 		}
 		int tip = h >= 12 ? server_bar_tip_px(s) : 0;
 		int sh = h + tip;
 		int by = server_bar_edge_is_top(pos) ? ob.y : ob.y + ob.height - sh;
+		{ struct polaris_bar *bslot = server_bar_slot_for_toplevel(s, t); int off = (bslot && !bslot->hidden) ? bslot->vis_offset : 0; if (off) by += (server_bar_edge_is_top(pos) ? -off : off); }
 		return (struct wlr_box){ .x = ob.x, .y = by, .width = ob.width,
 			.height = sh };
 	}
@@ -609,6 +611,8 @@ static float toplevel_opacity_value(const struct polaris_toplevel *t) {
 	if (!t || !t->server)
 		return 1.0f;
 	const struct polaris_server *s = t->server;
+	if (t->fullscreen && s->config.window_solid_fullscreen)
+		return 1.0f;
 	float opacity = 1.0f;
 	if (!t->override_redirect && !t->is_bar && !t->is_launcher && !t->is_panel &&
 			!t->is_desktop && !t->is_settings && !t->is_picker && !t->is_clip) {
@@ -644,6 +648,8 @@ static int toplevel_fx_radius(const struct polaris_toplevel *t) {
 
 static bool toplevel_blur_enabled(const struct polaris_toplevel *t) {
 	if (!t || !t->server)
+		return false;
+	if (t->fullscreen && t->server->config.window_solid_fullscreen)
 		return false;
 	if (t->is_desktop || t->override_redirect)
 		return false;
@@ -1517,7 +1523,7 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
 		.width = ob.width,
 		.height = ob.height,
 	};
-	server_popup_new(popup, &box, t->scene_tree);
+	server_popup_new_s(s, popup, &box, t->scene_tree);
 }
 
 struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr_xdg_toplevel *xdg) {
@@ -1753,7 +1759,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	}
 
 	if (t->is_bar) {
-		wlr_scene_node_reparent(&t->frame_tree->node, s->layer_top);
+		wlr_scene_node_reparent(&t->frame_tree->node, strcmp(s->config.bar_visibility, "below") == 0 ? s->layer_desktop : s->layer_top);
 		t->visible = true;
 		server_bar_attach_toplevel(s, t);
 		wlr_scene_node_set_enabled(&t->frame_tree->node, true);
@@ -1957,6 +1963,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		wm_focus(s, t);
 	wm_toplevel_anim_start(t);
 	wm_update_visibility(s);
+	wm_bar_visibility_changed(s);
 	foreign_toplevel_map(t);
 	server_notify_changed(s);
 	extras_session_map(t);
@@ -2133,7 +2140,22 @@ struct polaris_toplevel *wm_toplevel_at(struct polaris_server *s, double lx, dou
 	if (!s)
 		return NULL;
 	double nx = lx, ny = ly;
+	/* The night-light tint and the screenshot flash are full-screen rects drawn
+	 * above every layer for visuals only. wlr_scene_node_at() reports any node
+	 * under the point, so hide them for the hit test: otherwise they swallow
+	 * pointer focus and no client would see clicks while they are shown. */
+	struct wlr_scene_rect *visual_only[2] = { s->night_rect, s->shotfx.flash };
+	bool hidden[2] = { false, false };
+	for (int i = 0; i < 2; i++) {
+		if (visual_only[i] && visual_only[i]->node.enabled) {
+			wlr_scene_node_set_enabled(&visual_only[i]->node, false);
+			hidden[i] = true;
+		}
+	}
 	struct wlr_scene_node *node = wlr_scene_node_at(&s->scene->tree.node, lx, ly, &nx, &ny);
+	for (int i = 0; i < 2; i++)
+		if (hidden[i])
+			wlr_scene_node_set_enabled(&visual_only[i]->node, true);
 	if (!node)
 		return NULL;
 	/* Only accept nodes inside the layers that hold windows/overlays. */
@@ -2246,6 +2268,16 @@ static void wm_focus_rise_schedule(struct polaris_server *s, struct polaris_topl
 	}
 	s->focus_rise_pending = t;
 	wl_event_source_timer_update(s->focus_rise_timer, delay);
+}
+
+void wm_bar_vis_fini(struct polaris_server *s) {
+	if (!s)
+		return;
+	if (s->bar_vis_timer) {
+		wl_event_source_remove(s->bar_vis_timer);
+		s->bar_vis_timer = NULL;
+	}
+	s->bar_vis_popups = 0;
 }
 
 void wm_focus_rise_fini(struct polaris_server *s) {
@@ -2364,6 +2396,7 @@ void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize) {
 		wm_focus(s, best);
 	}
 	wm_update_visibility(s);
+	wm_bar_visibility_changed(s);
 	if (!minimize && t->workspace == s->current_workspace)
 		wm_focus(s, t);
 	server_notify_changed(s);
@@ -2446,6 +2479,8 @@ void wm_toplevel_set_fullscreen(struct polaris_toplevel *t, bool fullscreen) {
 		}
 	}
 	wm_apply_geometry(t);
+	wm_toplevel_apply_opacity(t);
+	wm_bar_visibility_changed(s);
 	foreign_toplevel_sync(t);
 	server_notify_changed(s);
 }
@@ -2562,6 +2597,7 @@ void wm_toplevel_move_to(struct polaris_toplevel *t, int x, int y) {
 		return;
 	t->geom.x = x;
 	t->geom.y = y;
+	wm_bar_visibility_changed(t->server);
 	if (!t->floating || t->maximized || t->fullscreen || (t->tiled && !t->floating))
 		return;
 	wlr_scene_node_set_position(&t->frame_tree->node, t->geom.x, t->geom.y);
@@ -2592,6 +2628,7 @@ void wm_toplevel_resize_to(struct polaris_toplevel *t, int w, int h) {
 	toplevel_clamp_outer(t, &w, &h);
 	t->geom.width = w;
 	t->geom.height = h;
+	wm_bar_visibility_changed(t->server);
 	if (!t->floating || t->maximized || t->fullscreen || t->snap_zone)
 		return;
 	wm_apply_geometry(t);
@@ -2611,7 +2648,7 @@ void wm_update_visibility(struct polaris_server *s) {
 		if (t->is_bar) {
 			/* Auto-hidden bars stay hidden across workspace/arrange updates. */
 			struct polaris_bar *bs = server_bar_slot_for_toplevel(s, t);
-			vis = t->mapped && !(s->config.bar_autohide && bs && bs->hidden);
+			vis = t->mapped && !(bs && bs->hidden);
 		} else if (t->is_launcher || t->is_panel || t->is_desktop) {
 			vis = t->mapped;
 		} else {
@@ -2953,6 +2990,7 @@ static void wm_arrange_ws(struct polaris_server *s, int wsi) {
 			}
 		}
 	}
+	wm_bar_visibility_changed(s);
 	/* Re-apply maximized windows (work area may have changed). */
 	wl_list_for_each(t, &s->toplevels, link) {
 		if (t->mapped && t->maximized && t->workspace == wsi)
@@ -3080,21 +3118,80 @@ void wm_arrange(struct polaris_server *s) {
 	wm_arrange_ws(s, s->current_workspace);
 }
 
+static int wm_bar_vis_timer_cb(void *data);
+bool wm_bar_mode_is_always(struct polaris_server *s) {
+	return !s || strcmp(s->config.bar_visibility, "always") == 0;
+}
+
+static const char *bar_vis_mode(struct polaris_server *s) {
+	if (!s) return "always";
+	const char *m = s->config.bar_visibility;
+	if (strcmp(m, "autohide") == 0 || strcmp(m, "dodge") == 0 || strcmp(m, "below") == 0)
+		return m;
+	return "always";
+}
+
+static int bar_vis_delay_ms(struct polaris_server *s) {
+	int d = s ? s->config.bar_hide_delay_ms : 300;
+	if (d < 0) d = 0;
+	if (d > 5000) d = 5000;
+	return d;
+}
+
+static bool bar_vis_keep_visible(struct polaris_server *s) {
+	return s && (wm_menu_is_open(s) || s->bar_vis_popups > 0);
+}
+
+static int bar_vis_travel(struct polaris_server *s, const char *edge) {
+	int h = server_bar_height_px(s);
+	if (strcmp(edge, "left") == 0 || strcmp(edge, "right") == 0)
+		return h;
+	int tip = h >= 12 ? server_bar_tip_px(s) : 0;
+	return h + tip;
+}
+
+static void bar_vis_apply_node(struct polaris_server *s, struct polaris_bar *slot) {
+	if (!s || !slot || !slot->toplevel || !slot->toplevel->frame_tree)
+		return;
+	struct polaris_toplevel *bar = slot->toplevel;
+	bool vis = bar->mapped && !slot->hidden;
+	wlr_scene_node_set_enabled(&bar->frame_tree->node, vis);
+	if (vis && slot->vis_offset != 0)
+		wm_apply_geometry(bar);
+}
+
+
+static void bar_vis_ensure_timer(struct polaris_server *s) {
+	if (!s || !s->loop || s->bar_vis_timer)
+		return;
+	s->bar_vis_timer = wl_event_loop_add_timer(s->loop, wm_bar_vis_timer_cb, s);
+}
 void wm_update_bar(struct polaris_server *s) {
 	if (!s)
 		return;
 	int h = server_bar_height_px(s);
-	bool autohide = s->config.bar_autohide;
-	bool was_autohide = s->bar_autohide_was_on;
-	if (!autohide) {
-		for (int i = 0; i < s->nbars; i++)
-			s->bars[i].hidden = false;
-	} else if (!was_autohide) {
-		/* Enabling auto-hide starts with every bar tucked away. */
-		for (int i = 0; i < s->nbars; i++)
-			s->bars[i].hidden = true;
+	const char *mode = bar_vis_mode(s);
+	bool mode_changed = strcmp(s->bar_visibility_was, mode) != 0;
+	if (mode_changed || s->bar_visibility_was[0] == 0) {
+		for (int i = 0; i < s->nbars; i++) {
+			s->bars[i].vis_deadline_ms = 0;
+			s->bars[i].vis_offset = 0;
+			s->bars[i].vis_target = strcmp(mode, "autohide") == 0 ? -1 : 0;
+			if (strcmp(mode, "autohide") == 0 || strcmp(mode, "dodge") == 0)
+				s->bars[i].hidden = strcmp(mode, "autohide") == 0;
+			else
+				s->bars[i].hidden = false;
+		}
 	}
-	s->bar_autohide_was_on = autohide;
+	{
+		struct polaris_toplevel *bb;
+		wl_list_for_each(bb, &s->toplevels, link) {
+			if (bb->is_bar && bb->frame_tree)
+				wlr_scene_node_reparent(&bb->frame_tree->node, strcmp(mode, "below") == 0 ? s->layer_desktop : s->layer_top);
+		}
+	}
+	snprintf(s->bar_visibility_was, sizeof(s->bar_visibility_was), "%s", mode);
+	s->bar_autohide_was_on = s->config.bar_autohide;
 	bool any = false;
 	for (int i = 0; i < s->nbars; i++) {
 		if (s->bars[i].pid > 0 ||
@@ -3110,11 +3207,10 @@ void wm_update_bar(struct polaris_server *s) {
 		bar->bar_h = h;
 		wm_apply_geometry(bar);
 		if (bar->frame_tree)
-			wlr_scene_node_set_enabled(&bar->frame_tree->node,
-				!(autohide && slot && slot->hidden));
+			wlr_scene_node_set_enabled(&bar->frame_tree->node, !(slot && slot->hidden));
 	}
-	/* An auto-hidden bar overlays the screen when revealed and never shrinks
-	 * the work area, so maximized/tiled windows do not reflow on hover. */
+	/* Only always-visible reserves space (server_work_area gates on the mode);
+	 * every other mode overlays, so hiding never reflows windows. */
 	s->bar_height_px = (!s->no_bar && any) ? h : 0;
 	server_bar_sync_mirrors(s);
 	/* Bar presence/height/auto-hide can change any output's work area. */
@@ -3133,8 +3229,196 @@ void wm_update_bar(struct polaris_server *s) {
  * the pointer enters a thin strip along its screen edge; a revealed bar hides
  * again once the pointer leaves its box (or its tooltip strip), unless a
  * compositor menu opened from the bar is still active. */
+/* ------------------------------------------------------------------
+ * Taskbar visibility (bar_visibility). Event-driven: window events call
+ * wm_bar_visibility_changed(); pointer motion drives auto-hide; one timer
+ * settles pending delays and runs the short slide in/out. Hiding only
+ * moves/disables the bar's own scene node, so windows never reflow. */
+
+static bool bar_vis_window_overlaps(const struct polaris_server *s, struct polaris_bar *slot, struct polaris_toplevel *bar) {
+
+	struct polaris_output *bpo = server_bar_output((struct polaris_server *)s, bar);
+	if (!bpo || !bpo->wlr_output)
+		return false;
+	struct wlr_box bb = wm_toplevel_box(bar);
+	if (slot && slot->vis_offset) {
+		const char *epos = server_toplevel_bar_edge((struct polaris_server *)s, bar);
+		if (strcmp(epos, "left") == 0) bb.x += slot->vis_offset;
+		else if (strcmp(epos, "right") == 0) bb.x -= slot->vis_offset;
+		else if (server_bar_edge_is_top(epos)) bb.y += slot->vis_offset;
+		else bb.y -= slot->vis_offset;
+	}
+	if (bb.width <= 0 || bb.height <= 0)
+		return false;
+	int ws = s->current_workspace;
+	struct polaris_toplevel *w;
+	wl_list_for_each(w, &s->toplevels, link) {
+		if (!w->mapped || w->minimized || w->is_bar || w->is_launcher ||
+			w->is_panel || w->is_desktop || w->override_redirect)
+			continue;
+		if (w->workspace != ws)
+			continue;
+		struct polaris_output *wpo = toplevel_output(w);
+		if (wpo != bpo)
+			continue;
+		struct wlr_box wb = wm_toplevel_box(w);
+		if (wb.width <= 0 || wb.height <= 0)
+			continue;
+		if (wb.x < bb.x + bb.width && wb.x + wb.width > bb.x &&
+			wb.y < bb.y + bb.height && wb.y + wb.height > bb.y)
+			return true;
+	}
+	return false;
+}
+
+void wm_bar_visibility_changed(struct polaris_server *s) {
+	if (!s || strcmp(bar_vis_mode(s), "dodge") != 0)
+		return;
+	int64_t now = mono_ms();
+	int delay = bar_vis_delay_ms(s);
+	bool keep = bar_vis_keep_visible(s);
+	bool changed = false;
+	struct polaris_toplevel *bar;
+	wl_list_for_each(bar, &s->toplevels, link) {
+		if (!bar->is_bar || !bar->mapped || !bar->frame_tree)
+			continue;
+		struct polaris_bar *slot = server_bar_slot_for_toplevel(s, bar);
+		if (!slot)
+			continue;
+		bool overlap = bar_vis_window_overlaps(s, slot, bar);
+		if (keep) {
+			slot->vis_deadline_ms = 0;
+			if (slot->vis_target < 0 || slot->hidden) {
+				slot->vis_target = 0;
+				slot->hidden = false;
+				bar_vis_apply_node(s, slot);
+				bar_vis_ensure_timer(s);
+			}
+			continue;
+		}
+		if (overlap) {
+			if (slot->vis_target < 0)
+				continue;
+			if (delay == 0) {
+				slot->vis_target = -1;
+				slot->vis_deadline_ms = 0;
+				bar_vis_apply_node(s, slot);
+				bar_vis_ensure_timer(s);
+				changed = true;
+			} else {
+				if (!slot->vis_deadline_ms)
+					slot->vis_deadline_ms = now + delay;
+				bar_vis_ensure_timer(s);
+			}
+		} else {
+			slot->vis_deadline_ms = 0;
+			if (slot->vis_target < 0 || slot->hidden) {
+				slot->vis_target = 0;
+				slot->hidden = false;
+				bar_vis_apply_node(s, slot);
+				bar_vis_ensure_timer(s);
+				changed = true;
+			}
+		}
+	}
+	if (changed && s->bar_vis_timer)
+		wl_event_source_timer_update(s->bar_vis_timer, 16);
+}
+
+void wm_bar_popup_delta(struct polaris_server *s, int delta) {
+	if (!s)
+		return;
+	s->bar_vis_popups += delta;
+	if (s->bar_vis_popups < 0)
+		s->bar_vis_popups = 0;
+	if (s->bar_vis_popups == 0)
+		wm_bar_visibility_changed(s);
+}
+
+static int wm_bar_vis_timer_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->bar_vis_timer)
+		return 0;
+	const char *mode = bar_vis_mode(s);
+	if (strcmp(mode, "always") == 0 || strcmp(mode, "below") == 0) {
+		wl_event_source_timer_update(s->bar_vis_timer, 0);
+		return 0;
+	}
+	int64_t now = mono_ms();
+	bool animating = false, pending = false;
+	struct polaris_toplevel *bar;
+	wl_list_for_each(bar, &s->toplevels, link) {
+		if (!bar->is_bar || !bar->mapped || !bar->frame_tree)
+			continue;
+		struct polaris_bar *slot = server_bar_slot_for_toplevel(s, bar);
+		if (!slot)
+			continue;
+		const char *edge = slot->edge[0] ? slot->edge : s->config.bar_position;
+		int travel = bar_vis_travel(s, edge);
+		bool keep = bar_vis_keep_visible(s);
+		if (slot->vis_deadline_ms && now >= slot->vis_deadline_ms) {
+			slot->vis_deadline_ms = 0;
+			if (!keep)
+				slot->vis_target = -1;
+		}
+		int step = travel;
+		if (s->config.animations && travel > 0) {
+			step = travel / 10;
+			if (step < 2)
+				step = 2;
+		}
+		if (slot->vis_target < 0) {
+			int next = slot->vis_offset + step;
+			if (next > travel)
+				next = travel;
+			slot->vis_offset = next;
+			if (next < travel)
+				animating = true;
+			else if (!slot->hidden) { slot->hidden = true; bar->visible = false; }
+			bar_vis_apply_node(s, slot);
+		} else {
+			if (slot->vis_offset > 0) {
+				int next = slot->vis_offset - step;
+				if (next < 0)
+					next = 0;
+				slot->vis_offset = next;
+				if (next == 0 && slot->hidden)
+					slot->hidden = false;
+				if (next > 0)
+					animating = true;
+				bar_vis_apply_node(s, slot);
+			}
+		}
+		if (slot->vis_deadline_ms)
+			pending = true;
+		if (!slot->hidden && slot->vis_offset > 0)
+			animating = true;
+		if (slot->hidden && slot->vis_offset < travel)
+			animating = true;
+	}
+	if (animating) {
+		wl_event_source_timer_update(s->bar_vis_timer, 16);
+	} else if (pending) {
+		int64_t soon = 0;
+		struct polaris_toplevel *b2;
+		wl_list_for_each(b2, &s->toplevels, link) {
+			struct polaris_bar *sl2 = server_bar_slot_for_toplevel(s, b2);
+			if (sl2 && sl2->vis_deadline_ms) {
+				int64_t d = sl2->vis_deadline_ms - now;
+				if (d < 1)
+					d = 1;
+				if (!soon || d < soon)
+					soon = d;
+			}
+		}
+		wl_event_source_timer_update(s->bar_vis_timer, soon > 0 ? (uint32_t)soon : 16);
+	} else {
+		wl_event_source_timer_update(s->bar_vis_timer, 0);
+	}
+	return 0;
+}
 void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly) {
-	if (!s || !s->config.bar_autohide)
+	if (!s || strcmp(bar_vis_mode(s), "autohide") != 0)
 		return;
 	double sc = s->config.ui_scale;
 	if (sc < 0.5)
@@ -3144,7 +3428,9 @@ void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly) {
 	int strip = (int)lround(3.0 * sc);
 	if (strip < 2)
 		strip = 2;
-	const char *pos = s->config.bar_position;
+	int64_t now = mono_ms();
+	int delay = bar_vis_delay_ms(s);
+	bool keep = bar_vis_keep_visible(s);
 	bool changed = false;
 	struct polaris_toplevel *bar;
 	wl_list_for_each(bar, &s->toplevels, link) {
@@ -3154,7 +3440,7 @@ void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly) {
 		struct polaris_output *po = server_bar_output(s, bar);
 		if (!slot || !po || !po->wlr_output)
 			continue;
-		pos = server_toplevel_bar_edge(s, bar);
+		const char *pos = server_toplevel_bar_edge(s, bar);
 		struct wlr_box ob = server_output_box(s, po->wlr_output);
 		if (ob.width <= 0 || ob.height <= 0)
 			continue;
@@ -3171,32 +3457,58 @@ void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly) {
 		else
 			in_reveal = ly >= ob.y + ob.height - strip && ly < ob.y + ob.height &&
 				lx >= ob.x && lx < ob.x + ob.width;
+		struct wlr_box bb = wm_toplevel_box(bar);
+		/* While sliding in, the box is still partly off-screen; count the
+		 * revealed part so leaving it again starts the hide delay. */
+		bool inside = lx >= bb.x && lx < bb.x + bb.width &&
+			ly >= bb.y && ly < bb.y + bb.height;
+		bool inside_strip = in_reveal;
+		if (slot->hidden && slot->vis_target < 0 && !in_reveal && !inside) {
+			slot->vis_deadline_ms = 0;
+			continue;
+		}
 		if (slot->hidden) {
-			if (in_reveal) {
+			if (in_reveal && slot->vis_target < 0) {
+				slot->vis_target = 0;
+				slot->vis_deadline_ms = 0;
 				slot->hidden = false;
-				wlr_scene_node_set_enabled(&bar->frame_tree->node, true);
+				bar_vis_apply_node(s, slot);
+				bar_vis_ensure_timer(s);
 				changed = true;
-			} else {
-				/* Keep the node in sync if anything re-enabled it. */
-				wlr_scene_node_set_enabled(&bar->frame_tree->node, false);
 			}
 			continue;
 		}
-		if (wm_menu_is_open(s))
+		/* Shown (or sliding in): stay while the pointer is on the bar, in the
+		 * edge strip, or a menu/popup opened from it is active. */
+		if (inside || inside_strip || keep) {
+			slot->vis_deadline_ms = 0;
+			if (slot->vis_target < 0) {
+				slot->vis_target = 0;
+				bar_vis_apply_node(s, slot);
+				bar_vis_ensure_timer(s);
+				changed = true;
+			}
 			continue;
-		struct wlr_box bb = wm_toplevel_box(bar);
-		bool inside = lx >= bb.x && lx < bb.x + bb.width &&
-			ly >= bb.y && ly < bb.y + bb.height;
-		if (!inside) {
-			slot->hidden = true;
-			wlr_scene_node_set_enabled(&bar->frame_tree->node, false);
+		}
+		if (slot->vis_target < 0)
+			continue;
+		if (delay == 0) {
+			slot->vis_target = -1;
+			slot->vis_deadline_ms = 0;
+			bar_vis_apply_node(s, slot);
+			bar_vis_ensure_timer(s);
 			changed = true;
+		} else {
+			if (!slot->vis_deadline_ms)
+				slot->vis_deadline_ms = now + delay;
+			bar_vis_ensure_timer(s);
 		}
 	}
+	if (changed && s->bar_vis_timer)
+		wl_event_source_timer_update(s->bar_vis_timer, 16);
 	if (changed)
 		server_bar_sync_mirrors(s);
 }
-
 void wm_update_launcher(struct polaris_server *s) {
 	if (!s)
 		return;

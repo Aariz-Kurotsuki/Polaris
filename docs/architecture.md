@@ -21,7 +21,9 @@
 `wlr_scene_tree` child of the scene root. The optional night light overlay rect is
 created after these trees; the `lock` tree is created after the night light, so while
 engaged it is the topmost branch (above night light, OSD, menus and screenshot
-feedback).
+feedback). The night-light tint and the screenshot flash are full-screen visual-only
+rects drawn above the layers; `wm_toplevel_at()` temporarily disables both around
+`wlr_scene_node_at()`, so neither can swallow pointer input or block focus.
 
 ## Protocols
 
@@ -78,32 +80,53 @@ clients using reserved app_ids:
   reserved app_id, `is_picker` floating/never tiled) opened by Settings → Choose
   wallpaper… or `polaris-ctl wallpaper-picker`; single instance, drawn as a glass card
   with fit chips and a 3-column tile grid; see "Wallpaper and Mira (Phase F)".
-- `polaris-settings`: ordinary floating window (760x560 before `ui_scale`) with a
-  sidebar, a `/` search box and twelve pages (Desktop, Bar, Windows, Window rules (alias
-  Rules), Personalization (alias Appearance), Display, Input, Keybinds, Apps, Services,
-  Night light, System). Desktop draws three layout cards (Nova, Orbit and a live Custom
-  card); a preset click calls `set-config` for the bar/tiling keys one at a time. Rows come from small per-page tables (`K_FLOAT`, `K_INT`,
-  `K_BOOL`, `K_ENUM`, `K_TEXT`, `K_KEYBIND`, `K_POWER`, `K_IPC`); draw caches the
-  geometry needed by the pointer handler (`rows_y`, `row_h`, card/search boxes). Search
-  AND-matches whitespace words against "page label key" (lowercased) into at most 48
-  results; Enter jumps to the row, which also refreshes the Night light status line. Edits
-  are applied live through `set-config` (or written to the config file when the compositor
-  is not running); keybinding rows capture the next key press; power rows need two
-  activations. Theme lookup is config-driven: `ptheme_load_config` resolves the base
-  (`theme` = `system|white|black`) then the palette (`palette` = `default`, built-in
-  `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a file in `~/.config/polaris/themes/`). The
-  Personalization page draws its first two rows as custom widgets instead of table rows
-  (row_base 2): **theme cards** (White/Black/System miniature-window previews that follow
-  the active palette, System split light/dark) and **palette pellets** (up to 10 tiles in
-  5 columns, three overlapping dots per tile: bg_alt, fg_dim, accent). Pellets are
-  discovered as built-in palettes first then sorted user theme files; clicking a card or
-  pellet calls `apply_value("theme"|"palette", ...)`, which sends `set-config`, reloads
-  `ptheme_load_config` and recolours Settings immediately. Draw caches the card/pellet
-  rects for hit testing; keyboard Up/Down/Left/Right still reaches the Theme and Palette
-  rows in the table. The mouse wheel in Settings moves the selected row/scrolls the list
-  like Up/Down instead of editing the selected value.
+- `polaris-settings`: ordinary floating window (760×560 logical before configured
+  `ui_scale`) drawn as one window: sidebar, `/` search box, Normal/Advanced mode switch,
+  tabs inside large pages and a **Reset page** button. `struct spage pages[PG_COUNT]`
+  defines thirteen pages: Layout; Appearance (Theme, Effects, Fonts & icons); Wallpaper &
+  Desktop; Taskbar (General, Look, Items); Windows (General, Tiling, Focus, Rules);
+  Display; Mouse & Keyboard (Mouse, Touchpad, Keyboard); Shortcuts; Notifications; Quick
+  Settings & OSD; Apps; Power & Session; System (Advanced only). Rows come from per-page
+  tables (`K_FLOAT`, `K_INT`, `K_BOOL`, `K_ENUM`, `K_TEXT`, `K_KEYBIND`, `K_POWER`,
+  `K_IPC`, `K_APP`, `K_COLOR`); each row names its tab (`row_tab_of`) and carries an
+  `advanced` flag. `collect_visible_rows()` filters by current tab and mode. Numeric
+  rows draw a draggable slider plus a number box (click it to type an exact value);
+  `K_COLOR` (Accent colour) opens a modal picker with a saturation/value square, hue
+  strip, preview/hex readout and **Apply** / **Use palette** buttons. Picker changes
+  apply live; Apply/Enter keeps the colour and closes, Use palette clears
+  `accent_color`. The picker is laid out top-down with a fixed bottom padding, and its
+  buttons shrink and scale their label text to stay inside the rounded border even in
+  narrow windows.
 
-  Display keys (`output_scale`, `xwayland`, `modifier`) use a staged model instead of
+  `reset_current_page()` restores every key in the page's table (all its tabs,
+  including hidden Advanced rows) to `pconfig_defaults()` through `apply_value()`,
+  skipping power/IPC rows; `output_scale` on Display still uses the staged path. Search
+  AND-matches whitespace words against the page name, row label and description
+  (lowercased) across every row visible in the current mode, including all tabs, into at
+  most 48 results; Enter jumps to the page, switches to the row's tab and selects it.
+  Edits are applied live through `set-config` (or written to the config file when the
+  compositor is not running); footer messages use the row label, not the config key.
+  Keybinding rows capture the next key press; power rows need two activations. Theme
+  lookup is config-driven: `ptheme_load_config` resolves the base (`theme` =
+  `system|white|black`) then the palette (`palette` = `default`, built-in
+  `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a file in `~/.config/polaris/themes/`).
+  Appearance → Theme draws fixed-size theme cards (168×92 logical) and palette tiles
+  (152×36) that wrap onto new rows in narrow windows using cached per-card Y arrays;
+  clicking calls `apply_value("theme"|"palette", ...)`, reloads `ptheme_load_config` and
+  recolours Settings immediately. Layout draws 188×104 preset cards (Nova, Orbit,
+  Custom) with the same wrap and hit-test scheme. Up/Down/Left/Right and the mouse wheel
+  still drive the row table.
+
+  Fit-to-window scaling: `ui_scale(st)` returns the minimum of the configured
+  `ui_scale` (clamped 0.75–2.0), `win_w/760` and `win_h/560`, with a 0.55 floor;
+  `draw_settings()` records `win_w`/`win_h` before calling it, and hit tests read the
+  same stored values. At the preferred size or larger the configured scale is used;
+  smaller windows shrink the whole layout instead of letting content run under the
+  footer. Sidebar item height is clamped so all 13 entries fit, and the page body
+  between header and footer is clipped with cairo, so no row or card can draw over the
+  footer strip even below the floor.
+
+  Display scaling (`output_scale`) on the Display page uses a staged model instead of
   immediate `set-config`: `apply_value` writes into a local copy of the config and the
   banner (`draw_display_banner`, height 60 at the top of the page, rows shifted below
   it) shows pending state; struct fields `display_backup`, `display_dirty`,
@@ -117,7 +140,8 @@ clients using reserved app_ids:
   older compositor rejects `confirm-display` (or no compositor is running), Settings
   falls back to the local `set-config` + local countdown path. `.closed` (xdg close),
   SIGTERM/SIGINT/SIGHUP and cleanup after the loop all revert an unconfirmed session.
-  Other pages keep immediate `set-config`.
+  Other rows (including `xwayland` on System and `modifier` on Shortcuts, which now live
+  on other pages) keep immediate `set-config`.
 
   `src/compositor/confirm.c` implements the compositor-owned prompt: it draws a modal
   centred card on the overlay scene tree in a physical-pixel CPU buffer mapped to an
@@ -207,8 +231,11 @@ focus and screenshot functionality for its own clients.
 
 `src/compositor/extras.{c,h}` implements the optional step-9 helpers in one module,
 embedded as `struct polaris_extras extras` inside `polaris_server`. Each helper has a
-boolean config key (`src/common/config.{c,h}`, all default `on`) and a switch on the
-Settings → **Extras** page; disabling one makes its entry point return immediately and
+boolean config key (`src/common/config.{c,h}`, all default `on`) and a switch on its
+logical Settings page (Taskbar → Items for workspace dots, Windows → Tiling for the snap
+picker, Windows → Focus for Alt+Tab previews and overview, Shortcuts → Hot corners,
+Mouse & Keyboard → Touchpad for gestures, Power & Session → Restore session, Apps →
+Launcher calculator); disabling one makes its entry point return immediately and
 removes its keybinding/bar widget, with no background work attached.
 
 - **On-demand rendering.** `extras_open_*` switches on an overlay mode and paints the
@@ -338,12 +365,32 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 bars are separate `polaris-bar` processes (`POLARIS_BAR_OUTPUT=<output>|<edge>`,
 app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge:
 
-- Taskbar Settings is the `taskbarsettings` mode of `polaris-panel` (right-click taskbar
-  menu or `panel taskbarsettings` IPC), separate from System Settings. It only changes
-  `bar_length_mode`/`bar_background`/`bar_extra_edges` via `set-config`; fit-content
-  reuses the bar's zone measurement in `bar_geom_init()`, background modes only change
-  the pill/strip fill alpha in `bar_paint_body()` (icons untouched), and extra edges
-  spawn/drop live in `server_sync_bars()` (crash-restart encodes the slot edge):
+- Taskbar Settings is the **Taskbar** page of `polaris-settings`: right-click taskbar →
+  **Taskbar Settings…** (`menu.c` `ACT_TASKBAR_SETTINGS`) calls
+  `server_spawn_settings_section(s, "Taskbar")`, and the legacy `panel taskbarsettings`
+  / `panel taskbar` IPC does the same. There is no separate panel mode or window. The
+  page changes `bar_visibility`, `bar_length_mode`, `bar_background`,
+  `bar_extra_edges` and the other bar keys via `set-config`; fit-content reuses the bar's
+  zone measurement in `bar_geom_init()`, background modes only change the pill/strip
+  fill alpha in `bar_paint_body()` (icons untouched), and extra edges spawn/drop live in
+  `server_sync_bars()` (crash-restart encodes the slot edge):
+
+**Taskbar visibility (`bar_visibility`, `src/compositor/wm.c`).** `always` is the
+  default and the only mode for which `server_work_area()` reserves the bar edge.
+  `autohide`, `dodge` and `below` overlay the work area, so hiding never resizes or
+  reflows windows. A hidden bar's frame tree is disabled; `autohide` and `dodge` slide
+  it toward its edge with `vis_offset` in up to ten timer steps when `animations = on`
+  (instantly otherwise). Auto-hide is event-driven by pointer motion
+  (`wm_bar_autohide_motion`): a `3 * ui_scale` strip along the bar's screen edge reveals
+  it, and it stays while the pointer is on the bar, in the strip, or a bar menu/popup is
+  open (`wm_menu_is_open()`, `bar_vis_popups` via `wm_bar_popup_delta()`); leaving starts
+  the `bar_hide_delay_ms` timer. Dodge (`wm_bar_visibility_changed`) recomputes overlap
+  with mapped normal windows on the same output and workspace on window events, hides
+  after the delay when overlapped, and returns when clear. `below` reparents every bar
+  to `layer_desktop` so normal windows cover it while the `fullscreen` layer still sits
+  above; switching back to any other mode reparents bars to `layer_top`. One settle
+  timer drives delays and the short slide; there is no polling. Legacy
+  `bar_autohide` is synced with `bar_visibility == autohide` in both directions.
 
 - left-to-right in the strip: aligned app cluster, flexible space, tray items
   (`bat 88%`, `eth`/`wifi`/`net down`, `vol 42%`, hidden when unavailable; clicked opens
@@ -499,8 +546,10 @@ block the event loop.
   mandatory; `logout` quits the compositor, the others fork/exec
   `systemctl --no-ask-password <action>` without a shell or sudo.
 - **Screenshot default path**: without an explicit path, `screenshot` and `screenshot-area`
-  pick the first existing directory of `$XDG_PICTURES_DIR`, `$HOME/Pictures`, `$HOME` and
-  write `polaris-YYYYMMDD-HHMMSS.png`.
+  write to `$HOME/Pictures/Screenshots`, creating missing directories recursively
+  (`ensure_dir_p`). If that cannot be created it falls back to `$HOME/Pictures`, then
+  `$HOME` (or `/tmp` without `HOME`). The file is `polaris-YYYYMMDD-HHMMSS.png`; on a
+  name collision `-1`, `-2`, ... is appended (up to 1000 tries).
 
 ## Area screenshot (Phase C)
 
@@ -576,8 +625,8 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
 - **IPC** — `lock` calls `server_lock_request()`; `ipc_allowed_while_locked()` gates the
   dispatcher and `ipc_screenshot()`/`area_capture()` refuse while locked; status JSON
   gains `lock_enabled`/`locked` and text status gains `lock ...`.
-- **Settings/ctl** — Settings → System has a `Lock screen` toggle (`lock_enabled`) and
-  Keybinds has a `Lock screen` row (action `lock`, default `Shift+L`); `S_MAX_BINDS` is
+- **Settings/ctl** — Settings → Power & Session has a `Lock screen` toggle (`lock_enabled`)
+  and Shortcuts has a `Lock screen` row (action `lock`, default `Shift+L`); `S_MAX_BINDS` is
   23; `polaris-ctl` lists `lock` in usage.
 - **Tests** — `scripts/locktest.c` (probe + minimal locker using the installed
   `ext-session-lock-v1` XML: `get_lock_surface` per bound output after `locked`, solid
@@ -664,14 +713,17 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   created in `notif_ui_init`, removed in fini, reset on hide); OSD 130 ms fade-in on a
   hidden→visible transition (`osd_fade_cb` timer in `osd_init`/`osd_fini`). All timers
   disable themselves when the animation completes.
-- **Settings**: Personalization (alias Appearance) rows `Glass effects` (`glass`,
-  default on), `Glass strength` (`glass_strength`, K_INT 0–100 step 5, default 50),
-  `Window transparency` (`window_transparency`, K_INT 0–80 step 5, default 0) and
-  `Animations` (`animations`, default on); all are live config keys written by
-  `set-config`. Input has `Pointer speed` (K_FLOAT −1..1 step 0.1), `Pointer
-  acceleration` (K_ENUM adaptive|flat), `Mouse natural scroll`, `Scroll factor`
-  (K_FLOAT 0.25..2.0 step 0.05), `Touchpad natural scroll`, `Touchpad tap to click`,
-  `Touchpad tap and drag` and `Touchpad disable while typing`.
+- **Settings**: Appearance → Effects has `Glass effects` (`glass`, default on), `Glass
+  strength` (`glass_strength`, 0–100 step 5, default 50), `Animations` (`animations`),
+  `Blur quality` (`blur_mode`), `Solid when fullscreen` (`window_solid_fullscreen`,
+  default on) and Advanced `Blur passes`, `Blur radius`, `Menu corner radius` and `Menu
+  opacity`; Appearance → Theme has the `Accent colour` picker. Windows → General has
+  `Window transparency` (`window_transparency`, 0–80 step 5, default 0). Mouse &
+  Keyboard → Mouse has `Pointer speed` (−1..1 step 0.1), `Pointer acceleration`
+  (adaptive|flat), `Natural scrolling` and `Scroll amount` (0.25..2.0 step 0.05);
+  Touchpad has natural scrolling, tap to click, tap and drag, disable while typing and
+  gestures; Keyboard has layout, repeat rate and delay. All are live config keys written
+  by `set-config` (except staged Display scaling).
 - **Window transparency**: `scene_node_set_opacity` walks a toplevel's frame scene tree
   (title bar buffer, client surface buffer and subtree children) and sets
   `wlr_scene_buffer_set_opacity` on every buffer. `wm_toplevel_apply_opacity` computes
@@ -680,6 +732,12 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   reserved shell/desktop/settings/picker/clip surfaces; `wm_apply_window_transparency`
   reapplies to all toplevels from `server_reload`. It runs on map, commit and X11
   surface attach when already mapped.
+- **Solid when fullscreen** (`window_solid_fullscreen`, default on):
+  `toplevel_opacity_value()` returns 1.0 and `toplevel_blur_enabled()` returns false
+  while `t->fullscreen` is set, so a fullscreen window loses both transparency and
+  backdrop blur; this is checked before per-window rule opacity/blur, so rule windows
+  are covered too. `wm_toplevel_set_fullscreen()` reapplies opacity/corners/blur when
+  the fullscreen state changes, restoring the normal values on exit.
 - **Window rules** (`window_rules`): `pconfig_parse_window_rules` (`src/common/config.c`)
   splits the config string on `;` and clauses on `,` into up to `PCONFIG_MAX_RULES` (32)
   `struct pwindow_rule` entries stored on the server (`server_parse_window_rules`, run on
@@ -693,7 +751,7 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   workspace (then `wm_arrange_ws` lays that workspace out), float/tile/geometry set the
   initial state (geometry forces floating unless `tile` is set, clamped to
   `server_work_area`), `no-titlebar` sets `t->hide_titlebar` (checked in
-  `wm_apply_geometry` alongside CSD; fullscreen windows keep their blur backdrop), `opacity` sets `t->rule_opacity`, and
+  `wm_apply_geometry` alongside CSD), `opacity` sets `t->rule_opacity`, and
   `maximize` calls `wm_toplevel_set_maximized` after placement. On reload
   `wm_window_rules_refresh` re-evaluates open normal toplevels and refreshes only
   `hide_titlebar` and `rule_opacity` (re-running `wm_apply_geometry` when the titlebar
@@ -878,7 +936,9 @@ in the last ~15% to reveal the real thumbnail behind it. The card height/geometr
 the drawn preview rect in output coordinates. One 16 ms timer drives the effect and is
 disarmed when idle; new captures cancel/restart it, nodes are hidden and buffers freed at
 the end, and with `animations = off` the effect is skipped (notification still appears).
-If no popup target exists (e.g. DND), only the flash plays.
+If no popup target exists (e.g. DND), only the flash plays. The flash rect is visual
+only: `wm_toplevel_at()` disables it (and the night-light rect) during hit testing, so
+it cannot intercept clicks while it is on screen.
 
 ## State while stopped
 

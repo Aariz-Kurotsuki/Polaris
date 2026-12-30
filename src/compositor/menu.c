@@ -344,6 +344,10 @@ void wm_menu_close(struct polaris_server *s) {
 	if (s->menu.open)
 		LOG_DEBUG("menu closed");
 	s->menu.open = false;
+	{
+		for (int i = 0; i < s->nbars; i++)
+			s->bars[i].vis_deadline_ms = 0;
+	}
 	s->menu.hover = -1;
 	s->menu.count = 0;
 	s->menu.target_id = 0;
@@ -363,6 +367,7 @@ void wm_menu_close(struct polaris_server *s) {
 		fx_blur_alpha(s->menu.blur, 1.0f);
 		fx_shadow_alpha(s->menu.shadow, 1.0f);
 	}
+	wm_bar_visibility_changed(s);
 }
 
 void wm_menu_fini(struct polaris_server *s) {
@@ -563,7 +568,7 @@ void wm_menu_open_taskbar(struct polaris_server *s) {
 	menu_add(s, "Calendar", ACT_CALENDAR, true, false);
 	menu_add(s, s->showdesktop ? "Restore Windows" : "Show Desktop", ACT_SHOW_DESKTOP, true, false);
 	menu_add(s, s->bar_edit ? "Done Editing Taskbar" : "Edit Taskbar", ACT_EDIT_TASKBAR, true, false);
-	menu_add(s, "Taskbar Settings", ACT_TASKBAR_SETTINGS, true, false);
+	menu_add(s, "Taskbar Settings...", ACT_TASKBAR_SETTINGS, true, false);
 	menu_add_sep(s);
 	menu_add(s, "Settings", ACT_SETTINGS, true, false);
 	menu_add(s, "Open Terminal", ACT_TERMINAL, true, false);
@@ -687,7 +692,8 @@ static void menu_run(struct polaris_server *s, int action, int target_id, const 
 		server_toggle_panel(s, "calendar");
 		break;
 	case ACT_TASKBAR_SETTINGS:
-		server_toggle_panel(s, "taskbarsettings");
+		if (!server_spawn_settings_section(s, "Taskbar"))
+		LOG_WARN("menu: could not launch Settings (Taskbar)");
 		break;
 	case ACT_SETTINGS:
 		start_settings(s);

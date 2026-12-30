@@ -55,7 +55,10 @@ struct pconfig {
 	char bar_extra_edges[24];   /* extra panel edges on same screens, e.g. "top" or "top,left" */
 	bool bar_floating;
 	bool bar_blur;
-	bool bar_autohide;
+	bool bar_autohide; /* legacy: derived from bar_visibility == autohide */
+	char bar_visibility[16]; /* always | autohide | dodge | below */
+	int bar_hide_delay_ms; /* autohide/dodge hide delay, also show delay before reveal in dodge */
+	bool window_solid_fullscreen;
 	bool bar_labels;
 	bool bar_grouping;
 	bool bar_per_screen;

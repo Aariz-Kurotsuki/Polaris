@@ -220,6 +220,7 @@ void server_reload(struct polaris_server *s) {
 	osd_apply_config(s);
 	server_sync_bars(s);
 	wm_update_bar(s);
+	wm_bar_visibility_changed(s);
 	wm_update_launcher(s);
 	extras_reload(s);
 	server_publish_appearance(s);
@@ -439,14 +440,30 @@ bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_ou
 	return ok;
 }
 
-bool server_spawn_settings(struct polaris_server *s) {
+bool server_spawn_settings_section(struct polaris_server *s, const char *section) {
 	if (!s)
 		return false;
+	if (section && section[0]) {
+		char opt[128];
+		snprintf(opt, sizeof(opt), "--section=%s", section);
+		if (s->settings_path && s->settings_path[0]) {
+			char *argv[] = { s->settings_path, opt, NULL };
+			return server_spawn_argv(s, argv, NULL);
+		}
+		char *line = xasprintf("%s %s", POLARIS_SETTINGS_BIN, opt);
+		bool ok = server_spawn_line(s, line, NULL);
+		free(line);
+		return ok;
+	}
 	if (s->settings_path && s->settings_path[0]) {
 		char *argv[] = { s->settings_path, NULL };
 		return server_spawn_argv(s, argv, NULL);
 	}
 	return server_spawn_line(s, POLARIS_SETTINGS_BIN, NULL);
+}
+
+bool server_spawn_settings(struct polaris_server *s) {
+	return server_spawn_settings_section(s, NULL);
 }
 
 /* Desktop-entry lookup scans every applications directory and reads every
@@ -815,7 +832,8 @@ static struct polaris_bar *bar_alloc_slot2(struct polaris_server *s, const char 
 	snprintf(slot->output, sizeof(slot->output), "%s", output ? output : "");
 	if (edge && edge[0] && edge_name_ok(edge)) snprintf(slot->edge, sizeof(slot->edge), "%s", edge);
 	/* A bar created while auto-hide is already active starts tucked away. */
-	slot->hidden = s->config.bar_autohide && s->bar_autohide_was_on;
+	slot->hidden = strcmp(s->config.bar_visibility, "autohide") == 0;
+	slot->vis_target = strcmp(s->config.bar_visibility, "autohide") == 0 ? -1 : 0;
 	return slot;
 }
 
@@ -828,6 +846,9 @@ static void bar_free_slot(struct polaris_server *s, struct polaris_bar *slot) {
 	slot->pid = 0;
 	slot->toplevel = NULL;
 	slot->hidden = false;
+	slot->vis_offset = 0;
+	slot->vis_target = 0;
+	slot->vis_deadline_ms = 0;
 	slot->restarts = 0;
 	slot->restart_window = 0;
 	slot->output[0] = 0; slot->edge[0] = 0;
@@ -1110,7 +1131,7 @@ void server_toggle_panel(struct polaris_server *s, const char *mode) {
 	if (!s || !mode)
 		return;
 	if (strcmp(mode, "quicksettings") != 0 && strcmp(mode, "calendar") != 0 &&
-			strcmp(mode, "notifications") != 0 && strcmp(mode, "taskbarsettings") != 0)
+			strcmp(mode, "notifications") != 0)
 		return;
 	/* Same panel again toggles it closed; a different one replaces it. */
 	if (s->panel_open && strcmp(s->panel_mode, mode) == 0) {

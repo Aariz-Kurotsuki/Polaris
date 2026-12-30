@@ -33,16 +33,20 @@
 #define S_PI 3.14159265358979323846
 #define S_NCARDS (S_NPRESETS + 1) /* presets followed by "Custom" */
 
-enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND, K_POWER, K_IPC, K_APP };
+enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND, K_POWER, K_IPC, K_APP, K_COLOR };
 
 struct srow {
-	const char *label;
+	const char *label;      /* plain display name (never a raw key) */
+	const char *desc;       /* short help line under the label */
 	const char *key;
 	enum skind kind;
 	double min, max, step;
 	const char *const *enums;
 	int nenums;
+	const char *tab;        /* tab inside the page, NULL = first tab */
+	bool advanced;          /* shown only in Advanced mode */
 };
+/* Row literals: { label, desc, key, kind, min, max, step, enums, nenums, tab, adv } */
 
 struct spage {
 	const char *name;
@@ -50,13 +54,20 @@ struct spage {
 	const char *subtitle;
 	const struct srow *rows;
 	int nrows;
+	const char *const *tabs; /* tab labels, or NULL */
+	int ntabs;
 };
 
 enum page_id {
-	PG_DESKTOP = 0, PG_BAR, PG_WINDOWS, PG_TILING, PG_RULES, PG_APPEARANCE,
-	PG_DISPLAY, PG_INPUT, PG_KEYBINDS, PG_APPS, PG_SERVICES, PG_EXTRAS,
-	PG_NIGHT, PG_SYSTEM, PG_COUNT
+	PG_LAYOUT = 0, PG_APPEARANCE, PG_WALLPAPER, PG_TASKBAR, PG_WINDOWS,
+	PG_DISPLAY, PG_INPUT, PG_SHORTCUTS, PG_NOTIFICATIONS, PG_QUICK,
+	PG_APPS, PG_POWER, PG_SYSTEM, PG_COUNT
 };
+/* Tabs inside a page (row.tab). NULL tab rows belong to the first tab. */
+static const char *const tabs_appearance[] = { "Theme", "Effects", "Fonts & icons" };
+static const char *const tabs_taskbar[] = { "General", "Look", "Items" };
+static const char *const tabs_windows[] = { "General", "Tiling", "Focus", "Rules" };
+static const char *const tabs_input[] = { "Mouse", "Touchpad", "Keyboard" };
 
 static const char *const enum_barpos[] = { "bottom", "top", "left", "right" };
 static const char *const enum_baralign[] = { "center", "left", "right" };
@@ -74,6 +85,10 @@ static const char *const enum_focus_stealing[] = { "off", "low", "high" };
 static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
 static const char *const enum_blur_mode[] = { "cached", "live", "hybrid" };
 static const char *const enum_start_menu[] = { "auto", "nova", "orbit" };
+static const char *const enum_bar_len[] = { "fill", "fit", "custom" };
+static const char *const enum_bar_bg[] = { "default", "opaque", "translucent" };
+static const char *const enum_bar_vis[] = { "always", "autohide", "dodge", "below" };
+static const char *const enum_bar_edge[] = { "bottom", "top", "left", "right" };
 static const char *const enum_notif_pos[] = { "top-right", "top-left", "bottom-right", "bottom-left" };
 static const char *const enum_notif_style[] = { "card", "compact" };
 static const char *const enum_notif_urgency[] = { "all", "normal", "critical" };
@@ -81,223 +96,203 @@ static const char *const enum_notif_urgency[] = { "all", "normal", "critical" };
 static const char *const theme_card_ids[S_TCARDS] = { "white", "black", "system" };
 static const char *const theme_card_labels[S_TCARDS] = { "White", "Black", "System (default)" };
 
-static const struct srow rows_desktop[] = {
-	{ "Tiling by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Window gaps", "gaps", K_INT, 0, 64, 2, NULL, 0 },
-	{ "Desktop icons", "desktop_icons", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Desktop icon size", "desktop_icon_size", K_INT, 24, 128, 4, NULL, 0 },
-	{ "Auto-arrange desktop icons", "desktop_auto_arrange", K_BOOL, 0, 0, 0, NULL, 0 },
-};
-static const struct srow rows_bar[] = {
-	{ "Floating bar", "bar_floating", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Bar position", "bar_position", K_ENUM, 0, 0, 1, enum_barpos, 4 },
-	{ "Bar height", "bar_height", K_INT, 16, 96, 2, NULL, 0 },
-	{ "Bar length (0 = full)", "bar_length", K_INT, 0, 2000, 20, NULL, 0 },
-	{ "Bar alignment", "bar_alignment", K_ENUM, 0, 0, 1, enum_baralign, 3 },
-	{ "Bar margin", "bar_margin", K_INT, 0, 64, 1, NULL, 0 },
-	{ "Bar corner radius", "bar_radius", K_INT, 0, 64, 1, NULL, 0 },
-	{ "Bar opacity", "bar_opacity", K_INT, 0, 100, 5, NULL, 0 },
-	{ "Bar blur", "bar_blur", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Auto-hide bar", "bar_autohide", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Icon size (0 = auto)", "bar_icon_size", K_INT, 0, 96, 2, NULL, 0 },
-	{ "Icon spacing", "bar_spacing", K_INT, 0, 32, 1, NULL, 0 },
-	{ "Show app labels", "bar_labels", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Group windows by app", "bar_grouping", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Bar on every screen", "bar_per_screen", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Taskbar style", "taskbar_style", K_ENUM, 0, 0, 1, enum_taskbar_style, 2 },
-	{ "Arrangement (left:..;center:..;right:..)", "bar_arrangement", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Show Start", "bar_show_start", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show Show desktop", "bar_show_showdesk", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show app icons", "bar_show_apps", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show clock", "bar_show_clock", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show volume icon", "bar_show_tray_volume", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show network icon", "bar_show_tray_network", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show battery icon", "bar_show_tray_battery", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show notifications", "bar_show_notifications", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show constellation widget", "bar_show_mesh", K_BOOL, 0, 0, 0, NULL, 0 },
-};
-static const struct srow rows_windows[] = {
-	{ "Show title bar", "window_titlebar", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Button order (min,max,close)", "window_button_order", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Corner radius", "window_radius", K_INT, 0, 32, 1, NULL, 0 },
-	{ "Window shadows", "window_shadows", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Window borders", "window_borders", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Window transparency", "window_transparency", K_INT, 0, 80, 5, NULL, 0 },
-	{ "Animation speed (ms)", "window_animation_ms", K_INT, 0, 1000, 25, NULL, 0 },
-	{ "Focus behaviour", "focus_policy", K_ENUM, 0, 0, 1, enum_focus, 2 },
-	{ "Focus new windows", "focus_new_windows", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Focus stealing prevention", "focus_stealing", K_ENUM, 0, 0, 1, enum_focus_stealing, 3 },
-	{ "Focus rise delay (ms)", "focus_rise_delay_ms", K_INT, 0, 2000, 50, NULL, 0 },
-};
-static const struct srow rows_tiling[] = {
-	{ "Tiling by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Tiling layout", "tiling_layout", K_ENUM, 0, 0, 1, enum_tiling_layout, 4 },
-	{ "Master column size (%)", "tiling_master_size", K_INT, 25, 75, 5, NULL, 0 },
-	{ "Window gaps", "gaps", K_INT, 0, 64, 2, NULL, 0 },
-	{ "Window borders", "window_borders", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "New window placement", "new_window_placement", K_ENUM, 0, 0, 1, enum_placement, 2 },
-};
-static const struct srow rows_rules[] = {
-	{ "Window rules", "window_rules", K_TEXT, 0, 0, 0, NULL, 0 },
+static const struct srow rows_layout[] = {
+	{ "Start menu style", "Choose the layout of the start menu", "start_menu_style", K_ENUM, 0, 0, 1, enum_start_menu, 3, NULL, false },
 };
 static const struct srow rows_appearance[] = {
-	/* Rows 0-1 are drawn as theme cards and palette pellets; the rest are
-	 * ordinary settings rows starting at row_base 2. */
-	{ "Theme", "theme", K_ENUM, 0, 0, 1, enum_theme, 3 },
-	{ "Palette", "palette", K_ENUM, 0, 0, 1, NULL, 0 },
-	{ "UI scale", "ui_scale", K_FLOAT, 0.75, 2.0, 0.05, NULL, 0 },
-	{ "Font", "font", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Wallpaper path", "wallpaper", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Choose wallpaper...", "wallpaper-picker", K_IPC, 0, 0, 0, NULL, 0 },
-	{ "Wallpaper fit", "wallpaper_fit", K_ENUM, 0, 0, 1, enum_fit, 5 },
-	{ "Glass effects", "glass", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Glass strength", "glass_strength", K_INT, 0, 100, 5, NULL, 0 },
-	{ "Blur mode", "blur_mode", K_ENUM, 0, 0, 1, enum_blur_mode, 3 },
-	{ "Blur passes", "blur_passes", K_INT, 1, 6, 1, NULL, 0 },
-	{ "Blur radius", "blur_radius", K_INT, 1, 32, 1, NULL, 0 },
-	{ "Log frame timings", "frame_log", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Animations", "animations", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Start icon (path or icon name)", "app_icon", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Icon theme (empty = auto)", "icon_theme", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Cursor theme (empty = system)", "cursor_theme", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Cursor size", "cursor_size", K_INT, 16, 64, 2, NULL, 0 },
-	{ "Accent colour (empty = palette)", "accent_color", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Menu corner radius", "menu_radius", K_INT, 0, 24, 1, NULL, 0 },
-	{ "Menu opacity", "menu_opacity", K_INT, 30, 100, 5, NULL, 0 },
+	{ "Theme", "Light, dark or follow the system", "theme", K_ENUM, 0, 0, 1, enum_theme, 3, "Theme", false },
+	{ "Colour palette", "Accent colour scheme for the whole desktop", "palette", K_ENUM, 0, 0, 1, NULL, 0, "Theme", false },
+	{ "Accent colour", "Transparent shows the palette colour", "accent_color", K_COLOR, 0, 0, 0, NULL, 0, "Theme", false },
+	{ "Glass effects", "Blurred translucent surfaces", "glass", K_BOOL, 0, 0, 0, NULL, 0, "Effects", false },
+	{ "Glass strength", "How clear the glass surfaces are", "glass_strength", K_INT, 0, 100, 5, NULL, 0, "Effects", false },
+	{ "Animations", "Animate windows and panels", "animations", K_BOOL, 0, 0, 0, NULL, 0, "Effects", false },
+	{ "Blur quality", "Live, cached or hybrid background blur", "blur_mode", K_ENUM, 0, 0, 1, enum_blur_mode, 3, "Effects", false },
+	{ "Solid when fullscreen", "Fullscreen windows are fully opaque with no blur", "window_solid_fullscreen", K_BOOL, 0, 0, 0, NULL, 0, "Effects", false },
+	{ "Blur passes", "More passes means softer blur", "blur_passes", K_INT, 1, 6, 1, NULL, 0, "Effects", true },
+	{ "Blur radius", "Size of the blurred area", "blur_radius", K_INT, 1, 32, 1, NULL, 0, "Effects", true },
+	{ "Menu corner radius", "Corner rounding for menus", "menu_radius", K_INT, 0, 24, 1, NULL, 0, "Effects", true },
+	{ "Menu opacity", "How transparent menus are", "menu_opacity", K_INT, 30, 100, 5, NULL, 0, "Effects", true },
+	{ "Font", "Interface font and size", "font", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
+	{ "Icon theme", "Empty means automatic", "icon_theme", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
+	{ "Start button icon", "Path or icon name for the Start button", "app_icon", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
+	{ "Cursor theme", "Empty means the system default", "cursor_theme", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
+	{ "Cursor size", "Size of the mouse cursor", "cursor_size", K_INT, 16, 64, 2, NULL, 0, "Fonts & icons", false },
+};
+static const struct srow rows_wallpaper[] = {
+	{ "Wallpaper", "Image file, or empty for the built-in wallpaper", "wallpaper", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Choose wallpaper", "Open the wallpaper picker", "wallpaper-picker", K_IPC, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Wallpaper fit", "How the wallpaper fills the screen", "wallpaper_fit", K_ENUM, 0, 0, 1, enum_fit, 5, NULL, false },
+	{ "Desktop icons", "Show icons on the desktop", "desktop_icons", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Desktop icon size", "Size of desktop icons", "desktop_icon_size", K_INT, 24, 128, 4, NULL, 0, NULL, true },
+	{ "Auto-arrange icons", "Keep desktop icons snapped to a grid", "desktop_auto_arrange", K_BOOL, 0, 0, 0, NULL, 0, NULL, true },
+};
+static const struct srow rows_taskbar[] = {
+	{ "Taskbar style", "Floating pill or classic strip", "taskbar_style", K_ENUM, 0, 0, 1, enum_taskbar_style, 2, "General", false },
+	{ "Position", "Which screen edge the taskbar sits on", "bar_position", K_ENUM, 0, 0, 1, enum_barpos, 4, "General", false },
+	{ "Alignment", "Where items sit along the bar", "bar_alignment", K_ENUM, 0, 0, 1, enum_baralign, 3, "General", false },
+	{ "Height", "Thickness of the bar", "bar_height", K_INT, 16, 96, 2, NULL, 0, "General", false },
+	{ "Floating", "Float the bar above the desktop with a margin", "bar_floating", K_BOOL, 0, 0, 0, NULL, 0, "General", false },
+	{ "Visibility", "Always visible, auto-hide, dodge windows, or windows go below", "bar_visibility", K_ENUM, 0, 0, 1, enum_bar_vis, 4, "General", false },
+	{ "Hide delay", "Delay before the bar hides, milliseconds", "bar_hide_delay_ms", K_INT, 0, 5000, 50, NULL, 0, "General", true },
+	{ "Length", "Exact bar length in pixels, 0 means full length", "bar_length", K_INT, 0, 4000, 20, NULL, 0, "General", true },
+	{ "Length mode", "Fill the screen, fit the items, or a custom length", "bar_length_mode", K_ENUM, 0, 0, 1, enum_bar_len, 3, "General", true },
+	{ "Extra panels", "Second bar on another edge of the same screens", "bar_extra_edges", K_ENUM, 0, 0, 1, enum_bar_edge, 4, "General", true },
+	{ "Bar on every screen", "One bar on each connected display", "bar_per_screen", K_BOOL, 0, 0, 0, NULL, 0, "General", true },
+	{ "Background", "Bar background: system, solid or translucent", "bar_background", K_ENUM, 0, 0, 1, enum_bar_bg, 3, "Look", false },
+	{ "Opacity", "Bar background opacity", "bar_opacity", K_INT, 0, 100, 5, NULL, 0, "Look", false },
+	{ "Backdrop blur", "Blur the wallpaper behind the bar, needs glass effects", "bar_blur", K_BOOL, 0, 0, 0, NULL, 0, "Look", false },
+	{ "Icon size", "App icon size, 0 means automatic", "bar_icon_size", K_INT, 0, 96, 2, NULL, 0, "Look", false },
+	{ "Show labels", "Show text next to app icons", "bar_labels", K_BOOL, 0, 0, 0, NULL, 0, "Look", false },
+	{ "Margin", "Gap around a floating bar", "bar_margin", K_INT, 0, 64, 1, NULL, 0, "Look", true },
+	{ "Corner radius", "Rounding of the bar corners", "bar_radius", K_INT, 0, 64, 1, NULL, 0, "Look", true },
+	{ "Spacing", "Space between bar items", "bar_spacing", K_INT, 0, 32, 1, NULL, 0, "Look", true },
+	{ "Edit taskbar", "Rearrange items on the bar itself", "edit-taskbar", K_IPC, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Start button", "Show the Start button", "bar_show_start", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Show desktop", "Show the show-desktop strip", "bar_show_showdesk", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "App icons", "Show running and pinned apps", "bar_show_apps", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Clock", "Show the clock", "bar_show_clock", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Volume", "Show the volume status icon", "bar_show_tray_volume", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Network", "Show the network status icon", "bar_show_tray_network", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Battery", "Show the battery status icon", "bar_show_tray_battery", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Notifications", "Show the notification bell", "bar_show_notifications", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Constellation", "Show the mesh network widget", "bar_show_mesh", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Workspace switcher", "Show workspace dots on the bar", "workspace_switcher", K_BOOL, 0, 0, 0, NULL, 0, "Items", false },
+	{ "Group windows by app", "One tile per app with a count badge", "bar_grouping", K_BOOL, 0, 0, 0, NULL, 0, "Items", true },
+	{ "Arrangement", "Item zones, e.g. left, centre and right groups", "bar_arrangement", K_TEXT, 0, 0, 0, NULL, 0, "Items", true },
+};
+static const struct srow rows_windows[] = {
+	{ "Title bar", "Show window title bars", "window_titlebar", K_BOOL, 0, 0, 0, NULL, 0, "General", false },
+	{ "Window buttons", "Order of the window buttons", "window_button_order", K_TEXT, 0, 0, 0, NULL, 0, "General", false },
+	{ "Borders", "Draw borders around windows", "window_borders", K_BOOL, 0, 0, 0, NULL, 0, "General", false },
+	{ "Shadows", "Draw window drop shadows", "window_shadows", K_BOOL, 0, 0, 0, NULL, 0, "General", false },
+	{ "Transparency", "Make all windows partly transparent", "window_transparency", K_INT, 0, 80, 5, NULL, 0, "General", false },
+	{ "Corner radius", "Rounding of window corners", "window_radius", K_INT, 0, 32, 1, NULL, 0, "General", true },
+	{ "Animation speed", "Window animation length, milliseconds", "window_animation_ms", K_INT, 0, 1000, 25, NULL, 0, "General", true },
+	{ "Tiling", "Arrange new windows tiled by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0, "Tiling", false },
+	{ "Tiling layout", "How tiled windows are arranged", "tiling_layout", K_ENUM, 0, 0, 1, enum_tiling_layout, 4, "Tiling", false },
+	{ "Master area size", "Share of the screen for the main window, percent", "tiling_master_size", K_INT, 25, 75, 5, NULL, 0, "Tiling", false },
+	{ "Gaps", "Space around tiled windows", "gaps", K_INT, 0, 64, 2, NULL, 0, "Tiling", false },
+	{ "New window placement", "Where floating windows first appear", "new_window_placement", K_ENUM, 0, 0, 1, enum_placement, 2, "Tiling", false },
+	{ "Snap layout picker", "Show snap zones when dragging to an edge", "snap_layout_picker", K_BOOL, 0, 0, 0, NULL, 0, "Tiling", false },
+	{ "Focus follows", "Click to focus, or follow the pointer", "focus_policy", K_ENUM, 0, 0, 1, enum_focus, 2, "Focus", false },
+	{ "Focus new windows", "Focus windows as they open", "focus_new_windows", K_BOOL, 0, 0, 0, NULL, 0, "Focus", false },
+	{ "Focus stealing prevention", "How strongly to stop apps grabbing focus", "focus_stealing", K_ENUM, 0, 0, 1, enum_focus_stealing, 3, "Focus", false },
+	{ "Focus rise delay", "Delay before the focused window rises, milliseconds", "focus_rise_delay_ms", K_INT, 0, 2000, 50, NULL, 0, "Focus", false },
+	{ "Alt+Tab window previews", "Show window previews in the switcher", "alt_tab_previews", K_BOOL, 0, 0, 0, NULL, 0, "Focus", false },
+	{ "Workspace overview", "Allow the workspace grid overview", "workspace_overview", K_BOOL, 0, 0, 0, NULL, 0, "Focus", false },
+	{ "Window rules", "Per-window rules for matching apps and titles", "window_rules", K_TEXT, 0, 0, 0, NULL, 0, "Rules", false },
 };
 static const struct srow rows_display[] = {
-	{ "Output scale", "output_scale", K_FLOAT, 0.5, 4.0, 0.25, NULL, 0 },
-	{ "XWayland", "xwayland", K_ENUM, 0, 0, 1, enum_xwayland, 2 },
-	{ "Modifier key", "modifier", K_ENUM, 0, 0, 1, enum_modifier, 3 },
+	{ "Display scaling", "Scale of each attached display", "output_scale", K_FLOAT, 0.5, 4.0, 0.25, NULL, 0, NULL, false },
+	{ "Interface scaling", "Scale of windows and controls", "ui_scale", K_FLOAT, 0.75, 2.0, 0.05, NULL, 0, NULL, false },
+	{ "Night light", "Warm the screen colours", "night_light", K_ENUM, 0, 0, 1, enum_night, 3, NULL, false },
+	{ "Temperature", "Colour temperature in kelvin", "night_light_temp", K_INT, 1500, 6500, 100, NULL, 0, NULL, false },
+	{ "From", "Night light start time", "night_light_from", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
+	{ "To", "Night light end time", "night_light_to", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
 };
 static const struct srow rows_input[] = {
-	{ "Pointer speed", "pointer_speed", K_FLOAT, -1.0, 1.0, 0.1, NULL, 0 },
-	{ "Pointer acceleration", "pointer_accel", K_ENUM, 0, 0, 1, enum_accel, 2 },
-	{ "Mouse natural scroll", "mouse_natural_scroll", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Scroll factor", "scroll_factor", K_FLOAT, 0.25, 2.0, 0.05, NULL, 0 },
-	{ "Touchpad natural scroll", "touchpad_natural_scroll", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Touchpad tap to click", "touchpad_tap_to_click", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Touchpad tap and drag", "touchpad_tap_drag", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Touchpad disable while typing", "touchpad_dwt", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Keyboard layout", "keyboard_layout", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Key repeat rate", "keyboard_repeat_rate", K_INT, 1, 100, 1, NULL, 0 },
-	{ "Key repeat delay", "keyboard_repeat_delay", K_INT, 100, 5000, 50, NULL, 0 },
+	{ "Pointer speed", "Mouse and touchpad speed", "pointer_speed", K_FLOAT, -1.0, 1.0, 0.1, NULL, 0, "Mouse", false },
+	{ "Pointer acceleration", "Adaptive or flat acceleration", "pointer_accel", K_ENUM, 0, 0, 1, enum_accel, 2, "Mouse", false },
+	{ "Natural scrolling", "Scroll direction like a touchscreen", "mouse_natural_scroll", K_BOOL, 0, 0, 0, NULL, 0, "Mouse", false },
+	{ "Scroll amount", "How far each scroll step moves", "scroll_factor", K_FLOAT, 0.25, 2.0, 0.05, NULL, 0, "Mouse", false },
+	{ "Natural scrolling", "Scroll direction like a touchscreen", "touchpad_natural_scroll", K_BOOL, 0, 0, 0, NULL, 0, "Touchpad", false },
+	{ "Tap to click", "Tap the touchpad to click", "touchpad_tap_to_click", K_BOOL, 0, 0, 0, NULL, 0, "Touchpad", false },
+	{ "Tap and drag", "Tap twice and hold to drag", "touchpad_tap_drag", K_BOOL, 0, 0, 0, NULL, 0, "Touchpad", false },
+	{ "Disable while typing", "Ignore touchpad touches while typing", "touchpad_dwt", K_BOOL, 0, 0, 0, NULL, 0, "Touchpad", false },
+	{ "Touchpad gestures", "Three-finger swipe for workspaces and overview", "touchpad_gestures", K_BOOL, 0, 0, 0, NULL, 0, "Touchpad", false },
+	{ "Keyboard layout", "One layout, or several separated by commas", "keyboard_layout", K_TEXT, 0, 0, 0, NULL, 0, "Keyboard", false },
+	{ "Key repeat rate", "How fast a held key repeats", "keyboard_repeat_rate", K_INT, 1, 100, 1, NULL, 0, "Keyboard", false },
+	{ "Key repeat delay", "Delay before a held key repeats, milliseconds", "keyboard_repeat_delay", K_INT, 100, 5000, 50, NULL, 0, "Keyboard", false },
 };
-static const struct srow rows_keybinds[] = {
-	{ "Terminal", "terminal", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Launcher", "launcher", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Close window", "close", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Toggle tiling", "tiling", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Fullscreen", "fullscreen", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Reload config", "reload", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Quit Polaris", "quit", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Lock screen", "lock", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Screenshot", "screenshot", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Screenshot area", "screenshot-area", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Clipboard history", "clipboard", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Next keyboard layout", "keyboard-layout", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Workspace overview", "overview", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Snap layout picker", "snap-picker", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Focus left", "focus-left", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Focus right", "focus-right", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Focus up", "focus-up", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Focus down", "focus-down", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Swap left", "swap-left", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Swap right", "swap-right", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Swap up", "swap-up", K_KEYBIND, 0, 0, 0, NULL, 0 },
-	{ "Swap down", "swap-down", K_KEYBIND, 0, 0, 0, NULL, 0 },
+static const struct srow rows_shortcuts[] = {
+	{ "Main keyboard shortcut", "Super, Alt, or automatic", "modifier", K_ENUM, 0, 0, 1, enum_modifier, 3, NULL, false },
+	{ "Hot corners", "Top-left overview, top-right launcher", "hot_corners", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Terminal", "Press a key to rebind", "terminal", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Launcher", "Press a key to rebind", "launcher", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Close window", "Press a key to rebind", "close", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Toggle tiling", "Press a key to rebind", "tiling", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Fullscreen", "Press a key to rebind", "fullscreen", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Reload configuration", "Press a key to rebind", "reload", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Quit Polaris", "Press a key to rebind", "quit", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Lock screen", "Press a key to rebind", "lock", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Screenshot", "Press a key to rebind", "screenshot", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Screenshot area", "Press a key to rebind", "screenshot-area", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Clipboard history", "Press a key to rebind", "clipboard", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Next keyboard layout", "Press a key to rebind", "keyboard-layout", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Workspace overview", "Press a key to rebind", "overview", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Snap layout picker", "Press a key to rebind", "snap-picker", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Focus left", "Press a key to rebind", "focus-left", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Focus right", "Press a key to rebind", "focus-right", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Focus up", "Press a key to rebind", "focus-up", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Focus down", "Press a key to rebind", "focus-down", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Swap left", "Press a key to rebind", "swap-left", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Swap right", "Press a key to rebind", "swap-right", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Swap up", "Press a key to rebind", "swap-up", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Swap down", "Press a key to rebind", "swap-down", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+};
+static const struct srow rows_notifications[] = {
+	{ "Do not disturb", "Silence notification popups", "notifications_dnd", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Show for", "Seconds a notification stays, 0 means forever", "notifications_timeout", K_INT, 0, 60, 1, NULL, 0, NULL, false },
+	{ "Position", "Corner where notifications appear", "notifications_position", K_ENUM, 0, 0, 1, enum_notif_pos, 4, NULL, false },
+	{ "Style", "Full card or compact popup", "notifications_style", K_ENUM, 0, 0, 1, enum_notif_style, 2, NULL, false },
+	{ "Show by urgency", "Which notifications to show", "notifications_urgency", K_ENUM, 0, 0, 1, enum_notif_urgency, 3, NULL, false },
+	{ "Opacity", "Notification background opacity", "notifications_opacity", K_INT, 30, 100, 5, NULL, 0, NULL, true },
+	{ "Width", "Notification width, 0 means automatic", "notifications_width", K_INT, 0, 560, 16, NULL, 0, NULL, true },
+	{ "Corner radius", "Rounding of notification corners", "notifications_radius", K_INT, 0, 32, 2, NULL, 0, NULL, true },
+	{ "Shadow", "Draw a shadow behind notifications", "notifications_shadow", K_BOOL, 0, 0, 0, NULL, 0, NULL, true },
+	{ "Clear notifications", "Dismiss all current notifications", "notifications-clear", K_IPC, 0, 0, 0, NULL, 0, NULL, false },
+};
+static const struct srow rows_quick[] = {
+	{ "Clipboard button", "Add a Clipboard button to Quick Settings", "quicksettings_clipboard", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
+	{ "On-screen display", "Show volume and brightness popups", "osd", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Display opacity", "On-screen display background opacity", "osd_opacity", K_INT, 30, 100, 5, NULL, 0, NULL, true },
+	{ "Display corner radius", "Rounding of on-screen display corners", "osd_radius", K_INT, 0, 32, 2, NULL, 0, NULL, true },
+	{ "Show clipboard history", "Open the clipboard history window", "clipboard-view", K_IPC, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Clear clipboard history", "Delete saved clipboard items", "clipboard-clear", K_IPC, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Take screenshot", "Capture the whole screen", "screenshot", K_IPC, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Screenshot area", "Capture part of the screen", "screenshot-area", K_IPC, 0, 0, 0, NULL, 0, NULL, false },
 };
 static const struct srow rows_apps[] = {
-	{ "Pinned apps (CSV ids)", "pinned", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Autostart (cmd; cmd)", "autostart", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Terminal command", "terminal", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "Default browser", "default_browser", K_APP, 0, 0, 0, NULL, 0 },
-	{ "Default file manager", "default_file_manager", K_APP, 0, 0, 0, NULL, 0 },
-	{ "Default editor", "default_editor", K_APP, 0, 0, 0, NULL, 0 },
+	{ "Default browser", "App used for web links, or system default", "default_browser", K_APP, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Default file manager", "App used for files, or system default", "default_file_manager", K_APP, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Default editor", "App used for text files, or system default", "default_editor", K_APP, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Terminal", "Command run for a terminal window", "terminal", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Autostart", "Programs to start at login, separated by semicolons", "autostart", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Launcher calculator", "Do sums directly in the launcher search", "launcher_calculator", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Pinned apps", "Taskbar pins, separated by commas", "pinned", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
 };
-static const struct srow rows_services[] = {
-	{ "Do not disturb", "notifications_dnd", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Notification timeout (s)", "notifications_timeout", K_INT, 0, 60, 1, NULL, 0 },
-	{ "Notification position", "notifications_position", K_ENUM, 0, 0, 1, enum_notif_pos, 4 },
-	{ "Notification style", "notifications_style", K_ENUM, 0, 0, 1, enum_notif_style, 2 },
-	{ "Show by urgency", "notifications_urgency", K_ENUM, 0, 0, 1, enum_notif_urgency, 3 },
-	{ "Notification opacity", "notifications_opacity", K_INT, 30, 100, 5, NULL, 0 },
-	{ "Notification width (0 = auto)", "notifications_width", K_INT, 0, 560, 16, NULL, 0 },
-	{ "Notification corner radius", "notifications_radius", K_INT, 0, 32, 2, NULL, 0 },
-	{ "Notification shadow", "notifications_shadow", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Volume/brightness OSD", "osd", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "OSD opacity", "osd_opacity", K_INT, 30, 100, 5, NULL, 0 },
-	{ "OSD corner radius", "osd_radius", K_INT, 0, 32, 2, NULL, 0 },
-	{ "Clear notifications", "notifications-clear", K_IPC, 0, 0, 0, NULL, 0 },
-	{ "Clipboard button in Quick Settings", "quicksettings_clipboard", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Show clipboard history", "clipboard-view", K_IPC, 0, 0, 0, NULL, 0 },
-	{ "Clear clipboard history", "clipboard-clear", K_IPC, 0, 0, 0, NULL, 0 },
-	{ "Take screenshot", "screenshot", K_IPC, 0, 0, 0, NULL, 0 },
-	{ "Screenshot area", "screenshot-area", K_IPC, 0, 0, 0, NULL, 0 },
-};
-static const struct srow rows_night[] = {
-	{ "Night light", "night_light", K_ENUM, 0, 0, 1, enum_night, 3 },
-	{ "Temperature (K)", "night_light_temp", K_INT, 1500, 6500, 100, NULL, 0 },
-	{ "From (HH:MM)", "night_light_from", K_TEXT, 0, 0, 0, NULL, 0 },
-	{ "To (HH:MM)", "night_light_to", K_TEXT, 0, 0, 0, NULL, 0 },
+static const struct srow rows_power[] = {
+	{ "Idle timeout", "Seconds before the screen blanks, 0 means never", "idle_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
+	{ "Lid action", "What closing the lid does", "lid_action", K_ENUM, 0, 0, 1, enum_lid, 3, NULL, false },
+	{ "Lock screen", "Lock the session when it blanks, applies after restart", "lock_enabled", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Restore session", "Reopen windows after logging in again", "session_restore", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Log out", "End this login session", "logout", K_POWER, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Suspend", "Suspend the computer", "suspend", K_POWER, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Reboot", "Restart the computer", "reboot", K_POWER, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Power off", "Shut the computer down", "poweroff", K_POWER, 0, 0, 0, NULL, 0, NULL, false },
 };
 static const struct srow rows_system[] = {
-	{ "Idle timeout (seconds)", "idle_timeout", K_INT, 0, 3600, 30, NULL, 0 },
-	{ "Lock screen", "lock_enabled", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Lid action", "lid_action", K_ENUM, 0, 0, 1, enum_lid, 3 },
-	{ "Log out", "logout", K_POWER, 0, 0, 0, NULL, 0 },
-	{ "Suspend", "suspend", K_POWER, 0, 0, 0, NULL, 0 },
-	{ "Reboot", "reboot", K_POWER, 0, 0, 0, NULL, 0 },
-	{ "Power off", "poweroff", K_POWER, 0, 0, 0, NULL, 0 },
-};
-
-static const struct srow rows_extras[] = {
-	{ "Alt+Tab window previews", "alt_tab_previews", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Snap layout picker", "snap_layout_picker", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Workspace overview", "workspace_overview", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Bar workspace switcher", "workspace_switcher", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Hot corners", "hot_corners", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Touchpad gestures", "touchpad_gestures", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Restore session on login", "session_restore", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Calculator in launcher", "launcher_calculator", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Start menu style", "start_menu_style", K_ENUM, 0, 0, 1, enum_start_menu, 3 },
+	{ "XWayland", "Compatibility for older X11 apps", "xwayland", K_ENUM, 0, 0, 1, enum_xwayland, 2, NULL, true },
+	{ "Frame timing log", "Log frame timings for diagnostics", "frame_log", K_BOOL, 0, 0, 0, NULL, 0, NULL, true },
+	{ "About", "Version information", "about", K_IPC, 0, 0, 0, NULL, 0, NULL, true },
 };
 
 #define S_NROWS(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static const struct spage pages[PG_COUNT] = {
-	[PG_DESKTOP] = { "Desktop", NULL, "Desktop layout and your own bar and window options",
-		rows_desktop, S_NROWS(rows_desktop) },
-	[PG_BAR] = { "Bar", "Taskbar", "Bar shape, items, arrangement and visibility",
-		rows_bar, S_NROWS(rows_bar) },
-	[PG_WINDOWS] = { "Windows", NULL, "Title bar, buttons, corners, shadows, placement and focus",
-		rows_windows, S_NROWS(rows_windows) },
-	[PG_TILING] = { "Tiled windows", "Tiling",
-		"Tiling layout, master size, gaps, borders and new-window placement",
-		rows_tiling, S_NROWS(rows_tiling) },
-	[PG_RULES] = { "Window rules", "Rules",
-		"Per-window rules: app_id/title/role matches, float, tile, maximize, focus, opacity, transparency, blur, workspace and geometry",
-		rows_rules, S_NROWS(rows_rules) },
-	[PG_APPEARANCE] = { "Personalization", "Appearance",
-		"Theme, glass, transparency, scale, font and wallpaper",
-		rows_appearance, S_NROWS(rows_appearance) },
-	[PG_DISPLAY] = { "Display", NULL, "Outputs and compatibility",
-		rows_display, S_NROWS(rows_display) },
-	[PG_INPUT] = { "Input", NULL, "Pointer, touchpad, keyboard and layouts",
-		rows_input, S_NROWS(rows_input) },
-	[PG_KEYBINDS] = { "Keybinds", NULL, "Shortcuts inside Polaris (Super, or Alt when nested)",
-		rows_keybinds, S_NROWS(rows_keybinds) },
-	[PG_APPS] = { "Apps", NULL, "Pinned apps, autostart and default applications",
-		rows_apps, S_NROWS(rows_apps) },
-	[PG_SERVICES] = { "Services", "Notifications", "Notifications, volume/brightness OSD, clipboard history and screenshots",
-		rows_services, S_NROWS(rows_services) },
-	[PG_EXTRAS] = { "Extras", NULL,
-		"Optional helpers; each costs nothing while closed",
-		rows_extras, S_NROWS(rows_extras) },
-	[PG_NIGHT] = { "Night light", "night-light", "Warm screen colour, manually or on a schedule",
-		rows_night, S_NROWS(rows_night) },
-	[PG_SYSTEM] = { "System", NULL, "Idle, lid and power actions",
-		rows_system, S_NROWS(rows_system) },
+	[PG_LAYOUT] = { "Layout", NULL, "Desktop layout and start menu", rows_layout, S_NROWS(rows_layout), NULL, 0 },
+	[PG_APPEARANCE] = { "Appearance", "Personalization", "Theme, effects, fonts and icons", rows_appearance, S_NROWS(rows_appearance), tabs_appearance, 3 },
+	[PG_WALLPAPER] = { "Wallpaper & Desktop", "Wallpaper", "Wallpaper and desktop icons", rows_wallpaper, S_NROWS(rows_wallpaper), NULL, 0 },
+	[PG_TASKBAR] = { "Taskbar", "Bar", "Taskbar position, look and items", rows_taskbar, S_NROWS(rows_taskbar), tabs_taskbar, 3 },
+	[PG_WINDOWS] = { "Windows", NULL, "Window appearance, tiling, focus and rules", rows_windows, S_NROWS(rows_windows), tabs_windows, 4 },
+	[PG_DISPLAY] = { "Display", NULL, "Scaling and night light", rows_display, S_NROWS(rows_display), NULL, 0 },
+	[PG_INPUT] = { "Mouse & Keyboard", "Input", "Pointer, touchpad and keyboard", rows_input, S_NROWS(rows_input), tabs_input, 3 },
+	[PG_SHORTCUTS] = { "Shortcuts", "Keybinds", "Keyboard shortcuts and hot corners", rows_shortcuts, S_NROWS(rows_shortcuts), NULL, 0 },
+	[PG_NOTIFICATIONS] = { "Notifications", NULL, "Notification popups", rows_notifications, S_NROWS(rows_notifications), NULL, 0 },
+	[PG_QUICK] = { "Quick Settings & OSD", "Services", "Quick Settings panel and on-screen display", rows_quick, S_NROWS(rows_quick), NULL, 0 },
+	[PG_APPS] = { "Apps", NULL, "Default apps and autostart", rows_apps, S_NROWS(rows_apps), NULL, 0 },
+	[PG_POWER] = { "Power & Session", "System", "Idle, lid, lock and session", rows_power, S_NROWS(rows_power), NULL, 0 },
+	[PG_SYSTEM] = { "System", NULL, "Advanced system options", rows_system, S_NROWS(rows_system), NULL, 0 },
 };
 
 static const char *const bind_actions[S_MAX_BINDS] = {
@@ -343,6 +338,7 @@ struct settings_state {
 	struct ptheme theme;
 
 	int page;
+	int tab[PG_COUNT]; /* selected tab per page */
 	int selected;
 	int scroll_top;
 	int hover;        /* hovered row index in the current page, or -1 */
@@ -413,11 +409,23 @@ struct settings_state {
 	int hover_disp_btn; /* 0 none, 1 Apply/Keep, 2 Revert */
 
 	/* Numeric presets drawn in the footer for the selected numeric row */
+	bool color_open;
+	char color_key[64];
+	double color_x, color_y, color_w, color_h;
+	double color_sv_x, color_sv_y, color_sv_w, color_sv_h;
+	double color_hue_x, color_hue_y, color_hue_w, color_hue_h;
+	double color_ok_x, color_ok_y, color_ok_w, color_ok_h;
+	double color_none_x, color_none_y, color_none_w, color_none_h;
+	int hover_color_btn; /* 1 ok, 2 none/cancel */
 	char preset_key[64];
 	char preset_vals[4][24];
 	double preset_rect_x[4], preset_rect_y[4], preset_rect_w[4], preset_rect_h[4];
 	int npresets_shown;
 	int hover_preset;
+	bool slider_drag;
+	char slider_key[64];
+	double slider_x, slider_y, slider_w, slider_h;
+	double slider_min, slider_max;
 
 	/* Default-app picker overlay (desktop list loaded only while open) */
 	bool app_picker_open;
@@ -429,6 +437,9 @@ struct settings_state {
 	double picker_x, picker_y, picker_w, picker_h, picker_row_h;
 	struct desktop_list *picker_list;
 
+	/* Last drawn surface size; ui_scale() shrinks the layout to fit it. */
+	int win_w, win_h;
+
 	/* Layout from the last draw, used for pointer hit testing */
 	double side_w;
 	double content_x, content_w;
@@ -438,10 +449,23 @@ struct settings_state {
 	int vis_rows;
 	double card_y, card_h, card_w;
 	double card_x[S_NCARDS];
+	double card_y2[S_NCARDS]; /* per-card y (wrapped rows) */
+	double tab_y, tab_h;
+	double tab_x[4];
+	double tab_w[4];
+	double tcard_y2[S_TCARDS];
+	double reset_x, reset_y, reset_w, reset_h;
+	int hover_tab, hover_reset;
 };
 
+static bool row_is_advanced_row(const struct srow *r) { return r && r->advanced; }
+static const char *row_tab_of(const struct spage *pg, const struct srow *r) {
+	if (!pg || pg->ntabs <= 0) return NULL;
+	return r && r->tab ? r->tab : pg->tabs[0];
+}
 /* Advanced-only settings, hidden while the Normal/Advanced switch is on Normal.
  * Everything not listed here is a common setting and stays visible in Normal. */
+static bool row_is_advanced(const char *key) __attribute__((unused));
 static bool row_is_advanced(const char *key) {
 	static const char *const advanced[] = {
 		/* Desktop */
@@ -481,10 +505,16 @@ static int collect_visible_rows(const struct settings_state *st, int page,
 		return 0;
 	const struct spage *pg = &pages[page];
 	int base = settings_row_base(page);
+	int cur_tab = st->tab[page];
+	if (cur_tab < 0 || cur_tab >= pg->ntabs) cur_tab = 0;
 	int n = 0;
 	for (int i = base; i < pg->nrows && n < cap; i++) {
-		if (!st->config.settings_advanced && row_is_advanced(pg->rows[i].key))
+		if (!st->config.settings_advanced && row_is_advanced_row(&pg->rows[i]))
 			continue;
+		if (pg->ntabs > 0) {
+			const char *t = row_tab_of(pg, &pg->rows[i]);
+			if (!t || strcmp(t, pg->tabs[cur_tab]) != 0) continue;
+		}
 		out[n++] = i;
 	}
 	return n;
@@ -535,10 +565,22 @@ static int mode_hit(const struct settings_state *st, double x, double y) {
 	return x < st->mode_x + st->mode_w / 2.0 ? 1 : 2;
 }
 
+/* Effective UI scale. The configured interface scale sizes the preferred
+ * window (760x560 logical units). When the window is smaller than that, the
+ * whole layout shrinks to fit instead of running under the footer or off the
+ * bottom edge; 0.55 is the legibility floor. Hit tests call this too, so
+ * pointer input always uses the scale of the last draw. */
 static double ui_scale(const struct settings_state *st) {
 	double sc = st->config.ui_scale;
 	if (sc < 0.75) sc = 0.75;
 	if (sc > 2.0) sc = 2.0;
+	if (st->win_w > 0 && st->win_h > 0) {
+		double fit_w = (double)st->win_w / 760.0;
+		double fit_h = (double)st->win_h / 560.0;
+		double fit = fit_w < fit_h ? fit_w : fit_h;
+		if (fit < sc) sc = fit;
+	}
+	if (sc < 0.55) sc = 0.55;
 	return sc;
 }
 
@@ -779,19 +821,30 @@ static bool is_display_key(const char *key) {
 		strcmp(key, "xwayland") == 0 || strcmp(key, "modifier") == 0);
 }
 
+/* Human label for a config key, used in footer messages so the UI never shows
+ * raw config-key names. */
+static const char *row_label_for_key(const char *key) {
+	if (key)
+		for (int p = 0; p < PG_COUNT; p++)
+			for (int r = 0; r < pages[p].nrows; r++)
+				if (pages[p].rows[r].key && strcmp(pages[p].rows[r].key, key) == 0)
+					return pages[p].rows[r].label;
+	return "Setting";
+}
+
 /* Applies key=value to the local config, then pushes it to a running compositor
  * (which writes the config file and reloads live). If no compositor is reachable,
  * writes the config file directly. */
 static bool apply_value_now(struct settings_state *st, const char *key, const char *value) {
 	struct pconfig next = st->config;
 	if (!pconfig_apply_kv(&next, key, value)) {
-		set_message(st, "urgent", "Invalid value for %s", key);
+		set_message(st, "urgent", "Invalid value for %s", row_label_for_key(key));
 		pui_app_request_redraw(st->app);
 		return false;
 	}
 	char formatted[1024];
 	if (!pconfig_format_value(&next, key, formatted, sizeof(formatted))) {
-		set_message(st, "urgent", "Cannot store %s", key);
+		set_message(st, "urgent", "Cannot store %s", row_label_for_key(key));
 		pui_app_request_redraw(st->app);
 		return false;
 	}
@@ -814,11 +867,11 @@ static bool apply_value_now(struct settings_state *st, const char *key, const ch
 		pui_icon_reload_theme();
 		pui_icon_cache_clear(st->icons);
 	}
-	if (st->page == PG_NIGHT) {
-		set_message(st, "ok", "%s = %s", key, formatted);
+	if (strcmp(key,"night_light")==0||strcmp(key,"night_light_temp")==0||strcmp(key,"night_light_from")==0||strcmp(key,"night_light_to")==0) {
+		set_message(st, "ok", "%s = %s", row_label_for_key(key), formatted);
 		refresh_night_status(st);
 	} else {
-		set_message(st, "ok", "%s = %s", key, formatted);
+		set_message(st, "ok", "%s = %s", row_label_for_key(key), formatted);
 	}
 	pui_app_request_redraw(st->app);
 	return true;
@@ -831,13 +884,13 @@ static bool apply_value(struct settings_state *st, const char *key, const char *
 		return apply_value_now(st, key, value);
 	struct pconfig next = st->config;
 	if (!pconfig_apply_kv(&next, key, value)) {
-		set_message(st, "urgent", "Invalid value for %s", key);
+		set_message(st, "urgent", "Invalid value for %s", row_label_for_key(key));
 		pui_app_request_redraw(st->app);
 		return false;
 	}
 	char formatted[1024];
 	if (!pconfig_format_value(&next, key, formatted, sizeof(formatted))) {
-		set_message(st, "urgent", "Cannot store %s", key);
+		set_message(st, "urgent", "Cannot store %s", row_label_for_key(key));
 		pui_app_request_redraw(st->app);
 		return false;
 	}
@@ -858,7 +911,7 @@ static bool apply_value(struct settings_state *st, const char *key, const char *
 	}
 	st->display_dirty = true;
 	st->config = next;
-	set_message(st, "ok", "%s = %s - Apply or press Enter to try it", key, formatted);
+	set_message(st, "ok", "%s = %s - Apply or press Enter to try it", row_label_for_key(key), formatted);
 	pui_app_request_redraw(st->app);
 	return true;
 }
@@ -1136,6 +1189,7 @@ static void apply_layout(struct settings_state *st, int idx) {
 	pui_app_request_redraw(st->app);
 }
 
+static void color_close_picker(struct settings_state *st);
 static void goto_page(struct settings_state *st, int page) {
 	if (page < 0 || page >= PG_COUNT)
 		return;
@@ -1150,6 +1204,8 @@ static void goto_page(struct settings_state *st, int page) {
 	st->hover_disp_btn = 0;
 	st->hover_preset = -1;
 	st->npresets_shown = 0;
+	st->slider_drag = false;
+	if (st->color_open) color_close_picker(st);
 	if (st->app_picker_open)
 		app_picker_close(st);
 	st->editing_key[0] = 0;
@@ -1161,8 +1217,28 @@ static void goto_page(struct settings_state *st, int page) {
 	st->nresults = 0;
 	st->search_sel = 0;
 	sync_visible_selection(st);
-	if (page == PG_NIGHT)
+	if (page == PG_DISPLAY)
 		refresh_night_status(st);
+	pui_app_request_redraw(st->app);
+}
+
+
+/* Reset the current page: restore default values for every key on the page. */
+static void reset_current_page(struct settings_state *st) {
+	if (!st || st->page < 0 || st->page >= PG_COUNT) return;
+	const struct spage *pg = &pages[st->page];
+	struct pconfig defs; pconfig_defaults(&defs);
+	for (int i = 0; i < pg->nrows; i++) {
+		const char *key = pg->rows[i].key;
+		if (!key || !key[0] || key[0]=='-' || strcmp(key,"wallpaper-picker")==0) continue;
+		if (pg->rows[i].kind==K_POWER||pg->rows[i].kind==K_IPC) continue;
+		char want[1024]="";
+		if (!pconfig_format_value(&defs, key, want, sizeof(want))) continue;
+		char cur[1024]=""; pconfig_format_value(&st->config, key, cur, sizeof(cur));
+		if (strcmp(cur,want)!=0) apply_value(st, key, want);
+	}
+	if (st->page==PG_APPEARANCE) ptheme_load_config(&st->theme, &st->config);
+	set_message(st, "ok", "Page reset to defaults");
 	pui_app_request_redraw(st->app);
 }
 
@@ -1407,6 +1483,7 @@ static void app_picker_choose(struct settings_state *st, int idx) {
 	pui_app_request_redraw(st->app);
 }
 
+static void color_open_picker(struct settings_state *st, const char *key);
 static void adjust_row(struct settings_state *st, int idx, int dir, bool activate) {
 	if (st->page < 0 || st->page >= PG_COUNT)
 		return;
@@ -1495,12 +1572,18 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 		}
 		return;
 	case K_IPC:
-		if (activate)
-			run_service_action(st, row->key, row->label);
+		if (!activate) return;
+		if (strcmp(row->key,"edit-taskbar")==0) { run_service_action(st, "edit-taskbar toggle", "Edit taskbar"); return; }
+		if (strcmp(row->key,"about")==0) { set_message(st,"ok","Polaris %s", POLARIS_VERSION); pui_app_request_redraw(st->app); return; }
+		{ run_service_action(st, row->key, row->label); }
 		return;
 	case K_APP:
 		if (activate)
 			app_picker_open(st, row->key);
+		return;
+	case K_COLOR:
+		if (activate)
+			color_open_picker(st, row->key);
 		return;
 	}
 }
@@ -1585,10 +1668,10 @@ static void search_update(struct settings_state *st) {
 	for (int p = 0; p < PG_COUNT && st->nresults < S_MAX_RESULTS; p++) {
 		for (int r = 0; r < pages[p].nrows && st->nresults < S_MAX_RESULTS; r++) {
 			const struct srow *row = &pages[p].rows[r];
-			if (!st->config.settings_advanced && row_is_advanced(row->key))
+			if (!st->config.settings_advanced && row_is_advanced_row(row))
 				continue;
 			char hay[512];
-			snprintf(hay, sizeof(hay), "%s %s %s", pages[p].name, row->label, row->key);
+			snprintf(hay, sizeof(hay), "%s %s %s", pages[p].name, row->label, row->desc ? row->desc : "");
 			bool all = true;
 			for (int w = 0; w < nwords; w++) {
 				if (!contains_ci(hay, words[w])) {
@@ -1633,6 +1716,7 @@ static void jump_to_result(struct settings_state *st, int idx) {
 	st->search_sel = 0;
 	st->hover_result = -1;
 	st->page = page;
+	{ const struct spage *pg2 = &pages[page]; const char *t = row_tab_of(pg2, &pg2->rows[row]); if (t && pg2->tabs) for (int ti=0; ti<pg2->ntabs; ti++) if (strcmp(t, pg2->tabs[ti])==0) st->tab[page]=ti; }
 	st->selected = row;
 	st->scroll_top = 0;
 	st->hover = -1;
@@ -1642,9 +1726,126 @@ static void jump_to_result(struct settings_state *st, int idx) {
 	st->confirm_action[0] = 0;
 	st->message[0] = 0;
 	sync_visible_selection(st);
-	if (page == PG_NIGHT)
+	if (page == PG_DISPLAY)
 		refresh_night_status(st);
 	pui_app_request_redraw(st->app);
+}
+
+
+/* ---- colour picker (accent) ---- */
+static void rgb_to_hsv(uint32_t c, double *h, double *sv, double *v) {
+	double r=((c>>16)&255)/255.0, g=((c>>8)&255)/255.0, b=(c&255)/255.0;
+	double mx=r>g?(r>b?r:b):(g>b?g:b), mn=r<g?(r<b?r:b):(g<b?g:b), d=mx-mn;
+	*v=mx;
+	if (d<1e-9) { *h=0; *sv=0; return; }
+	*sv=d/mx;
+	if (mx==r) *h=fmod(60.0*fmod((g-b)/d,6.0)+360.0,360.0);
+	else if (mx==g) *h=60.0*((b-r)/d+2.0);
+	else *h=60.0*((r-g)/d+4.0);
+}
+static uint32_t hsv_to_rgb(double h, double sv, double v) {
+	double c=v*sv, x=c*(1.0-fabs(fmod(h/60.0,2.0)-1.0)), m=v-c;
+	double r=0,g=0,b=0;
+	if (h<60){r=c;g=x;} else if(h<120){r=x;g=c;} else if(h<180){g=c;b=x;} else if(h<240){g=x;b=c;} else if(h<300){r=x;b=c;} else {r=c;b=x;}
+	int R=(int)lround((r+m)*255), G=(int)lround((g+m)*255), B=(int)lround((b+m)*255);
+	return (uint32_t)((R<<16)|(G<<8)|B);
+}
+static bool hex_parse(const char *s, uint32_t *out) {
+	if (!s||!s[0]) return false;
+	if (s[0]=='#') s++;
+	char buf[8]; snprintf(buf,sizeof(buf),"%s",s);
+	for (int i=0;buf[i];i++) buf[i]=(char)tolower((unsigned char)buf[i]);
+	if (strlen(buf)!=6) return false;
+	for (int i=0;i<6;i++) if (!isxdigit((unsigned char)buf[i])) return false;
+	*out=(uint32_t)strtoul(buf,NULL,16); return true;
+}
+static void color_open_picker(struct settings_state *st, const char *key) {
+	st->color_open=true; snprintf(st->color_key,sizeof(st->color_key),"%s",key?key:"accent_color");
+	pui_app_request_redraw(st->app);
+}
+static void color_close_picker(struct settings_state *st){ st->color_open=false; pui_app_request_redraw(st->app); }
+static void color_apply_hex(struct settings_state *st, const char *hex) {
+	char key[64]; snprintf(key,sizeof(key),"%s",st->color_key);
+	color_close_picker(st);
+	if (hex && hex[0]) apply_value(st,key,hex); else apply_value(st,key,"");
+}
+static void draw_color_picker(cairo_t *cr, struct settings_state *st, int width, int height, double sc) {
+	if (!st->color_open) return;
+	pui_rgba(cr, 0x000000aa); cairo_rectangle(cr,0,0,width,height); cairo_fill(cr);
+	/* Fit the dialog inside the window with an outer margin, then lay out
+	 * every child from the top with a fixed bottom padding so the buttons
+	 * can never cross the rounded border. Tiny windows fall back to the
+	 * full width/height instead of forcing a modal larger than the client. */
+	double pad_out = 12.0 * sc;
+	double pw = 380.0 * sc, ph = 300.0 * sc;
+	if (pw > (double)width - 2.0 * pad_out) pw = (double)width - 2.0 * pad_out;
+	if (ph > (double)height - 2.0 * pad_out) ph = (double)height - 2.0 * pad_out;
+	if (pw < 160.0 * sc) pw = (double)width;
+	if (ph < 160.0 * sc) ph = (double)height;
+	if (pw < 1.0) pw = 1.0;
+	if (ph < 1.0) ph = 1.0;
+	double px = ((double)width - pw) / 2.0, py = ((double)height - ph) / 2.0;
+	st->color_x = px; st->color_y = py; st->color_w = pw; st->color_h = ph;
+	pui_rgba(cr, st->theme.bg); pui_rrect(cr,px,py,pw,ph,12.0*sc); cairo_fill(cr);
+	pui_rgba(cr, st->theme.accent); cairo_set_line_width(cr,1.4*sc); pui_rrect(cr,px+0.7,py+0.7,pw-1.4,ph-1.4,12.0*sc); cairo_stroke(cr);
+	double padx = 16.0 * sc;
+	if (padx * 2.0 > pw * 0.25) padx = pw * 0.08;
+	double hue_h = 14.0 * sc, gap = 10.0 * sc, btn_h = 26.0 * sc;
+	double svy = py + 44.0 * sc;
+	/* 44 top + 10 + hue 14 + 10 + buttons 26 + 12 bottom = 116. */
+	double svh = ph - 116.0 * sc;
+	if (svh < 1.0) svh = 1.0;
+	double svw = pw - 2.0 * padx;
+	if (svw < 1.0) svw = 1.0;
+	pui_draw_text(cr, st->config.font, sc*1.08, "Choose accent colour", px+padx, py+10.0*sc, pw-2.0*padx, 24.0*sc, st->theme.fg, 0, true);
+	uint32_t cur=0; char curhex[32]=""; pconfig_format_value(&st->config, st->color_key[0]?st->color_key:"accent_color", curhex, sizeof(curhex));
+	uint32_t base = hex_parse(curhex,&cur)?cur:(st->theme.accent&0xffffffu);
+	double hh,sv,v; rgb_to_hsv(base,&hh,&sv,&v);
+	double svx=px+padx;
+	st->color_sv_x=svx; st->color_sv_y=svy; st->color_sv_w=svw; st->color_sv_h=svh;
+	int cols=24, rowsn=14;
+	for (int ry=0; ry<rowsn; ry++) for (int rx=0; rx<cols; rx++) {
+		double s2=(double)rx/(cols-1), v2=1.0-(double)ry/(rowsn-1);
+		uint32_t c=hsv_to_rgb(hh,s2,v2);
+		pui_rgba(cr,c); cairo_rectangle(cr, svx+svw*rx/cols, svy+svh*ry/rowsn, ceil(svw/cols)+1, ceil(svh/rowsn)+1); cairo_fill(cr);
+	}
+	pui_rgba(cr, st->theme.border); cairo_set_line_width(cr,1.0); pui_rrect(cr,svx+0.5,svy+0.5,svw-1,svh-1,6.0*sc); cairo_stroke(cr);
+	double mx=svx+sv*svw, my=svy+(1.0-v)*svh;
+	pui_rgba(cr,0xffffffffu); cairo_arc(cr,mx,my,5.0*sc,0,2*S_PI); cairo_fill(cr);
+	pui_rgba(cr, st->theme.fg); cairo_set_line_width(cr,1.4*sc); cairo_arc(cr,mx,my,5.0*sc,0,2*S_PI); cairo_stroke(cr);
+	double hx=svx, hy=svy+svh+gap, hw=svw, hhh=hue_h;
+	st->color_hue_x=hx; st->color_hue_y=hy; st->color_hue_w=hw; st->color_hue_h=hhh;
+	for (int i=0;i<36;i++){ uint32_t c=hsv_to_rgb(i*10.0,1,1); pui_rgba(cr,c); cairo_rectangle(cr,hx+hw*i/36.0,hy,ceil(hw/36.0)+1,hhh); cairo_fill(cr); }
+	pui_rgba(cr, st->theme.border); pui_rrect(cr,hx+0.5,hy+0.5,hw-1,hhh-1,4.0*sc); cairo_stroke(cr);
+	double hxp=hx+hh/360.0*hw; pui_rgba(cr,0xffffffffu); cairo_arc(cr,hxp,hy+hhh/2.0,5.0*sc,0,2*S_PI); cairo_fill(cr);
+	pui_rgba(cr, st->theme.fg); cairo_set_line_width(cr,1.4*sc); cairo_arc(cr,hxp,hy+hhh/2.0,5.0*sc,0,2*S_PI); cairo_stroke(cr);
+	/* Preview swatch, hex readout and the two buttons share one row that
+	 * ends 12*sc above the modal border. Button widths shrink to fit the
+	 * available row and their label size follows when space is tight. */
+	double by = hy + hhh + gap;
+	double btn_gap = 8.0 * sc, bw = 84.0 * sc;
+	double avail = pw - 2.0 * padx;
+	if (2.0 * bw + btn_gap > avail) bw = (avail - btn_gap) / 2.0;
+	if (bw < 1.0) bw = 1.0;
+	double okx = px + pw - padx - bw, nonx = okx - btn_gap - bw;
+	st->color_ok_x=okx; st->color_ok_y=by; st->color_ok_w=bw; st->color_ok_h=btn_h;
+	st->color_none_x=nonx; st->color_none_y=by; st->color_none_w=bw; st->color_none_h=btn_h;
+	double sw = 28.0 * sc, sh = 20.0 * sc, sx = px + padx;
+	pui_rgba(cr, st->theme.accent); pui_rrect(cr,sx,by + (btn_h - sh) / 2.0,sw,sh,5.0*sc); cairo_fill(cr);
+	double tx = sx + sw + 8.0 * sc, tw = nonx - 8.0 * sc - tx;
+	if (tw > 4.0 * sc)
+		pui_draw_text(cr, st->config.font, sc*0.85, curhex[0]?curhex:"Palette colour", tx, by, tw, btn_h, st->theme.fg_dim, 0, true);
+	double bfs = sc * 0.9;
+	double need = pui_text_width(cr, st->config.font, bfs, "Use palette");
+	double room = bw - 12.0 * sc;
+	if (room < 1.0) room = 1.0;
+	if (need > room) bfs *= room / need;
+	if (bfs < 0.1) bfs = 0.1;
+	pui_rgba(cr, st->hover_color_btn==2?st->theme.selection:st->theme.bg); pui_rrect(cr,nonx,by,bw,btn_h,7.0*sc); cairo_fill(cr);
+	pui_rgba(cr, st->theme.border); cairo_set_line_width(cr,1.0); pui_rrect(cr,nonx+0.5,by+0.5,bw-1,btn_h-1,7.0*sc); cairo_stroke(cr);
+	pui_draw_text(cr, st->config.font, bfs, "Use palette", nonx, by, bw, btn_h, st->theme.fg, 1, true);
+	pui_rgba(cr, st->hover_color_btn==1?st->theme.fg:st->theme.accent); pui_rrect(cr,okx,by,bw,btn_h,7.0*sc); cairo_fill(cr);
+	pui_draw_text(cr, st->config.font, bfs, "Apply", okx, by, bw, btn_h, st->theme.bg, 1, true);
 }
 
 /* ------------------------------------------------------------ drawing */
@@ -1810,6 +2011,10 @@ static void draw_layout_card(cairo_t *cr, const struct settings_state *st, int i
 
 /* Capitalizes the first letter of an enum value for display ("bottom" -> "Bottom"). */
 static void display_enum(const char *in, char *out, size_t cap) {
+	if (in && strcmp(in, "always") == 0) { snprintf(out, cap, "%s", "Always visible"); return; }
+	if (in && strcmp(in, "autohide") == 0) { snprintf(out, cap, "%s", "Auto-hide"); return; }
+	if (in && strcmp(in, "dodge") == 0) { snprintf(out, cap, "%s", "Dodge windows"); return; }
+	if (in && strcmp(in, "below") == 0) { snprintf(out, cap, "%s", "Windows go below"); return; }
 	snprintf(out, cap, "%s", in ? in : "");
 	if (out[0] >= 'a' && out[0] <= 'z')
 		out[0] = (char)(out[0] - 'a' + 'A');
@@ -1867,35 +2072,36 @@ static void draw_value_cell(cairo_t *cr, const struct settings_state *st, const 
 			on ? st->theme.fg : st->theme.fg_dim, 2, true);
 		return;
 	}
+	if (row->kind == K_COLOR) {
+		char shown[64]; snprintf(shown,sizeof(shown),"%.63s", val[0]?val:"Palette colour");
+		double bw=44.0*sc, bh=20.0*sc, by2=y+(row_h-bh)/2.0;
+		uint32_t cc=0; if (hex_parse(val,&cc)) { pui_rgba(cr,cc); pui_rrect(cr,vx,by2,bw,bh,5.0*sc); cairo_fill(cr); }
+		else { pui_rgba(cr,0xffffffffu); pui_rrect(cr,vx,by2,bw,bh,5.0*sc); cairo_fill(cr); pui_rgba(cr, st->theme.border); cairo_set_line_width(cr,1.0); cairo_move_to(cr,vx+3.0*sc,by2+bh-3.0*sc); cairo_line_to(cr,vx+bw-3.0*sc,by2+3.0*sc); cairo_stroke(cr); }
+		pui_rgba(cr, st->theme.border); cairo_set_line_width(cr,1.0); pui_rrect(cr,vx+0.5,by2+0.5,bw-1,bh-1,5.0*sc); cairo_stroke(cr);
+		pui_draw_text(cr, st->config.font, sc, shown, vx+bw+8.0*sc, y, vw-bw-8.0*sc, row_h, st->theme.accent, 0, true);
+		return;
+	}
 	if (row->kind == K_INT || row->kind == K_FLOAT) {
-		/* Numeric control: [ - ]  value  [ + ]. Clicking the value edits it. */
-		double bw = 26.0 * sc;
-		double cw = vw - 2.0 * bw - 8.0 * sc;
-		double by = y + (row_h - 24.0 * sc) / 2.0;
-		if (cw < 10.0 * sc)
-			cw = 10.0 * sc;
-		pui_rgba(cr, st->theme.bg_alt);
-		pui_rrect(cr, vx, by, bw, 24.0 * sc, 6.0 * sc);
-		cairo_fill(cr);
-		pui_rgba(cr, st->theme.accent);
-		char minus[] = "-";
-		pui_draw_text(cr, st->config.font, sc * 1.1, minus, vx, by, bw, 24.0 * sc,
-			st->theme.accent, 1, false);
-		double plus_x = vx + bw + cw + 8.0 * sc;
-		pui_rgba(cr, st->theme.bg_alt);
-		pui_rrect(cr, plus_x, by, bw, 24.0 * sc, 6.0 * sc);
-		cairo_fill(cr);
-		pui_draw_text(cr, st->config.font, sc * 1.1, "+", plus_x, by, bw, 24.0 * sc,
-			st->theme.accent, 1, false);
-		pui_rgba(cr, st->theme.bg);
-		pui_rrect(cr, vx + bw + 4.0 * sc, by, cw, 24.0 * sc, 6.0 * sc);
-		cairo_fill(cr);
-		pui_rgba(cr, st->theme.border);
-		cairo_set_line_width(cr, 1.0);
-		pui_rrect(cr, vx + bw + 4.0 * sc + 0.5, by + 0.5, cw - 1.0, 24.0 * sc - 1.0, 6.0 * sc);
-		cairo_stroke(cr);
-		pui_draw_text(cr, st->config.font, sc, val, vx + bw + 4.0 * sc, by, cw, 24.0 * sc,
-			st->theme.fg, 1, true);
+		/* Slider with number box: track is draggable, box click edits. */
+		double numw = 58.0*sc;
+		double tw = vw - numw - 10.0*sc;
+		if (tw < 24.0*sc) tw = 24.0*sc;
+		double cy = y + row_h/2.0;
+		double thick = 6.0*sc;
+		pui_rgba(cr, st->theme.bg_alt); pui_rrect(cr, vx, cy-thick/2.0, tw, thick, thick/2.0); cairo_fill(cr);
+		double span = (row->max>row->min)?(row->max-row->min):1.0;
+		double curd = strtod(val,NULL);
+		double frac = (curd-row->min)/span; if (frac<0) frac=0; if (frac>1) frac=1;
+		bool active_slider = st->slider_drag && strcmp(st->slider_key,row->key)==0;
+		pui_rgba(cr, st->theme.accent); pui_rrect(cr, vx, cy-thick/2.0, tw*frac, thick, thick/2.0); cairo_fill(cr);
+		double hx = vx + tw*frac;
+		pui_rgba(cr, active_slider?st->theme.fg:st->theme.bg); cairo_arc(cr,hx,cy,8.0*sc,0,2*S_PI); cairo_fill(cr);
+		pui_rgba(cr, st->theme.accent); cairo_set_line_width(cr,1.5*sc); cairo_arc(cr,hx,cy,8.0*sc,0,2*S_PI); cairo_stroke(cr);
+		double bx = vx+tw+10.0*sc;
+		pui_rgba(cr, st->theme.bg); pui_rrect(cr,bx,y+(row_h-24.0*sc)/2.0,numw,24.0*sc,6.0*sc); cairo_fill(cr);
+		pui_rgba(cr, st->theme.border); cairo_set_line_width(cr,1.0); pui_rrect(cr,bx+0.5,y+(row_h-24.0*sc)/2.0+0.5,numw-1,24.0*sc-1,6.0*sc); cairo_stroke(cr);
+		pui_draw_text(cr, st->config.font, sc, val, bx, y+(row_h-24.0*sc)/2.0, numw, 24.0*sc, st->theme.fg, 1, true);
+		{ struct settings_state *mst = (struct settings_state *)st; if (selected) { mst->slider_x = vx; mst->slider_y = y; mst->slider_w = tw; mst->slider_h = row_h; mst->slider_min = row->min; mst->slider_max = row->max; snprintf(mst->slider_key, sizeof(mst->slider_key), "%s", row->key); } }
 		return;
 	}
 	if (row->kind == K_ENUM) {
@@ -2031,12 +2237,13 @@ static void draw_mini_window(cairo_t *cr, const struct settings_state *st, doubl
  * the bottom edge of the cards. */
 static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx, double cw,
 		double sc) {
-	double y = 70.0 * sc;
+	double y = (70.0 + (st->tab_h>0? (st->tab_h)/sc : 0.0)) * sc;
 	pui_draw_text(cr, st->config.font, sc * 0.88, "Theme", cx + 2.0 * sc, y, cw,
 		18.0 * sc, st->theme.fg_dim, 0, true);
 	double gap = 8.0 * sc;
-	double card_w = (cw - gap * (double)(S_TCARDS - 1)) / (double)S_TCARDS;
-	double card_y = 90.0 * sc, card_h = 86.0 * sc;
+	double card_w = 168.0 * sc; double card_h = 92.0 * sc;
+	int cols = (int)((cw + gap) / (card_w + gap)); if (cols < 1) cols = 1; if (cols > S_TCARDS) cols = S_TCARDS;
+	double card_y = 90.0 * sc;
 	st->tcard_y = card_y;
 	st->tcard_h = card_h;
 	st->tcard_w = card_w;
@@ -2047,12 +2254,14 @@ static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx
 	ptheme_palette_apply(&pl, st->config.palette[0] ? st->config.palette : "default", false);
 	ptheme_palette_apply(&pd, st->config.palette[0] ? st->config.palette : "default", true);
 	for (int i = 0; i < S_TCARDS; i++) {
-		double x = cx + (double)i * (card_w + gap);
-		st->tcard_x[i] = x;
+		int col = i % cols, row = i / cols;
+		double x = cx + (double)col * (card_w + gap);
+		double card_yi = card_y + (double)row * (card_h + gap);
+		st->tcard_x[i] = x; st->tcard_y2[i] = card_yi;
 		bool sel = strcasecmp(st->config.theme, theme_card_ids[i]) == 0;
 		bool hov = st->hover_tcard == i && !sel;
 		pui_rgba(cr, sel ? st->theme.selection : (hov ? st->theme.bg_alt : st->theme.bg));
-		pui_rrect(cr, x + 1.0, card_y + 1.0, card_w - 2.0, card_h - 2.0, 8.0 * sc);
+		pui_rrect(cr, x + 1.0, card_yi + 1.0, card_w - 2.0, card_h - 2.0, 8.0 * sc);
 		cairo_fill(cr);
 		if (sel) {
 			pui_rgba(cr, st->theme.accent);
@@ -2061,10 +2270,10 @@ static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx
 			pui_rgba(cr, hov ? st->theme.fg_dim : st->theme.border);
 			cairo_set_line_width(cr, 1.2 * sc);
 		}
-		pui_rrect(cr, x + 1.0, card_y + 1.0, card_w - 2.0, card_h - 2.0, 8.0 * sc);
+		pui_rrect(cr, x + 1.0, card_yi + 1.0, card_w - 2.0, card_h - 2.0, 8.0 * sc);
 		cairo_stroke(cr);
 
-		double px = x + 8.0 * sc, py = card_y + 8.0 * sc;
+		double px = x + 8.0 * sc, py = card_yi + 8.0 * sc;
 		double pw = card_w - 16.0 * sc, ph = card_h - 30.0 * sc;
 		cairo_save(cr);
 		pui_rrect(cr, px, py, pw, ph, 4.0 * sc);
@@ -2090,10 +2299,10 @@ static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx
 		pui_rrect(cr, px + 0.5, py + 0.5, pw - 1.0, ph - 1.0, 4.0 * sc);
 		cairo_stroke(cr);
 		pui_draw_text(cr, st->config.font, sc * 0.9, theme_card_labels[i], x + 4.0 * sc,
-			card_y + card_h - 22.0 * sc, card_w - 8.0 * sc, 20.0 * sc,
+			card_yi + card_h - 22.0 * sc, card_w - 8.0 * sc, 20.0 * sc,
 			sel ? st->theme.fg : st->theme.fg_dim, 1, true);
 	}
-	return card_y + card_h;
+	{ int rows = (S_TCARDS + cols - 1) / cols; return card_y + (double)rows * card_h + (double)(rows - 1) * gap; }
 }
 
 /* Palette row: up to five tiles per row, each with three overlapping colour
@@ -2103,9 +2312,9 @@ static double draw_pellets(cairo_t *cr, struct settings_state *st, double cx, do
 		double sc, double label_y) {
 	pui_draw_text(cr, st->config.font, sc * 0.88, "Palette", cx + 2.0 * sc, label_y, cw,
 		18.0 * sc, st->theme.fg_dim, 0, true);
-	const int cols = 5;
 	double gap = 6.0 * sc;
-	double tile_w = (cw - gap * (double)(cols - 1)) / (double)cols;
+	double tile_w = 152.0 * sc;
+	int cols = (int)((cw + gap) / (tile_w + gap)); if (cols < 1) cols = 1; if (cols > 5) cols = 5;
 	double tile_h = 36.0 * sc;
 	double y0 = label_y + 20.0 * sc;
 	double dot = 13.0 * sc, step = 9.0 * sc;
@@ -2238,7 +2447,7 @@ static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int h
 			hint = "Enter apply   Esc revert   click Apply or Revert";
 		else if (st->page == PG_DISPLAY && st->display_armed)
 			hint = "Enter keep   Esc revert   click Keep or Revert";
-		else if (st->page == PG_DESKTOP)
+		else if (st->page == PG_LAYOUT)
 			hint = "Up/Down select   Left/Right change   Enter edit   click a layout card   m: mode";
 		else if (st->page == PG_APPEARANCE)
 			hint = "Up/Down select   Left/Right change   click a theme card or palette   m: mode";
@@ -2491,6 +2700,8 @@ static void draw_app_picker(cairo_t *cr, struct settings_state *st, int width, i
 static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
 	(void)app;
 	struct settings_state *st = user;
+	st->win_w = width;
+	st->win_h = height;
 	double sc = ui_scale(st);
 	double w = width, h = height;
 
@@ -2521,6 +2732,9 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 
 	double sy = st->search_y + st->search_h + 12.0 * sc;
 	double item_h = 32.0 * sc;
+	double side_avail = h - sy - 6.0 * sc;
+	if ((double)PG_COUNT * item_h > side_avail)
+		item_h = side_avail > 0 ? side_avail / (double)PG_COUNT : 1.0;
 	st->pages_y = sy;
 	st->page_item_h = item_h;
 	for (int i = 0; i < PG_COUNT; i++) {
@@ -2567,6 +2781,14 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 		pui_rgba(cr, st->theme.border);
 		cairo_rectangle(cr, cx, 66.0 * sc, cw, 1.0);
 		cairo_fill(cr);
+		/* Body clip: content never draws under the footer. */
+		double body_top = 67.0 * sc;
+		double body_bottom = h - footer_h - 2.0 * sc;
+		if (body_bottom < body_top) body_bottom = body_top;
+		cairo_save(cr);
+		cairo_rectangle(cr, side_w + 2.0 * sc, body_top, w - side_w - 2.0 * sc,
+			body_bottom - body_top);
+		cairo_clip(cr);
 		double ry0 = 74.0 * sc;
 		double row_h = 40.0 * sc;
 		double avail = h - ry0 - footer_h - 6.0 * sc;
@@ -2627,9 +2849,10 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 				}
 			}
 		}
+		cairo_restore(cr);
 		draw_footer(cr, st, width, height, sc);
-		if (st->app_picker_open)
-			draw_app_picker(cr, st, width, height, sc);
+		if (st->app_picker_open) draw_app_picker(cr, st, width, height, sc);
+		draw_color_picker(cr, st, width, height, sc);
 		return;
 	}
 
@@ -2649,35 +2872,82 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 	cairo_rectangle(cr, cx, 66.0 * sc, cw, 1.0);
 	cairo_fill(cr);
 
+	/* Body clip: tabs, preview cards, banners and rows never draw under the
+	 * footer, even at window sizes below the 0.55 scale floor. */
+	double body_top = 67.0 * sc;
+	double body_bottom = h - footer_h - 2.0 * sc;
+	if (body_bottom < body_top) body_bottom = body_top;
+	cairo_save(cr);
+	cairo_rectangle(cr, side_w + 2.0 * sc, body_top, w - side_w - 2.0 * sc,
+		body_bottom - body_top);
+	cairo_clip(cr);
+
+	/* Tabs (if page has them) and Reset page button, under the header rule. */
+	{
+		const struct spage *pg0 = &pages[st->page];
+		double ty = 70.0 * sc;
+		st->tab_y = 0; st->tab_h = 0;
+		if (pg0->ntabs > 0) {
+			double tx3 = cx;
+			st->tab_y = ty; st->tab_h = 26.0 * sc;
+			for (int ti = 0; ti < pg0->ntabs && ti < 4; ti++) {
+				double tw3 = pui_text_width(cr, st->config.font, sc*0.9, pg0->tabs[ti]) + 24.0*sc;
+				st->tab_x[ti] = tx3;
+				bool on = st->tab[st->page]==ti;
+				bool hov = st->hover_tab==ti && !on;
+				if (on) { pui_rgba(cr, st->theme.accent); pui_rrect(cr, tx3, ty, tw3, 26.0*sc, 13.0*sc); cairo_fill(cr); }
+				else if (hov) { pui_rgba(cr, st->theme.bg_alt); pui_rrect(cr, tx3, ty, tw3, 26.0*sc, 13.0*sc); cairo_fill(cr); }
+				pui_draw_text(cr, st->config.font, sc*0.9, pg0->tabs[ti], tx3, ty, tw3, 26.0*sc, on?st->theme.bg:(hov?st->theme.fg:st->theme.fg_dim), 1, true);
+				st->tab_x[ti] = tx3; st->tab_w[ti] = tw3;
+				tx3 += tw3 + 8.0*sc;
+			}
+			/* store widths in tab_x as start only; hit test recomputes */
+		}
+		/* Reset page (right aligned in header row below mode toggle is busy; put at right of tab row or header) */
+		{
+			double rw = 104.0*sc, rh = 26.0*sc;
+			double rx = cx + cw - rw;
+			double ry = pg0->ntabs>0 ? ty : 70.0*sc;
+			/* If no tabs, Reset sits on its own row above rows; caller offsets ry0? handled by reserving space: see ry0 calc uses tab_h */
+			st->reset_x=rx; st->reset_y=ry; st->reset_w=rw; st->reset_h=rh;
+			bool hov = st->hover_reset;
+			pui_rgba(cr, hov?st->theme.selection:st->theme.bg); pui_rrect(cr,rx,ry,rw,rh,13.0*sc); cairo_fill(cr);
+			pui_rgba(cr, hov?st->theme.fg_dim:st->theme.border); cairo_set_line_width(cr,1.0*sc); pui_rrect(cr,rx+0.5,ry+0.5,rw-1,rh-1,13.0*sc); cairo_stroke(cr);
+			pui_draw_text(cr, st->config.font, sc*0.88, "Reset page", rx, ry, rw, rh, hov?st->theme.fg:st->theme.fg_dim, 1, true);
+			if (pg0->ntabs<=0) st->tab_h = rh + 8.0*sc; /* reserve row */
+			else st->tab_h = 26.0*sc + 8.0*sc;
+		}
+	}
+
 	double ry0;
-	if (st->page == PG_DESKTOP) {
+	if (st->page == PG_LAYOUT) {
 		/* Layout cards in one horizontal row: 4 presets + Custom. */
 		double gap = 7.0 * sc;
-		double card_w = (cw - gap * (S_NCARDS - 1)) / (double)S_NCARDS;
+		double card_w = 188.0 * sc;
 		double card_h = 104.0 * sc;
-		double card_y = 74.0 * sc;
+		int lcols = (int)((cw + gap) / (card_w + gap)); if (lcols < 1) lcols = 1; if (lcols > S_NCARDS) lcols = S_NCARDS;
+		double card_y = 74.0 * sc + st->tab_h;
 		st->card_y = card_y;
 		st->card_h = card_h;
 		st->card_w = card_w;
 		int active = active_layout(st);
 		for (int i = 0; i < S_NCARDS; i++) {
-			double x = cx + (double)i * (card_w + gap);
-			st->card_x[i] = x;
-			draw_layout_card(cr, st, i, x, card_y, card_w, card_h, i == active,
+			int col = i % lcols, row = i / lcols;
+			double x = cx + (double)col * (card_w + gap);
+			double cyi = card_y + (double)row * (card_h + gap);
+			st->card_x[i] = x; st->card_y2[i] = cyi;
+			draw_layout_card(cr, st, i, x, cyi, card_w, card_h, i == active,
 				i == st->hover_card);
 		}
-		ry0 = card_y + card_h + 10.0 * sc;
-	} else if (st->page == PG_NIGHT) {
-		pui_draw_text(cr, st->config.font, sc * 0.86,
-			st->night_status[0] ? st->night_status : "Night light status unavailable",
-			cx, 70.0 * sc, cw, 20.0 * sc, st->theme.accent, 0, true);
-		ry0 = 94.0 * sc;
-	} else if (st->page == PG_APPEARANCE) {
+		{ int lrows = (S_NCARDS + lcols - 1) / lcols; ry0 = card_y + (double)lrows * card_h + (double)(lrows - 1) * gap + 10.0 * sc; }
+	} else if (st->page == PG_APPEARANCE && st->tab[PG_APPEARANCE] == 0) {
 		double cards_bottom = draw_theme_cards(cr, st, cx, cw, sc);
 		double pellets_bottom = draw_pellets(cr, st, cx, cw, sc, cards_bottom + 10.0 * sc);
 		ry0 = pellets_bottom + 10.0 * sc;
 	} else if (st->page == PG_DISPLAY) {
-		ry0 = 74.0 * sc;
+		ry0 = 74.0 * sc + st->tab_h;
+		pui_draw_text(cr, st->config.font, sc * 0.86, st->night_status[0] ? st->night_status : "Night light status unavailable", cx, ry0, cw, 20.0 * sc, st->theme.accent, 0, true);
+		ry0 += 24.0 * sc;
 		if (st->display_dirty || st->display_armed) {
 			double bottom = draw_display_banner(cr, st, cx, ry0, cw, sc);
 			ry0 = bottom + 10.0 * sc;
@@ -2688,10 +2958,10 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 			st->disp_btn_revert_w = st->disp_btn_revert_h = 0;
 		}
 	} else {
-		ry0 = 74.0 * sc;
+		ry0 = 74.0 * sc + st->tab_h;
 	}
 
-	double row_h = 40.0 * sc;
+	double row_h = 44.0 * sc;
 	double avail = h - ry0 - footer_h - 6.0 * sc;
 	if (avail < row_h) avail = row_h;
 	int vis = (int)(avail / row_h);
@@ -2736,8 +3006,11 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 					row_h - 4.0 * sc, 8.0 * sc);
 				cairo_fill(cr);
 			}
-			pui_draw_text(cr, st->config.font, sc, row->label, cx + 12.0 * sc, y,
-				cw * 0.48, row_h, st->theme.fg, 0, true);
+			pui_draw_text(cr, st->config.font, sc, row->label, cx + 12.0 * sc, y + 3.0*sc,
+				cw * 0.48, 18.0*sc, st->theme.fg, 0, true);
+			if (row->desc && row->desc[0])
+				pui_draw_text(cr, st->config.font, sc * 0.78, row->desc, cx + 12.0 * sc, y + 21.0*sc,
+					cw * 0.48, 15.0*sc, st->theme.fg_dim, 0, true);
 			draw_value_cell(cr, st, row, y, row_h, cx + cw * 0.50, cw * 0.50 - 12.0 * sc, sel);
 		}
 	}
@@ -2761,9 +3034,10 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 		}
 	}
 
+	cairo_restore(cr);
 	draw_footer(cr, st, width, height, sc);
-	if (st->app_picker_open)
-		draw_app_picker(cr, st, width, height, sc);
+	if (st->app_picker_open) draw_app_picker(cr, st, width, height, sc);
+	draw_color_picker(cr, st, width, height, sc);
 }
 
 /* ------------------------------------------------------------ input */
@@ -2798,6 +3072,19 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 	struct settings_state *st = user;
 	if (!pressed)
 		return;
+
+	/* Colour picker overlay. */
+	if (st->color_open) {
+		if (sym == XKB_KEY_Escape) { color_close_picker(st); return; }
+		/* The colour is applied live while dragging/stepping; Enter just keeps it. */
+		if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) { color_close_picker(st); return; }
+		uint32_t curc = 0; char curhex[32] = ""; pconfig_format_value(&st->config, st->color_key[0] ? st->color_key : "accent_color", curhex, sizeof(curhex));
+		uint32_t base = hex_parse(curhex, &curc) ? curc : (st->theme.accent & 0xffffffu); double hh2, sv2, vv2; rgb_to_hsv(base, &hh2, &sv2, &vv2);
+		double dh = 0, dv = 0; bool moved = true;
+		switch (sym) { case XKB_KEY_Left: case XKB_KEY_KP_Left: dh = -5; break; case XKB_KEY_Right: case XKB_KEY_KP_Right: dh = 5; break; case XKB_KEY_Up: case XKB_KEY_KP_Up: dv = 0.05; break; case XKB_KEY_Down: case XKB_KEY_KP_Down: dv = -0.05; break; default: moved = false; break; }
+		if (moved) { double nh = fmod(hh2 + dh + 360.0, 360.0); double nv = vv2 + dv; if (nv < 0) nv = 0; if (nv > 1) nv = 1; double ns = sv2; if (ns < 0.02) ns = 0.02; uint32_t nc = hsv_to_rgb(nh, ns, nv); char nb[16]; snprintf(nb, sizeof(nb), "#%06x", nc); apply_value(st, st->color_key, nb); }
+		return;
+	}
 
 	/* Default-app picker overlay captures navigation keys. */
 	if (st->app_picker_open) {
@@ -3124,11 +3411,49 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 	(void)pg;
 }
 
+static void slider_set_from_frac(struct settings_state *st, const struct srow *row, double frac) {
+	if (!st || !row) return;
+	if (frac < 0) frac = 0;
+	if (frac > 1) frac = 1;
+	double v = row->min + frac * (row->max - row->min);
+	if (row->step > 0) v = row->min + round((v - row->min) / row->step) * row->step;
+	if (v < row->min) v = row->min;
+	if (v > row->max) v = row->max;
+	char out[64];
+	if (row->kind == K_INT) snprintf(out, sizeof(out), "%ld", lround(v)); else snprintf(out, sizeof(out), "%.4f", v);
+	char *dot = strchr(out, '.');
+	if (dot) { char *e = out + strlen(out) - 1; while (e > dot && *e == '0') *e-- = 0; if (e == dot) *e = 0; }
+	apply_value(st, row->key, out);
+}
+static bool tab_hit(const struct settings_state *st, double x, double y, int *ti) {
+	const struct spage *pg = &pages[st->page];
+	if (pg->ntabs <= 0 || st->tab_h <= 0) return false;
+	if (y < st->tab_y || y > st->tab_y + st->tab_h) return false;
+	for (int i = 0; i < pg->ntabs && i < 4; i++) if (x >= st->tab_x[i] && x <= st->tab_x[i] + st->tab_w[i]) { *ti = i; return true; }
+	return false;
+}
+
 static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t button,
 		bool pressed, void *user) {
 	struct settings_state *st = user;
-	if (!pressed || button != 0x110) /* BTN_LEFT */
+	if (!pressed) { if (st->slider_drag) { st->slider_drag = false; pui_app_request_redraw(app); } return; }
+	if (button != 0x110) /* BTN_LEFT */
 		return;
+	if (st->color_open) {
+		if (x < st->color_x || x > st->color_x + st->color_w || y < st->color_y || y > st->color_y + st->color_h) { color_close_picker(st); return; }
+		if (x >= st->color_ok_x && x <= st->color_ok_x + st->color_ok_w && y >= st->color_ok_y && y <= st->color_ok_y + st->color_ok_h) { color_close_picker(st); return; }
+		if (x >= st->color_none_x && x <= st->color_none_x + st->color_none_w && y >= st->color_none_y && y <= st->color_none_y + st->color_none_h) { color_apply_hex(st, NULL); return; }
+		uint32_t curc = 0; char curhex[32] = ""; pconfig_format_value(&st->config, st->color_key[0] ? st->color_key : "accent_color", curhex, sizeof(curhex));
+		uint32_t base = hex_parse(curhex, &curc) ? curc : (st->theme.accent & 0xffffffu); double hh2, sv2, vv2; rgb_to_hsv(base, &hh2, &sv2, &vv2);
+		if (x >= st->color_sv_x && x <= st->color_sv_x + st->color_sv_w && y >= st->color_sv_y && y <= st->color_sv_y + st->color_sv_h && st->color_sv_w > 0 && st->color_sv_h > 0) {
+			uint32_t nc = hsv_to_rgb(hh2, (x - st->color_sv_x) / st->color_sv_w, 1.0 - (y - st->color_sv_y) / st->color_sv_h); char nb[16]; snprintf(nb, sizeof(nb), "#%06x", nc); apply_value(st, st->color_key, nb); return;
+		}
+		if (x >= st->color_hue_x && x <= st->color_hue_x + st->color_hue_w && y >= st->color_hue_y && y <= st->color_hue_y + st->color_hue_h && st->color_hue_w > 0) {
+			uint32_t nc = hsv_to_rgb((x - st->color_hue_x) / st->color_hue_w * 360.0, sv2, vv2); char nb[16]; snprintf(nb, sizeof(nb), "#%06x", nc); apply_value(st, st->color_key, nb); return;
+		}
+		return;
+	}
+
 
 	if (st->app_picker_open) {
 		st->search_focus = false;
@@ -3169,6 +3494,12 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		st->confirm_action[0] = 0;
 		set_mode(st, mode == 2);
 		return;
+	}
+	/* Tabs and Reset page (page view only). */
+	if (!st->search[0] && x >= st->side_w) {
+		int ti = -1;
+		if (tab_hit(st, x, y, &ti)) { st->tab[st->page] = ti; st->selected = 0; st->scroll_top = 0; st->confirm_action[0] = 0; sync_visible_selection(st); pui_app_request_redraw(app); return; }
+		if (st->reset_w > 0 && x >= st->reset_x && x <= st->reset_x + st->reset_w && y >= st->reset_y && y <= st->reset_y + st->reset_h) { reset_current_page(st); return; }
 	}
 	/* Sidebar pages. */
 	if (x < st->side_w) {
@@ -3222,10 +3553,10 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			return;
 	}
 	/* Appearance theme cards and palette pellets sit above the settings rows. */
-	if (st->page == PG_APPEARANCE && !st->search[0]) {
-		if (y >= st->tcard_y && y < st->tcard_y + st->tcard_h) {
+	if (st->page == PG_APPEARANCE && st->tab[PG_APPEARANCE]==0 && !st->search[0]) {
+		{
 			for (int i = 0; i < S_TCARDS; i++) {
-				if (x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w) {
+				if (y >= st->tcard_y2[i] && y < st->tcard_y2[i] + st->tcard_h && x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w) {
 					st->search_focus = false;
 					st->confirm_action[0] = 0;
 					st->selected = 0;
@@ -3248,10 +3579,9 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		}
 	}
 	/* Desktop layout cards sit above the settings rows. */
-	if (st->page == PG_DESKTOP && !st->search[0] &&
-	    y >= st->card_y && y < st->card_y + st->card_h) {
+	if (st->page == PG_LAYOUT && !st->search[0]) {
 		for (int i = 0; i < S_NCARDS; i++) {
-			if (x >= st->card_x[i] && x <= st->card_x[i] + st->card_w) {
+			if (y >= st->card_y2[i] && y < st->card_y2[i] + st->card_h && x >= st->card_x[i] && x <= st->card_x[i] + st->card_w) {
 				if (st->search_focus) {
 					st->search_focus = false;
 					pui_app_request_redraw(app);
@@ -3304,18 +3634,17 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	double vrel = (x - vx) / vw;
 	bool in_value = x >= vx;
 	if (row->kind == K_BOOL || row->kind == K_POWER || row->kind == K_IPC ||
-	    row->kind == K_APP) {
+	    row->kind == K_APP || row->kind == K_COLOR) {
 		if (in_value)
 			adjust_row(st, idx, 0, true);
 	} else if (row->kind == K_INT || row->kind == K_FLOAT) {
 		if (in_value) {
-			if (vrel < 0.28)
-				adjust_row(st, idx, -1, false);
-			else if (vrel > 0.72)
-				adjust_row(st, idx, 1, false);
-			else
-				start_numeric_edit(st, row);
+			double numw2 = 58.0 * sc; double tw2 = vw - numw2 - 10.0 * sc; if (tw2 < 24.0 * sc) tw2 = 24.0 * sc;
+			double bx2 = vx + tw2 + 10.0 * sc;
+			if (x >= bx2 && x <= bx2 + numw2) { start_numeric_edit(st, row); }
+			else if (x >= vx && x <= vx + tw2 && tw2 > 0) { st->slider_drag = true; snprintf(st->slider_key, sizeof(st->slider_key), "%s", row->key); st->slider_x = vx; st->slider_y = y; st->slider_w = tw2; st->slider_h = st->row_h; st->slider_min = row->min; st->slider_max = row->max; slider_set_from_frac(st, row, (x - vx) / tw2); }
 		}
+
 	} else if (row->kind == K_ENUM) {
 		if (in_value)
 			adjust_row(st, idx, vrel < 0.5 ? -1 : 1, false);
@@ -3345,10 +3674,25 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 		}
 		return;
 	}
+	if (st->slider_drag && st->slider_key[0] && st->slider_w > 0) {
+		const struct srow *srow2 = current_row_by_key(st, st->slider_key);
+		if (srow2) slider_set_from_frac(st, srow2, (x - st->slider_x) / st->slider_w);
+		return;
+	}
+	if (st->color_open) {
+		int hb = 0;
+		if (x >= st->color_ok_x && x <= st->color_ok_x + st->color_ok_w && y >= st->color_ok_y && y <= st->color_ok_y + st->color_ok_h) hb = 1;
+		else if (x >= st->color_none_x && x <= st->color_none_x + st->color_none_w && y >= st->color_none_y && y <= st->color_none_y + st->color_none_h) hb = 2;
+		if (hb != st->hover_color_btn) { st->hover_color_btn = hb; pui_app_request_redraw(app); }
+		return;
+	}
+
 	int hov = -1, hov_page = -1, hov_card = -1, hov_res = -1;
 	int hov_preset = -1;
 	int hov_tcard = -1, hov_pellet = -1, hov_disp = 0;
 	int hov_mode = mode_hit(st, x, y);
+	int hov_tab = -1; bool hov_reset = false;
+	if (!st->search[0] && x >= st->side_w) { int ti2 = -1; if (tab_hit(st, x, y, &ti2)) hov_tab = ti2; if (st->reset_w > 0 && x >= st->reset_x && x <= st->reset_x + st->reset_w && y >= st->reset_y && y <= st->reset_y + st->reset_h) hov_reset = true; }
 	bool hov_search = x >= st->search_x && x <= st->search_x + st->search_w &&
 		y >= st->search_y && y <= st->search_y + st->search_h;
 	if (st->page == PG_DISPLAY && !st->search[0] &&
@@ -3368,7 +3712,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 		int idx = (int)((y - st->pages_y) / st->page_item_h);
 		if (idx >= 0 && idx < PG_COUNT)
 			hov_page = idx;
-	} else if (st->page == PG_APPEARANCE && !st->search[0]) {
+	} else if (st->page == PG_APPEARANCE && st->tab[PG_APPEARANCE]==0 && !st->search[0]) {
 		if (y >= st->tcard_y && y < st->tcard_y + st->tcard_h) {
 			for (int i = 0; i < S_TCARDS; i++)
 				if (x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w)
@@ -3393,7 +3737,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 			hov = st->vis_map[pos];
 		}
 	}
-	if (st->page == PG_DESKTOP && !st->search[0] &&
+	if (st->page == PG_LAYOUT && !st->search[0] &&
 	    y >= st->card_y && y < st->card_y + st->card_h) {
 		for (int i = 0; i < S_NCARDS; i++)
 			if (x >= st->card_x[i] && x <= st->card_x[i] + st->card_w)
@@ -3411,7 +3755,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 	    hov_res != st->hover_result || hov_search != st->hover_search ||
 	    hov_preset != st->hover_preset ||
 	    hov_tcard != st->hover_tcard || hov_pellet != st->hover_pellet ||
-	    hov_disp != st->hover_disp_btn || hov_mode != st->hover_mode) {
+	    hov_disp != st->hover_disp_btn || hov_mode != st->hover_mode || hov_tab != st->hover_tab || hov_reset != st->hover_reset) {
 		st->hover = hov;
 		st->hover_page = hov_page;
 		st->hover_card = hov_card;
@@ -3422,6 +3766,8 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 		st->hover_disp_btn = hov_disp;
 		st->hover_mode = hov_mode;
 		st->hover_preset = hov_preset;
+		st->hover_tab = hov_tab;
+		st->hover_reset = hov_reset;
 		(void)app;
 		pui_app_request_redraw(app);
 	}
@@ -3441,7 +3787,7 @@ static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t ax
 		pui_app_request_redraw(app);
 		return;
 	}
-	if (st->search[0] || st->editing_key[0] || st->capturing_action[0])
+	if (st->color_open || st->search[0] || st->editing_key[0] || st->capturing_action[0])
 		return;
 	/* Wheel scrolls the settings list: move the selected row (the list view
 	 * follows the selection), never change the selected row's value. */
@@ -3488,9 +3834,9 @@ static const struct pui_callbacks settings_callbacks = {
 
 static void usage(void) {
 	printf("Usage: polaris-settings [options]\n"
-		"  --section NAME   open Desktop|Bar|Windows|Tiled windows|Rules|Personalization|"
-		"Display|Input|Keybinds|Apps|Services|Extras|Night light|System\n"
-		"                   (Rules is Window rules; Appearance is Personalization)\n"
+		"  --section NAME   open Layout|Appearance|Wallpaper & Desktop|Taskbar|Windows|Display|"
+		"Mouse & Keyboard|Shortcuts|Notifications|Quick Settings & OSD|Apps|Power & Session|System\n"
+		"                   (aliases: Bar=Taskbar, Input=Mouse & Keyboard, Keybinds=Shortcuts)\n"
 		"  --print          print current config values and exit\n"
 		"  --version        print version\n"
 		"  --help           show this help\n");
@@ -3515,9 +3861,13 @@ static bool section_matches(int page, const char *name) {
 		return true;
 	if (pages[page].alias && strcasecmp(pages[page].alias, name) == 0)
 		return true;
-	if (page == PG_NIGHT && strcasecmp(name, "nightlight") == 0)
+	if (page == PG_DISPLAY && strcasecmp(name, "nightlight") == 0)
 		return true;
-	if (page == PG_SERVICES && strcasecmp(name, "notifications") == 0)
+	if (page == PG_NOTIFICATIONS && strcasecmp(name, "services") == 0)
+		return true;
+	if (page == PG_QUICK && strcasecmp(name, "osd") == 0)
+		return true;
+	if (page == PG_LAYOUT && strcasecmp(name, "start menu") == 0)
 		return true;
 	return false;
 }
@@ -3562,6 +3912,20 @@ int main(int argc, char **argv) {
 			print_only = true;
 		} else if (strcmp(argv[i], "--section") == 0 && i + 1 < argc) {
 			const char *name = argv[++i];
+			bool found = false;
+			for (int s = 0; s < PG_COUNT; s++)
+				if (section_matches(s, name)) {
+					st->page = s;
+					found = true;
+					break;
+				}
+			if (!found) {
+				fprintf(stderr, "polaris-settings: unknown section '%s'\n", name);
+				free(st);
+				return 2;
+			}
+		} else if (strncmp(argv[i], "--section=", 10) == 0) {
+			const char *name = argv[i] + 10;
 			bool found = false;
 			for (int s = 0; s < PG_COUNT; s++)
 				if (section_matches(s, name)) {

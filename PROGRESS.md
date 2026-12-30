@@ -2600,3 +2600,58 @@
     Live Polaris session was not restarted or disturbed.
   - **UNVERIFIED:** real-session Taskbar Settings clicks, per-screen + extras and
     autohide with extra bars after the next Polaris restart; earlier open items remain.
+
+- **Single-window Settings reorg, fit scaling and Taskbar visibility (2026-12-30):**
+  - Reorganised `polaris-settings` into one window with a 13-page sidebar and tabs inside
+    large pages: Layout; Appearance (Theme / Effects / Fonts & icons); Wallpaper & Desktop;
+    Taskbar (General / Look / Items); Windows (General / Tiling / Focus / Rules); Display;
+    Mouse & Keyboard (Mouse / Touchpad / Keyboard); Shortcuts; Notifications; Quick
+    Settings & OSD; Apps; Power & Session; System (Advanced only). No separate Extras
+    page or extra windows; every setting lives in one place, `[Adv]` rows only show in
+    Advanced mode, and the UI uses plain labels plus short descriptions rather than raw
+    config-key names (footer messages now use `row_label_for_key()` too).
+  - Added `/` search across visible rows on all tabs (page name, setting label and
+    description), **Reset page** (restores every key on the page across all tabs including
+    hidden Advanced rows, skipping power/IPC; Display `output_scale` stays staged), sliders
+    with number boxes, and the **Accent colour** picker. Picker changes apply live;
+    **Apply**/`Enter` keeps the colour and closes; **Use palette** clears `accent_color`
+    and closes. Reworked the picker layout top-down with fixed bottom padding and
+    shrink-to-fit buttons/labels so they stay inside the rounded border; verified at
+    1280×720, 640×460 and 520×380.
+  - Settings now scales its whole layout down to fit windows smaller than its 760×560
+    logical size (`ui_scale()` clamps configured scale, `win_w/760`, `win_h/560`, floor
+    0.55), clamps the 13-entry sidebar and clips the page body above the footer. Theme
+    cards, palette tiles and Layout preset cards use fixed sizes and wrap onto new rows.
+  - Removed the separate Taskbar Settings panel and `taskbarsettings` mode from
+    `polaris-panel`; taskbar right-click and legacy `panel taskbarsettings`/`panel taskbar`
+    now open Settings → Taskbar via `server_spawn_settings_section()`.
+  - Added `bar_visibility` (`always` default, `autohide`, `dodge`, `below`),
+    `bar_hide_delay_ms` (default 300) and `window_solid_fullscreen` (default on), with
+    legacy `bar_autohide = on` mapping to `autohide`. Auto-hide/Dodge/Below overlay the
+    work area so hiding never resizes windows; fullscreen covers the bar in every mode;
+    bar menus/popups keep it visible; transitions are event/timer driven (no polling).
+    Solid when fullscreen removes transparency and backdrop blur for a fullscreen window
+    (window-rule windows included) and restores both on exit.
+  - Fixed overlay hit testing: `wm_toplevel_at()` temporarily disables the night-light
+    rect and screenshot flash around `wlr_scene_node_at()`, so full-screen visual-only
+    rects no longer swallow clicks (tab clicks now work).
+  - Default screenshot directory is now `~/Pictures/Screenshots`, created on demand
+    (falls back to `~/Pictures`, then `$HOME`), with `-1`, `-2`, ... collision suffixes.
+  - Docs updated: `README.md`, `docs/user-guide.md`, `docs/keybinds.md`,
+    `docs/architecture.md`.
+  - Verified headlessly in isolated temp `HOME`/`XDG_RUNTIME_DIR` sessions: `make -j1`
+    clean; `make -j1 test` ALL TESTS PASSED; 44 Normal-mode Settings screenshots (22 pages
+    at 640×460 and 1280×720) in `/tmp/polaris-settings-shots/shots/` and 44 Advanced-mode
+    screenshots in `/tmp/polaris-settings-adv/shots/` reviewed via contact sheets (pages,
+    tabs, cards/pellets, `[Adv]` rows, footer all fit); Reset page test passed
+    (`/tmp/opencode/test_reset.sh`); colour picker flow passed at large and small sizes
+    (`/tmp/opencode/test_color.sh`, `/tmp/opencode/test_color_small.sh`); all four
+    visibility modes on all four edges and fullscreen coverage verified
+    (`/tmp/opencode/test_vis.sh`, contact sheet `/tmp/opencode/sheet-vis.png`); screenshot
+    default path verified (`/tmp/opencode/test_shotpath.sh`). Live Polaris session was
+    not restarted or disturbed.
+  - **UNVERIFIED:** real-session behaviour after the next Polaris restart — Settings
+    appearance/scaling at real display scales and fractional `ui_scale`, real pointer
+    clicks/drag on sliders and colour picker, Taskbar Visibility modes with real windows
+    on each edge, Solid when fullscreen with real fullscreen apps and window rules, and
+    the screenshot path on the real desktop; earlier live-session open items remain.

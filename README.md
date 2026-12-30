@@ -9,8 +9,8 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-bar` — the bottom taskbar (start button, pinned apps, window tiles, tray, clock, show-desktop strip).
 - `polaris-panel` — quick settings and calendar popup card opened from the taskbar.
 - `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
-- `polaris-settings` — settings window for appearance, display, input, keybinds, apps and system (live edits; `--print`, `--section NAME`).
-- `polaris-wallpaper` — wallpaper picker opened from Settings → Personalization → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
+- `polaris-settings` — single-window settings for layout, appearance, wallpaper, taskbar, windows, display, mouse/keyboard, shortcuts, notifications, quick settings/OSD, apps, power/session and advanced system options (live edits, tabs, search, reset page; `--print`, `--section NAME`).
+- `polaris-wallpaper` — wallpaper picker opened from Settings → Wallpaper & Desktop → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
 - `polaris-clock` — clock, alarms, timer and stopwatch app (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client (windows, workspaces, config,
   notifications, clipboard, volume, brightness, screenshots, power, screen lock).
@@ -33,7 +33,7 @@ optional frame-time logging (`blur_passes`, `blur_radius`, `blur_mode`, `frame_l
 Optional extras — Alt+Tab preview cards, 3×3 workspace overview (`Super+O`), snap layout
 picker (`Super+P`), bar workspace switcher dots, hot corners, touchpad gestures, session
 restore and a launcher calculator — load only when used, are individually switchable in
-Settings → Extras, and cost zero idle RAM/CPU while closed (measurements in
+their Settings pages (Layout, Taskbar, Windows, Mouse & Keyboard, Shortcuts, Apps, Power & Session), and cost zero idle RAM/CPU while closed (measurements in
 `docs/benchmarks.md`).
 Session locking (`ext-session-lock-v1`, opt-in with `lock_enabled = on`) covers every
 layer with the locker's surfaces, blocks shortcuts and mutating IPC while locked, and
@@ -151,27 +151,33 @@ an in-menu context menu with Open and Pin to taskbar (or Unpin from taskbar), an
 an application item onto the taskbar pins it and closes the menu.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
-`~/.config/polaris/config`. Personalization has three theme bases — **White**, **Black** and
+`~/.config/polaris/config`. Appearance has three theme bases — **White**, **Black** and
 **System (default)** (follows the desktop light/dark scheme) — and palette "pellets":
 five built-in palettes (Default, Cobalt, Bloom, Ember, Moss) plus your own colour files in
-`~/.config/polaris/themes/`. Pick them with the Personalization cards and tiles or the `theme`
+`~/.config/polaris/themes/`. Pick them with the Appearance theme cards and palette tiles or the `theme`
 and `palette` config keys — see [docs/user-guide.md](docs/user-guide.md#themes).
 
-Run `polaris-settings` inside the session to change settings live. The window has a
-sidebar (Desktop, Bar, Windows, Tiled windows, Window rules, Personalization, Display,
-Input, Keybinds, Apps, Services, Extras, Night light, System) and a search box: press `/`, type words such as `night temp`, then Up/Down and
-Enter to jump straight to a setting. Desktop has one-click layout cards (Nova, Orbit, Custom) that rewrite the bar and window options below
-them. Arrows select and adjust, Enter edits text or captures a keybinding, clicking the
-left/right side of a row adjusts it, Tab switches pages and Esc closes. Changes are sent
+Run `polaris-settings` inside the session to change settings live. Everything is in one
+window with a sidebar of thirteen pages (Layout; Appearance with Theme/Effects/Fonts &
+icons tabs; Wallpaper & Desktop; Taskbar with General/Look/Items; Windows with
+General/Tiling/Focus/Rules; Display; Mouse & Keyboard with Mouse/Touchpad/Keyboard;
+Shortcuts; Notifications; Quick Settings & OSD; Apps; Power & Session; System), a `/`
+search box and a Reset page button; large pages use tabs. Press `/`, type words such as
+`night temp` or `default browser`, then Up/Down and Enter to jump straight to a setting.
+Layout has one-click layout cards (Nova, Orbit, Custom) that rewrite the bar and window
+options below them. Arrows select and adjust, Enter edits text or captures a keybinding,
+clicking the left/right side of a row adjusts it, Tab switches pages and Esc closes. The
+window scales its whole layout down when it is made smaller than 760×560. Changes are sent
 through the compositor's `set-config` IPC and written to the config file (with no
 compositor running the file is written directly). `polaris-settings --print` prints every
-setting and binding; `--section Keybinds` opens a section directly (`--section
-Notifications` is an alias for Services and `--section Appearance` for Personalization).
-Personalization also holds glass strength (0–100), blur mode/passes/radius, frame-timing logging,
-the Start icon (`app_icon`, or `app-icon.svg`/`app-icon.png` in `$XDG_CONFIG_HOME/polaris/appearance/`)
-and window transparency (0–80%);
-Input covers pointer speed/acceleration, scroll factor and touchpad tap-and-drag and
-disable-while-typing.
+setting and binding; `--section Keybinds` opens Shortcuts directly (aliases: `Bar` =
+Taskbar, `Input` = Mouse & Keyboard, `Personalization` = Appearance, `Services` = Quick
+Settings & OSD, `System` = Power & Session). Appearance → Effects holds glass strength
+(0–100), animations, blur mode/passes/radius and Solid when fullscreen; the Start icon
+(`app_icon`, or `app-icon.svg`/`app-icon.png` in `$XDG_CONFIG_HOME/polaris/appearance/`)
+is under Appearance → Fonts & icons and window transparency (0–80%) under Windows →
+General; Mouse & Keyboard covers pointer speed/acceleration, scroll factor and touchpad
+tap-and-drag and disable-while-typing.
 
 ## Services
 

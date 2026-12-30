@@ -630,6 +630,14 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&pc, "bar_spacing", "999") == true);
 	CHECK(pc.bar_spacing == 32);
 	CHECK(pconfig_apply_kv(&pc, "bar_autohide", "on") == true && pc.bar_autohide);
+	CHECK_STR(pc.bar_visibility, "autohide");
+	CHECK(pconfig_apply_kv(&pc, "bar_visibility", "dodge") == true && !pc.bar_autohide);
+	CHECK_STR(pc.bar_visibility, "dodge");
+	CHECK(pconfig_apply_kv(&pc, "bar_visibility", "below") == true);
+	CHECK_STR(pc.bar_visibility, "below");
+	CHECK(pconfig_apply_kv(&pc, "bar_visibility", "always") == true && !pc.bar_autohide);
+	CHECK_STR(pc.bar_visibility, "always");
+	CHECK(pc.bar_hide_delay_ms == 300 && pc.window_solid_fullscreen);
 	CHECK(pconfig_apply_kv(&pc, "bar_labels", "on") == true && pc.bar_labels);
 	CHECK(pconfig_apply_kv(&pc, "bar_grouping", "off") == true && !pc.bar_grouping);
 	CHECK(pconfig_apply_kv(&pc, "bar_per_screen", "on") == true && pc.bar_per_screen);

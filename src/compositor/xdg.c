@@ -151,6 +151,7 @@ static struct wlr_scene_tree *layer_tree_for(struct polaris_server *s, uint32_t 
 }
 
 struct popup_constrain_ctx {
+	struct polaris_server *server;
 	struct wlr_box box;
 	struct wlr_xdg_popup *popup;
 	struct wlr_scene_tree *scene_tree;
@@ -194,6 +195,8 @@ static void popup_constrain_destroy(struct wl_listener *listener, void *data) {
 	popup_constrain_detach(ctx);
 	wl_list_remove(&ctx->new_popup.link);
 	wl_list_remove(&ctx->destroy.link);
+	if (ctx->server)
+		wm_bar_popup_delta(ctx->server, -1);
 	free(ctx);
 }
 
@@ -202,10 +205,10 @@ static void popup_constrain_new_popup(struct wl_listener *listener, void *data) 
 	struct wlr_xdg_popup *child = data;
 	if (!ctx || !child)
 		return;
-	server_popup_new(child, &ctx->box, ctx->scene_tree);
+	server_popup_new_s(ctx->server, child, &ctx->box, ctx->scene_tree);
 }
 
-void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
+void server_popup_new_s(struct polaris_server *s, struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
 		struct wlr_scene_tree *parent_tree) {
 	if (!popup || !popup->base || !popup->base->surface || !root_box)
 		return;
@@ -216,6 +219,9 @@ void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_bo
 		return;
 	ctx->popup = popup;
 	ctx->box = *root_box;
+	ctx->server = s;
+	if (s)
+		wm_bar_popup_delta(s, 1);
 	/* Popups need their own scene node; parent it on the surface that owns
 	 * the popup so wlroots positions it relative to that surface. */
 	if (parent_tree)
@@ -252,7 +258,7 @@ static void layer_popup_new(struct wl_listener *listener, void *data) {
 	struct wlr_box box = {
 		.x = ob.x - lx, .y = ob.y - ly, .width = ob.width, .height = ob.height,
 	};
-	server_popup_new(popup, &box, ctx->scene ? ctx->scene->tree : NULL);
+	server_popup_new_s(ctx->server, popup, &box, ctx->scene ? ctx->scene->tree : NULL);
 }
 
 static void layer_configure(struct layer_ctx *ctx) {
@@ -268,7 +274,7 @@ static void layer_configure(struct layer_ctx *ctx) {
 	struct wlr_box full = server_output_box(s, wo);
 	struct wlr_box usable = full;
 	int reserve = 0;
-	if (!s->config.bar_autohide) {
+	if (wm_bar_mode_is_always(s)) {
 		struct polaris_output *oo = server_output_of(s, wo);
 		if (oo && server_output_has_bar(s, oo))
 			reserve = server_bar_height_px(s);
@@ -379,4 +385,9 @@ void server_xdg_init(struct polaris_server *s) {
 	s->foreign_mgr = wlr_foreign_toplevel_manager_v1_create(s->display);
 	if (!s->foreign_mgr)
 		LOG_WARN("failed to create wlr-foreign-toplevel manager");
+}
+
+void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
+		struct wlr_scene_tree *parent_tree) {
+	server_popup_new_s(NULL, popup, root_box, parent_tree);
 }

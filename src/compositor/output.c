@@ -43,7 +43,7 @@ struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *ou
 
 struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out) {
 	struct wlr_box box = server_output_box(s, out);
-	if (!s || s->config.bar_autohide || !out)
+	if (!s || !wm_bar_mode_is_always(s) || !out)
 		return box;
 	/* Reserve each present bar edge on this output (primary + extras). */
 	struct polaris_output *oo = server_output_of(s, out);

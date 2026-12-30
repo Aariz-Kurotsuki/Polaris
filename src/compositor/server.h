@@ -579,6 +579,9 @@ struct polaris_bar {
 	char output[64];
 	char edge[8]; /* bar_position for this slot: bottom|top|left|right ("" = primary bar_position) */
 	bool hidden;
+	int vis_offset; /* slide offset px toward the edge, 0 = fully shown */
+	int vis_target; /* 0 shown, -1 hidden */
+	int64_t vis_deadline_ms; /* pending hide/show time, 0 = none */
 	int restarts;
 	time_t restart_window;
 	/* Start-button rectangle in bar-surface logical coords, reported by the bar
@@ -719,6 +722,9 @@ struct polaris_server {
 	 * touches their screen edge; the work area then never reserves bar space. */
 	bool bar_hidden;
 	bool bar_autohide_was_on;
+	char bar_visibility_was[16];
+	struct wl_event_source *bar_vis_timer;
+	int bar_vis_popups;
 	struct polaris_toplevel *bar_toplevel;
 	/* Per-output bar slots (bar_per_screen). */
 	struct polaris_bar bars[POLARIS_MAX_BARS];
@@ -859,6 +865,7 @@ char *server_blur_status_text(struct polaris_server *s, bool json);
 void server_blur_config_apply(struct polaris_server *s);
 /* wm.c focus-rise timer cleanup */
 void wm_focus_rise_fini(struct polaris_server *s);
+void wm_bar_vis_fini(struct polaris_server *s);
 
 /* server.c */
 void server_init_config(struct polaris_server *s);
@@ -940,6 +947,7 @@ bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_ou
 bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id);
 /* Launches the built-in settings app from the sibling binary or PATH. */
 bool server_spawn_settings(struct polaris_server *s);
+bool server_spawn_settings_section(struct polaris_server *s, const char *section);
 bool server_open_path(struct polaris_server *s, const char *path);
 void server_start_desktop(struct polaris_server *s);
 bool server_start_wallpaper_picker(struct polaris_server *s);
@@ -1032,6 +1040,7 @@ void server_xdg_init(struct polaris_server *s);
 
 /* Defer popup unconstraining until the popup's first commit (wlroots 0.20
  * asserts if schedule_configure runs before the surface is initialized). */
+void server_popup_new_s(struct polaris_server *s, struct wlr_xdg_popup *popup, const struct wlr_box *root_box, struct wlr_scene_tree *parent_tree);
 void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
 		struct wlr_scene_tree *parent_tree);
 void server_decoration_handle(struct wl_listener *listener, void *data);
@@ -1108,7 +1117,10 @@ void wm_update_visibility(struct polaris_server *s);
 void wm_apply_geometry(struct polaris_toplevel *t);
 void wm_apply_activation(struct polaris_server *s);
 void wm_update_bar(struct polaris_server *s);
+void wm_bar_visibility_changed(struct polaris_server *s);
+void wm_bar_popup_delta(struct polaris_server *s, int delta);
 void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly);
+bool wm_bar_mode_is_always(struct polaris_server *s);
 void wm_update_launcher(struct polaris_server *s);
 void wm_update_panel(struct polaris_server *s);
 void wm_update_desktop(struct polaris_server *s);

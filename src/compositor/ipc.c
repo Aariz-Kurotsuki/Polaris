@@ -328,25 +328,40 @@ void ipc_broadcast_snapshot(struct polaris_server *s) {
 
 /* ------------------------------------------------------------------ screenshot */
 
-static char *default_screenshot_path(void) {
-	const char *pics = getenv("XDG_PICTURES_DIR");
-	char *fallback = NULL;
-	if (!pics || !*pics) {
-		const char *home = getenv("HOME");
-		if (home && *home)
-			fallback = xasprintf("%s/Pictures", home);
-		if (fallback) {
-			struct stat sb;
-			if (stat(fallback, &sb) == 0 && S_ISDIR(sb.st_mode))
-				pics = fallback;
-		}
+static bool ensure_dir_p(const char *path) {
+	char *tmp = xstrdup(path);
+	for (char *q = tmp + 1; *q; q++) {
+		if (*q != '/')
+			continue;
+		*q = 0;
+		mkdir(tmp, 0755);
+		*q = '/';
 	}
-	if (pics && *pics) {
+	bool ok = mkdir(tmp, 0755) == 0;
+	if (!ok) {
 		struct stat sb;
-		if (stat(pics, &sb) != 0 || !S_ISDIR(sb.st_mode))
-			pics = NULL;
+		ok = stat(tmp, &sb) == 0 && S_ISDIR(sb.st_mode);
 	}
-	const char *dir = pics ? pics : (getenv("HOME") && *getenv("HOME") ? getenv("HOME") : "/tmp");
+	free(tmp);
+	return ok;
+}
+
+/* Default screenshots folder: ~/Pictures/Screenshots (created on demand). */
+static char *default_screenshot_path(void) {
+	const char *home = getenv("HOME");
+	char *dir = NULL;
+	if (home && *home) {
+		char *pictures = xasprintf("%s/Pictures", home);
+		char *shots = xasprintf("%s/Screenshots", pictures);
+		if (ensure_dir_p(shots))
+			dir = xstrdup(shots);
+		else if (ensure_dir_p(pictures))
+			dir = xstrdup(pictures);
+		free(pictures);
+		free(shots);
+	}
+	if (!dir)
+		dir = xasprintf("%s", (home && *home) ? home : "/tmp");
 	time_t now = time(NULL);
 	struct tm tmv;
 	localtime_r(&now, &tmv);
@@ -363,7 +378,7 @@ static char *default_screenshot_path(void) {
 		if (lstat(path, &est) != 0)
 			break;
 	}
-	free(fallback);
+	free(dir);
 	return path;
 }
 
@@ -1054,10 +1069,14 @@ static void handle_command(struct ipc_client *c, char *line) {
 		if (strcmp(mode, "close") == 0) {
 			server_close_panel(s);
 		} else if (strcmp(mode, "quicksettings") == 0 || strcmp(mode, "calendar") == 0 ||
-				strcmp(mode, "notifications") == 0 || strcmp(mode, "taskbarsettings") == 0) {
+				strcmp(mode, "notifications") == 0) {
 			server_toggle_panel(s, mode);
+		} else if (strcmp(mode, "taskbarsettings") == 0 || strcmp(mode, "taskbar") == 0) {
+			/* Legacy alias: Taskbar settings now live in the single Settings window. */
+			if (!server_spawn_settings_section(s, "Taskbar"))
+				client_err(c, "cannot launch settings");
 		} else {
-			client_err(c, "usage: panel quicksettings|calendar|notifications|taskbarsettings|close");
+			client_err(c, "usage: panel quicksettings|calendar|notifications|close");
 			free(orig);
 			return;
 		}

@@ -568,6 +568,7 @@ int main(int argc, char **argv) {
 	server_stop_bar(s);
 	server_stop_desktop(s);
 	wm_focus_rise_fini(s);
+	wm_bar_vis_fini(s);
 	server_frame_fini(s);
 	server_look_fini(s);
 	wm_menu_fini(s);
