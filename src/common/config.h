@@ -144,7 +144,7 @@ struct pconfig {
 	/* Per-window rules; see struct pwindow_rule for the syntax. */
 	char window_rules[1024];
 	/* Tiling and tiled-window layout. */
-	char tiling_layout[16];      /* master-stack | columns | grid */
+	char tiling_layout[16];      /* dwindle | master-stack | columns | grid */
 	int tiling_master_size;      /* 25..75 percent of the area for the master */
 	char new_window_placement[16]; /* smart | center */
 	/* Appearance: icon/cursor themes, accent override, menus. */

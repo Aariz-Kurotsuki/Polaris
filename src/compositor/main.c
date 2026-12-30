@@ -418,6 +418,7 @@ int main(int argc, char **argv) {
 	wl_list_init(&s->ipc_clients);
 	for (int i = 0; i < POLARIS_WORKSPACES; i++) {
 		wl_list_init(&s->workspaces[i].windows);
+		wl_list_init(&s->workspaces[i].tiles);
 		s->workspaces[i].tiling = s->config.tiling;
 	}
 	s->current_workspace = 0;

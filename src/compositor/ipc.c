@@ -918,6 +918,23 @@ static void handle_command(struct ipc_client *c, char *line) {
 		bool prev = argc > 1 && (strcmp(argv[1], "prev") == 0 || strcmp(argv[1], "reverse") == 0);
 		wm_focus_next(s, prev);
 		client_ok(c);
+	} else if (strcmp(cmd, "focusdir") == 0 || strcmp(cmd, "swapdir") == 0) {
+		const char *d = argc > 1 ? argv[1] : "";
+		int dir = -1;
+		if (strcmp(d, "left") == 0 || strcmp(d, "l") == 0) dir = POLARIS_DIR_LEFT;
+		else if (strcmp(d, "right") == 0 || strcmp(d, "r") == 0) dir = POLARIS_DIR_RIGHT;
+		else if (strcmp(d, "up") == 0 || strcmp(d, "u") == 0) dir = POLARIS_DIR_UP;
+		else if (strcmp(d, "down") == 0 || strcmp(d, "d") == 0) dir = POLARIS_DIR_DOWN;
+		if (dir < 0) {
+			client_err(c, "usage: focusdir|swapdir left|right|up|down");
+		} else if (strcmp(cmd, "focusdir") == 0) {
+			wm_tiling_focus_dir(s, dir);
+			client_ok(c);
+		} else if (wm_tiling_swap_dir(s, dir)) {
+			client_ok(c);
+		} else {
+			client_err(c, "no tile to swap with");
+		}
 	} else if (strcmp(cmd, "launcher") == 0) {
 		const char *mode = argc > 1 ? argv[1] : "toggle";
 		if (strcmp(mode, "close") == 0) {

@@ -130,7 +130,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->focus_new_windows = true;
 	copy_str(c->focus_stealing, sizeof(c->focus_stealing), "low");
 	c->focus_rise_delay_ms = 0;
-	copy_str(c->tiling_layout, sizeof(c->tiling_layout), "master-stack");
+	copy_str(c->tiling_layout, sizeof(c->tiling_layout), "dwindle");
 	c->tiling_master_size = 55;
 	copy_str(c->new_window_placement, sizeof(c->new_window_placement), "smart");
 	c->icon_theme[0] = 0;
@@ -713,11 +713,11 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	} else if (strcmp(key, "focus_rise_delay_ms") == 0) {
 		c->focus_rise_delay_ms = parse_int(value, c->focus_rise_delay_ms, 0, 2000);
 	} else if (strcmp(key, "tiling_layout") == 0) {
-		if (strcmp(value, "master-stack") == 0 || strcmp(value, "columns") == 0 ||
-				strcmp(value, "grid") == 0)
+		if (strcmp(value, "dwindle") == 0 || strcmp(value, "master-stack") == 0 ||
+				strcmp(value, "columns") == 0 || strcmp(value, "grid") == 0)
 			copy_str(c->tiling_layout, sizeof(c->tiling_layout), value);
 		else {
-			LOG_WARN("config: invalid tiling_layout '%s' (master-stack|columns|grid)",
+			LOG_WARN("config: invalid tiling_layout '%s' (dwindle|master-stack|columns|grid)",
 				value);
 			return false;
 		}

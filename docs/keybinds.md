@@ -10,9 +10,9 @@ key overrides this.
 | `Super+D` | toggle the launcher (type to find, Enter runs, Esc closes) |
 | `Super+Enter` | open the terminal (`terminal` config key, default `foot`) |
 | `Super+Q` | close the focused window |
-| `Super+Left/Right` | snap left / right half |
-| `Super+Up/Down` | maximize (or restore) / minimize |
-| `Super+Shift+Arrows` | snap to quarters and halves |
+| `Super+Left/Right` | floating: snap left / right half; tiling: focus the tile to the left / right |
+| `Super+Up/Down` | floating: maximize (or restore) / minimize; tiling: focus the tile above / below |
+| `Super+Shift+Arrows` | tiling: swap the focused tile with the nearest tile in that direction; floating: snap to the left / right / top / bottom half |
 | `Alt+Tab` | switch windows with preview cards (Shift reverses; `alt_tab_previews`) |
 | `Super+O` | toggle the 3×3 workspace overview (action `overview`) |
 | `Super+P` | toggle the snap layout picker for the focused window (action `snap-picker`) |
@@ -133,6 +133,8 @@ scheduled outside the `polaris-clock` process.
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |
 | `gaps` | `6` | tiling gap in logical pixels before `ui_scale` |
 | `tiling` | `on` | start with tiling enabled |
+| `tiling_layout` | `dwindle` | tiled layout: `dwindle` (Hyprland-style split halves), `master-stack` (master column left, stack right), `columns` (equal columns) or `grid` (near-square rows) |
+| `tiling_master_size` | `55` | master column width in percent for `master-stack`, clamped to 25–75 |
 | `desktop_icons` | `on` | show desktop icons (`off` hides them; the empty-desktop right-click menu still works) |
 | `desktop_icon_size` | `48` | desktop icon tile size in logical pixels, clamped to 24–128 (scaled with `ui_scale`; cells grow from 96×104 at 48) |
 | `desktop_auto_arrange` | `on` | keep icons in sorted auto-arranged cells (`off` honours dragged positions saved in `desktop-icons.tsv`) |
@@ -213,9 +215,14 @@ back to the `xdg-open` fallback; invalid values are rejected without changing an
 The `keybinds` key overrides the key for the configurable actions. Format:
 `action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
 are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit`,
-`screenshot`, `screenshot-area`, `clipboard`, `keyboard-layout`, `overview` and
-`snap-picker` (defaults `Return`, `d`, `q`, `t`, `f`, `Shift+r`, `Shift+e`, `s`,
-`Shift+s`, `v`, `space`, `o`, `p`). Example:
+`screenshot`, `screenshot-area`, `clipboard`, `keyboard-layout`, `overview`,
+`snap-picker`, `focus-left`, `focus-right`, `focus-up`, `focus-down`,
+`swap-left`, `swap-right`, `swap-up` and `swap-down` (defaults `Return`, `d`,
+`q`, `t`, `f`, `Shift+r`, `Shift+e`, `s`, `Shift+s`, `v`, `space`, `o`, `p`,
+`Left`, `Right`, `Up`, `Down`, `Shift+Left`, `Shift+Right`, `Shift+Up`,
+`Shift+Down`). The focus and swap actions only move tiles while the focused window is
+tiled; in floating mode they keep the snap, maximize and minimize behaviour described
+above. Example:
 
     keybinds = launcher=w;quit=Shift+x
 

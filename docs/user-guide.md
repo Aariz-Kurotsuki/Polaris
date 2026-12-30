@@ -164,6 +164,27 @@ xdg-shell and X11 size hints across interactive edge resizing, `polaris-ctl resi
 and initial placement; the outer frame size (including the Polaris title bar) is clamped
 while the opposite edge stays fixed when dragging from the left or top.
 
+### Tiling
+
+Tiling is per workspace: `Super+T` (or `polaris-ctl tiling on|off|toggle`) toggles it
+and applies to tiled, non-floating windows. Tiled windows drop the compositor title bar,
+so their content is the whole tile. The `tiling_layout` key picks how the work area is
+split (default `dwindle`):
+
+- `dwindle` — Hyprland-style split: the first window takes half of the work area along
+  its longer side, and each next window repeats on the remaining half.
+- `master-stack` — one master column on the left (`tiling_master_size`, default 55%)
+  and the other windows stacked on the right.
+- `columns` — equal-width vertical columns.
+- `grid` — near-square grid filled row by row.
+
+While the focused window is tiled, `Super+Arrows` move focus to the nearest tile in
+that direction and `Super+Shift+Arrows` swap the focused tile with that neighbour; the
+layout is recomputed in one linear pass without allocating, and tiles whose box did not
+change are left untouched. In floating mode the same keys keep their snap, maximize and
+minimize behaviour. The focus and swap keys are configurable actions, and the compositor
+also accepts `polaris-ctl focusdir left|right|up|down` and `swapdir left|right|up|down`.
+
 ## Taskbar, start menu and panel
 
 ### Taskbar (`polaris-bar`)
@@ -715,6 +736,8 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `ui_scale` | `1.0` | UI scale 0.75–2.0; affects bar, launcher, panel, desktop, OSD, settings |
 | `gaps` | `6` | tiling gap in logical pixels |
 | `tiling` | `on` | start with tiling enabled |
+| `tiling_layout` | `dwindle` | tiled layout: `dwindle` (Hyprland-style split halves), `master-stack`, `columns` or `grid` |
+| `tiling_master_size` | `55` | master column width in percent for `master-stack`, clamped to 25–75 |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` maps to `system`) (see [Themes](#themes)) |
 | `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
 | `wallpaper` | empty | background image path, or `default` for the built-in image; empty = Mira active wallpaper, then built-in |

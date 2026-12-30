@@ -1144,6 +1144,10 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 		wl_list_remove(&t->ws_link);
 		t->in_ws_list = false;
 	}
+	if (t->in_tile_list) {
+		wl_list_remove(&t->tile_link);
+		t->in_tile_list = false;
+	}
 	wl_list_remove(&t->link);
 	if (was_focused && !t->is_panel) {
 		s->focused = NULL;
@@ -1225,6 +1229,11 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 		wl_list_remove(&t->ws_link);
 		wl_list_init(&t->ws_link);
 		t->in_ws_list = false;
+	}
+	if (t->in_tile_list) {
+		wl_list_remove(&t->tile_link);
+		wl_list_init(&t->tile_link);
+		t->in_tile_list = false;
 	}
 	/* Reset volatile state so a re-map starts clean. */
 	t->minimized = false;
@@ -1499,6 +1508,7 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 
 	wl_list_insert(s->toplevels.prev, &t->link);
 	wl_list_init(&t->ws_link);
+	wl_list_init(&t->tile_link);
 
 	t->map.notify = handle_map;
 	wl_signal_add(&xdg->base->surface->events.map, &t->map);
@@ -1769,6 +1779,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	t->rule_blur = rd.blur;
 	wl_list_insert(ws->windows.prev, &t->ws_link);
 	t->in_ws_list = true;
+	wl_list_insert(ws->tiles.prev, &t->tile_link);
+	t->in_tile_list = true;
 	t->visible = true;
 	wlr_scene_node_set_enabled(&t->frame_tree->node, true);
 	if (t->floating) {
@@ -2576,12 +2588,19 @@ void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws) {
 		wl_list_init(&t->ws_link);
 		t->in_ws_list = false;
 	}
+	if (t->in_tile_list) {
+		wl_list_remove(&t->tile_link);
+		wl_list_init(&t->tile_link);
+		t->in_tile_list = false;
+	}
 	t->workspace = ws;
 	t->minimized = false;
 	if (t->xdg)
 		toplevel_set_suspended_g(t, false);
 	wl_list_insert(s->workspaces[ws].windows.prev, &t->ws_link);
 	t->in_ws_list = true;
+	wl_list_insert(s->workspaces[ws].tiles.prev, &t->tile_link);
+	t->in_tile_list = true;
 	/* Adopt the destination workspace's layout mode. */
 	struct polaris_workspace *dws = &s->workspaces[ws];
 	if (dws->tiling) {
@@ -2660,20 +2679,101 @@ void wm_toggle_tiling(struct polaris_server *s) {
 	server_notify_changed(s);
 }
 
+static bool tiling_candidate(const struct polaris_toplevel *t) {
+	return t && t->mapped && t->tiled && !t->floating && !t->minimized &&
+		!t->fullscreen && !t->is_bar && !t->is_launcher && !t->is_panel &&
+		!t->is_desktop;
+}
+
+/* Apply a computed tile box only when it changed, avoiding redundant scene
+ * updates, effect syncs and client configures on focus-only/layout-neutral work. */
+static void tiling_apply_geom(struct polaris_toplevel *t, struct wlr_box box) {
+	struct wlr_box old = t->tile_geom;
+	t->tile_geom = box;
+	uint32_t edges = WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT;
+	if (old.x == box.x && old.y == box.y && old.width == box.width &&
+			old.height == box.height && t->last_pw == box.width &&
+			t->last_ph == box.height && t->title_offset == 0 &&
+			t->last_tiled_edges == edges)
+		return;
+	wm_apply_geometry(t);
+}
+
+/* Split a box in half along its longer side, leaving an inner gap. Both halves
+ * always keep at least one pixel; when a region is too small for the gap it
+ * degrades to a gapless split instead of collapsing windows. */
+static void tiling_split_box(struct wlr_box box, int gap, bool vertical,
+		struct wlr_box *a, struct wlr_box *b) {
+	if (vertical) {
+		int g = box.width - gap >= 2 ? gap : 0;
+		int avail = box.width - g;
+		if (avail < 2) {
+			*a = box;
+			*b = box;
+			return;
+		}
+		int first = avail / 2;
+		int second = avail - first;
+		*a = (struct wlr_box){box.x, box.y, first, box.height};
+		*b = (struct wlr_box){box.x + first + g, box.y, second, box.height};
+	} else {
+		int g = box.height - gap >= 2 ? gap : 0;
+		int avail = box.height - g;
+		if (avail < 2) {
+			*a = box;
+			*b = box;
+			return;
+		}
+		int first = avail / 2;
+		int second = avail - first;
+		*a = (struct wlr_box){box.x, box.y, box.width, first};
+		*b = (struct wlr_box){box.x, box.y + first + g, box.width, second};
+	}
+}
+
+/* Consume the next eligible window in list order and assign it `box`. */
+static void tiling_next_window(struct wl_list **it, struct wl_list *head,
+		struct wlr_box box) {
+	while (*it != head) {
+		struct wl_list *node = *it;
+		*it = node->next;
+		struct polaris_toplevel *t = wl_container_of(node, t, tile_link);
+		if (!tiling_candidate(t))
+			continue;
+		tiling_apply_geom(t, box);
+		return;
+	}
+}
+
+/* Dwindle: first window takes the first half of the longer side, the rest
+ * share the second half, then repeat. This mirrors Hyprland's default dwindle
+ * with focus-follows-new, using one O(n) pass, no allocation, constant stack
+ * and the stable tiling order in ws->tiles (unaffected by focus/raise). */
+static void tiling_dwindle(struct wl_list **it, struct wl_list *head,
+		struct wlr_box box, int n, int gap) {
+	while (n > 1) {
+		struct wlr_box a, b;
+		tiling_split_box(box, gap, box.width >= box.height, &a, &b);
+		tiling_next_window(it, head, a);
+		box = b;
+		n--;
+	}
+	if (n == 1)
+		tiling_next_window(it, head, box);
+}
+
 static void wm_arrange_ws(struct polaris_server *s, int wsi) {
 	if (!s || wsi < 0 || wsi >= POLARIS_WORKSPACES)
 		return;
 	struct polaris_workspace *ws = &s->workspaces[wsi];
 	struct polaris_toplevel *t;
 	int n = 0;
-	wl_list_for_each(t, &ws->windows, ws_link) {
-		if (t->mapped && t->tiled && !t->floating && !t->minimized && !t->fullscreen &&
-			!t->is_bar && !t->is_launcher && !t->is_panel && !t->is_desktop)
+	wl_list_for_each(t, &ws->tiles, tile_link) {
+		if (tiling_candidate(t))
 			n++;
 	}
-	if (!ws->tiling || n == 0) {
+	if (!ws->tiling || n == 0)
 		return;
-	}
 	struct polaris_output *po = server_primary_output(s);
 	if (!po)
 		return;
@@ -2693,106 +2793,85 @@ static void wm_arrange_ws(struct polaris_server *s, int wsi) {
 		return;
 
 	if (n == 1) {
-		int idx = 0;
-		wl_list_for_each(t, &ws->windows, ws_link) {
-			if (!t->mapped || !t->tiled || t->floating || t->minimized || t->fullscreen ||
-				t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
-				continue;
-			(void)idx;
-			t->tile_geom = area;
-			wm_apply_geometry(t);
-		}
-		return;
-	}
-
-	const char *layout = s->config.tiling_layout[0] ? s->config.tiling_layout
-		: "master-stack";
-	if (strcmp(layout, "columns") == 0) {
-		/* Equal-width vertical columns. */
-		int avail = area.width - gap * (n - 1);
-		if (avail < n * 20)
-			avail = n * 20;
-		int base = avail / n, rem = avail % n;
-		int idx = 0;
-		wl_list_for_each(t, &ws->windows, ws_link) {
-			if (!t->mapped || !t->tiled || t->floating || t->minimized ||
-					t->fullscreen || t->is_bar || t->is_launcher ||
-					t->is_panel || t->is_desktop)
-				continue;
-			int w = base + (idx < rem ? 1 : 0);
-			int x = area.x;
-			for (int k = 0; k < idx; k++)
-				x += base + (k < rem ? 1 : 0) + gap;
-			t->tile_geom = (struct wlr_box){x, area.y, w, area.height};
-			idx++;
-			wm_apply_geometry(t);
-		}
-	} else if (strcmp(layout, "grid") == 0) {
-		/* Near-square grid, filled row by row. */
-		int cols = 1;
-		while (cols * cols < n)
-			cols++;
-		int rows = (n + cols - 1) / cols;
-		int avail_w = area.width - gap * (cols - 1);
-		int avail_h = area.height - gap * (rows - 1);
-		if (avail_w < cols * 20)
-			avail_w = cols * 20;
-		if (avail_h < rows * 20)
-			avail_h = rows * 20;
-		int cw = avail_w / cols, ch = avail_h / rows;
-		int idx = 0;
-		wl_list_for_each(t, &ws->windows, ws_link) {
-			if (!t->mapped || !t->tiled || t->floating || t->minimized ||
-					t->fullscreen || t->is_bar || t->is_launcher ||
-					t->is_panel || t->is_desktop)
-				continue;
-			int c = idx % cols, r = idx / cols;
-			int w = cw + (c == cols - 1 ? avail_w - cw * cols : 0);
-			int h = ch + (r == rows - 1 ? avail_h - ch * rows : 0);
-			t->tile_geom = (struct wlr_box){area.x + c * (cw + gap),
-				area.y + r * (ch + gap), w, h};
-			idx++;
-			wm_apply_geometry(t);
-		}
+		struct wl_list *it = ws->tiles.next;
+		tiling_next_window(&it, &ws->tiles, area);
 	} else {
-		/* master-stack: one master column on the left, the rest stacked. */
-		double ratio = (double)s->config.tiling_master_size / 100.0;
-		if (ratio < 0.25)
-			ratio = 0.25;
-		if (ratio > 0.75)
-			ratio = 0.75;
-		int master_w = (int)((area.width - gap) * ratio);
-		int stack_w = area.width - master_w - gap;
-		if (stack_w < 40) {
-			master_w = area.width / 2;
-			stack_w = area.width - master_w - gap;
-		}
-		int stack_h_total = area.height - gap * (n - 2);
-		int idx = 0;
-		int stack_i = 0;
-		wl_list_for_each(t, &ws->windows, ws_link) {
-			if (!t->mapped || !t->tiled || t->floating || t->minimized ||
-					t->fullscreen || t->is_bar || t->is_launcher ||
-					t->is_panel || t->is_desktop)
-				continue;
-			if (idx == 0) {
-				t->tile_geom = (struct wlr_box){area.x, area.y, master_w,
-					area.height};
-			} else {
-				int base = stack_h_total / (n - 1);
-				int rem = stack_h_total % (n - 1);
-				int h = base + (stack_i < rem ? 1 : 0);
-				int sy = area.y;
-				for (int k = 0; k < stack_i; k++) {
-					int hk = base + (k < rem ? 1 : 0);
-					sy += hk + gap;
-				}
-				t->tile_geom = (struct wlr_box){area.x + master_w + gap, sy,
-					stack_w, h};
-				stack_i++;
+		const char *layout = s->config.tiling_layout[0] ? s->config.tiling_layout
+			: "dwindle";
+		if (strcmp(layout, "dwindle") == 0) {
+			struct wl_list *it = ws->tiles.next;
+			tiling_dwindle(&it, &ws->tiles, area, n, gap);
+		} else if (strcmp(layout, "columns") == 0) {
+			/* Equal-width vertical columns, one linear pass. */
+			int avail = area.width - gap * (n - 1);
+			if (avail < n * 20)
+				avail = n * 20;
+			int base = avail / n, rem = avail % n;
+			int idx = 0, x = area.x;
+			wl_list_for_each(t, &ws->tiles, tile_link) {
+				if (!tiling_candidate(t))
+					continue;
+				int w = base + (idx < rem ? 1 : 0);
+				tiling_apply_geom(t, (struct wlr_box){x, area.y, w, area.height});
+				x += w + gap;
+				idx++;
 			}
-			idx++;
-			wm_apply_geometry(t);
+		} else if (strcmp(layout, "grid") == 0) {
+			/* Near-square grid, filled row by row, one linear pass. */
+			int cols = 1;
+			while (cols * cols < n)
+				cols++;
+			int rows = (n + cols - 1) / cols;
+			int avail_w = area.width - gap * (cols - 1);
+			int avail_h = area.height - gap * (rows - 1);
+			if (avail_w < cols * 20)
+				avail_w = cols * 20;
+			if (avail_h < rows * 20)
+				avail_h = rows * 20;
+			int cw = avail_w / cols, ch = avail_h / rows;
+			int idx = 0;
+			wl_list_for_each(t, &ws->tiles, tile_link) {
+				if (!tiling_candidate(t))
+					continue;
+				int c = idx % cols, r = idx / cols;
+				int w = cw + (c == cols - 1 ? avail_w - cw * cols : 0);
+				int h = ch + (r == rows - 1 ? avail_h - ch * rows : 0);
+				tiling_apply_geom(t, (struct wlr_box){
+					area.x + c * (cw + gap), area.y + r * (ch + gap), w, h});
+				idx++;
+			}
+		} else {
+			/* master-stack: one master column on the left, the rest stacked. */
+			double ratio = (double)s->config.tiling_master_size / 100.0;
+			if (ratio < 0.25)
+				ratio = 0.25;
+			if (ratio > 0.75)
+				ratio = 0.75;
+			int master_w = (int)((area.width - gap) * ratio);
+			int stack_w = area.width - master_w - gap;
+			if (stack_w < 40) {
+				master_w = area.width / 2;
+				stack_w = area.width - master_w - gap;
+			}
+			int stack_h_total = area.height - gap * (n - 2);
+			int base = stack_h_total / (n - 1);
+			int rem = stack_h_total % (n - 1);
+			int idx = 0, stack_i = 0, sy = area.y;
+			wl_list_for_each(t, &ws->tiles, tile_link) {
+				if (!tiling_candidate(t))
+					continue;
+				if (idx == 0) {
+					tiling_apply_geom(t, (struct wlr_box){area.x, area.y,
+						master_w, area.height});
+				} else {
+					int h = base + (stack_i < rem ? 1 : 0);
+					tiling_apply_geom(t, (struct wlr_box){
+						area.x + master_w + gap, sy, stack_w, h});
+					sy += h + gap;
+					stack_i++;
+				}
+				idx++;
+			}
 		}
 	}
 	/* Re-apply maximized windows (work area may have changed). */
@@ -2802,6 +2881,120 @@ static void wm_arrange_ws(struct polaris_server *s, int wsi) {
 	}
 }
 
+static bool tiling_box_center(const struct wlr_box *b, int *cx, int *cy) {
+	if (!b || b->width <= 0 || b->height <= 0)
+		return false;
+	*cx = b->x + b->width / 2;
+	*cy = b->y + b->height / 2;
+	return true;
+}
+
+/* Nearest tiled window in a direction, based on tile centers. */
+static struct polaris_toplevel *tiling_neighbor(struct polaris_server *s,
+		struct polaris_toplevel *from, int dir) {
+	if (!s || !from)
+		return NULL;
+	struct polaris_workspace *ws = &s->workspaces[s->current_workspace];
+	int fx, fy;
+	if (!tiling_box_center(&from->tile_geom, &fx, &fy))
+		return NULL;
+	struct polaris_toplevel *best = NULL;
+	long best_score = 0;
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &ws->tiles, tile_link) {
+		if (t == from || !tiling_candidate(t))
+			continue;
+		int cx, cy;
+		if (!tiling_box_center(&t->tile_geom, &cx, &cy))
+			continue;
+		int dx = cx - fx, dy = cy - fy;
+		int primary, cross;
+		switch (dir) {
+		case POLARIS_DIR_LEFT:
+			if (dx >= 0) continue;
+			primary = -dx; cross = dy < 0 ? -dy : dy;
+			break;
+		case POLARIS_DIR_RIGHT:
+			if (dx <= 0) continue;
+			primary = dx; cross = dy < 0 ? -dy : dy;
+			break;
+		case POLARIS_DIR_UP:
+			if (dy >= 0) continue;
+			primary = -dy; cross = dx < 0 ? -dx : dx;
+			break;
+		case POLARIS_DIR_DOWN:
+			if (dy <= 0) continue;
+			primary = dy; cross = dx < 0 ? -dx : dx;
+			break;
+		default:
+			return NULL;
+		}
+		long score = (long)primary + (long)cross * 2L;
+		if (!best || score < best_score) {
+			best = t;
+			best_score = score;
+		}
+	}
+	return best;
+}
+
+void wm_tiling_focus_dir(struct polaris_server *s, int dir) {
+	if (!s)
+		return;
+	struct polaris_toplevel *f = s->focused;
+	struct polaris_workspace *ws = &s->workspaces[s->current_workspace];
+	if (!f || f->workspace != s->current_workspace || !ws->tiling ||
+			!tiling_candidate(f))
+		return;
+	struct polaris_toplevel *next = tiling_neighbor(s, f, dir);
+	if (next)
+		wm_focus(s, next);
+}
+
+static void wl_list_swap_nodes(struct wl_list *a, struct wl_list *b) {
+	if (!a || !b || a == b)
+		return;
+	if (a->next == b) {
+		struct wl_list *ap = a->prev;
+		struct wl_list *bn = b->next;
+		ap->next = b;
+		b->prev = ap;
+		b->next = a;
+		a->prev = b;
+		a->next = bn;
+		bn->prev = a;
+	} else if (b->next == a) {
+		wl_list_swap_nodes(b, a);
+	} else {
+		struct wl_list *ap = a->prev, *an = a->next;
+		struct wl_list *bp = b->prev, *bn = b->next;
+		ap->next = b;
+		b->prev = ap;
+		b->next = an;
+		an->prev = b;
+		bp->next = a;
+		a->prev = bp;
+		a->next = bn;
+		bn->prev = a;
+	}
+}
+
+bool wm_tiling_swap_dir(struct polaris_server *s, int dir) {
+	if (!s)
+		return false;
+	struct polaris_toplevel *f = s->focused;
+	struct polaris_workspace *ws = &s->workspaces[s->current_workspace];
+	if (!f || f->workspace != s->current_workspace || !ws->tiling ||
+			!tiling_candidate(f))
+		return false;
+	struct polaris_toplevel *other = tiling_neighbor(s, f, dir);
+	if (!other)
+		return false;
+	wl_list_swap_nodes(&f->tile_link, &other->tile_link);
+	wm_arrange(s);
+	server_notify_changed(s);
+	return true;
+}
 void wm_arrange(struct polaris_server *s) {
 	if (!s)
 		return;
@@ -3411,6 +3604,7 @@ static void wm_x11_toplevel_create(struct polaris_server *s, struct wlr_xwayland
 	wlr_scene_node_set_enabled(&t->frame_tree->node, false);
 	wl_list_insert(s->toplevels.prev, &t->link);
 	wl_list_init(&t->ws_link);
+	wl_list_init(&t->tile_link);
 
 	t->x11_associate.notify = handle_x11_associate;
 	wl_signal_add(&xs->events.associate, &t->x11_associate);

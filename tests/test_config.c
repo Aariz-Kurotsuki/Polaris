@@ -565,7 +565,7 @@ int main(void) {
 	/* Item 7: tiling/focus/appearance keys. */
 	CHECK(pc.focus_new_windows == true);
 	CHECK_STR(pc.focus_stealing, "low");
-	CHECK_STR(pc.tiling_layout, "master-stack");
+	CHECK_STR(pc.tiling_layout, "dwindle");
 	CHECK(pc.tiling_master_size == 55);
 	CHECK_STR(pc.new_window_placement, "smart");
 	CHECK_STR(pc.icon_theme, "");
@@ -580,7 +580,10 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&pc, "focus_stealing", "bogus") == false);
 	CHECK(pconfig_apply_kv(&pc, "tiling_layout", "grid") == true);
 	CHECK_STR(pc.tiling_layout, "grid");
+	CHECK(pconfig_apply_kv(&pc, "tiling_layout", "master-stack") == true);
+	CHECK_STR(pc.tiling_layout, "master-stack");
 	CHECK(pconfig_apply_kv(&pc, "tiling_layout", "spiral") == false);
+	CHECK_STR(pc.tiling_layout, "master-stack");
 	CHECK(pconfig_apply_kv(&pc, "tiling_master_size", "999") == true && pc.tiling_master_size == 75);
 	CHECK(pconfig_apply_kv(&pc, "tiling_master_size", "1") == true && pc.tiling_master_size == 25);
 	CHECK(pconfig_apply_kv(&pc, "new_window_placement", "center") == true);

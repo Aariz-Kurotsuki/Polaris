@@ -2225,3 +2225,28 @@
     config in a live session.
   - **UNVERIFIED:** real Polaris session after reinstall + restart (portal process must
     re-read `polaris-portals.conf`) and drag-selecting in the actual app file dialog.
+
+- **Round 7 (2026-12-30) — Hyprland-style tiling: dwindle default, directional focus/swap, stable tile order:**
+  - New `dwindle` layout (now the default `tiling_layout`): the first window takes half
+    the work area along its longer side and each next window repeats on the remaining
+    half. Implemented iteratively (constant stack, one O(n) pass, no allocations), and
+    `tiling_apply_geom` skips windows whose box did not change, so arranging is cheap.
+  - Directional focus/swap actions (`focus-left/right/up/down`, `swap-left/right/up/down`,
+    defaults `Super+Arrows` and `Super+Shift+Arrows` while tiled) and IPC commands
+    `focusdir left|right|up|down` / `swapdir left|right|up|down`; Settings rows and
+    `tests/test_config.c` updated. Docs updated (`user-guide.md`, `keybinds.md`,
+    `architecture.md`).
+  - Fixed a real bug found by the new headless regression test: `wm_focus_raise_now()`
+    moved the focused window to the tail of `ws->windows` (stacking order), which the
+    layouts also read as tiling order, so focusing reshuffled the layout and made the
+    next swap target the wrong tile. Tiling now has its own per-workspace `tiles` list
+    (`tile_link` on each toplevel) updated on map/unmap/destroy/workspace-move; layouts,
+    neighbour lookup and swap use it, while focus/raise keeps using `ws->windows`.
+  - Added `scripts/test-tiling.sh`: isolated headless (temp HOME/XDG, pixman, no live
+    session) regression for 4-window dwindle geometry, directional focus, swap and swap
+    no-op, invalid direction rejection, layout switching and clean shutdown.
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-tiling.sh` ALL TILING TESTS PASSED.
+  - **UNVERIFIED:** real-laptop feel of dwindle focus/swap keys and visual layout after
+    reinstall + fresh Polaris session (live session was not disturbed); earlier open
+    items remain: ATEX portal re-login, real-session drag-select, real drag-lag root cause.

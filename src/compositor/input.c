@@ -575,17 +575,20 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 enum bind_action {
 	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
 	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_KEYBOARD_LAYOUT,
-	BA_OVERVIEW, BA_SNAP_PICKER, BA_COUNT
+	BA_OVERVIEW, BA_SNAP_PICKER, BA_FOCUS_LEFT, BA_FOCUS_RIGHT, BA_FOCUS_UP,
+	BA_FOCUS_DOWN, BA_SWAP_LEFT, BA_SWAP_RIGHT, BA_SWAP_UP, BA_SWAP_DOWN, BA_COUNT
 };
 
 static const char *const bind_action_names[BA_COUNT] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
 	"screenshot", "screenshot-area", "clipboard", "keyboard-layout",
-	"overview", "snap-picker"
+	"overview", "snap-picker", "focus-left", "focus-right", "focus-up",
+	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
 	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space",
-	"o", "p"
+	"o", "p", "Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right",
+	"Shift+Up", "Shift+Down"
 };
 
 static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
@@ -604,36 +607,103 @@ static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
 	return true;
 }
 
+/* Find one action's override in the compact "action=key;..." config string
+ * without allocating on the key path. */
+static bool bind_config_lookup(const char *cfg, const char *action,
+		char *out, size_t cap) {
+	if (!cfg || !*cfg || !out || cap == 0)
+		return false;
+	size_t alen = strlen(action);
+	const char *p = cfg;
+	while (*p) {
+		const char *end = strchr(p, ';');
+		if (!end)
+			end = p + strlen(p);
+		const char *eq = memchr(p, '=', (size_t)(end - p));
+		if (eq) {
+			const char *ns = p, *ne = eq;
+			while (ns < ne && (*ns == ' ' || *ns == '\t')) ns++;
+			while (ne > ns && (ne[-1] == ' ' || ne[-1] == '\t')) ne--;
+			if ((size_t)(ne - ns) == alen && memcmp(ns, action, alen) == 0) {
+				const char *vs = eq + 1, *ve = end;
+				while (vs < ve && (*vs == ' ' || *vs == '\t')) vs++;
+				while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
+				size_t vlen = (size_t)(ve - vs);
+				if (vlen > 0) {
+					if (vlen >= cap)
+						vlen = cap - 1;
+					memcpy(out, vs, vlen);
+					out[vlen] = 0;
+					return true;
+				}
+			}
+		}
+		p = *end ? end + 1 : end;
+	}
+	return false;
+}
+
 static int match_binding(struct polaris_server *s, bool shift, xkb_keysym_t sym) {
 	if (!s)
 		return -1;
 	for (int i = 0; i < BA_COUNT; i++) {
+		char override[64];
 		const char *spec = bind_action_defaults[i];
-		char *copy = s->config.keybinds[0] ? xstrdup(s->config.keybinds) : NULL;
-		if (copy) {
-			char *save = NULL;
-			for (char *part = strtok_r(copy, ";", &save); part;
-					part = strtok_r(NULL, ";", &save)) {
-				char *eq = strchr(part, '=');
-				if (!eq)
-					continue;
-				*eq = 0;
-				char *name = trim_inplace(part);
-				char *val = trim_inplace(eq + 1);
-				if (strcmp(name, bind_action_names[i]) == 0 && *val)
-					spec = val;
-			}
-		}
+		if (bind_config_lookup(s->config.keybinds, bind_action_names[i],
+				override, sizeof(override)))
+			spec = override;
 		bool bsh = false;
 		xkb_keysym_t bsym = XKB_KEY_NoSymbol;
 		if (!bind_parse_spec(spec, &bsh, &bsym))
 			bind_parse_spec(bind_action_defaults[i], &bsh, &bsym);
-		bool hit = (bsh == shift && bsym == sym);
-		free(copy);
-		if (hit)
+		if (bsh == shift && bsym == sym)
 			return i;
 	}
 	return -1;
+}
+
+/* Directional actions follow Hyprland in a tiled workspace (focus/swap the
+ * nearest tile); in floating/untiled workspaces they keep the older
+ * snap/maximize/minimize bindings so existing habits keep working. */
+static void run_direction_binding(struct polaris_server *s, int dir, bool swap) {
+	struct polaris_toplevel *f = s->focused;
+	if (!f)
+		return;
+	struct polaris_workspace *ws = &s->workspaces[s->current_workspace];
+	bool tiled = ws->tiling && f->tiled && !f->floating &&
+		f->workspace == s->current_workspace;
+	if (tiled) {
+		if (swap)
+			wm_tiling_swap_dir(s, dir);
+		else
+			wm_tiling_focus_dir(s, dir);
+		return;
+	}
+	if (swap) {
+		switch (dir) {
+		case POLARIS_DIR_LEFT: wm_toplevel_snap(f, SNAP_LEFT); break;
+		case POLARIS_DIR_RIGHT: wm_toplevel_snap(f, SNAP_RIGHT); break;
+		case POLARIS_DIR_UP: wm_toplevel_snap(f, SNAP_TOP); break;
+		case POLARIS_DIR_DOWN: wm_toplevel_snap(f, SNAP_BOTTOM); break;
+		}
+		return;
+	}
+	switch (dir) {
+	case POLARIS_DIR_LEFT: wm_toplevel_snap(f, SNAP_LEFT); break;
+	case POLARIS_DIR_RIGHT: wm_toplevel_snap(f, SNAP_RIGHT); break;
+	case POLARIS_DIR_UP:
+		if (f->maximized)
+			wm_toplevel_set_maximized(f, false);
+		else
+			wm_toplevel_set_maximized(f, true);
+		break;
+	case POLARIS_DIR_DOWN:
+		if (f->maximized || f->snap_zone)
+			wm_toplevel_restore(f);
+		else
+			wm_toplevel_minimize(f, true);
+		break;
+	}
 }
 
 static bool run_binding(struct polaris_server *s, int act) {
@@ -713,6 +783,30 @@ static bool run_binding(struct polaris_server *s, int act) {
 		else
 			extras_open_snap_picker(s);
 		return true;
+	case BA_FOCUS_LEFT:
+		run_direction_binding(s, POLARIS_DIR_LEFT, false);
+		return true;
+	case BA_FOCUS_RIGHT:
+		run_direction_binding(s, POLARIS_DIR_RIGHT, false);
+		return true;
+	case BA_FOCUS_UP:
+		run_direction_binding(s, POLARIS_DIR_UP, false);
+		return true;
+	case BA_FOCUS_DOWN:
+		run_direction_binding(s, POLARIS_DIR_DOWN, false);
+		return true;
+	case BA_SWAP_LEFT:
+		run_direction_binding(s, POLARIS_DIR_LEFT, true);
+		return true;
+	case BA_SWAP_RIGHT:
+		run_direction_binding(s, POLARIS_DIR_RIGHT, true);
+		return true;
+	case BA_SWAP_UP:
+		run_direction_binding(s, POLARIS_DIR_UP, true);
+		return true;
+	case BA_SWAP_DOWN:
+		run_direction_binding(s, POLARIS_DIR_DOWN, true);
+		return true;
 	default:
 		return false;
 	}
@@ -737,38 +831,6 @@ static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xk
 	case XKB_KEY_Tab:
 	case XKB_KEY_ISO_Left_Tab:
 		wm_focus_next(s, shift);
-		return true;
-	case XKB_KEY_Left:
-		if (shift)
-			return false;
-		if (f)
-			wm_toplevel_snap(f, SNAP_LEFT);
-		return true;
-	case XKB_KEY_Right:
-		if (shift)
-			return false;
-		if (f)
-			wm_toplevel_snap(f, SNAP_RIGHT);
-		return true;
-	case XKB_KEY_Up:
-		if (shift)
-			return false;
-		if (f) {
-			if (f->maximized)
-				wm_toplevel_set_maximized(f, false);
-			else
-				wm_toplevel_set_maximized(f, true);
-		}
-		return true;
-	case XKB_KEY_Down:
-		if (shift)
-			return false;
-		if (f) {
-			if (f->maximized || f->snap_zone)
-				wm_toplevel_restore(f);
-			else
-				wm_toplevel_minimize(f, true);
-		}
 		return true;
 	default:
 		break;

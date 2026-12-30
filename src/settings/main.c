@@ -25,7 +25,7 @@
 #include <xkbcommon/xkbcommon-compose.h>
 
 #define S_MAX_PELLETS 10
-#define S_MAX_BINDS 14
+#define S_MAX_BINDS 22
 #define S_MAX_RESULTS 48
 #define S_MAX_VROWS 64
 #define S_SEARCH_LEN 96
@@ -68,7 +68,7 @@ static const char *const enum_theme[] = { "white", "black", "system" };
 static const char *const enum_accel[] = { "adaptive", "flat" };
 static const char *const enum_taskbar_style[] = { "modern", "classic" };
 static const char *const enum_focus[] = { "click", "follow" };
-static const char *const enum_tiling_layout[] = { "master-stack", "columns", "grid" };
+static const char *const enum_tiling_layout[] = { "dwindle", "master-stack", "columns", "grid" };
 static const char *const enum_placement[] = { "smart", "center" };
 static const char *const enum_focus_stealing[] = { "off", "low", "high" };
 static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
@@ -130,7 +130,7 @@ static const struct srow rows_windows[] = {
 };
 static const struct srow rows_tiling[] = {
 	{ "Tiling by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0 },
-	{ "Tiling layout", "tiling_layout", K_ENUM, 0, 0, 1, enum_tiling_layout, 3 },
+	{ "Tiling layout", "tiling_layout", K_ENUM, 0, 0, 1, enum_tiling_layout, 4 },
 	{ "Master column size (%)", "tiling_master_size", K_INT, 25, 75, 5, NULL, 0 },
 	{ "Window gaps", "gaps", K_INT, 0, 64, 2, NULL, 0 },
 	{ "Window borders", "window_borders", K_BOOL, 0, 0, 0, NULL, 0 },
@@ -196,6 +196,14 @@ static const struct srow rows_keybinds[] = {
 	{ "Next keyboard layout", "keyboard-layout", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Workspace overview", "overview", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Snap layout picker", "snap-picker", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Focus left", "focus-left", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Focus right", "focus-right", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Focus up", "focus-up", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Focus down", "focus-down", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Swap left", "swap-left", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Swap right", "swap-right", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Swap up", "swap-up", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Swap down", "swap-down", K_KEYBIND, 0, 0, 0, NULL, 0 },
 };
 static const struct srow rows_apps[] = {
 	{ "Pinned apps (CSV ids)", "pinned", K_TEXT, 0, 0, 0, NULL, 0 },
@@ -290,11 +298,13 @@ static const struct spage pages[PG_COUNT] = {
 static const char *const bind_actions[S_MAX_BINDS] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
 	"screenshot", "screenshot-area", "clipboard", "keyboard-layout",
-	"overview", "snap-picker", NULL
+	"overview", "snap-picker", "focus-left", "focus-right", "focus-up",
+	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down", NULL
 };
 static const char *const bind_defaults[S_MAX_BINDS] = {
 	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space",
-	"o", "p", NULL
+	"o", "p", "Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right",
+	"Shift+Up", "Shift+Down", NULL
 };
 
 /* Desktop layout presets; each one is a bundle of existing config keys. */

@@ -84,6 +84,7 @@ struct polaris_server;
 
 struct polaris_workspace {
 	struct wl_list windows; /* ws_link of toplevels in stacking order (top = tail) */
+	struct wl_list tiles;   /* tile_link of toplevels in tiling order (stable across focus/raise) */
 	bool tiling;
 };
 
@@ -108,8 +109,10 @@ struct polaris_output {
 
 struct polaris_toplevel {
 	struct wl_list link;      /* server->toplevels */
-	struct wl_list ws_link;   /* workspace windows list */
+	struct wl_list ws_link;   /* workspace windows list (stacking order) */
+	struct wl_list tile_link; /* workspace tiles list (tiling order) */
 	bool in_ws_list;
+	bool in_tile_list;
 
 	struct polaris_server *server;
 	struct wlr_xdg_toplevel *xdg;
@@ -952,6 +955,14 @@ void wm_toplevel_resize_limits(const struct polaris_toplevel *t,
 void wm_workspace_switch(struct polaris_server *s, int ws);
 void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws);
 void wm_toggle_tiling(struct polaris_server *s);
+enum polaris_direction {
+	POLARIS_DIR_LEFT = 0,
+	POLARIS_DIR_RIGHT,
+	POLARIS_DIR_UP,
+	POLARIS_DIR_DOWN,
+};
+void wm_tiling_focus_dir(struct polaris_server *s, int dir);
+bool wm_tiling_swap_dir(struct polaris_server *s, int dir);
 void wm_arrange(struct polaris_server *s);
 void wm_update_visibility(struct polaris_server *s);
 void wm_apply_geometry(struct polaris_toplevel *t);
