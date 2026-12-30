@@ -871,9 +871,12 @@ rejects malformed or truncated JSON without touching live state.
 - Key repeat is owned by the compositor (`input.c`, `struct polaris_keyboard.repeat_timer`):
   wlroots 0.20 only stores repeat info and no longer injects repeat key events, so a
   `wl_event_loop_add_timer` timer synthesizes repeated presses for repeatable keys using
-  `kb->repeat_info` delay/rate and a single tracked keycode. Synthetic repeats bypass all
-  compositor shortcut/menu/overlay handling and go only to `wlr_seat_keyboard_notify_key`;
-  release or keyboard destruction stops/removes the timer.
+  `kb->repeat_info` delay/rate and a single tracked keycode. Repeats are armed only when
+  a press is actually forwarded to a client (`keyboard_forward_key`), so consumed
+  shortcuts such as `Super+Q` or `Super+1..9` never repeat into the next focused window;
+  any new press clears a previous repeat. Synthetic repeats bypass all compositor
+  shortcut/menu/overlay handling and go only to `wlr_seat_keyboard_notify_key`; release
+  or keyboard destruction stops/removes the timer.
 - X11 maximize/fullscreen requests mirror the state the client asked for
   (`xsurface->maximized_horz/vert`, `xsurface->fullscreen`) instead of forcing `true`, so
   clients can leave fullscreen/maximized again.

@@ -945,25 +945,20 @@ static int keyboard_repeat_cb(void *data) {
 	return 0;
 }
 
-static void keyboard_key(struct wl_listener *listener, void *data) {
-	struct polaris_keyboard *pk = wl_container_of(listener, pk, key);
-	struct polaris_server *s = pk->server;
-	struct wlr_keyboard_key_event *ev = data;
-	struct wlr_keyboard *kb = pk->wlr_keyboard;
-	if (!ev || !kb || !kb->xkb_state || !s->seat)
+/* Arm key repeat only for presses actually delivered to a Wayland client.
+ * Consumed compositor shortcuts must never repeat into the window that gains
+ * focus after the shortcut (e.g. closing an app with Super+Q or switching
+ * workspace with Super+1). */
+static void keyboard_forward_key(struct polaris_keyboard *pk,
+		struct polaris_server *s, struct wlr_keyboard_key_event *ev) {
+	if (!pk || !s || !ev)
 		return;
-	server_activity(s);
-	wlr_seat_set_keyboard(s->seat, kb);
-	/* Repeat bookkeeping. The synthetic press re-enters here with
-	 * repeat_injected set, so it must not reset the timer to the delay. */
-	if (ev->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-		if (pk->repeat_keycode == ev->keycode + 8)
-			keyboard_repeat_stop(pk);
-	} else if (!pk->repeat_injected) {
+	if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED && !pk->repeat_injected) {
+		struct wlr_keyboard *kb = pk->wlr_keyboard;
 		xkb_keycode_t rkc = ev->keycode + 8;
-		int rate = kb->repeat_info.rate;
-		int delay = kb->repeat_info.delay;
-		bool repeats = kb->keymap &&
+		int rate = kb ? kb->repeat_info.rate : 0;
+		int delay = kb ? kb->repeat_info.delay : 0;
+		bool repeats = kb && kb->keymap &&
 			xkb_keymap_key_repeats(kb->keymap, rkc);
 		if (repeats && rate > 0) {
 			int interval = 1000 / rate;
@@ -982,6 +977,27 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 		} else {
 			keyboard_repeat_stop(pk);
 		}
+	}
+	wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
+}
+
+static void keyboard_key(struct wl_listener *listener, void *data) {
+	struct polaris_keyboard *pk = wl_container_of(listener, pk, key);
+	struct polaris_server *s = pk->server;
+	struct wlr_keyboard_key_event *ev = data;
+	struct wlr_keyboard *kb = pk->wlr_keyboard;
+	if (!ev || !kb || !kb->xkb_state || !s->seat)
+		return;
+	server_activity(s);
+	wlr_seat_set_keyboard(s->seat, kb);
+	/* Release always stops a repeat, before any shortcut consumes it. Any new
+	 * press also clears a previous repeat; presses arm repeat only in
+	 * keyboard_forward_key when actually delivered to a client. */
+	if (ev->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		if (pk->repeat_keycode == ev->keycode + 8)
+			keyboard_repeat_stop(pk);
+	} else if (!pk->repeat_injected) {
+		keyboard_repeat_stop(pk);
 	}
 	xkb_keycode_t kc = ev->keycode + 8;
 	const xkb_keysym_t *syms = NULL;
@@ -1006,7 +1022,7 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	}
 
 	if (session_lock_active(s)) {
-		wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
+		keyboard_forward_key(pk, s, ev);
 		return;
 	}
 
@@ -1119,7 +1135,7 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			return;
 		}
 	}
-	wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
+	keyboard_forward_key(pk, s, ev);
 }
 
 static void keyboard_destroy(struct wl_listener *listener, void *data) {

@@ -2494,3 +2494,17 @@
     `scripts/test-workspace.sh` PASSED. Real-session Alt+1..9 key feel is
     **UNVERIFIED** until reinstalled and tested on the next Polaris restart (no
     virtual-keyboard protocol XML is installed for a synthetic key test).
+
+- **Shortcut key-repeat leak fix (2026-12-30):**
+  - `keyboard_key()` armed key repeat before deciding whether a press was a
+    compositor shortcut. Holding/leaning on `Super+Q` or `Super+1..9` could therefore
+    tick the repeat timer and inject the shortcut key into the newly focused window
+    after close/workspace switch.
+  - Extract `keyboard_forward_key()`: any press clears the previous repeat and only
+    keys actually forwarded to a client (normal input and lock surfaces) arm repeat;
+    releases still stop repeat before consumed-key handling. Consumed shortcuts never
+    arm repeat or leak synthetic presses.
+  - Docs updated (`docs/architecture.md`). Verified: `make -j1` clean, `make -j1 test`
+    ALL TESTS PASSED, `make -j1 asan` ALL TESTS PASSED. Real-session Super+Q /
+    Super+1..9 repeat check is **UNVERIFIED** until the next Polaris restart (no safe
+    synthetic input was injected into the live session).
