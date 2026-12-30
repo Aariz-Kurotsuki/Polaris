@@ -13,7 +13,7 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-wallpaper` — wallpaper picker opened from Settings → Personalization → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
 - `polaris-clock` — clock, alarms, timer and stopwatch app (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client (windows, workspaces, config,
-  notifications, clipboard, volume, brightness, screenshots, power).
+  notifications, clipboard, volume, brightness, screenshots, power, screen lock).
 
 ## Status
 
@@ -35,6 +35,10 @@ picker (`Super+P`), bar workspace switcher dots, hot corners, touchpad gestures,
 restore and a launcher calculator — load only when used, are individually switchable in
 Settings → Extras, and cost zero idle RAM/CPU while closed (measurements in
 `docs/benchmarks.md`).
+Session locking (`ext-session-lock-v1`, opt-in with `lock_enabled = on`) covers every
+layer with the locker's surfaces, blocks shortcuts and mutating IPC while locked, and
+stays locked even if the locker dies (`Super+Shift+L` or `polaris-ctl lock` starts
+`gtklock -d`, falling back to `swaylock`; `lock_enabled` defaults to `off`).
 Process/D-Bus isolation and the user guide (`docs/user-guide.md`) are included; Phase
 H is tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
 the verified feature list, `docs/benchmarks.md` for measurements and `MORNING.md` for open
@@ -251,12 +255,28 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   Known media/binary types, missing files and anything unclassified still go to
   `xdg-open`; a configured program that is not on `PATH` logs a warning and falls back
   to `xdg-open` too. `set-config default_browser ""` clears a default.
+- **Lock screen** — opt-in `ext-session-lock-v1` support, off unless
+  `lock_enabled = on` (default `off`; the global is advertised only when Polaris starts
+  with it on, and changing it later logs that it takes effect after a restart). Once
+  locked, an opaque black backdrop and the locker's per-output surfaces cover every
+  layer, compositor shortcuts and menus are bypassed, pointer and keyboard input goes
+  only to the locker, and `polaris-ctl` accepts just read-only queries plus bare
+  `keyboard-layout`/`night-light` (everything else answers `err session is locked`;
+  screenshots are refused too). A second locker is rejected with `finished`. If the
+  locker dies or is killed the session stays locked on a dark red backdrop until a
+  replacement locker unlocks it. `Super+Shift+L` (action `lock`), `polaris-ctl lock` or
+  `lid_action = lock` spawns `gtklock -d` (fallback `swaylock`); a missing locker
+  returns `cannot start locker` and a disabled one `screen lock is disabled`.
+  `polaris-ctl status` reports `lock locked|unlocked|disabled`, and state JSON adds
+  `lock_enabled` and `locked`. Unlocking restores the previous layer visibility,
+  night light, focus and cursor.
 - **Idle** — `idle_timeout = seconds` (0 = off). After that many seconds without input
   the compositor sets `"idle": true` in `state.json` (and `false` again on activity or
   when disabled with `idle_timeout = 0`).
 - **Lid** — the lid switch is read through wlroots; `lid_action = ignore|suspend|lock`
   (default `ignore`). `suspend` runs `systemctl --no-ask-password suspend` on close;
-  `lock` is accepted but the lock screen is disabled and logs that it is ignored.
+  `lock` locks the session when `lock_enabled = on` and logs that the lock screen is
+  disabled otherwise.
 - **Power** — `polaris-ctl power logout|suspend|reboot|poweroff --yes`. Without
   `--yes` the request is refused with a confirmation message. `logout` quits the
   compositor; the other actions run `systemctl --no-ask-password <action>` directly
@@ -268,7 +288,8 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   ignored) and the normal desktop returns when saved. On success the screen flashes, the
   captured image shrinks into a preview on a "Screenshot saved" notification, and the file
   lands in `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it exists, else
-  `$HOME`, named `polaris-YYYYMMDD-HHMMSS.png`.
+  `$HOME`, named `polaris-YYYYMMDD-HHMMSS.png`. Both screenshot commands are refused
+  while the session is locked so the lock screen cannot be captured or leaked.
 
 ## Documentation
 
@@ -288,9 +309,9 @@ Polaris publishes its state for the other ATLAS projects:
 - `~/.local/state/polaris/appearance.json` — `theme`, `font` and `ui_scale` for apps that
   want to match Polaris. Optional: Polaris works normally if no one reads it.
 - `~/.cache/polaris/state.json` — versioned live state (workspace, active window, windows,
-  bar height, panel/menu state, config values, idle, clipboard_count, keyboard layout
-  fields, night_light fields, notifications_dnd, notifications, volume/brightness/OSD
-  fields). Readable
+  bar height, panel/menu state, config values, idle, lock_enabled/locked,
+  clipboard_count, keyboard layout fields, night_light fields, notifications_dnd,
+  notifications, volume/brightness/OSD fields). Readable
   while Polaris is stopped.
 - `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells. Optional; the
   desktop recreates it with defaults when missing or corrupt.

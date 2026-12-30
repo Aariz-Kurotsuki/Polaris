@@ -190,8 +190,12 @@ void server_reload(struct polaris_server *s) {
 		return;
 	uint64_t stall_t0 = STALL_BEGIN();
 	LOG_INFO("reloading configuration");
+	bool lock_was = session_lock_enabled(s);
 	pconfig_defaults(&s->config);
 	pconfig_load(&s->config, s->config_path);
+	if (s->config.lock_enabled != lock_was)
+		LOG_WARN("lock: lock_enabled = %s takes effect after Polaris is restarted",
+			s->config.lock_enabled ? "on" : "off");
 	server_parse_window_rules(s);
 	ptheme_load_config(&s->theme, &s->config);
 	s->use_alt = s->nested || strcmp(s->config.modifier, "alt") == 0;

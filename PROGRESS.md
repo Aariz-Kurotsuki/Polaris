@@ -2395,3 +2395,56 @@
     disturbed); earlier open items remain: ATEX portal re-login, real-session ATEX
     drag-select, real drag-lag root cause.
 
+
+- **Round 12 (2026-12-30) — opt-in screen lock (`ext-session-lock-v1`):**
+  - New `src/compositor/lock.c` (+ `server.h` lock state, `main.c` topmost `layer_lock`
+    tree after night light): the `ext-session-lock-v1` manager global is created only
+    when Polaris starts with `lock_enabled = on`; changing it later (reload or
+    `set-config lock_enabled on`) logs `takes effect after Polaris is restarted` and
+    never creates the manager mid-session. While locked, an opaque black backdrop and
+    per-output lock surfaces cover all layers; menus/overlays/area select/screenshot
+    feedback/drag-pin are cancelled, compositor shortcuts/OSD/Super tap bypassed, pointer
+    and keyboard input routed only to lock surfaces, `wm_focus` refuses focus changes and
+    the default cursor is `left_ptr` unless the locker sets one. Unlock restores saved
+    layer visibility, night light, focus and cursor. A second locker is rejected with
+    `finished`. If the locker disconnects/dies while locked the session stays locked on a
+    dark red backdrop (`0.22,0.03,0.03`) and a replacement locker can take over; output
+    geometry changes reconfigure/detach lock surfaces via `server_update_bg`.
+  - Trigger: `BA_LOCK` action `lock` default `Shift+l` (so `Super+Shift+L`), IPC `lock`
+    and `lid_action = lock`; `session_lock_request()` spawns `gtklock -d` or falls back
+    to `swaylock` without `-d`, pre-checking the executable and returning
+    `screen lock is disabled` / `cannot start locker` on failure.
+  - IPC: `lock` command; while locked only read-only queries plus bare
+    `keyboard-layout`/`night-light` are allowed, everything else (including `lock`,
+    mutations, and `screenshot`/`screenshot-area`) returns `err session is locked`.
+    Status JSON adds `lock_enabled`/`locked`; text status adds
+    `lock locked|unlocked|disabled`.
+  - Settings: System page `Lock screen` toggle (`lock_enabled`), Keybinds `Lock screen`
+    row (default `Shift+L`, `S_MAX_BINDS` 23), lid action enum gains `lock`; usage
+    updated in `polaris-ctl` and Settings. `Makefile` builds `lock.c`.
+  - Tests/scripts: `scripts/locktest.c` (probe + minimal locker from the installed
+    `ext-session-lock-v1` XML: one `get_lock_surface` per output on `locked`, solid
+    colour buffer, pointer log, SIGUSR1 unlock) and `scripts/test-lock.sh` (headless,
+    isolated HOME/XDG, timeout): disabled manager absent/status/refusal/no spawn; reload
+    with `lock_enabled on` warns and does not enable; enabled manager/status; fake
+    `gtklock -d` preference; lock surface pixel coverage (48,240,96 at 1280x720); second
+    locker rejected; read-only IPC allowed vs mutations/`lock`/screenshots rejected;
+    pointer events reach lock surface; unlock restores desktop (25,43,79) and IPC;
+    locker SIGKILL stays locked with dark red backdrop (56,8,8) and IPC denied;
+    replacement locker takes over and unlocks; `swaylock` fallback without `-d`; missing
+    locker error. Extended `tests/test_config.c` for `lock_enabled`/`lid_action`
+    defaults, formatting and validation. Docs updated (`README.md`,
+    `docs/keybinds.md`, `docs/user-guide.md`, `docs/architecture.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-lock.sh` all checks passed on both normal and ASan
+    builds (kept ASan logs show only the usual exit-time leak summary, no sanitizer
+    runtime errors), `scripts/test-ui.sh` ALL UI CHECKS PASSED (35 checks). Live session
+    (PID 342579) was not restarted, locked or disturbed.
+  - **UNVERIFIED:** real-laptop lockscreen appearance and PAM authentication via
+    `gtklock`/`swaylock` after reinstall + fresh Polaris session (installed build and
+    `lock_enabled = on` take effect next session start; the current live session has no
+    lock manager); real keyboard lock-routing check was code-reviewed only because no
+    `virtual-keyboard` protocol XML is installed for a synthetic key test; lid-close
+    locking needs real hardware. Earlier open items remain: Nova context menu/drag-pin
+    feel, PrintScreen animation, real-session ATEX portal re-login/drag-select, real
+    drag-lag root cause.

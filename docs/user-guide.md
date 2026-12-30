@@ -381,11 +381,11 @@ Search only matches rows visible in the current mode.
 | Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations`, `app_icon`; Advanced adds `blur_mode`, `blur_passes`, `blur_radius`, `frame_log` |
 | Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |
 | Input | `pointer_speed`, `pointer_accel`, mouse/touchpad natural scroll, `scroll_factor`, tap-to-click, `touchpad_tap_drag`, `touchpad_dwt`, `keyboard_layout`, key repeat rate/delay |
-| Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
+| Keybinds | the configurable Polaris shortcuts, including Lock screen (capture a new key with Enter) |
 | Apps | `pinned`, `autostart`, `terminal`, `default_browser`, `default_file_manager`, `default_editor` |
 | Services (alias Notifications) | do not disturb, notification timeout/position/style/urgency, clear notifications, clipboard history view/clear, screenshot, screenshot area; Advanced mode adds notification opacity/width/radius/shadow and OSD visibility/opacity/radius |
 | Night light | `night_light` mode, temperature, from/to schedule + live status line |
-| System | `idle_timeout`, `lid_action`, log out, suspend, reboot, power off |
+| System | `idle_timeout`, `lid_action` (with a `lock` choice), `lock_enabled` (Lock screen toggle), log out, suspend, reboot, power off |
 
 - **Window rules** — the `window_rules` key holds one line of rules separated by `;`, each a
   comma list of clauses. Match clauses: `app_id=`, `title=` or `role=` with case-insensitive
@@ -449,6 +449,10 @@ Search only matches rows visible in the current mode.
 - **Services** — action rows send IPC commands to the compositor (`Clear notifications`,
   `Show clipboard history`, `Clear clipboard history`, `Take screenshot`,
   `Screenshot area`); the footer reports the result.
+- **Lock screen** — the System page has a `Lock screen` toggle (`lock_enabled`, off by
+  default) and the Keybinds page has a `Lock screen` row (default `Shift+L`, i.e.
+  `Super+Shift+L`). Changing `lock_enabled` in the running session only logs that it
+  takes effect after Polaris is restarted; see [Idle, lid and power](#idle-lid-and-power).
 - **System power rows** — Log out, Suspend, Reboot and Power off arm on the first
   `Enter`/click and run only on a second one; any other key or click disarms them. The
   footer shows "Press Enter again to confirm: ...".
@@ -660,18 +664,38 @@ line under 256 characters; invalid values are rejected and leave the old value i
   (for area capture, from the selected rectangle). With `animations = off` the flash and
   shrink are skipped and the notification appears immediately.
 - `Print`/`Shift+Print` work without Super or Alt; `Ctrl+Print` is left to the focused
-  application (handy for terminal copy shortcuts).
+  application (handy for terminal copy shortcuts). While the session is locked both
+  commands (and their IPC forms) are refused with `err session is locked` so the lock
+  screen cannot be captured.
 - Without a path, files go to `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it
   exists, else `$HOME`, named `polaris-YYYYMMDD-HHMMSS.png`.
 
 ### Idle, lid and power
 
+- `lock_enabled = on|off` (default `off`): enables the standard
+  `ext-session-lock-v1` lock screen. Polaris only advertises the protocol when it
+  starts with `lock_enabled = on`; changing it in a running session (or with
+  `polaris-ctl set-config lock_enabled on`) logs that it takes effect after Polaris is
+  restarted. Once enabled, `Super+Shift+L` (action `lock`), `polaris-ctl lock` or
+  `lid_action = lock` starts `gtklock -d` and falls back to `swaylock` without `-d`
+  when `gtklock` is not on `PATH` (Polaris installs neither). While locked, an opaque
+  backdrop and the locker's per-output surfaces cover every layer; compositor
+  shortcuts, menus and OSD are bypassed, pointer and keyboard input go to the locker,
+  and `polaris-ctl` accepts only read-only queries plus bare `keyboard-layout`/
+  `night-light` (mutations, `lock` and screenshots return `err session is locked`). A
+  second locker is rejected with `finished`. If the locker exits or is killed, the
+  session stays locked on a dark red backdrop until another locker takes over and
+  unlocks. `polaris-ctl status` prints `lock locked|unlocked|disabled`; state JSON adds
+  `lock_enabled` and `locked`. If the requested locker is missing, `polaris-ctl lock`
+  returns `cannot start locker`; with locking disabled it returns `screen lock is
+  disabled`. Unlocking restores layer visibility, night light, focus and cursor.
 - `idle_timeout = seconds` (0, the default, = off): after that many seconds with no input,
   Polaris sets `"idle": true` in `state.json`; input or disabling resets it to false. It
   does **not** blank, dim or lock the screen.
 - `lid_action = ignore|suspend|lock` (default `ignore`): `suspend` runs `systemctl
-  --no-ask-password suspend` on lid close; `lock` is accepted but the lock screen is
-  disabled and only logs that it is ignored.
+  --no-ask-password suspend` on lid close; `lock` requests the lock screen (which needs
+  `lock_enabled = on`, otherwise Polaris logs that the lock screen is disabled). Real
+  lid events are hardware-dependent.
 - `polaris-ctl power logout|suspend|reboot|poweroff --yes`: without `--yes` the request
   is refused with a confirmation message. `logout` quits Polaris; the other three run
   `systemctl --no-ask-password <action>` directly (no shell, no sudo). The Settings and
@@ -836,8 +860,9 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `night_light` | `off` | `off`, `on` or `auto` (scheduled warm tint) |
 | `night_light_temp` | `3500` | Kelvin 1500–6500 (lower is warmer; 6500 neutral) |
 | `night_light_from` / `night_light_to` | `19:00` / `07:00` | `HH:MM` `auto` window; may wrap midnight |
+| `lock_enabled` | `off` | enable the `ext-session-lock-v1` lock screen (`Super+Shift+L` / `polaris-ctl lock` start `gtklock -d` or `swaylock`); only applied at Polaris startup |
 | `idle_timeout` | `0` | seconds, 0 = off |
-| `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (disabled) |
+| `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (needs `lock_enabled = on`; otherwise logged as disabled) |
 | `keybinds` | defaults | override actions: `action=key;...` |
 | `pointer_speed` | `0.00` | libinput pointer speed −1.0–1.0 (0 = device default) |
 | `pointer_accel` | `adaptive` | `adaptive` or `flat` libinput acceleration profile when supported |
@@ -1007,6 +1032,7 @@ polaris-ctl mesh [--json]                # detected ATLAS constellation peers
 polaris-ctl blur-status [--json]         # global blur mode, cache state, passes and radius
 polaris-ctl frame-times [--json]         # frame interval/CPU/present timings for the last 2 s window
 polaris-ctl screenshot [path] | screenshot-area [path]
+polaris-ctl lock                      # lock the screen (needs lock_enabled = on)
 polaris-ctl set-config <key> <value> | reload   (empty value clears default_* keys)
 polaris-ctl confirm-display <ms> <key> <value> ... | confirm-keep | confirm-revert | confirm-status
 polaris-ctl power logout|suspend|reboot|poweroff --yes
@@ -1152,8 +1178,12 @@ absent.
 
 ## Known limitations (see `MORNING.md`)
 
-- Lock screen/blanking are off by design (only the idle state flag is implemented).
-- `lid_action = lock` is accepted but ignored; real lid events are hardware-dependent.
+- Lock screen (`ext-session-lock-v1`) is opt-in (`lock_enabled = on`, applied at
+  startup); until a locker such as `gtklock` or `swaylock` is installed and running, a
+  lock request returns `cannot start locker`. Screen blanking is not implemented (only
+  the idle state flag is). Real lid events are hardware-dependent.
+- While locked, only read-only IPC and bare `keyboard-layout`/`night-light` queries are
+  accepted; `lid_action = lock` starts the same locker on lid close.
 - No multi-monitor configuration UI, cell-placement beyond one output layout, or tray
   protocol (the taskbar has its own small tray area, not StatusNotifierItem/AppIndicator).
 - Hardware verification on real keyboard/pointer/touchpad, real Wi-Fi/battery changes,

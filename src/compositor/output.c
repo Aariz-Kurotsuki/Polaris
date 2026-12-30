@@ -117,6 +117,7 @@ void server_update_bg(struct polaris_server *s) {
 	wlr_scene_rect_set_size(s->bg_rect, lb.width, lb.height);
 	wlr_scene_node_set_position(&s->bg_rect->node, lb.x, lb.y);
 	nightlight_update_geometry(s);
+	lock_update_geometry(s);
 }
 
 void server_output_configure(struct polaris_output *o) {
@@ -232,6 +233,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_output *o = wl_container_of(listener, o, destroy);
 	struct polaris_server *s = o->server;
+	lock_output_removed(s, o->wlr_output);
 	wl_list_remove(&o->frame.link);
 	wl_list_remove(&o->present.link);
 	wl_list_remove(&o->request_state.link);

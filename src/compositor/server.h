@@ -30,6 +30,7 @@
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
+#include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/util/box.h>
 #include <wlr/util/edges.h>
 
@@ -93,6 +94,34 @@ struct polaris_workspace {
 
 struct wlr_xwayland;
 struct wlr_xwayland_surface;
+
+struct polaris_lock_surface {
+	struct wl_list link; /* polaris_lock.surfaces */
+	struct polaris_server *server;
+	struct wlr_session_lock_surface_v1 *lock_surface;
+	struct wlr_surface *surface;
+	struct wlr_output *output;
+	struct wlr_scene_tree *tree;
+	struct wl_listener destroy; /* lock_surface destroy */
+	struct wl_listener map;      /* surface map */
+	struct wl_listener unmap;    /* surface unmap */
+	bool mapped;
+	uint32_t last_w, last_h;
+};
+
+struct polaris_lock {
+	struct wlr_session_lock_manager_v1 *manager;
+	struct wl_listener new_lock;
+	struct wlr_session_lock_v1 *lock;
+	bool active;
+	struct wl_list surfaces; /* polaris_lock_surface.link */
+	struct wl_listener new_surface;
+	struct wl_listener unlock;
+	struct wl_listener destroy;
+	struct wlr_scene_rect *bg;
+	bool saved_layers[7];
+	bool saved_layers_valid;
+};
 
 struct polaris_output {
 	struct wl_list link;
@@ -575,6 +604,7 @@ struct polaris_server {
 	struct wlr_scene_tree *layer_top;
 	struct wlr_scene_tree *layer_fullscreen;
 	struct wlr_scene_tree *layer_overlay;
+	struct wlr_scene_tree *layer_lock;
 	struct wlr_scene_rect *bg_rect;
 
 	struct wlr_output_layout *output_layout;
@@ -776,6 +806,9 @@ struct polaris_server {
 	 * published <cache>/polaris/status.json. */
 	struct polaris_mesh_state mesh;
 
+	/* ext-session-lock-v1 screen lock (lock.c). */
+	struct polaris_lock lock;
+
 	/* Night light: warm overlay rect above the whole scene, optional timer. */
 	struct wlr_scene_rect *night_rect;
 	struct wl_event_source *night_timer;
@@ -918,6 +951,23 @@ void server_toggle_panel(struct polaris_server *s, const char *mode);
 void server_close_panel(struct polaris_server *s);
 char *server_default_terminal(struct polaris_server *s);
 void server_startup_apps(struct polaris_server *s);
+
+/* lock.c */
+void lock_init(struct polaris_server *s);
+void lock_fini(struct polaris_server *s);
+bool session_lock_enabled(const struct polaris_server *s);
+bool session_lock_active(const struct polaris_server *s);
+bool session_lock_request(struct polaris_server *s);
+void lock_update_geometry(struct polaris_server *s);
+void lock_output_removed(struct polaris_server *s, struct wlr_output *output);
+void lock_input_focus_lost(struct polaris_server *s);
+void lock_pointer_motion(struct polaris_server *s, double lx, double ly, uint32_t time_msec);
+void lock_pointer_button(struct polaris_server *s, double lx, double ly,
+	uint32_t time_msec, uint32_t button, bool pressed);
+void lock_pointer_axis(struct polaris_server *s, double lx, double ly,
+	uint32_t time_msec, enum wl_pointer_axis orientation, double delta,
+	int32_t delta_discrete, enum wl_pointer_axis_source source,
+	enum wl_pointer_axis_relative_direction relative_direction);
 
 /* nightlight.c */
 void nightlight_init(struct polaris_server *s);

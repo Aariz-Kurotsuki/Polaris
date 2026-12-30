@@ -458,8 +458,12 @@ int main(int argc, char **argv) {
 	if (s->bg_rect)
 		wlr_scene_node_set_position(&s->bg_rect->node, lb.x, lb.y);
 
-	/* Optional night light overlay: topmost scene rect, off by default. */
+	/* Optional night light overlay: above the normal layers, off by default. */
 	nightlight_init(s);
+
+	/* Session lock layer: topmost, only shown while locked. */
+	s->layer_lock = wlr_scene_tree_create(root);
+	lock_init(s);
 
 	/* Ensure our runtime directory is private before exposing IPC/socket. */
 	char *rtdir = polaris_runtime_dir();
@@ -579,6 +583,7 @@ int main(int argc, char **argv) {
 	server_xwayland_fini(s);
 	services_fini(s);
 	ipc_server_stop(s);
+	lock_fini(s);
 	if (s->config_watch) {
 		wl_event_source_remove(s->config_watch);
 		s->config_watch = NULL;

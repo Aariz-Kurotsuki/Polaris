@@ -116,7 +116,7 @@ void nightlight_apply(struct polaris_server *s) {
 	if (s->night_rect) {
 		float rgba[4];
 		night_tint(s->config.night_light_temp, rgba);
-		bool visible = active && rgba[3] > 0.001f;
+		bool visible = active && rgba[3] > 0.001f && !session_lock_active(s);
 		if (visible) {
 			wlr_scene_rect_set_color(s->night_rect, rgba);
 			if (!s->night_rect->node.enabled)

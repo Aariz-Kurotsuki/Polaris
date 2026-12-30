@@ -25,7 +25,7 @@
 #include <xkbcommon/xkbcommon-compose.h>
 
 #define S_MAX_PELLETS 10
-#define S_MAX_BINDS 22
+#define S_MAX_BINDS 23
 #define S_MAX_RESULTS 48
 #define S_MAX_VROWS 64
 #define S_SEARCH_LEN 96
@@ -191,6 +191,7 @@ static const struct srow rows_keybinds[] = {
 	{ "Fullscreen", "fullscreen", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Reload config", "reload", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Quit Polaris", "quit", K_KEYBIND, 0, 0, 0, NULL, 0 },
+	{ "Lock screen", "lock", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Screenshot", "screenshot", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Screenshot area", "screenshot-area", K_KEYBIND, 0, 0, 0, NULL, 0 },
 	{ "Clipboard history", "clipboard", K_KEYBIND, 0, 0, 0, NULL, 0 },
@@ -241,6 +242,7 @@ static const struct srow rows_night[] = {
 };
 static const struct srow rows_system[] = {
 	{ "Idle timeout (seconds)", "idle_timeout", K_INT, 0, 3600, 30, NULL, 0 },
+	{ "Lock screen", "lock_enabled", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Lid action", "lid_action", K_ENUM, 0, 0, 1, enum_lid, 3 },
 	{ "Log out", "logout", K_POWER, 0, 0, 0, NULL, 0 },
 	{ "Suspend", "suspend", K_POWER, 0, 0, 0, NULL, 0 },
@@ -299,12 +301,12 @@ static const struct spage pages[PG_COUNT] = {
 
 static const char *const bind_actions[S_MAX_BINDS] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
-	"screenshot", "screenshot-area", "clipboard", "keyboard-layout",
+	"lock", "screenshot", "screenshot-area", "clipboard", "keyboard-layout",
 	"overview", "snap-picker", "focus-left", "focus-right", "focus-up",
 	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down", NULL
 };
 static const char *const bind_defaults[S_MAX_BINDS] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "Print", "Shift+Print", "v", "space",
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "Shift+l", "Print", "Shift+Print", "v", "space",
 	"o", "p", "Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right",
 	"Shift+Up", "Shift+Down", NULL
 };

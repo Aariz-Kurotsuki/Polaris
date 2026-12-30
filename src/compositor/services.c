@@ -672,7 +672,8 @@ static void switch_toggle(struct wl_listener *listener, void *data) {
 	if (strcmp(s->config.lid_action, "suspend") == 0) {
 		services_run_power(s, "suspend");
 	} else if (strcmp(s->config.lid_action, "lock") == 0) {
-		LOG_INFO("lid: lock screen is disabled; ignoring lock action");
+		if (!session_lock_request(s))
+			LOG_WARN("lid: lock request failed");
 	}
 }
 

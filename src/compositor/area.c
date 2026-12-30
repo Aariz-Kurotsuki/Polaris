@@ -364,6 +364,10 @@ bool screenshot_area_begin(struct polaris_server *s, const char *path, char *err
 		snprintf(err, errcap, "no server");
 		return false;
 	}
+	if (session_lock_active(s)) {
+		snprintf(err, errcap, "session is locked");
+		return false;
+	}
 	struct polaris_output *po = server_primary_output(s);
 	if (!po || !po->wlr_output || !po->scene_output) {
 		snprintf(err, errcap, "no output");

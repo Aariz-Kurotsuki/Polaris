@@ -25,6 +25,7 @@ key overrides this.
 | `Super+Space` | switch to the next keyboard layout (when more than one is configured) |
 | `Super+F` | toggle fullscreen |
 | `Super+Shift+R` | reload configuration, theme and pins |
+| `Super+Shift+L` | lock the screen — starts `gtklock -d` (falls back to `swaylock`); needs `lock_enabled = on` |
 | `Super+Shift+E` | exit Polaris |
 
 `Ctrl+Alt+F1..F12` are left alone for VT switching. Holding a printable/editing key repeats
@@ -69,6 +70,24 @@ Test sandbox: set `POLARIS_SYSFS` to a fake tree containing
 brightness off real hardware, and put fake `wpctl`/`pactl` scripts first in `PATH` to keep
 audio off real hardware. `POLARIS_NOTIFICATIONS_BUS=1` opts headless/nested runs into the
 session D-Bus notification service (off by default); normal sessions do not need it.
+
+## Screen lock
+
+Locking uses the standard `ext-session-lock-v1` protocol and is **off by default**: set
+`lock_enabled = on` and start a fresh Polaris session (the global is only advertised at
+startup; changing it while running just logs that it takes effect after a restart).
+`Super+Shift+L` (action `lock`), `polaris-ctl lock` or closing the lid with
+`lid_action = lock` spawns `gtklock -d`, or `swaylock` when `gtklock` is not on `PATH`
+(no package is installed by Polaris). While locked, an opaque backdrop plus the locker's
+per-output surfaces cover every layer, compositor shortcuts and menus are bypassed,
+pointer/keyboard input goes to the locker, and `polaris-ctl` allows only read-only
+queries plus bare `keyboard-layout`/`night-light`; anything else (including
+`screenshot`/`screenshot-area` and `lock`) answers `err session is locked`. A second
+locker is rejected with `finished`. If the locker exits or is killed, the session stays
+locked on a dark red backdrop until a replacement locker takes over and unlocks it.
+`polaris-ctl status` shows `lock locked|unlocked|disabled` and state JSON carries
+`lock_enabled` and `locked`. Unlocking restores the previous layer visibility, night
+light, focus and cursor.
 
 ## Clipboard history
 
@@ -184,9 +203,9 @@ scheduled outside the `polaris-clock` process.
 | `touchpad_gestures` | `on` | 3-finger swipe: horizontal switches workspace, up opens the overview |
 | `session_restore` | `on` | reopen eligible windows on the next Polaris start |
 | `launcher_calculator` | `on` | inline arithmetic with Enter-to-copy in the launcher |
-| `lock_enabled` | `off` | lock screen service (off unless explicitly enabled) |
+| `lock_enabled` | `off` | lock screen service (`ext-session-lock-v1`: `Super+Shift+L` / `polaris-ctl lock` spawn `gtklock -d` or `swaylock`); only applied at startup |
 | `idle_timeout` | `0` | idle seconds before `state.json` reports `"idle": true`; any input clears it (0 = off) |
-| `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (disabled, logged) when the lid closes |
+| `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (locks when `lock_enabled = on`, otherwise logs that the lock screen is disabled) when the lid closes |
 | `notifications_dnd` | `off` | do not disturb: new notifications stay in history but show no popup; turning it on also hides open popups |
 | `notifications_timeout` | `5` | popup seconds when the sender gives no timeout, clamped to 0–60 (`0` = stay open) |
 | `notifications_position` | `top-right` | `top-right`, `top-left`, `bottom-right`, `bottom-left` |
@@ -215,11 +234,11 @@ back to the `xdg-open` fallback; invalid values are rejected without changing an
 The `keybinds` key overrides the key for the configurable actions. Format:
 `action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
 are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit`,
-`screenshot`, `screenshot-area`, `clipboard`, `keyboard-layout`, `overview`,
+`lock`, `screenshot`, `screenshot-area`, `clipboard`, `keyboard-layout`, `overview`,
 `snap-picker`, `focus-left`, `focus-right`, `focus-up`, `focus-down`,
 `swap-left`, `swap-right`, `swap-up` and `swap-down` (defaults `Return`, `d`,
-`q`, `t`, `f`, `Shift+r`, `Shift+e`, `Print`, `Shift+Print`, `v`, `space`, `o`, `p`,
-`Left`, `Right`, `Up`, `Down`, `Shift+Left`, `Shift+Right`, `Shift+Up`,
+`q`, `t`, `f`, `Shift+r`, `Shift+e`, `Shift+l`, `Print`, `Shift+Print`, `v`, `space`,
+`o`, `p`, `Left`, `Right`, `Up`, `Down`, `Shift+Left`, `Shift+Right`, `Shift+Up`,
 `Shift+Down`). `Print`/`Shift+Print` work globally without Super or Alt (only
 Ctrl+Print is passed through to the focused app), and shifted/no-level-1 keycodes fall
 back to the unshifted key symbol. The focus and swap actions only move tiles while the

@@ -2225,7 +2225,7 @@ void wm_focus_rise_fini(struct polaris_server *s) {
 }
 
 void wm_focus(struct polaris_server *s, struct polaris_toplevel *t) {
-	if (!s)
+	if (!s || session_lock_active(s))
 		return;
 	if (t && (!t->mapped || t->is_bar))
 		t = NULL;

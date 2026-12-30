@@ -199,6 +199,9 @@ char *ipc_state_json(struct polaris_server *s) {
 	strbuf_appendf(&sb, ",\"panel_open\":%s,\"panel_mode\":\"%s\",\"showdesktop\":%s,\"menu_open\":%s",
 		s->panel_open ? "true" : "false", s->panel_mode,
 		s->showdesktop ? "true" : "false", wm_menu_is_open(s) ? "true" : "false");
+	strbuf_appendf(&sb, ",\"lock_enabled\":%s,\"locked\":%s",
+		session_lock_enabled(s) ? "true" : "false",
+		session_lock_active(s) ? "true" : "false");
 	strbuf_append(&sb, ",\"pinned\":[");
 	for (int i = 0; i < s->pinned.count; i++) {
 		if (i)
@@ -380,6 +383,10 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 		snprintf(err, errcap, "missing path");
 		return false;
 	}
+	if (session_lock_active(s)) {
+		snprintf(err, errcap, "session is locked");
+		return false;
+	}
 	struct polaris_output *po = server_primary_output(s);
 	if (!po || !po->wlr_output || !po->scene_output) {
 		snprintf(err, errcap, "no output");
@@ -556,6 +563,24 @@ static bool parse_percent(const char *arg, int *out) {
 	return true;
 }
 
+static bool ipc_allowed_while_locked(const char *cmd, int argc) {
+	static const char *const ro[] = {
+		"version", "status", "blur-status", "frame-times", "mesh", "rect",
+		"windows", "confirm-status", "pinned", "notifications", "clipboard",
+		"clipboard-view", "subscribe", "notifications-dnd",
+	};
+	if (!cmd)
+		return false;
+	for (size_t i = 0; i < sizeof(ro) / sizeof(ro[0]); i++)
+		if (strcmp(cmd, ro[i]) == 0)
+			return true;
+	if (strcmp(cmd, "keyboard-layout") == 0 && argc == 1)
+		return true;
+	if (strcmp(cmd, "night-light") == 0 && argc == 1)
+		return true;
+	return false;
+}
+
 static void handle_command(struct ipc_client *c, char *line) {
 	struct polaris_server *s = c->server;
 	char *orig = xstrdup(line);
@@ -567,6 +592,11 @@ static void handle_command(struct ipc_client *c, char *line) {
 		return;
 	}
 	const char *cmd = argv[0];
+	if (session_lock_active(s) && !ipc_allowed_while_locked(cmd, argc)) {
+		client_err(c, "session is locked");
+		free(orig);
+		return;
+	}
 	if (strcmp(cmd, "version") == 0) {
 		client_reply(c, "polaris %s\n", POLARIS_VERSION);
 		client_ok(c);
@@ -611,6 +641,8 @@ static void handle_command(struct ipc_client *c, char *line) {
 				client_reply(c, "panel %s\n", s->panel_open ? "open" : "closed");
 			client_reply(c, "showdesktop %s\n", s->showdesktop ? "on" : "off");
 			client_reply(c, "menu %s\n", wm_menu_is_open(s) ? "open" : "closed");
+			client_reply(c, "lock %s\n", session_lock_active(s) ? "locked" :
+				(session_lock_enabled(s) ? "unlocked" : "disabled"));
 			{
 				char exline[128];
 				extras_status_line(s, exline, sizeof(exline));
@@ -1026,6 +1058,12 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_ok(c);
 		else
 			client_err(c, "cannot start polaris-wallpaper");
+	} else if (strcmp(cmd, "lock") == 0) {
+		if (session_lock_request(s))
+			client_ok(c);
+		else
+			client_err(c, session_lock_enabled(s) ? "cannot start locker"
+				: "screen lock is disabled");
 	} else if (strcmp(cmd, "reload") == 0) {
 		server_reload(s);
 		client_ok(c);

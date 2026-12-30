@@ -157,6 +157,17 @@ void server_cursor_update(struct polaris_server *s) {
 		return;
 	if (s->cursor_mode == CUR_NORMAL && s->client_cursor_active)
 		return; /* the focused client owns the cursor image */
+	if (session_lock_active(s)) {
+		const char *lname = "left_ptr";
+		if (s->client_cursor_active)
+			return;
+		if (strcmp(s->cursor_name, lname) != 0) {
+			snprintf(s->cursor_name, sizeof(s->cursor_name), "%s", lname);
+			wlr_cursor_set_surface(s->cursor, NULL, 0, 0);
+			wlr_cursor_set_xcursor(s->cursor, s->cursor_mgr, lname);
+		}
+		return;
+	}
 	const char *name = "left_ptr";
 	if (pin_drag_dragging(s)) {
 		name = "grabbing";
@@ -191,6 +202,11 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	if (!s || !s->cursor || !s->seat)
 		return;
 	server_activity(s);
+	if (session_lock_active(s)) {
+		lock_pointer_motion(s, s->cursor->x, s->cursor->y, time);
+		server_cursor_update(s);
+		return;
+	}
 	if (s->cursor_mode == CUR_MOVE && s->grabbed) {
 		struct polaris_toplevel *t = s->grabbed;
 		int nx = (int)lround(s->cursor->x - s->grab_x);
@@ -324,6 +340,13 @@ static void cursor_axis(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_axis_event *ev = data;
 	if (!ev || !s->seat)
 		return;
+	if (session_lock_active(s)) {
+		double ax = s->cursor ? s->cursor->x : 0;
+		double ay = s->cursor ? s->cursor->y : 0;
+		lock_pointer_axis(s, ax, ay, ev->time_msec, ev->orientation,
+			ev->delta, ev->delta_discrete, ev->source, ev->relative_direction);
+		return;
+	}
 	if (confirm_active(s))
 		return;
 	/* Scroll events are always forwarded to the focused client. Natural scroll
@@ -394,6 +417,11 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	server_activity(s);
 	double clx = s->cursor->x;
 	double cly = s->cursor->y;
+	if (session_lock_active(s)) {
+		lock_pointer_button(s, clx, cly, ev->time_msec, ev->button,
+			ev->state == WL_POINTER_BUTTON_STATE_PRESSED);
+		return;
+	}
 	if (pin_drag_active(s)) {
 		bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
 		if (ev->button == BTN_LEFT && !pressed) {
@@ -593,19 +621,19 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 
 enum bind_action {
 	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
-	BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_KEYBOARD_LAYOUT,
+	BA_LOCK, BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_KEYBOARD_LAYOUT,
 	BA_OVERVIEW, BA_SNAP_PICKER, BA_FOCUS_LEFT, BA_FOCUS_RIGHT, BA_FOCUS_UP,
 	BA_FOCUS_DOWN, BA_SWAP_LEFT, BA_SWAP_RIGHT, BA_SWAP_UP, BA_SWAP_DOWN, BA_COUNT
 };
 
 static const char *const bind_action_names[BA_COUNT] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
-	"screenshot", "screenshot-area", "clipboard", "keyboard-layout",
+	"lock", "screenshot", "screenshot-area", "clipboard", "keyboard-layout",
 	"overview", "snap-picker", "focus-left", "focus-right", "focus-up",
 	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "Print", "Shift+Print", "v", "space",
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "Shift+l", "Print", "Shift+Print", "v", "space",
 	"o", "p", "Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right",
 	"Shift+Up", "Shift+Down"
 };
@@ -754,6 +782,10 @@ static bool run_binding(struct polaris_server *s, int act) {
 		return true;
 	case BA_QUIT:
 		server_request_quit(s);
+		return true;
+	case BA_LOCK:
+		if (!session_lock_request(s))
+			LOG_WARN("lock: request failed");
 		return true;
 	case BA_SCREENSHOT: {
 		char err[128] = "";
@@ -969,6 +1001,11 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	/* Auto-repeat belongs to the focused client only: never re-trigger
 	 * compositor shortcuts, menus or overlays from a synthetic repeat. */
 	if (pk->repeat_injected) {
+		wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
+		return;
+	}
+
+	if (session_lock_active(s)) {
 		wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
 		return;
 	}

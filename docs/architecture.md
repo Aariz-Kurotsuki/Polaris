@@ -19,7 +19,9 @@
 `background`, `bottom`, `desktop` (transparent desktop icon layer), `windows`, `top` (bar),
 `fullscreen`, `overlay` (launcher, panel and the compositor context menu). Each is a
 `wlr_scene_tree` child of the scene root. The optional night light overlay rect is
-created after these trees, so it is the topmost node of the scene root.
+created after these trees; the `lock` tree is created after the night light, so while
+engaged it is the topmost branch (above night light, OSD, menus and screenshot
+feedback).
 
 ## Protocols
 
@@ -28,7 +30,11 @@ headers kept: `wlr-foreign-toplevel-management-unstable-v1.xml`,
 `wlr-screencopy-unstable-v1.xml` and `wlr-layer-shell-unstable-v1.xml` (plus
 `xdg-shell.xml` from wayland-protocols). The compositor advertises the wlroots
 globals for layer-shell (v4), foreign-toplevel-management, screencopy, xdg-output,
-xdg-decoration, data-device and primary selection. `xdg-decoration` answers an explicit
+xdg-decoration, data-device and primary selection. `ext-session-lock-v1` (from
+wayland-protocols staging) is advertised **only** when Polaris starts with
+`lock_enabled = on`; the manager global is never created mid-session (a reload or
+`set-config lock_enabled on` only logs that it takes effect after Polaris is restarted).
+`xdg-decoration` answers an explicit
 CLIENT_SIDE request with CLIENT_SIDE and sets `toplevel->csd`, which hides Polaris's
 title bar buffer (title offset 0) so CSD browsers/header-bar apps show a single header;
 SERVER_SIDE requests and clients with no decoration object keep the Polaris title bar.
@@ -257,7 +263,7 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `movetoworkspace <id> <1-9>`, `tiling [on|off]`, `focusdir left|right|up|down`,
 `swapdir left|right|up|down`, `switch [prev]`, `launcher [open|close|menu|toggle]`,
 `pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `drag-arm <desktop-id>`,
-`drag-cancel`, `reload`, `quit`,
+`drag-cancel`, `lock`, `reload`, `quit`,
 `screenshot [path]`, `screenshot-area [path]`,
 `confirm-display <timeout_ms> <key> <value> ...`, `confirm-keep`, `confirm-revert`,
 `confirm-status`, `set-config <key> <value>`, `subscribe`,
@@ -279,6 +285,14 @@ end
 
 `flags` is a comma list of `tiled`, `floating`, `minimized`, `maximized`, `fullscreen`,
 `active`. Titles have tabs and newlines replaced by spaces.
+
+While a session lock is active, the dispatcher allows only read-only queries (`status`,
+`--json status`, `version`, `windows`, `pinned`, `notifications`, `clipboard`,
+`keyboard-layout` without arguments, `night-light` without arguments, `mesh`,
+`blur-status`, `frame-times`, `subscribe`) and rejects everything else — including
+`lock`, `set-config`, `reload`, `focus`, workspace/window mutations and
+`screenshot`/`screenshot-area` — with `err session is locked`. JSON status adds
+`lock_enabled` and `locked`; text `status` adds `lock locked|unlocked|disabled`.
 
 ## Bar status
 
@@ -446,7 +460,8 @@ block the event loop.
   Reloading config re-arms or disarms the timer.
 - **Lid switch**: `WLR_INPUT_DEVICE_SWITCH` devices are tracked; `WLR_SWITCH_TYPE_LID` in
   the closed state runs `lid_action`: `ignore` (default) nothing, `suspend` runs
-  `systemctl --no-ask-password suspend`, `lock` logs that the lock screen is disabled.
+  `systemctl --no-ask-password suspend`, `lock` calls `session_lock_request()` (spawns
+  the locker when `lock_enabled = on`, otherwise logs that the lock screen is disabled).
 - **Power**: `power <logout|suspend|reboot|poweroff> --yes`. The trailing `--yes` is
   mandatory; `logout` quits the compositor, the others fork/exec
   `systemctl --no-ask-password <action>` without a shell or sudo.
@@ -492,6 +507,55 @@ IPC `night-light [on|off|auto|temp <1500-6500>]` writes the config key and calls
 slightly lifts blacks at warm temperatures and does not tint the hardware cursor;
 wlroots output colour transforms (which headless/pixman may lack) remain a candidate
 for the look pass.
+
+## Session lock (`lock.c`)
+
+`src/compositor/lock.c` implements opt-in `ext-session-lock-v1` support. `lock_init()`
+(called from `main.c` after the night light and `layer_lock` tree exist) creates the
+manager only when `lock_enabled` is on at startup, adds the `new_lock` listener and
+builds a disabled black `lock.bg` scene rect inside the topmost `layer_lock` tree;
+`lock_fini()` removes the manager. `server_reload()` never creates the manager: it logs
+once that `lock_enabled = %s takes effect after Polaris is restarted`.
+
+- **Engaging** — `server_lock_request()` spawns the locker (`gtklock -d`, falling back to
+  `swaylock` without `-d` when `gtklock` is not found on `PATH`; the executable is
+  pre-checked and checked after fork; failure returns `cannot start locker`). The real
+  lock starts when a client binds the manager and issues `lock`. `lock_engage()` closes
+  compositor menus/popups, cancels area selection, screenshot feedback and drag-pin,
+  clears consumed/Super state, hides `layer_bg`..`layer_overlay` and the night light
+  rect, raises and enables `layer_lock` (black backdrop), clears focus and resets the
+  cursor. Input dispatch checks `session_lock_active()` before anything else: pointer
+  motion/buttons/axis and keyboard keys go only to lock surfaces, never to bindings,
+  menus, OSD or the Super tap. Default cursor is `left_ptr` unless the lock client sets
+  a cursor; `wm_focus()` refuses to move focus while locked.
+- **Surfaces** — each lock surface from the protocol is attached to a per-output scene
+  subsurface tree positioned at the output box; configure is sent with
+  `wlr_output_effective_resolution()` and re-sent when geometry changes
+  (`server_update_bg()` → `lock_update_outputs()`); removed outputs detach their lock
+  surface. `lock.bg` covers the layout box behind the surfaces.
+- **Lifecycle** — a second lock attempt while one is active is rejected with
+  `finished`. `unlock` removes the surface/lock and restores the saved layer enabled
+  states, night light, focus and cursor; the `destroy` handler while locked is treated
+  as an abandoned lock: the compositor stays locked, lock surfaces are removed, the
+  backdrop turns dark red `(0.22, 0.03, 0.03)` and only a fresh locker (a new
+  `new_lock`/`lock` client) can take over and unlock. Disconnecting a rejected second
+  locker never affects the active one.
+- **IPC** — `lock` calls `server_lock_request()`; `ipc_allowed_while_locked()` gates the
+  dispatcher and `ipc_screenshot()`/`area_capture()` refuse while locked; status JSON
+  gains `lock_enabled`/`locked` and text status gains `lock ...`.
+- **Settings/ctl** — Settings → System has a `Lock screen` toggle (`lock_enabled`) and
+  Keybinds has a `Lock screen` row (action `lock`, default `Shift+L`); `S_MAX_BINDS` is
+  23; `polaris-ctl` lists `lock` in usage.
+- **Tests** — `scripts/locktest.c` (probe + minimal locker using the installed
+  `ext-session-lock-v1` XML: `get_lock_surface` per bound output after `locked`, solid
+  colour buffers, pointer event log, SIGUSR1 unlock) and `scripts/test-lock.sh`
+  (headless, isolated HOME/XDG, timeout): disabled manager absent/status/refusal/no
+  spawn; reload with `lock_enabled on` warns without enabling; enabled manager/status;
+  fake `gtklock -d` preference and `swaylock` fallback; lock surface coverage pixel;
+  second locker rejected with `finished`; read-only IPC allowed and mutations/`lock`/
+  screenshots rejected while locked; pointer routed to lock surface; unlock restores
+  desktop and IPC; locker SIGKILL stays locked with dark red backdrop (56,8,8) and IPC
+  still denied; replacement locker takes over and unlocks; missing locker error.
 
 ## Crash recovery and bad input
 
@@ -979,7 +1043,9 @@ Polaris should never surprise another desktop or leave anything running after it
   `POLARIS_SYSFS` for backlight, `POLARIS_TEST_POWER_BLOCK=1` and
   `POLARIS_VIRTUAL_INPUT=1` only on headless. `scripts/test-ui.sh` drives notifications,
   DND, dismiss/clear, Quick Settings probes and slider drags, recent apps and both start
-  menu styles headless with temp HOME/XDG, fake `wpctl` and fake sysfs; it builds the
+  menu styles headless with temp HOME/XDG, fake `wpctl` and fake sysfs, and
+  `scripts/test-lock.sh` exercises the opt-in session lock headless with fake lockers
+  and isolated runtime/HOME; it builds the
   virtual pointer helper (`scripts/vptr.c`) into its temp dir to click/drag real bar and
   panel hit regions, and never touches a live session, audio, brightness, network or power. `polaris --status`/`polaris-ctl --status`
   only read the cached JSON and never wake a service or compositor.
