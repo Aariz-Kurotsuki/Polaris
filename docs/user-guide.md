@@ -214,7 +214,13 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
 - **Workspace switcher**: nine dots (centered by default via the `workspaces` token in
   `bar_arrangement`); click a dot to switch workspace. Hide it with
   `workspace_switcher = off` (also in Settings → Extras).
-- **Notification pill** (`N  Title` in accent) when unread notifications exist.
+- **Notification bell**: always shown on the right side of the bar (before the tray); a
+  red dot marks unread notifications and the tooltip shows `Notifications (N)`. Left click
+  opens the notification panel.
+- **Quick Settings button**: a dedicated sliders glyph next to the bell, separate from the
+  status items; left click opens the Quick Settings panel. Saved `bar_arrangement` files
+  from older versions that lack the `quick` token get it appended to the right zone
+  automatically.
 - **Tray items** (volume, network, battery, clock) -> click opens Quick Settings; clock
   opens the calendar. Sources that are missing are hidden rather than showing fake data.
 - **Show-desktop strip** at the right edge: minimize/restore all windows.
@@ -227,25 +233,45 @@ minute, then waits and retries.
 
 ### Start menu and launcher (`polaris-launcher`)
 
-The start button (or a quick tap of `Super` under 250 ms) opens the **start menu**; holding `Super` does not open it on release, so it is safe to hold for shortcuts or Super+click:
+The start button (or a quick tap of `Super` under 250 ms) opens the **start menu**; holding `Super` does not open it on release, so it is safe to hold for shortcuts or Super+click.
 
-- Top search field; empty query shows a **Pinned** grid (up to 10 apps) and **All apps**
-  list; typing filters apps and hides the headings. Entries with `NoDisplay`, `Hidden`,
-  a non-`Application` `Type`, an unresolvable `TryExec`, or an `OnlyShowIn`/`NotShowIn`
-  that excludes `XDG_CURRENT_DESKTOP` are skipped (user dirs shadow system ids). A
-  built-in **Settings** entry is added when no `polaris-settings.desktop` is installed.
-  No matches shows
-  `No applications match`.
-- Click a tile/app or select it with the arrow keys and press `Return` to launch it.
-  `BackSpace` edits the query, `Esc` clears/closes, mouse wheel scrolls.
-- Bottom **Power** footer with Log out / Suspend / Reboot / Power off. A power action
-  needs two consecutive clicks: the first arms it (red outline and confirmation text),
-  any other click, key, selection move or 5 seconds cancels it; the second click asks the
-  compositor to run `power <action> --yes` and closes the menu on success. Log out exits
-  Polaris after confirmation; suspend/reboot/poweroff require `systemctl`.
+Two start menu styles are available, chosen by `start_menu_style = auto|nova|orbit`
+(default `nova`, the compact Menu 11 layout; also Settings → Extras → Start menu style):
+
+- **Nova** — the compact Menu 11-style two-column menu (640×440 logical px) inspired by
+  Plasma's "Menu 11 Enhanced" arrangement: search field and calculator strip at the top, a
+  **Pinned (N)** tile grid on the left (4 columns, up to 12 visible), **Recent** (up to 4
+  recently launched apps) and a scrollable **All apps** list on the right, and a footer
+  with a user chip (avatar initial + username; click opens Settings) plus Log out /
+  Suspend / Reboot / Power off buttons. It opens attached to the bar edge near the start
+  button (above the bar when the bar is at the bottom, below it at the top; left/right
+  aligned for side edges).
+- **Orbit** — the floating, centred launcher card (620×480 for the menu, 620×400 for the
+  compact apps launcher) with search, pinned tiles, all-apps list and power footer.
+- `auto` picks **Nova** when the bar is at the bottom and **Orbit** otherwise.
+
+Search, selection and launch work the same in both styles: an empty query shows the
+sections, typing filters apps and hides the headings, and clicking a tile/app or using
+the arrow keys + `Return` launches it. `BackSpace` edits the query, `Esc` clears/closes,
+mouse wheel scrolls. Entries with `NoDisplay`, `Hidden`, a non-`Application` `Type`, an
+unresolvable `TryExec`, or an `OnlyShowIn`/`NotShowIn` that excludes
+`XDG_CURRENT_DESKTOP` are skipped (user dirs shadow system ids). A built-in **Settings**
+entry is added when no `polaris-settings.desktop` is installed. No matches shows
+`No applications match`.
+
+The **Recent** list is fed by the compositor: each successful desktop launch is recorded
+(most recent first, de-duplicated, at most 12 ids) in
+`$XDG_STATE_HOME/polaris/recent-apps`, written atomically; the launcher shows the newest
+four still-installed entries.
+
+A power button needs two consecutive clicks: the first arms it (red outline and
+confirmation text), any other click, key, selection move or 5 seconds cancels it; the
+second click asks the compositor to run `power <action> --yes` and closes the menu on
+success. Log out exits Polaris after confirmation; suspend/reboot/poweroff require
+`systemctl`.
 
 `Super+D` (or `polaris-ctl launcher open|toggle`) opens the compact **apps launcher** with
-the same search and list, sized `620×400 * ui_scale` (menu is `620×480 * ui_scale`).
+the same search and list.
 
 With `launcher_calculator = on` (default), typing an arithmetic expression such as
 `12*(3+4)` into the search field shows a `= 84` result strip above the app results.
@@ -286,30 +312,42 @@ Overlays can also be driven over IPC:
 `polaris-ctl extras [status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close]`.
 `extras status` prints `extras closed` or `extras <mode> selected <n> hover <n>`.
 
-### Quick settings and calendar (`polaris-panel`)
+### Quick settings, notifications and calendar (`polaris-panel`)
 
-Opened from the taskbar tray/clock or the context menu:
+Opened from the taskbar Quick Settings button, tray items, clock, notification bell or the
+context menu:
 
 - **Quick settings** (`polaris-panel --mode quicksettings`): date/time, Volume/Network/
-  Battery tiles (refreshed every 5 seconds, showing unknown/unavailable cleanly), three
-  toggle cards — **Wi-Fi** (on/off, shows the connected SSID when on), **Bluetooth**
-  (on/off) and **Power mode** (cycles the available power profiles) — Show Desktop,
-  Calendar, Settings buttons, and Log out / Suspend / Reboot / Power off buttons. Power
-  buttons arm for 5 seconds and require a second click to confirm.
+  Battery tiles (refreshed every 5 seconds, showing unknown/unavailable cleanly), two real
+  **Volume** and **Brightness** sliders (click or drag the track; values come from IPC
+  status first, volume falls back to `wpctl`/`pactl`, brightness to sysfs) that send
+  throttled `volume set <pct>` / `brightness set <pct>` IPC while dragging, three toggle
+  cards — **Wi-Fi** (on/off, shows the connected SSID when on), **Bluetooth** (on/off) and
+  **Power mode** (cycles the available power profiles) — Show Desktop, Calendar, Settings
+  buttons, and Log out / Suspend / Reboot / Power off buttons. Power buttons arm for 5
+  seconds and require a second click to confirm.
+- **Notifications** (`--mode notifications`): cards grouped by app with a count header,
+  per-notification dismiss (×) and **Clear all** (both remove the stored history entry),
+  and a **Do not disturb** toggle; the list refreshes every 1.5 s while the panel is open.
 - **Calendar** (`--mode calendar`): month title, time, `< Today >` navigation, a
   Monday-first month grid, and footer buttons for Quick settings/Settings.
 
-The Wi-Fi, Bluetooth and Power mode cards use `nmcli` (NetworkManager),
-`bluetoothctl` (BlueZ) and `powerprofilesctl` (power-profiles-daemon) when installed
-and only run a changing command when you click a card. Their state is read once when the
-panel opens, right after each action and at most every 30 s while the panel stays open,
-with a short timeout and fixed English (`LC_ALL=C`) parsing so a slow or stuck tool
-never blocks the panel for long. Without these tools the card shows `Unavailable` and
-clicking it tells you what is missing; a failed toggle keeps the old state and reports
-the error in the footer. The Calendar panel does not run any of these tools.
+The panel window maps immediately, and external probes (`wpctl`, `nmcli`,
+`bluetoothctl`, `powerprofilesctl`) run on the first loop pass afterwards, so a slow tool
+never delays the panel appearing; clicks made while probes are still running are queued
+and applied when they finish. The Wi-Fi, Bluetooth and Power mode cards use `nmcli`
+(NetworkManager), `bluetoothctl` (BlueZ) and `powerprofilesctl` (power-profiles-daemon)
+when installed and only run a changing command when you click a card. Their state is read
+once when the panel opens, right after each action and at most every 30 s while a
+normal panel stays open, with a short timeout (1.5–3 s) and fixed English (`LC_ALL=C`)
+parsing so a slow or stuck tool never blocks the panel for long. Without these tools the
+card shows `Unavailable` and clicking it tells you what is missing; a failed toggle keeps
+the old state and reports the error in the footer. The Calendar and Notifications panels
+do not run these toggle probes; notifications and DND are polled every 1.5 s and status
+every 5 s.
 
 Outside click or `Esc` closes the panel and returns focus; `polaris-ctl panel
-[quicksettings|calendar|close]` works too.
+[quicksettings|notifications|calendar|close]` works too.
 
 ## Settings (`polaris-settings`)
 
@@ -486,8 +524,9 @@ emits `NotificationClosed`.
 - Click a card to dismiss just that popup; its history entry stays. `Esc`/outside clicks
   do not dismiss popups.
 - History keeps the last 8 notifications in memory (`state.json` records timestamps, app,
-  title, body, urgency); it is never written to disk. The bar shows the newest unread
-  title.
+  title, body, urgency); it is never written to disk. The bar always shows a bell icon
+  with a red dot while unread notifications exist (never a title); click it to open the
+  notifications panel.
 - **Appearance** (Advanced settings or config): `notifications_opacity` (30–100, default
   85) sets the card tint opacity, `notifications_width` (0–560 logical px, default 0 =
   auto: 336 card / 264 compact) fixes the card width, `notifications_radius` (0–32,
@@ -497,8 +536,15 @@ emits `NotificationClosed`.
   `polaris-ctl set-config notifications_dnd on`) suppresses popups but still stores
   history; turning it on closes currently open popups with reason 2.
 
+- **Notification panel**: the bell opens a panel listing up to 8 cards grouped by app
+  with a count header; each card has a dismiss button (×) and there is a **Clear all**
+  button and a **Do not disturb** toggle. Dismissing or clearing from the panel removes
+  the stored history entry (unlike clicking a popup card, which only hides the popup).
+  The panel keeps itself fresh while open (1.5 s polling).
+
 Over IPC: `polaris-ctl notify "Title" ["Body"]`, `polaris-ctl notify $'Title\tBody'`,
-`notifications [--json]`, `notifications-clear`.
+`notifications [--json]`, `notifications-clear`, `notifications-dismiss <id>`,
+`notifications-dnd` (replies `on`/`off`), and `panel notifications`.
 
 ### Clipboard history
 
@@ -693,9 +739,11 @@ uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
 - **Blur tuning** — `blur_passes` (1–6, default 2) and `blur_radius` (1–32, default 16)
   tune the SceneFX blur kernel for slower GPUs such as Intel HD 3000: fewer passes and a
   smaller radius cost less per frame. `blur_mode` chooses when the backdrop is re-blurred:
-  `hybrid` (default) uses the cached blur while a window is dragged/resized and switches
-  back to live blur when the pointer is released; `live` blurs the current scene every
-  frame; `cached` reuses a wallpaper-only blur for every frame. Fullscreen windows keep
+  `cached` (default) reuses a pre-blurred frosted background for every frame, so compositing
+  stays cheap and idle CPU near zero; `live` blurs the current scene every frame (optional,
+  needed when content behind the glass moves, e.g. playing video under transparent glass);
+  `hybrid` uses the cached blur while a window is dragged/resized and switches back to live
+  blur when the pointer is released. Fullscreen windows keep
   their blurred backdrop, and cached and hybrid modes only cache the background
   wallpaper rectangle, so windows stacked behind a blurred surface are not part of the
   cached backdrop. All three modes share the same blur
@@ -738,6 +786,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `tiling` | `on` | start with tiling enabled |
 | `tiling_layout` | `dwindle` | tiled layout: `dwindle` (Hyprland-style split halves), `master-stack`, `columns` or `grid` |
 | `tiling_master_size` | `55` | master column width in percent for `master-stack`, clamped to 25–75 |
+| `start_menu_style` | `nova` | start menu layout: `nova` (compact Menu 11 layout, default), `auto` (Nova when the bar is at the bottom, else Orbit) or `orbit` |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` maps to `system`) (see [Themes](#themes)) |
 | `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
 | `wallpaper` | empty | background image path, or `default` for the built-in image; empty = Mira active wallpaper, then built-in |
@@ -745,7 +794,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque tint, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80); shell/desktop surfaces stay opaque |
-| `blur_mode` | `hybrid` | `live`, `cached` (wallpaper-only blur reused) or `hybrid` (cached while dragging, live when still) |
+| `blur_mode` | `cached` | `cached` (pre-blurred frosted background reused; default), `live` (re-blur every frame, optional) or `hybrid` (cached while dragging, live when still) |
 | `blur_passes` | `2` | blur kernel passes, clamped to 1–6 (lower is faster; 2 with radius 16 matches the old 3/8 look at about half the cost) |
 | `blur_radius` | `16` | blur kernel radius, clamped to 1–32 (radius barely changes cost; lower is sharper) |
 | `frame_log` | `off` | log each 2 s frame-timing window and write `frame-times.txt` |

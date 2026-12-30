@@ -73,6 +73,64 @@ char *pinned_path(void) {
 	return p;
 }
 
+char *recent_path(void) {
+	char *dir = polaris_state_dir();
+	char *p = path_join(dir, "recent-apps");
+	free(dir);
+	return p;
+}
+
+bool recent_load(struct pinned_list *out) {
+	if (!out)
+		return false;
+	memset(out, 0, sizeof(*out));
+	char *path = recent_path();
+	size_t len = 0;
+	char *data = read_file(path, 64 * 1024, &len);
+	free(path);
+	if (!data)
+		return false;
+	char *p = data;
+	while (*p) {
+		char *nl = strchr(p, '\n');
+		if (nl)
+			*nl = 0;
+		char *line = trim_inplace(p);
+		if (*line && *line != '#' && out->count < 12)
+			pinned_add(out, line);
+		if (!nl)
+			break;
+		p = nl + 1;
+	}
+	free(data);
+	return true;
+}
+
+bool recent_touch(const char *id) {
+	if (!id || !*id)
+		return false;
+	struct pinned_list old;
+	recent_load(&old);
+	struct strbuf sb;
+	strbuf_init(&sb);
+	strbuf_append(&sb, id);
+	strbuf_append_ch(&sb, '\n');
+	int kept = 0;
+	for (int i = 0; i < old.count && kept < 11; i++) {
+		if (!old.ids[i] || strcmp(old.ids[i], id) == 0)
+			continue;
+		strbuf_append(&sb, old.ids[i]);
+		strbuf_append_ch(&sb, '\n');
+		kept++;
+	}
+	char *path = recent_path();
+	bool ok = write_file_atomic(path, sb.data ? sb.data : "", sb.len);
+	free(path);
+	strbuf_free(&sb);
+	pinned_list_free(&old);
+	return ok;
+}
+
 bool pinned_load(struct pinned_list *out) {
 	if (!out)
 		return false;

@@ -164,6 +164,7 @@ struct pconfig {
 	bool touchpad_gestures;      /* 3-finger swipe workspace/overview */
 	bool session_restore;        /* reopen windows on next login */
 	bool launcher_calculator;    /* inline arithmetic in the launcher */
+	char start_menu_style[16];   /* auto | nova (default) | orbit */
 };
 
 void pconfig_defaults(struct pconfig *c);

@@ -955,10 +955,11 @@ static void handle_command(struct ipc_client *c, char *line) {
 		const char *mode = argc > 1 ? argv[1] : "";
 		if (strcmp(mode, "close") == 0) {
 			server_close_panel(s);
-		} else if (strcmp(mode, "quicksettings") == 0 || strcmp(mode, "calendar") == 0) {
+		} else if (strcmp(mode, "quicksettings") == 0 || strcmp(mode, "calendar") == 0 ||
+				strcmp(mode, "notifications") == 0) {
 			server_toggle_panel(s, mode);
 		} else {
-			client_err(c, "usage: panel quicksettings|calendar|close");
+			client_err(c, "usage: panel quicksettings|calendar|notifications|close");
 			free(orig);
 			return;
 		}
@@ -1200,6 +1201,23 @@ static void handle_command(struct ipc_client *c, char *line) {
 		client_ok(c);
 	} else if (strcmp(cmd, "notifications-clear") == 0) {
 		services_notifications_clear(s);
+		client_ok(c);
+	} else if (strcmp(cmd, "notifications-dismiss") == 0) {
+		if (argc < 2 || !argv[1][0]) {
+			client_err(c, "usage: notifications-dismiss <id>");
+		} else {
+			char *end = NULL;
+			errno = 0;
+			unsigned long long id = strtoull(argv[1], &end, 10);
+			if (errno || !end || *end || id == 0)
+				client_err(c, "invalid notification id");
+			else {
+				services_notification_remove(s, (uint64_t)id, 2);
+				client_ok(c);
+			}
+		}
+	} else if (strcmp(cmd, "notifications-dnd") == 0) {
+		client_reply(c, "%s\n", s->config.notifications_dnd ? "on" : "off");
 		client_ok(c);
 	} else if (strcmp(cmd, "clipboard") == 0) {
 		bool json = (argc > 1 && strcmp(argv[1], "--json") == 0) || getenv("POLARIS_IPC_JSON");

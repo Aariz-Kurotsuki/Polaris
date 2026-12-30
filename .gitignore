@@ -4,6 +4,7 @@ build/
 *.so
 *.d
 *.png
+!artifacts/*.png
 *.ppm
 *.mp4
 *.webm

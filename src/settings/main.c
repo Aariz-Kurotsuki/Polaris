@@ -72,7 +72,8 @@ static const char *const enum_tiling_layout[] = { "dwindle", "master-stack", "co
 static const char *const enum_placement[] = { "smart", "center" };
 static const char *const enum_focus_stealing[] = { "off", "low", "high" };
 static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
-static const char *const enum_blur_mode[] = { "live", "cached", "hybrid" };
+static const char *const enum_blur_mode[] = { "cached", "live", "hybrid" };
+static const char *const enum_start_menu[] = { "auto", "nova", "orbit" };
 static const char *const enum_notif_pos[] = { "top-right", "top-left", "bottom-right", "bottom-left" };
 static const char *const enum_notif_style[] = { "card", "compact" };
 static const char *const enum_notif_urgency[] = { "all", "normal", "critical" };
@@ -256,6 +257,7 @@ static const struct srow rows_extras[] = {
 	{ "Touchpad gestures", "touchpad_gestures", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Restore session on login", "session_restore", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Calculator in launcher", "launcher_calculator", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Start menu style", "start_menu_style", K_ENUM, 0, 0, 1, enum_start_menu, 3 },
 };
 
 #define S_NROWS(a) ((int)(sizeof(a) / sizeof((a)[0])))

@@ -75,6 +75,7 @@ int main(void) {
 	/* Pointer/touchpad and personalization keys: defaults, clamping, formatting. */
 	struct pconfig pc;
 	pconfig_defaults(&pc);
+	CHECK_STR(pc.start_menu_style, "nova");
 	CHECK(pconfig_apply_kv(&pc, "pointer_speed", "0.35") == true);
 	CHECK(pc.pointer_speed > 0.349 && pc.pointer_speed < 0.351);
 	CHECK(pconfig_apply_kv(&pc, "pointer_speed", "9") == true);
@@ -121,7 +122,7 @@ int main(void) {
 	CHECK(pconfig_format_value(&pc, "touchpad_tap_drag", npbuf, sizeof(npbuf)) && strcmp(npbuf, "off") == 0);
 	/* Blur tunables/mode, frame log, focus rise delay and Start app icon. */
 	CHECK(pc.blur_passes == 2 && pc.blur_radius == 16);
-	CHECK_STR(pc.blur_mode, "hybrid");
+	CHECK_STR(pc.blur_mode, "cached");
 	CHECK(pc.frame_log == false);
 	CHECK(pc.focus_rise_delay_ms == 0);
 	CHECK_STR(pc.app_icon, "");
@@ -143,6 +144,12 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&pc, "app_icon", "bad\nicon") == false);
 	CHECK_STR(pc.app_icon, "~/.config/polaris/appearance/app-icon.svg");
 	CHECK(pconfig_format_value(&pc, "blur_mode", npbuf, sizeof(npbuf)) && strcmp(npbuf, "hybrid") == 0);
+	CHECK(pconfig_apply_kv(&pc, "start_menu_style", "Nova") == true);
+	CHECK_STR(pc.start_menu_style, "nova");
+	CHECK(pconfig_apply_kv(&pc, "start_menu_style", "bogus") == false);
+	CHECK_STR(pc.start_menu_style, "nova");
+	CHECK(pconfig_apply_kv(&pc, "start_menu_style", "auto") == true);
+	CHECK_STR(pc.start_menu_style, "auto");
 	CHECK(pconfig_format_value(&pc, "focus_rise_delay_ms", npbuf, sizeof(npbuf)) && strcmp(npbuf, "0") == 0);
 	CHECK(pconfig_format_value(&pc, "frame_log", npbuf, sizeof(npbuf)) && strcmp(npbuf, "on") == 0);
 	CHECK(pconfig_format_value(&pc, "app_icon", npbuf, sizeof(npbuf)) &&

@@ -96,6 +96,31 @@ int main(void) {
 	CHECK(empty.count == 0);
 	pinned_list_free(&empty);
 
+	/* Recent apps: most recent first, de-duplicated and capped at 12. */
+	struct pinned_list rec;
+	CHECK(recent_load(&rec) == false);
+	CHECK(rec.count == 0);
+	CHECK(recent_touch(NULL) == false);
+	CHECK(recent_touch("") == false);
+	CHECK(recent_touch("foot.desktop"));
+	CHECK(recent_touch("firefox.desktop"));
+	CHECK(recent_touch("foot.desktop"));
+	CHECK(recent_load(&rec));
+	CHECK(rec.count == 2);
+	CHECK_STR(rec.ids[0], "foot.desktop");
+	CHECK_STR(rec.ids[1], "firefox.desktop");
+	pinned_list_free(&rec);
+	for (int i = 0; i < 15; i++) {
+		char id[32];
+		snprintf(id, sizeof(id), "app%d.desktop", i);
+		CHECK(recent_touch(id));
+	}
+	CHECK(recent_load(&rec));
+	CHECK(rec.count == 12);
+	CHECK_STR(rec.ids[0], "app14.desktop");
+	CHECK_STR(rec.ids[11], "app3.desktop");
+	pinned_list_free(&rec);
+
 	CHECK(wallpaper_valid("/etc/hostname") == true || 1); /* optional path */
 	CHECK(wallpaper_valid("/nonexistent/polaris/wall.png") == false);
 
@@ -104,6 +129,8 @@ int main(void) {
 	snprintf(p, sizeof(p), "%s/appearance.json", root);
 	unlink(p);
 	snprintf(p, sizeof(p), "%s/pinned", root);
+	unlink(p);
+	snprintf(p, sizeof(p), "%s/polaris/recent-apps", root);
 	unlink(p);
 	unlink(defpath);
 	unlink(tpath);

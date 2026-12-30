@@ -792,6 +792,7 @@ struct polaris_notification *services_notification_find(struct polaris_server *s
 char *services_notifications_json(struct polaris_server *s);
 char *services_notifications_text(struct polaris_server *s);
 void services_notifications_clear(struct polaris_server *s);
+bool services_notification_remove(struct polaris_server *s, uint64_t id, uint32_t reason);
 char *services_clipboard_json(struct polaris_server *s);
 char *services_clipboard_text(struct polaris_server *s);
 void services_clipboard_clear(struct polaris_server *s);

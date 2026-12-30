@@ -70,6 +70,7 @@ enum {
 	HIT_APP,
 	HIT_CLOCK,
 	HIT_TRAY,
+	HIT_QUICK,
 	HIT_NOTIF,
 	HIT_MESH,
 	HIT_WORKSPACES,
@@ -90,6 +91,7 @@ enum bar_token {
 	TOK_SHOWDESK,
 	TOK_APPS,
 	TOK_TRAY,
+	TOK_QUICK,
 	TOK_NOTIF,
 	TOK_MESH,
 	TOK_WORKSPACES,
@@ -99,7 +101,7 @@ enum bar_token {
 };
 
 static const char *const bar_token_names[TOK_COUNT] = {
-	"start", "showdesk", "apps", "tray", "notifications", "mesh",
+	"start", "showdesk", "apps", "tray", "quick", "notifications", "mesh",
 	"workspaces", "clock", "spacer"
 };
 
@@ -1066,6 +1068,7 @@ static void arrangement_default(struct bar_arrangement *a) {
 	a->zone[0][a->n[0]++] = TOK_APPS;
 	a->zone[1][a->n[1]++] = TOK_WORKSPACES;
 	a->zone[2][a->n[2]++] = TOK_TRAY;
+	a->zone[2][a->n[2]++] = TOK_QUICK;
 	a->zone[2][a->n[2]++] = TOK_NOTIF;
 	a->zone[2][a->n[2]++] = TOK_MESH;
 	a->zone[2][a->n[2]++] = TOK_CLOCK;
@@ -1132,6 +1135,9 @@ static void arrangement_parse(const char *spec, struct bar_arrangement *a, bool 
 		for (int tok = 0; tok < TOK_COUNT; tok++)
 			if (tok != TOK_SPACER && !arrangement_has(a, tok))
 				arrangement_add(a, 2, tok);
+	} else if (!arrangement_has(a, TOK_QUICK)) {
+		/* Older saved arrangements predate the dedicated Quick Settings button. */
+		arrangement_add(a, 2, TOK_QUICK);
 	}
 }
 
@@ -1193,6 +1199,7 @@ static bool bar_token_visible(const struct bar_state *st, int tok) {
 	case TOK_SHOWDESK: return st->config.bar_show_showdesk;
 	case TOK_APPS: return st->config.bar_show_apps;
 	case TOK_TRAY: return tray_any_visible(st);
+	case TOK_QUICK: return true;
 	case TOK_NOTIF: return st->config.bar_show_notifications;
 	case TOK_MESH: return st->config.bar_show_mesh;
 	case TOK_WORKSPACES: return st->config.workspace_switcher;
@@ -1639,6 +1646,69 @@ static void draw_count_badge(struct bar_state *st, cairo_t *cr, const char *font
 		st->theme.bg, 1, false);
 }
 
+static void set_rgba_alpha(cairo_t *cr, uint32_t color, double alpha);
+
+/* Bell glyph used by the taskbar notification button; a small dot marks unread
+ * notifications (always shown, so the panel is one click away). */
+static void draw_bell_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy,
+		double size, uint32_t color, double alpha, bool unread, double sc) {
+	set_rgba_alpha(cr, color, alpha);
+	double rw = size * 0.92;
+	cairo_save(cr);
+	cairo_set_line_width(cr, fmax(1.1, size * 0.095));
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_move_to(cr, cx - rw * 0.55, cy + rw * 0.34);
+	cairo_line_to(cr, cx - rw * 0.42, cy + rw * 0.16);
+	cairo_line_to(cr, cx - rw * 0.42, cy - rw * 0.14);
+	cairo_arc(cr, cx, cy - rw * 0.14, rw * 0.42, BAR_PI, 0);
+	cairo_line_to(cr, cx + rw * 0.42, cy + rw * 0.34);
+	cairo_close_path(cr);
+	cairo_stroke(cr);
+	cairo_arc(cr, cx, cy + rw * 0.58, rw * 0.13, 0, 2.0 * BAR_PI);
+	cairo_fill(cr);
+	cairo_restore(cr);
+	if (unread) {
+		double r = fmax(size * 0.20, 2.2 * sc);
+		double ar, ag, ab, aa;
+		ptheme_rgba(st->theme.urgent, &ar, &ag, &ab, &aa);
+		if (aa < 0.5) {
+			ar = 0.92;
+			ag = 0.22;
+			ab = 0.22;
+			aa = 1.0;
+		}
+		cairo_set_source_rgba(cr, ar, ag, ab, 1.0);
+		cairo_arc(cr, cx + rw * 0.48, cy - rw * 0.46, r, 0, 2.0 * BAR_PI);
+		cairo_fill(cr);
+	}
+}
+
+/* Two horizontal sliders glyph for the Quick Settings taskbar button. */
+static void draw_quick_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy,
+		double size, uint32_t color, double alpha, double sc) {
+	set_rgba_alpha(cr, color, alpha);
+	double w = size * 0.92;
+	double lw = fmax(1.1, size * 0.10);
+	double k = fmax(1.4 * sc, size * 0.13);
+	cairo_save(cr);
+	cairo_set_line_width(cr, lw);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	for (int i = 0; i < 2; i++) {
+		double y = cy + (i == 0 ? -size * 0.24 : size * 0.24);
+		cairo_move_to(cr, cx - w * 0.5, y);
+		cairo_line_to(cr, cx + w * 0.5, y);
+		cairo_stroke(cr);
+		double kx = cx + (i == 0 ? -w * 0.16 : w * 0.20);
+		set_rgba_alpha(cr, st->theme.bg, 1.0);
+		cairo_arc(cr, kx, y, k, 0, 2.0 * BAR_PI);
+		cairo_fill(cr);
+		set_rgba_alpha(cr, color, alpha);
+		cairo_arc(cr, kx, y, k, 0, 2.0 * BAR_PI);
+		cairo_fill(cr);
+	}
+	cairo_restore(cr);
+}
+
 static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
 	struct bar_state *st = user;
 	double sc = ui_scale_of(st);
@@ -1774,27 +1844,51 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 		}
 	}
 
-	/* Notification counter / latest title (opens quick settings). */
-	if (st->notif_count > 0 && right_edge > width * 0.45) {
-		char label[192];
-		if (st->notif_title[0])
-			snprintf(label, sizeof(label), "%d  %s", st->notif_count, st->notif_title);
-		else
-			snprintf(label, sizeof(label), "%d", st->notif_count);
-		double maxw = 180.0 * sc;
-		char shortlbl[192];
-		pui_ellipsize(cr, font, sc, label, maxw - 18.0 * sc, shortlbl, sizeof(shortlbl));
-		double tw = pui_text_width(cr, font, sc, shortlbl) + 18.0 * sc;
-		double nx = right_edge - tw;
+	/* Quick Settings button (always shown, separate from the notification bell). */
+	if (right_edge > width * 0.45) {
+		double bw = fmax(bar_h - 10.0 * sc, 22.0 * sc);
+		if (bw > 36.0 * sc)
+			bw = 36.0 * sc;
+		double nx = right_edge - bw;
+		if (nx > width * 0.42) {
+			bool hov = st->hover_type == HIT_QUICK;
+			double nh = bar_h - 10.0 * sc;
+			if (hov) {
+				pui_rgba(cr, st->theme.bg_alt);
+				pui_rrect(cr, nx, cy - nh / 2.0, bw, nh, nh * 0.5);
+				cairo_fill(cr);
+			}
+			double gs = fmin(bw - 8.0 * sc, nh * 0.58);
+			if (gs < 8.0)
+				gs = 8.0;
+			draw_quick_glyph(st, cr, nx + bw / 2.0, cy, gs,
+				hov ? st->theme.fg : st->theme.fg_dim, 1.0, sc);
+			add_hit(st, nx, strip_top, bw, bar_h, HIT_QUICK, 0);
+			right_edge = nx - gap;
+		}
+	}
+
+	/* Notification bell (always shown; red dot marks unread notifications). */
+	if (right_edge > width * 0.45) {
+		double bw = fmax(bar_h - 10.0 * sc, 22.0 * sc);
+		if (bw > 36.0 * sc)
+			bw = 36.0 * sc;
+		double nx = right_edge - bw;
 		if (nx > width * 0.42) {
 			bool hov = st->hover_type == HIT_NOTIF;
 			double nh = bar_h - 10.0 * sc;
-			pui_rgba(cr, hov ? st->theme.accent : st->theme.selection);
-			pui_rrect(cr, nx, cy - nh / 2.0, tw, nh, nh / 2.0);
-			cairo_fill(cr);
-			pui_draw_text(cr, font, sc, shortlbl, nx + 9.0 * sc, strip_top, tw - 18.0 * sc, bar_h,
-				hov ? st->theme.bg : st->theme.fg, 2, false);
-			add_hit(st, nx, strip_top, tw, bar_h, HIT_NOTIF, 0);
+			if (hov) {
+				pui_rgba(cr, st->theme.bg_alt);
+				pui_rrect(cr, nx, cy - nh / 2.0, bw, nh, nh * 0.5);
+				cairo_fill(cr);
+			}
+			double gs = fmin(bw - 8.0 * sc, nh * 0.62);
+			if (gs < 8.0)
+				gs = 8.0;
+			draw_bell_glyph(st, cr, nx + bw / 2.0, cy, gs,
+				hov ? st->theme.accent : st->theme.fg_dim, 1.0,
+				st->notif_count > 0, sc);
+			add_hit(st, nx, strip_top, bw, bar_h, HIT_NOTIF, 0);
 			right_edge = nx - gap;
 		}
 	}
@@ -2013,7 +2107,12 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 				break;
 			case HIT_CLOCK: text = "Calendar"; break;
 			case HIT_TRAY: text = "Quick settings"; break;
-			case HIT_NOTIF: text = "Notifications"; break;
+			case HIT_QUICK: text = "Quick settings"; break;
+			case HIT_NOTIF:
+				snprintf(tbuf, sizeof(tbuf), st->notif_count > 0 ? "Notifications (%d)" : "Notifications",
+					st->notif_count);
+				text = tbuf;
+				break;
 			case HIT_MESH: text = mesh_tip_text(st, meshbuf, sizeof(meshbuf)); break;
 			case HIT_WORKSPACES:
 				snprintf(tbuf, sizeof(tbuf), "Workspace %d", h->index + 1);
@@ -2601,31 +2700,12 @@ static bool tray_idx_shown(struct bar_draw *d, int i) {
 static double bar_notif_measure(struct bar_draw *d, char *lbl, size_t lcap,
 		char *shortlbl, size_t scap) {
 	struct bar_state *st = d->st;
+	(void)st;
 	if (lbl && lcap)
 		lbl[0] = 0;
 	if (shortlbl && scap)
 		shortlbl[0] = 0;
-	if (st->notif_count <= 0)
-		return 0;
-	if (lbl && lcap) {
-		if (st->notif_title[0])
-			snprintf(lbl, lcap, "%d  %s", st->notif_count, st->notif_title);
-		else
-			snprintf(lbl, lcap, "%d", st->notif_count);
-	}
-	const char *src = (lbl && lcap) ? lbl : "";
-	double maxw = 170.0 * d->sc;
-	double twmax = maxw - 20.0 * d->sc;
-	if (twmax < 20.0)
-		twmax = 20.0;
-	char tmp[192];
-	pui_ellipsize(d->cr, d->font, d->sc, src, twmax, tmp, sizeof(tmp));
-	if (shortlbl && scap)
-		snprintf(shortlbl, scap, "%s", tmp);
-	double tw = bar_text_w(d, tmp) + 20.0 * d->sc;
-	if (tw < 24.0 * d->sc)
-		tw = 24.0 * d->sc;
-	return tw;
+	return fmax(d->btn_h, 22.0 * d->sc);
 }
 
 static double bar_app_item_w(struct bar_draw *d, struct bar_item *it) {
@@ -2672,10 +2752,10 @@ static double bar_token_measure(struct bar_draw *d, int tok) {
 			return 0;
 		return n * bar_tray_w(d) + (n - 1) * 2.0 * d->sc;
 	}
-	case TOK_NOTIF: {
-		char lbl[192], sh[192];
-		return bar_notif_measure(d, lbl, sizeof(lbl), sh, sizeof(sh));
-	}
+	case TOK_NOTIF:
+		return bar_notif_measure(d, NULL, 0, NULL, 0);
+	case TOK_QUICK:
+		return fmax(d->btn_h, 22.0 * d->sc);
 	case TOK_MESH:
 		return bar_tray_w(d);
 	case TOK_WORKSPACES:
@@ -3002,18 +3082,28 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		return any ? gx - x - 2.0 * sc : 0;
 	}
 	case TOK_NOTIF: {
-		char lbl[192], sh[192];
-		double tw = bar_notif_measure(d, lbl, sizeof(lbl), sh, sizeof(sh));
+		double tw = bar_notif_measure(d, NULL, 0, NULL, 0);
 		if (tw <= 0 || tw > avail)
 			return 0;
 		double na = hover_alpha(st, HIT_NOTIF, 0, d->now);
-		set_rgba_alpha(cr, mix_color(st->theme.selection, st->theme.accent, na), 1.0);
-		pui_rrect(cr, x, btn_y, tw, btn_h, pill_r);
-		cairo_fill(cr);
-		if (sh[0])
-			pui_draw_text(cr, d->font, sc, sh, x + 10.0 * sc, y, tw - 20.0 * sc, h,
-				mix_color(st->theme.fg, st->theme.bg, na), 1, false);
+		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, na, sc);
+		double gs = fmin(fmax(tw - 8.0 * sc, 8.0), btn_h * 0.62);
+		draw_bell_glyph(st, cr, x + tw / 2.0, cy, gs,
+			mix_color(st->theme.fg_dim, st->theme.accent, na), 1.0,
+			st->notif_count > 0, sc);
 		add_hit(st, x, y, tw, h, HIT_NOTIF, 0);
+		return tw;
+	}
+	case TOK_QUICK: {
+		double tw = fmax(btn_h, 22.0 * sc);
+		if (tw > avail)
+			return 0;
+		double qa = hover_alpha(st, HIT_QUICK, 0, d->now);
+		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, qa, sc);
+		double qs = fmin(fmax(tw - 8.0 * sc, 8.0), btn_h * 0.58);
+		draw_quick_glyph(st, cr, x + tw / 2.0, cy, qs,
+			mix_color(st->theme.fg_dim, st->theme.fg, qa), 1.0, sc);
+		add_hit(st, x, y, tw, h, HIT_QUICK, 0);
 		return tw;
 	}
 	case TOK_MESH: {
@@ -3230,6 +3320,7 @@ static const char *bar_token_label(int tok) {
 	case TOK_APPS: return "Apps";
 	case TOK_TRAY: return "Tray";
 	case TOK_NOTIF: return "Notify";
+	case TOK_QUICK: return "Quick";
 	case TOK_MESH: return "Mesh";
 	case TOK_WORKSPACES: return "Workspaces";
 	case TOK_CLOCK: return "Clock";
@@ -3336,7 +3427,7 @@ static void edit_reset(struct bar_state *st) {
 		{ "bar_position", "bottom" },
 		{ "bar_height", "45" },
 		{ "bar_arrangement",
-			"left:start,showdesk,apps;center:;right:tray,notifications,mesh,clock" },
+			"left:start,showdesk,apps;center:;right:tray,quick,notifications,mesh,clock" },
 		{ "bar_floating", "on" },
 		{ "bar_show_start", "on" },
 		{ "bar_show_showdesk", "on" },
@@ -3855,9 +3946,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					if (tray_idx_shown(d, k))
 						cnt++;
 				th = cnt > 0 ? cnt * (bw + 3.0 * sc) - 3.0 * sc : 0;
-			} else if (tok == TOK_NOTIF)
-				th = st->notif_count > 0 ? bw : 0;
-			else
+			} else
 				th = bw;
 			if (th <= 0)
 				continue;
@@ -4101,8 +4190,6 @@ static void draw_modern_vertical(struct bar_draw *d) {
 				}
 				continue;
 			}
-			if (tok == TOK_NOTIF && st->notif_count <= 0)
-				continue;
 			if (y + th > d->content_b + 0.5)
 				break;
 			int hit_type = HIT_NONE;
@@ -4111,6 +4198,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 			case TOK_START: hit_type = HIT_START; break;
 			case TOK_SHOWDESK: hit_type = HIT_SHOWDESK; break;
 			case TOK_NOTIF: hit_type = HIT_NOTIF; break;
+			case TOK_QUICK: hit_type = HIT_QUICK; break;
 			case TOK_MESH: hit_type = HIT_MESH; break;
 			case TOK_CLOCK: hit_type = HIT_CLOCK; break;
 			default: break;
@@ -4157,13 +4245,18 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					cairo_fill(cr);
 				}
 			} else if (tok == TOK_NOTIF) {
-				char lbl[16];
-				snprintf(lbl, sizeof(lbl), "%d", st->notif_count);
-				set_rgba_alpha(cr, mix_color(st->theme.selection, st->theme.accent, ha), 1.0);
-				cairo_arc(cr, bx + bw / 2.0, y + bw / 2.0, bw * 0.42, 0, 2.0 * BAR_PI);
-				cairo_fill(cr);
-				pui_draw_text(cr, d->font, sc, lbl, bx, y, bw, bw,
-					st->theme.fg, 1, false);
+				double gs = fmin(bw - 8.0 * sc, bw * 0.62);
+				if (gs < 6.0)
+					gs = 6.0;
+				draw_bell_glyph(st, cr, bx + bw / 2.0, y + bw / 2.0, gs,
+					mix_color(st->theme.fg_dim, st->theme.accent, ha), 1.0,
+					st->notif_count > 0, sc);
+			} else if (tok == TOK_QUICK) {
+				double gs = fmin(bw - 8.0 * sc, bw * 0.62);
+				if (gs < 6.0)
+					gs = 6.0;
+				draw_quick_glyph(st, cr, bx + bw / 2.0, y + bw / 2.0, gs,
+					mix_color(st->theme.fg_dim, st->theme.fg, ha), 1.0, sc);
 			} else if (tok == TOK_CLOCK) {
 				/* Compact clock glyph: ring with hands. */
 				double cx2 = bx + bw / 2.0, cy2 = y + bw / 2.0;
@@ -4314,7 +4407,12 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 				else
 					text = "Quick settings";
 				break;
-			case HIT_NOTIF: text = "Notifications"; break;
+			case HIT_QUICK: text = "Quick settings"; break;
+			case HIT_NOTIF:
+				snprintf(tbuf, sizeof(tbuf), st->notif_count > 0 ? "Notifications (%d)" : "Notifications",
+					st->notif_count);
+				text = tbuf;
+				break;
 			case HIT_MESH: text = mesh_tip_text(st, meshbuf, sizeof(meshbuf)); break;
 			case HIT_WORKSPACES:
 				snprintf(tbuf, sizeof(tbuf), "Workspace %d", h->index + 1);
@@ -4609,6 +4707,7 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 		switch (h->type) {
 		case HIT_CLOCK: bar_ipc_cmd("menu-clock"); break;
 		case HIT_TRAY:
+		case HIT_QUICK:
 		case HIT_NOTIF:
 		case HIT_MESH: bar_ipc_cmd("menu-tray"); break;
 		default: bar_ipc_cmd("menu-taskbar"); break;
@@ -4621,7 +4720,8 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 	case HIT_START: bar_ipc_cmd("launcher menu"); break;
 	case HIT_CLOCK: bar_ipc_cmd("panel calendar"); break;
 	case HIT_TRAY:
-	case HIT_NOTIF: bar_ipc_cmd("panel quicksettings"); break;
+	case HIT_QUICK: bar_ipc_cmd("panel quicksettings"); break;
+	case HIT_NOTIF: bar_ipc_cmd("panel notifications"); break;
 	case HIT_MESH: bar_ipc_cmd("menu-tray"); break;
 	case HIT_SHOWDESK: bar_ipc_cmd("showdesktop"); break;
 	case HIT_WORKSPACES:

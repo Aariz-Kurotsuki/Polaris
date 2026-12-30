@@ -127,6 +127,26 @@ void services_notifications_clear(struct polaris_server *s) {
 	server_notify_changed(s);
 }
 
+bool services_notification_remove(struct polaris_server *s, uint64_t id, uint32_t reason) {
+	if (!s || id == 0)
+		return false;
+	for (int i = 0; i < s->notification_count; i++) {
+		if (s->notifications[i].id != id)
+			continue;
+		struct polaris_notification old = s->notifications[i];
+		if (i + 1 < s->notification_count)
+			memmove(&s->notifications[i], &s->notifications[i + 1],
+				sizeof(s->notifications[0]) * (size_t)(s->notification_count - i - 1));
+		s->notification_count--;
+		memset(&s->notifications[s->notification_count], 0, sizeof(s->notifications[0]));
+		notifications_emit_closed(s, old.id, reason);
+		notifications_ui_sync(s);
+		server_notify_changed(s);
+		return true;
+	}
+	return false;
+}
+
 static void append_notif_entry(struct strbuf *sb, const struct polaris_notification *n) {
 	strbuf_appendf(sb, "{\"id\":%llu,\"timestamp\":%lld,\"title\":",
 		(unsigned long long)n->id, n->timestamp);

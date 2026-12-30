@@ -466,6 +466,7 @@ static void spawn_desktop_child(struct polaris_server *s, const char *desktop_id
 		/* Settings is built in; launch it even when no desktop entry is
 		 * installed yet (source checkout, custom prefix, minimal distro). */
 		if (desktop_id_is_settings(desktop_id)) {
+			recent_touch(desktop_id);
 			if (s->settings_path && s->settings_path[0]) {
 				char *argv[] = { s->settings_path, NULL };
 				execvp(argv[0], argv);
@@ -476,6 +477,7 @@ static void spawn_desktop_child(struct polaris_server *s, const char *desktop_id
 		}
 		_exit(127);
 	}
+	recent_touch(e->id && e->id[0] ? e->id : desktop_id);
 	char **argv = NULL;
 	int argc = 0;
 	if (desktop_build_argv(e, &argv, &argc) && argc > 0) {
@@ -1053,7 +1055,8 @@ void server_close_panel(struct polaris_server *s) {
 void server_toggle_panel(struct polaris_server *s, const char *mode) {
 	if (!s || !mode)
 		return;
-	if (strcmp(mode, "quicksettings") != 0 && strcmp(mode, "calendar") != 0)
+	if (strcmp(mode, "quicksettings") != 0 && strcmp(mode, "calendar") != 0 &&
+			strcmp(mode, "notifications") != 0)
 		return;
 	/* Same panel again toggles it closed; a different one replaces it. */
 	if (s->panel_open && strcmp(s->panel_mode, mode) == 0) {

@@ -20,6 +20,13 @@ bool pinned_remove(struct pinned_list *l, const char *id);
 char *pinned_join_csv(const struct pinned_list *l);
 char *pinned_path(void);
 
+/* Recently launched desktop ids (most recent first), stored in
+ * $XDG_STATE_HOME/polaris/recent-apps. recent_touch moves the id to the front
+ * and keeps at most 12 entries. */
+char *recent_path(void);
+bool recent_load(struct pinned_list *out);
+bool recent_touch(const char *id);
+
 /* Wallpaper/background path (validated to exist and be a regular file). */
 bool wallpaper_valid(const char *path);
 

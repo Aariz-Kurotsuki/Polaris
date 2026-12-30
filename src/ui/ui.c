@@ -1066,7 +1066,7 @@ bool pui_run_capture(char *const argv[], char *out, size_t cap, int timeout_ms) 
 	int pipefd[2];
 	if (pipe(pipefd) < 0)
 		return false;
-	pid_t parent = getppid();
+	pid_t parent = getpid();
 	pid_t pid = fork();
 	if (pid < 0) {
 		close(pipefd[0]);

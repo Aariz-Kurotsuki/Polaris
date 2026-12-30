@@ -11,12 +11,14 @@
 #include <errno.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
@@ -37,6 +39,22 @@ enum {
 	PB_WIFI,
 	PB_BT,
 	PB_POWERPROF,
+	PB_SLIDER_VOL,
+	PB_SLIDER_BRIGHT,
+	PB_NOTIF_DISMISS,
+	PB_NOTIF_CLEAR,
+	PB_NOTIF_DND,
+};
+
+#define P_MAX_NOTIF 8
+
+struct panel_notif {
+	uint64_t id;
+	long long timestamp;
+	char app[64];
+	char title[160];
+	char body[256];
+	int urgency;
 };
 
 struct panel_btn {
@@ -62,6 +80,7 @@ struct panel_state {
 	struct pui_glass glass;
 	struct pui_icon_cache *icons;
 	bool calendar;
+	bool notifications;
 	int pref_w, pref_h;
 
 	/* Wall clock. */
@@ -76,6 +95,8 @@ struct panel_state {
 	/* Lightweight status snapshot refreshed every few seconds. */
 	int vol_pct;
 	bool vol_muted;
+	int bright_pct;
+	bool bright_known;
 	int bat_pct;
 	bool bat_ok;
 	char bat_state[24];
@@ -98,6 +119,20 @@ struct panel_state {
 	char pp_list[3][24];
 	int pp_count;
 	int64_t next_toggle_at;
+
+	/* Notification panel state (refreshed via IPC while open). */
+	struct panel_notif notifs[P_MAX_NOTIF];
+	int nnotif;
+	bool notif_known;
+	bool dnd;
+	int64_t next_notif_at;
+
+	/* Slider drag state and throttled IPC dispatch. */
+	int drag_slider; /* -1 none, 0 volume, 1 brightness */
+	double slider_x[2], slider_w[2];
+	int pending_slider; /* -1 none, 0 volume, 1 brightness */
+	int pending_pct;
+	int64_t next_slider_at;
 
 	/* Buttons of the last painted frame. */
 	struct panel_btn btns[P_MAX_BTNS];
@@ -137,6 +172,85 @@ static bool panel_ipc(const char *line) {
 	close(fd);
 	return ok;
 }
+
+/* Bounded request/reply helper: sends one IPC line, waits briefly, collects any
+ * reply lines up to the terminating "ok"/"err" into out (newline separated). */
+static bool panel_query(const char *line, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return false;
+	out[0] = 0;
+	if (!line || !*line)
+		return false;
+	int fd = ipc_connect();
+	if (fd < 0)
+		return false;
+	if (!ipc_send_line(fd, "%s", line)) {
+		close(fd);
+		return false;
+	}
+	/* Collect complete reply lines up to the "ok"/"err" terminator, polling
+	 * with a hard deadline before every read so a malformed or stalled reply
+	 * can never block the panel (its window is created after this returns). */
+	char buf[16384];
+	size_t len = 0;
+	size_t used = 0;
+	bool ok = false, done = false;
+	int64_t deadline = now_ms() + 400;
+	while (!done) {
+		size_t start = 0;
+		for (size_t i = 0; i < len; i++) {
+			if (buf[i] != '\n')
+				continue;
+			buf[i] = 0;
+			const char *ln = buf + start;
+			if (strcmp(ln, "ok") == 0) {
+				ok = true;
+				done = true;
+			} else if (strcmp(ln, "err") == 0 || strncmp(ln, "err ", 4) == 0) {
+				done = true;
+			} else {
+				size_t l = strlen(ln);
+				if (used + l + 2 < cap) {
+					memcpy(out + used, ln, l);
+					used += l;
+					out[used++] = '\n';
+					out[used] = 0;
+				}
+			}
+			start = i + 1;
+			if (done)
+				break;
+		}
+		if (done)
+			break;
+		if (start > 0) {
+			memmove(buf, buf + start, len - start);
+			len -= start;
+		}
+		if (len >= sizeof(buf) - 1)
+			len = 0;
+		int64_t left = deadline - now_ms();
+		if (left < 0)
+			left = 0;
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+		int pr = poll(&pfd, 1, (int)left);
+		if (pr < 0 && errno == EINTR)
+			continue;
+		if (pr <= 0)
+			break;
+		ssize_t n = read(fd, buf + len, sizeof(buf) - 1 - len);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		len += (size_t)n;
+		buf[len] = 0;
+	}
+	close(fd);
+	return ok || used > 0;
+}
+
+/* ------------------------------------------------------------------ notifications */
 
 static void set_msg(struct panel_state *st, int kind, const char *fmt, ...)
 		__attribute__((format(printf, 3, 4)));
@@ -299,9 +413,207 @@ static void refresh_network(struct panel_state *st) {
 	closedir(dir);
 }
 
+static void refresh_brightness(struct panel_state *st) {
+	st->bright_pct = -1;
+	st->bright_known = false;
+	char dirpath[1024];
+	snprintf(dirpath, sizeof(dirpath), "%s/class/backlight", sysfs_root());
+	DIR *dir = opendir(dirpath);
+	if (!dir)
+		return;
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char path[1408], cur[32], maxs[32];
+		snprintf(path, sizeof(path), "%s/%s/brightness", dirpath, de->d_name);
+		if (!read_trim(path, cur, sizeof(cur)))
+			continue;
+		snprintf(path, sizeof(path), "%s/%s/max_brightness", dirpath, de->d_name);
+		if (!read_trim(path, maxs, sizeof(maxs)))
+			continue;
+		int c = atoi(cur), m = atoi(maxs);
+		if (m <= 0)
+			continue;
+		int pct = (int)lround(100.0 * (double)c / (double)m);
+		if (pct < 0)
+			pct = 0;
+		if (pct > 100)
+			pct = 100;
+		st->bright_pct = pct;
+		st->bright_known = true;
+		break;
+	}
+	closedir(dir);
+}
+
+/* Reads volume/brightness from the compositor status reply when available so the
+ * panel reflects the authoritative OSD state even without wpctl/pactl. */
+static void parse_status_snapshot(struct panel_state *st, bool *have_vol, bool *have_bright) {
+	char buf[16384];
+	if (!panel_query("status", buf, sizeof(buf)))
+		return;
+	char *save = NULL;
+	for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+		int pct = -1;
+		if (strncmp(line, "volume ", 7) == 0 &&
+				sscanf(line + 7, "%d%%", &pct) == 1) {
+			if (pct < 0)
+				pct = 0;
+			if (pct > 150)
+				pct = 150;
+			st->vol_pct = pct;
+			st->vol_muted = strstr(line, "muted") != NULL;
+			*have_vol = true;
+		} else if (strncmp(line, "brightness ", 11) == 0 &&
+				sscanf(line + 11, "%d%%", &pct) == 1) {
+			if (pct < 0)
+				pct = 0;
+			if (pct > 100)
+				pct = 100;
+			st->bright_pct = pct;
+			st->bright_known = true;
+			*have_bright = true;
+		}
+	}
+}
+
+static const char *json_skip_ws(const char *p) {
+	while (p && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
+		p++;
+	return p;
+}
+
+/* Decodes a JSON string starting at the opening quote into out (control chars
+ * become spaces for single-line cards). Returns the position after the closing
+ * quote, or NULL on malformed input. */
+static const char *json_string(const char *p, char *out, size_t cap) {
+	if (!p || *p != '"')
+		return NULL;
+	p++;
+	size_t j = 0;
+	while (*p && *p != '"') {
+		unsigned char c = (unsigned char)*p++;
+		if (c == '\\') {
+			char e = *p++;
+			if (!e)
+				return NULL;
+			if (e == 'n' || e == 't' || e == 'r' || e == 'b' || e == 'f')
+				c = ' ';
+			else if (e == 'u') {
+				for (int k = 0; k < 4 && *p; k++)
+					p++;
+				c = '?';
+			} else
+				c = (unsigned char)e;
+		}
+		if (c < 0x20)
+			c = ' ';
+		if (out && j + 1 < cap)
+			out[j++] = (char)c;
+	}
+	if (out && cap)
+		out[j] = 0;
+	if (*p != '"')
+		return NULL;
+	return p + 1;
+}
+
+static void parse_notifications(struct panel_state *st, const char *json) {
+	st->nnotif = 0;
+	const char *p = strchr(json, '[');
+	if (!p)
+		return;
+	p++;
+	while (*p && st->nnotif < P_MAX_NOTIF) {
+		p = json_skip_ws(p);
+		if (*p == ']' || !*p)
+			break;
+		if (*p == ',') {
+			p++;
+			continue;
+		}
+		if (*p != '{')
+			break;
+		p++;
+		struct panel_notif n;
+		memset(&n, 0, sizeof(n));
+		snprintf(n.app, sizeof(n.app), "Other");
+		while (*p) {
+			p = json_skip_ws(p);
+			if (*p == '}') {
+				p++;
+				break;
+			}
+			if (*p == ',') {
+				p++;
+				continue;
+			}
+			char key[32];
+			const char *q = json_string(p, key, sizeof(key));
+			if (!q)
+				return;
+			p = json_skip_ws(q);
+			if (*p == ':')
+				p++;
+			p = json_skip_ws(p);
+			if (*p == '"') {
+				char val[256];
+				const char *r = json_string(p, val, sizeof(val));
+				if (!r)
+					return;
+				p = r;
+				if (strcmp(key, "app") == 0 && val[0])
+					snprintf(n.app, sizeof(n.app), "%.*s", (int)sizeof(n.app) - 1, val);
+				else if (strcmp(key, "title") == 0)
+					snprintf(n.title, sizeof(n.title), "%.*s", (int)sizeof(n.title) - 1, val);
+				else if (strcmp(key, "body") == 0)
+					snprintf(n.body, sizeof(n.body), "%.*s", (int)sizeof(n.body) - 1, val);
+			} else {
+				char *end = NULL;
+				unsigned long long v = strtoull(p, &end, 10);
+				if (end == p) {
+					while (*p && *p != ',' && *p != '}')
+						p++;
+				} else {
+					p = end;
+					if (strcmp(key, "id") == 0)
+						n.id = (uint64_t)v;
+					else if (strcmp(key, "timestamp") == 0)
+						n.timestamp = (long long)v;
+					else if (strcmp(key, "urgency") == 0)
+						n.urgency = (int)v;
+				}
+			}
+		}
+		if (st->nnotif < P_MAX_NOTIF)
+			st->notifs[st->nnotif++] = n;
+	}
+}
+
+static void refresh_notifications(struct panel_state *st) {
+	char buf[16384];
+	st->nnotif = 0;
+	st->notif_known = panel_query("notifications --json", buf, sizeof(buf));
+	if (st->notif_known)
+		parse_notifications(st, buf);
+	char dnd[32];
+	if (panel_query("notifications-dnd", dnd, sizeof(dnd)))
+		st->dnd = strncmp(dnd, "on", 2) == 0;
+}
+
 static void refresh_status(struct panel_state *st) {
 	refresh_time(st);
-	refresh_volume(st);
+	bool have_vol = false, have_bright = false;
+	st->vol_pct = -1;
+	st->vol_muted = false;
+	st->bright_pct = -1;
+	st->bright_known = false;
+	parse_status_snapshot(st, &have_vol, &have_bright);
+	if (!have_vol)
+		refresh_volume(st);
+	if (!have_bright)
+		refresh_brightness(st);
 	refresh_battery(st);
 	refresh_network(st);
 }
@@ -465,6 +777,51 @@ static const char *power_profile_label(const char *id) {
 	if (strcmp(id, "performance") == 0)
 		return "Performance";
 	return id;
+}
+
+/* ------------------------------------------------------------------ sliders */
+
+static void slider_send(struct panel_state *st, int which, int pct) {
+	(void)st;
+	char line[64];
+	snprintf(line, sizeof(line), "%s set %d", which == 0 ? "volume" : "brightness", pct);
+	panel_ipc(line);
+}
+
+static void slider_apply_at(struct panel_state *st, int which, double px) {
+	if (which < 0 || which > 1 || st->slider_w[which] <= 1.0)
+		return;
+	double rel = (px - st->slider_x[which]) / st->slider_w[which];
+	if (rel < 0.0)
+		rel = 0.0;
+	if (rel > 1.0)
+		rel = 1.0;
+	int pct = (int)lround(rel * 100.0);
+	if (which == 0) {
+		st->vol_pct = pct;
+		st->vol_muted = false;
+	} else {
+		st->bright_pct = pct;
+		st->bright_known = true;
+	}
+	st->pending_slider = which;
+	st->pending_pct = pct;
+	int64_t now = now_ms();
+	if (now >= st->next_slider_at) {
+		slider_send(st, which, pct);
+		st->pending_slider = -1;
+		st->next_slider_at = now + 50;
+	}
+	if (st->app)
+		pui_app_request_redraw(st->app);
+}
+
+static void slider_flush(struct panel_state *st, int64_t now) {
+	if (st->pending_slider < 0 || now < st->next_slider_at)
+		return;
+	slider_send(st, st->pending_slider, st->pending_pct);
+	st->pending_slider = -1;
+	st->next_slider_at = now + 50;
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -678,6 +1035,53 @@ static void draw_footer(struct panel_state *st, cairo_t *cr, const char *font, d
 		st->theme.fg_dim, 0, true);
 }
 
+static void draw_slider(struct panel_state *st, cairo_t *cr, const char *font, double sc,
+		double x, double y, double w, double h, int which, const char *label,
+		int pct, bool known) {
+	double label_w = 62.0 * sc;
+	double value_w = 42.0 * sc;
+	double track_x = x + label_w;
+	double track_w = w - label_w - value_w;
+	if (track_w < 20.0)
+		track_w = 20.0;
+	st->slider_x[which] = track_x;
+	st->slider_w[which] = track_w;
+	pui_draw_text(cr, font, sc * 0.88, label, x, y, label_w, h,
+		st->theme.fg_dim, 0, true);
+	char vbuf[16];
+	if (!known)
+		snprintf(vbuf, sizeof(vbuf), "--");
+	else
+		snprintf(vbuf, sizeof(vbuf), "%d%%", pct < 0 ? 0 : pct);
+	pui_draw_text(cr, font, sc * 0.88, vbuf, x + w - value_w, y, value_w, h,
+		known ? st->theme.fg : st->theme.fg_dim, 2, false);
+	double cy = y + h / 2.0;
+	double th = fmax(4.0 * sc, 4.0);
+	pui_rgba(cr, st->theme.bg_alt);
+	pui_rrect(cr, track_x, cy - th / 2.0, track_w, th, th / 2.0);
+	cairo_fill(cr);
+	double frac = known ? (double)(pct < 0 ? 0 : (pct > 100 ? 100 : pct)) / 100.0 : 0.0;
+	if (frac > 0.0) {
+		pui_rgba(cr, st->theme.accent);
+		pui_rrect(cr, track_x, cy - th / 2.0, fmax(track_w * frac, th), th, th / 2.0);
+		cairo_fill(cr);
+	}
+	double kx = track_x + track_w * frac;
+	double kr = fmax(6.0 * sc, 5.0);
+	pui_rgba(cr, st->theme.bg);
+	cairo_arc(cr, kx, cy, kr + 1.5 * sc, 0, 2.0 * PANEL_PI);
+	cairo_fill(cr);
+	pui_rgba(cr, known ? st->theme.accent : st->theme.border);
+	cairo_arc(cr, kx, cy, kr, 0, 2.0 * PANEL_PI);
+	cairo_fill(cr);
+	int idx = st->nbtns;
+	add_button(st, which == 0 ? PB_SLIDER_VOL : PB_SLIDER_BRIGHT, which,
+		track_x, y, track_w, h);
+	if (st->hover == idx || st->drag_slider == which) {
+		(void)idx;
+	}
+}
+
 static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, int height,
 		double sc, const char *font) {
 	double pad = 18.0 * sc;
@@ -771,8 +1175,16 @@ static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, i
 			tog[i].active, tog[i].known, tog[i].icon, pp_idx);
 	}
 
+	/* Real volume and brightness sliders (drag or click on the track). */
+	double sy = oy + oh + 10.0 * sc;
+	double sh = 28.0 * sc;
+	draw_slider(st, cr, font, sc, pad, sy, inner, sh, 0, "Volume",
+		st->vol_pct >= 0 ? st->vol_pct : 0, st->vol_pct >= 0);
+	draw_slider(st, cr, font, sc, pad, sy + sh + 2.0 * sc, inner, sh, 1, "Brightness",
+		st->bright_known ? st->bright_pct : 0, st->bright_known);
+
 	/* Quick action buttons. */
-	double qy = oy + oh + 12.0 * sc;
+	double qy = sy + 2.0 * sh + 14.0 * sc;
 	double qh = 42.0 * sc;
 	double qgap = 8.0 * sc;
 	double qw = (inner - 2.0 * qgap) / 3.0;
@@ -812,6 +1224,173 @@ static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, i
 	/* Footer. */
 	double fy = height - pad - 26.0 * sc;
 	draw_footer(st, cr, font, sc, pad, fy, inner, 26.0 * sc, confirm_label);
+}
+
+static void draw_x_glyph(cairo_t *cr, double cx, double cy, double s, uint32_t color, double sc) {
+	double r, g, b, a;
+	ptheme_rgba(color, &r, &g, &b, &a);
+	cairo_set_source_rgba(cr, r, g, b, a);
+	cairo_set_line_width(cr, fmax(1.2 * sc, 1.1));
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_move_to(cr, cx - s, cy - s);
+	cairo_line_to(cr, cx + s, cy + s);
+	cairo_move_to(cr, cx + s, cy - s);
+	cairo_line_to(cr, cx - s, cy + s);
+	cairo_stroke(cr);
+}
+
+static void draw_notifications(struct panel_state *st, cairo_t *cr, int width, int height,
+		double sc, const char *font) {
+	double pad = 18.0 * sc;
+	double inner = width - 2.0 * pad;
+
+	/* Header. */
+	pui_draw_text(cr, font, sc * 1.35, "Notifications", pad, pad, inner - 60.0 * sc, 28.0 * sc,
+		st->theme.fg, 0, true);
+	pui_draw_text(cr, font, sc * 0.85, "Esc", width - pad - 60.0 * sc, pad, 60.0 * sc, 28.0 * sc,
+		st->theme.fg_dim, 2, false);
+
+	/* Do Not Disturb toggle. */
+	double hy = pad + 34.0 * sc;
+	double dh = 30.0 * sc;
+	double dw = 178.0 * sc;
+	int didx = st->nbtns;
+	add_button(st, PB_NOTIF_DND, 0, pad, hy, dw, dh);
+	bool dhov = st->hover == didx;
+	if (st->dnd)
+		fill_tinted(cr, st->theme.selection, dhov ? 1.0 : 0.85);
+	else
+		pui_rgba(cr, dhov ? st->theme.selection : st->theme.bg_alt);
+	pui_rrect(cr, pad, hy, dw, dh, 8.0 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, st->dnd ? st->theme.accent : st->theme.border);
+	cairo_set_line_width(cr, (st->dnd ? 1.5 : 1.0) * sc);
+	pui_rrect(cr, pad + 0.5 * sc, hy + 0.5 * sc, dw - sc, dh - sc, 8.0 * sc);
+	cairo_stroke(cr);
+	char dnd_label[64];
+	snprintf(dnd_label, sizeof(dnd_label), "Do Not Disturb: %s", st->dnd ? "On" : "Off");
+	pui_draw_text(cr, font, sc * 0.85, dnd_label, pad + 8.0 * sc, hy, dw - 16.0 * sc, dh,
+		st->dnd ? st->theme.accent : st->theme.fg, 1, true);
+	char cbuf[48];
+	if (st->nnotif > 0)
+		snprintf(cbuf, sizeof(cbuf), "%d unread", st->nnotif);
+	else
+		snprintf(cbuf, sizeof(cbuf), "All caught up");
+	pui_draw_text(cr, font, sc * 0.85, cbuf, pad + dw + 10.0 * sc, hy,
+		inner - dw - 10.0 * sc, dh, st->theme.fg_dim, 2, false);
+
+	/* List area and footer. */
+	double list_y = hy + dh + 10.0 * sc;
+	double footer_h = 40.0 * sc;
+	double footer_y = height - pad - footer_h;
+	double list_bottom = footer_y - 8.0 * sc;
+	if (st->nnotif <= 0) {
+		double mid = (list_y + list_bottom) / 2.0;
+		pui_draw_text(cr, font, sc * 1.1, "No notifications", pad, mid - 22.0 * sc,
+			inner, 26.0 * sc, st->theme.fg, 1, true);
+		pui_draw_text(cr, font, sc * 0.85, "You are all caught up", pad, mid + 4.0 * sc,
+			inner, 22.0 * sc, st->theme.fg_dim, 1, true);
+	} else {
+		/* Order entries grouped by app while keeping arrival order within a group. */
+		int order[P_MAX_NOTIF];
+		int no = 0;
+		bool seen[P_MAX_NOTIF] = { 0 };
+		for (int i = 0; i < st->nnotif; i++) {
+			if (seen[i])
+				continue;
+			seen[i] = true;
+			order[no++] = i;
+			for (int j = i + 1; j < st->nnotif; j++) {
+				if (!seen[j] && strcasecmp(st->notifs[j].app, st->notifs[i].app) == 0) {
+					seen[j] = true;
+					order[no++] = j;
+				}
+			}
+		}
+		double y = list_y;
+		double card_h = 48.0 * sc;
+		double card_gap = 5.0 * sc;
+		int drawn = 0;
+		for (int k = 0; k < no; k++) {
+			int kk = order[k];
+			bool new_group = (k == 0) ||
+				strcasecmp(st->notifs[kk].app, st->notifs[order[k - 1]].app) != 0;
+			double head_h = new_group ? 20.0 * sc : 0.0;
+			double need = head_h + card_h + card_gap;
+			if (y + need > list_bottom) {
+				if (new_group && y + head_h > list_bottom)
+					break;
+				break;
+			}
+			if (new_group) {
+				int gcount = 0;
+				for (int m = k; m < no; m++) {
+					if (strcasecmp(st->notifs[order[m]].app, st->notifs[kk].app) != 0)
+						break;
+					gcount++;
+				}
+				char head[128];
+				snprintf(head, sizeof(head), "%s  \xe2\x80\xa2  %d",
+					st->notifs[kk].app[0] ? st->notifs[kk].app : "Other", gcount);
+				pui_draw_text(cr, font, sc * 0.8, head, pad + 2.0 * sc, y,
+					inner - 4.0 * sc, head_h, st->theme.fg_dim, 0, true);
+				y += head_h;
+			}
+			/* Card. */
+			pui_rgba(cr, st->theme.bg_alt);
+			pui_rrect(cr, pad, y, inner, card_h, 9.0 * sc);
+			cairo_fill(cr);
+			if (st->notifs[kk].urgency >= 2) {
+				pui_rgba(cr, st->theme.urgent);
+				pui_rrect(cr, pad, y + 8.0 * sc, 3.0 * sc, card_h - 16.0 * sc, 1.5 * sc);
+				cairo_fill(cr);
+			}
+			double dbw = 26.0 * sc, dbh = 26.0 * sc;
+			double dbx = pad + inner - dbw - 7.0 * sc;
+			double dby = y + (card_h - dbh) / 2.0;
+			double txt_x = pad + 11.0 * sc;
+			double txt_w = dbx - txt_x - 6.0 * sc;
+			const char *title = st->notifs[kk].title[0] ? st->notifs[kk].title : "(notification)";
+			if (st->notifs[kk].body[0]) {
+				pui_draw_text(cr, font, sc * 0.94, title, txt_x, y + 5.0 * sc,
+					txt_w, 20.0 * sc, st->theme.fg, 0, true);
+				pui_draw_text(cr, font, sc * 0.8, st->notifs[kk].body, txt_x, y + 24.0 * sc,
+					txt_w, 19.0 * sc, st->theme.fg_dim, 0, true);
+			} else {
+				pui_draw_text(cr, font, sc * 0.94, title, txt_x, y + (card_h - 22.0 * sc) / 2.0,
+					txt_w, 22.0 * sc, st->theme.fg, 0, true);
+			}
+			int xidx = st->nbtns;
+			add_button(st, PB_NOTIF_DISMISS, kk, dbx, dby, dbw, dbh);
+			bool xhov = st->hover == xidx;
+			if (xhov) {
+				pui_rgba(cr, st->theme.selection);
+				pui_rrect(cr, dbx, dby, dbw, dbh, 6.0 * sc);
+				cairo_fill(cr);
+			}
+			draw_x_glyph(cr, dbx + dbw / 2.0, dby + dbh / 2.0, 5.5 * sc,
+				xhov ? st->theme.urgent : st->theme.fg_dim, sc);
+			y += card_h + card_gap;
+			drawn++;
+		}
+		if (drawn < no) {
+			char more[48];
+			snprintf(more, sizeof(more), "\xe2\x80\xa6 and %d more", no - drawn);
+			pui_draw_text(cr, font, sc * 0.8, more, pad, list_bottom - 16.0 * sc,
+				inner, 16.0 * sc, st->theme.fg_dim, 2, false);
+		}
+	}
+
+	/* Clear all. */
+	int cidx = st->nbtns;
+	add_button(st, PB_NOTIF_CLEAR, 0, pad, footer_y, inner, footer_h);
+	draw_button(cr, st, font, sc, cidx, pad, footer_y, inner, footer_h, "Clear all",
+		st->nnotif <= 0);
+	if (st->msg[0]) {
+		pui_draw_text(cr, font, sc * 0.8, st->msg, pad, footer_y - 20.0 * sc,
+			inner, 18.0 * sc, st->msg_kind == 1 ? st->theme.urgent : st->theme.accent,
+			2, true);
+	}
 }
 
 static int days_in_month(int year, int month) {
@@ -944,6 +1523,8 @@ static void draw_panel(struct pui_app *app, cairo_t *cr, int width, int height, 
 	draw_card(st, cr, width, height, sc);
 	if (st->calendar)
 		draw_calendar(st, cr, width, height, sc, font);
+	else if (st->notifications)
+		draw_notifications(st, cr, width, height, sc, font);
 	else
 		draw_quicksettings(st, cr, width, height, sc, font);
 	if (st->hover >= st->nbtns)
@@ -1123,6 +1704,47 @@ static void activate_button(struct panel_state *st, int idx) {
 		clear_confirm(st);
 		cycle_powerprof(st);
 		break;
+	case PB_NOTIF_DISMISS: {
+		clear_confirm(st);
+		if (b.arg < 0 || b.arg >= st->nnotif)
+			break;
+		uint64_t id = st->notifs[b.arg].id;
+		char line[64];
+		snprintf(line, sizeof(line), "notifications-dismiss %llu",
+			(unsigned long long)id);
+		bool ok = panel_ipc(line);
+		refresh_notifications(st);
+		if (!ok)
+			set_msg(st, 1, "Could not dismiss notification");
+		else
+			st->msg[0] = 0;
+		pui_app_request_redraw(st->app);
+		break;
+	}
+	case PB_NOTIF_CLEAR:
+		clear_confirm(st);
+		if (panel_ipc("notifications-clear")) {
+			set_msg(st, 0, "Notifications cleared");
+		} else {
+			set_msg(st, 1, "No compositor reachable");
+		}
+		refresh_notifications(st);
+		pui_app_request_redraw(st->app);
+		break;
+	case PB_NOTIF_DND: {
+		clear_confirm(st);
+		const char *v = st->dnd ? "off" : "on";
+		char line[64];
+		snprintf(line, sizeof(line), "set-config notifications_dnd %s", v);
+		bool ok = panel_ipc(line);
+		if (ok)
+			pconfig_apply_kv(&st->config, "notifications_dnd", v);
+		refresh_notifications(st);
+		set_msg(st, ok ? 0 : 1, ok ? (st->dnd ? "Do Not Disturb on" : "Do Not Disturb off")
+			: "No compositor reachable");
+		pui_app_request_redraw(st->app);
+		break;
+	}
 	case PB_PREV:
 		clear_confirm(st);
 		shift_month(st, -1);
@@ -1151,6 +1773,10 @@ static void activate_button(struct panel_state *st, int idx) {
 static void panel_pointer_motion(struct pui_app *app, double px, double py, void *user) {
 	(void)app;
 	struct panel_state *st = user;
+	if (st->drag_slider >= 0) {
+		slider_apply_at(st, st->drag_slider, px);
+		return;
+	}
 	int idx = button_at(st, px, py);
 	if (idx != st->hover) {
 		st->hover = idx;
@@ -1170,11 +1796,24 @@ static void panel_pointer_button(struct pui_app *app, double px, double py,
 		uint32_t button, bool pressed, void *user) {
 	(void)app;
 	struct panel_state *st = user;
+	if (button == BTN_LEFT && !pressed) {
+		if (st->drag_slider >= 0) {
+			slider_apply_at(st, st->drag_slider, px);
+			st->drag_slider = -1;
+		}
+		return;
+	}
 	if (!pressed || button != BTN_LEFT)
 		return;
 	int idx = button_at(st, px, py);
 	if (idx < 0)
 		return;
+	if (st->btns[idx].kind == PB_SLIDER_VOL || st->btns[idx].kind == PB_SLIDER_BRIGHT) {
+		clear_confirm(st);
+		st->drag_slider = st->btns[idx].kind == PB_SLIDER_VOL ? 0 : 1;
+		slider_apply_at(st, st->drag_slider, px);
+		return;
+	}
 	activate_button(st, idx);
 }
 
@@ -1230,7 +1869,7 @@ int main(int argc, char **argv) {
 		} else if (strcmp(argv[i], "--mode") == 0 && i + 1 < argc) {
 			mode = argv[++i];
 		} else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-			printf("Usage: polaris-panel [--mode quicksettings|calendar] [--version]\n");
+			printf("Usage: polaris-panel [--mode quicksettings|calendar|notifications] [--version]\n");
 			return 0;
 		}
 	}
@@ -1239,7 +1878,10 @@ int main(int argc, char **argv) {
 	if (!st)
 		return 1;
 	st->hover = -1;
+	st->drag_slider = -1;
+	st->pending_slider = -1;
 	st->calendar = strcmp(mode, "calendar") == 0;
+	st->notifications = strcmp(mode, "notifications") == 0;
 	char *dir = polaris_config_dir();
 	char *path = dir ? path_join(dir, "config") : NULL;
 	pconfig_defaults(&st->config);
@@ -1254,20 +1896,46 @@ int main(int argc, char **argv) {
 	localtime_r(&tnow, &tmv);
 	st->view_year = tmv.tm_year + 1900;
 	st->view_month = tmv.tm_mon;
-	refresh_status(st);
-	st->next_status_at = now_ms() + 5000;
-	if (!st->calendar) {
-		refresh_toggles(st);
-		st->next_toggle_at = now_ms() + 30000;
-	} else {
-		st->next_toggle_at = INT64_MAX;
-	}
+	refresh_time(st);
+	/* External probes (wpctl, nmcli, bluetoothctl) run on the first loop pass,
+	 * after the window has mapped, so they never delay the panel appearing. */
+	st->next_status_at = 0;
+	st->next_toggle_at = (!st->calendar && !st->notifications) ? 0 : INT64_MAX;
+	if (st->notifications)
+		refresh_notifications(st);
+	st->next_notif_at = st->notifications ? now_ms() + 1500 : INT64_MAX;
 
 	double sc = ui_scale_of(st);
 	st->pref_w = (int)lround(380.0 * sc);
-	st->pref_h = (int)lround((st->calendar ? 430.0 : 420.0) * sc);
-	st->app = pui_app_create("polaris-panel",
-		st->calendar ? "Polaris Calendar" : "Polaris Quick Settings",
+	double logical_h = 490.0;
+	if (st->calendar) {
+		logical_h = 430.0;
+	} else if (st->notifications) {
+		if (st->nnotif == 0) {
+			logical_h = 300.0;
+		} else {
+			int uniq = 0;
+			bool seen[P_MAX_NOTIF] = { 0 };
+			for (int i = 0; i < st->nnotif; i++) {
+				if (seen[i])
+					continue;
+				seen[i] = true;
+				uniq++;
+				for (int j = i + 1; j < st->nnotif; j++)
+					if (!seen[j] && strcasecmp(st->notifs[j].app, st->notifs[i].app) == 0)
+						seen[j] = true;
+			}
+			logical_h = 168.0 + st->nnotif * 53.0 + uniq * 20.0;
+			if (logical_h < 300.0)
+				logical_h = 300.0;
+			if (logical_h > 640.0)
+				logical_h = 640.0;
+		}
+	}
+	st->pref_h = (int)lround(logical_h * sc);
+	const char *wtitle = st->calendar ? "Polaris Calendar" :
+		(st->notifications ? "Polaris Notifications" : "Polaris Quick Settings");
+	st->app = pui_app_create("polaris-panel", wtitle,
 		st->pref_w, st->pref_h, &panel_callbacks, st);
 	if (!st->app) {
 		LOG_ERR("polaris-panel: cannot create Wayland window");
@@ -1275,6 +1943,14 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	pui_app_request_redraw(st->app);
+	/* Pump the Wayland connection until the compositor has configured and
+	 * mapped us; only then do the slower status/toggle probes. */
+	for (int i = 0; i < 20 && !pui_app_configured(st->app); i++) {
+		if (pui_app_iterate(st->app, 5) < 0)
+			break;
+	}
+	if (!pui_app_should_quit(st->app))
+		pui_app_iterate(st->app, 1);
 	signal(SIGPIPE, SIG_IGN);
 	while (!pui_app_should_quit(st->app)) {
 		int64_t now = now_ms();
@@ -1296,11 +1972,17 @@ int main(int argc, char **argv) {
 			st->next_status_at = now + 5000;
 			redraw = true;
 		}
-		if (!st->calendar && now >= st->next_toggle_at) {
+		if (!st->calendar && !st->notifications && now >= st->next_toggle_at) {
 			refresh_toggles(st);
 			st->next_toggle_at = now + 30000;
 			redraw = true;
 		}
+		if (st->notifications && now >= st->next_notif_at) {
+			refresh_notifications(st);
+			st->next_notif_at = now + 1500;
+			redraw = true;
+		}
+		slider_flush(st, now);
 		now = now_ms();
 		int64_t timeout = 1000 - (now % 1000);
 		int64_t status_in = st->next_status_at - now;
@@ -1309,6 +1991,14 @@ int main(int argc, char **argv) {
 		int64_t toggle_in = st->next_toggle_at - now;
 		if (toggle_in < timeout)
 			timeout = toggle_in;
+		int64_t notif_in = st->next_notif_at - now;
+		if (notif_in < timeout)
+			timeout = notif_in;
+		if (st->pending_slider >= 0) {
+			int64_t sin = st->next_slider_at - now;
+			if (sin < timeout)
+				timeout = sin;
+		}
 		if (timeout < 0)
 			timeout = 0;
 		if (timeout > 1000)

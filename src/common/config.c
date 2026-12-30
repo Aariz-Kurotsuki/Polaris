@@ -113,7 +113,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->window_transparency = 0;
 	c->blur_passes = 2;
 	c->blur_radius = 16;
-	copy_str(c->blur_mode, sizeof(c->blur_mode), "hybrid");
+	copy_str(c->blur_mode, sizeof(c->blur_mode), "cached");
 	c->frame_log = false;
 	c->animations = true;
 	copy_str(c->night_light, sizeof(c->night_light), "off");
@@ -153,6 +153,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->touchpad_gestures = true;
 	c->session_restore = true;
 	c->launcher_calculator = true;
+	copy_str(c->start_menu_style, sizeof(c->start_menu_style), "nova");
 }
 
 bool pconfig_parse_time(const char *spec, int *minutes_out) {
@@ -790,6 +791,17 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->session_restore = parse_bool(value, c->session_restore);
 	} else if (strcmp(key, "launcher_calculator") == 0) {
 		c->launcher_calculator = parse_bool(value, c->launcher_calculator);
+	} else if (strcmp(key, "start_menu_style") == 0) {
+		if (one_of(value, "auto", NULL, NULL))
+			copy_str(c->start_menu_style, sizeof(c->start_menu_style), "auto");
+		else if (one_of(value, "nova", NULL, NULL))
+			copy_str(c->start_menu_style, sizeof(c->start_menu_style), "nova");
+		else if (one_of(value, "orbit", NULL, NULL))
+			copy_str(c->start_menu_style, sizeof(c->start_menu_style), "orbit");
+		else {
+			LOG_WARN("config: invalid start_menu_style '%s' (auto|nova|orbit)", value);
+			return false;
+		}
 	} else if (strcmp(key, "window_rules") == 0) {
 		if (*value && !single_line_command(value, c->window_rules, sizeof(c->window_rules))) {
 			LOG_WARN("config: invalid window_rules (single line under %zu chars)",
@@ -956,6 +968,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "touchpad_gestures") == 0) copy_str(out, cap, c->touchpad_gestures ? "on" : "off");
 	else if (strcmp(key, "session_restore") == 0) copy_str(out, cap, c->session_restore ? "on" : "off");
 	else if (strcmp(key, "launcher_calculator") == 0) copy_str(out, cap, c->launcher_calculator ? "on" : "off");
+	else if (strcmp(key, "start_menu_style") == 0) copy_str(out, cap, c->start_menu_style);
 	else if (strcmp(key, "window_rules") == 0) copy_str(out, cap, c->window_rules);
 	else return false;
 	return true;

@@ -54,9 +54,10 @@ clients using reserved app_ids:
 - `polaris-desktop`: app_id `polaris-desktop`, transparent ARGB surface sized to the work
   area and reparented to the `desktop` layer below all windows; borderless, never focused at
   startup, excluded from tiling, Alt+Tab, the window list and show-desktop.
-- `polaris-panel`: borderless card opened from the bar clock (calendar) or tray
-  (quick settings), placed at the bottom/top right of the work area on layer overlay,
-  excluded from tiling, Alt+Tab and the window list.
+- `polaris-panel`: borderless card opened from the bar bell (notifications), the
+  dedicated Quick Settings button/tray/clock or the context menu, placed at the
+  bottom/top right of the work area on layer overlay, excluded from tiling, Alt+Tab and
+  the window list. It maps immediately; external probes run on the first loop pass.
 - `polaris-launcher`: centred overlay, sized by the compositor in proportion to the output,
   focused while open; `Esc` closes it.
 - `polaris-clip`: ordinary floating window (`420x480` before `ui_scale`, centred) opened by
@@ -136,20 +137,33 @@ focus and screenshot functionality for its own clients.
 - Geometry is owned by the compositor: `round(620 * ui_scale) x round(400 * ui_scale)`
   for `--apps` and `round(620 * ui_scale) x round(480 * ui_scale)` for `--menu`, with
   `ui_scale` clamped to 0.75..2.0, clamped to the primary output minus 20 px, minimum
-  200x120 and centred on the primary output. It follows output and `ui_scale` changes,
-  including while open; on configure the client reloads config/theme so its padding and
-  fonts scale with the window. The compositor records the launcher mode
-  (`launcher_menu`) when it starts the client.
+  200x120 and centred on the primary output. The **Nova** start-menu style
+  (`start_menu_style = auto|nova|orbit`, default `nova`; `auto` = Nova when the bar is
+  at the bottom, else Orbit) is `round(640 * ui_scale) x round(440 * ui_scale)` and anchored near the
+  bar edge by `bar_position` (above the bar at the bottom, below at the top, aligned to
+  the left/right output edge) inside the work area instead of centred. `start_menu_is_nova()`
+  in `wm.c` and `start_menu_nova()` in the launcher implement the same rule. Launcher
+  geometry follows output, bar and `ui_scale` changes, including while open; on configure
+  the client reloads config/theme so its padding and fonts scale with the window. The
+  compositor records the launcher mode (`launcher_menu`) when it starts the client.
 - Loads the same config/theme and scans XDG `.desktop` entries. Rows show a letter badge,
   the application name and a dim desktop id; Up/Down/PageUp/PageDown/Home/End move the
   selection, the wheel scrolls, Enter or a left click on a row launches it, BackSpace
   edits the query and Esc closes the window. A scrollbar appears when there are more
   results than fit; the footer shows `selected / total`, or an error.
-- Start menu (`--menu`) layout: search field at the top, a "Pinned" section with a 5-column
-  tile grid (up to 10 pins, each drawing a letter badge + name; hover highlights, click
-  launches), an "All apps" header and the scrollable application list, a status strip
-  (hints/counter, or a red confirmation prompt), and a bottom Power footer with four
-  buttons: Log out, Suspend, Reboot, Power off. Typing filters the list and hides the
+- Start menu (`--menu`) layout: **Orbit** has a search field at the top, a "Pinned"
+  section with a 5-column tile grid (up to 10 pins, each drawing a letter badge + name;
+  hover highlights, click launches), an "All apps" header and the scrollable application
+  list, a status strip (hints/counter, or a red confirmation prompt), and a bottom Power
+  footer with four buttons: Log out, Suspend, Reboot, Power off. **Nova** adds a
+  calculator strip, a left "Pinned (N)" grid (4 columns, up to 12 visible), a right
+  column with "Recent" (up to 4 ids loaded from `recent_load()` and filtered to
+  installed entries) above the scrollable "All apps" list, and a footer with a user chip
+  (avatar initial + `$USER`/`getpwuid`, launches Settings) beside the same four power
+  buttons and status strip. The compositor records every successful desktop launch in
+  `recent_touch()` from the spawned child before exec into
+  `$XDG_STATE_HOME/polaris/recent-apps` (most recent first, de-duplicated, max 12,
+  atomic write); `tests/test_state.c` covers load/touch/order/cap. Typing filters the list and hides the
   Pinned/All apps sections. A power button arms on the first click (red outline +
   `Click "<action>" again to confirm`), any other click, key, wheel or a 5 s timeout
   cancels the arm, and a second consecutive click sends `power <action> --yes` over IPC
@@ -220,7 +234,7 @@ err <message>
 ```
 
 Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cmd...>`,
-`panel [quicksettings|calendar|close]`, `showdesktop [on|off|toggle]`,
+`panel [quicksettings|notifications|calendar|close]`, `showdesktop [on|off|toggle]`,
 `open-path <path>` (default-app routing, see Desktop), `terminal`,
 `menu-pin <desktop-id>`, `menu-window <id>`, `menu-taskbar`, `menu-tray`, `menu-clock`,
 `menu-close`,
@@ -235,6 +249,7 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `confirm-display <timeout_ms> <key> <value> ...`, `confirm-keep`, `confirm-revert`,
 `confirm-status`, `set-config <key> <value>`, `subscribe`,
 `notify <title>[<TAB>body]`, `notifications [--json]`, `notifications-clear`,
+`notifications-dismiss <id>`, `notifications-dnd` (replies `on`/`off`),
 `clipboard [--json]`, `clipboard-clear`, `keyboard-layout [next|set <index|name>]`,
 `power <action> --yes`.
 
@@ -274,10 +289,14 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 `polaris-bar` is a bottom taskbar by default (`bar_height = 45`, `bar_position = bottom|top`,
 `bar_alignment = center|left|right`):
 
-- left-to-right in the strip: aligned app cluster, flexible space, notification pill
-  (`N  Title`, when there are notifications), tray items (`bat 88%`, `eth`/`wifi`/`net down`,
-  `vol 42%`, hidden when unavailable; clicked opens quick settings), clock (`HH:MM`, clicked
-  opens the calendar), and a slim show-desktop strip at the far right edge.
+- left-to-right in the strip: aligned app cluster, flexible space, tray items
+  (`bat 88%`, `eth`/`wifi`/`net down`, `vol 42%`, hidden when unavailable; clicked opens
+  quick settings), a dedicated **Quick Settings** sliders button (`quick` token,
+  appended to the right zone when loading older saved arrangements), the always-visible
+  **notification bell** with a red dot when unread notifications exist, clock (`HH:MM`,
+  clicked opens the calendar), and a slim show-desktop strip at the far right edge.
+  Bell clicks open `panel notifications`; Quick Settings/tray clicks open
+  `panel quicksettings`.
 - The app cluster holds the start button (2x2 accent tiles; launches `launcher menu`) followed
   by pinned apps (left click launches, middle click also launches, right click unpins) and
   then unpinned windows of the current workspace (active pill, dim running dash; left or
@@ -293,31 +312,46 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
   title, or `Name — Title` for an active pin). The extra strip has no pointer input.
 - Config/theme changes are picked up live (mtime poll every 2 s).
 
-`polaris-panel --mode quicksettings|calendar` is a borderless popup card placed at the
-bottom-right (or top-right for a top bar) of the work area on the overlay layer:
+`polaris-panel --mode quicksettings|notifications|calendar` is a borderless popup card
+placed at the bottom-right (or top-right for a top bar) of the work area on the overlay
+layer:
 
 - Quick settings (380x420 * ui_scale): header with date/time, three live tiles (Volume
-  from wpctl/pactl, Network from sysfs, Battery from sysfs — refreshed every 5 s), three
-  toggle cards (Wi-Fi via `nmcli radio wifi` / `nmcli -t -f ACTIVE,SSID dev wifi`,
-  Bluetooth via `bluetoothctl show`, Power mode via `powerprofilesctl list` with a
-  `get` fallback, cycling the listed profiles), quick buttons Show desktop, Calendar,
-  Settings, and four power buttons (Log out, Suspend, Reboot, Power off) that arm on first
-  click and dispatch `power <action> --yes` only on a second consecutive click within 5 s
-  (any other button or outside click disarms; `Esc` closes).
-- Toggle cards are only polled in quick-settings mode: once before the first frame, after
-  each toggle action and every 30 s while the panel stays open (calendar mode spawns
-  nothing). Each call goes through `pui_run_capture` with `env LC_ALL=C` (no shell) and
-  a 1.5–3 s timeout; the parsers tolerate missing tools, empty output, ANSI escapes from
-  `bluetoothctl` and terse-mode escaping in SSIDs. Active cards get an accent border and
-  tinted background; icons (Wi-Fi arcs, Bluetooth rune, power gauge) are drawn with cairo,
-  so no icon library or theme is needed.
+  from IPC status first then wpctl/pactl, Network from sysfs, Battery from sysfs —
+  refreshed every 5 s), real **Volume** and **Brightness** slider tracks (click or drag;
+  volume IPC set / brightness IPC set, or sysfs fallback; drag updates are throttled to
+  50 ms with a pending flush so a drag does not flood IPC), three toggle cards (Wi-Fi via
+  `nmcli radio wifi` / `nmcli -t -f ACTIVE,SSID dev wifi`, Bluetooth via
+  `bluetoothctl show`, Power mode via `powerprofilesctl list` with a `get` fallback,
+  cycling the listed profiles), quick buttons Show desktop, Calendar, Settings, and four
+  power buttons (Log out, Suspend, Reboot, Power off) that arm on first click and dispatch
+  `power <action> --yes` only on a second consecutive click within 5 s (any other button
+  or outside click disarms; `Esc` closes).
+- Notifications (mode `notifications`, own pref size/title): cards grouped by app with
+  count headers for up to `P_MAX_NOTIF` (8) stored entries, each card has a dismiss ×
+  button (IPC `notifications-dismiss <id>`), plus Clear all (`notifications-clear`) and a
+  Do not disturb toggle (`notifications-dnd` / `set-config notifications_dnd on|off`).
+  Panel dismiss removes the stored history entry; popup click still hides only the popup.
+- Startup order: the panel creates and maps its xdg window first, pumps
+  `pui_app_iterate` until `pui_app_configured` (up to 20×5 ms plus one 1 ms pass), and
+  only then runs `refresh_status` / `refresh_toggles`; external probes therefore never
+  delay the panel appearing. Clicks arriving during probes queue and apply afterwards.
+- Polling: notification/DND refresh every 1500 ms while the notifications panel is open,
+  status every 5 s, toggle cards once on open and every 30 s only in quick-settings mode
+  (calendar and notifications spawn no toggle probes). Each call goes through
+  `pui_run_capture` (parent PID = `getpid()`, env `LC_ALL=C`, no shell, 1.5–3 s timeout);
+  the parsers tolerate missing tools, empty output, ANSI escapes from `bluetoothctl` and
+  terse-mode escaping in SSIDs. Active cards get an accent border and tinted background;
+  icons (Wi-Fi arcs, Bluetooth rune, power gauge) are drawn with cairo, so no icon library
+  or theme is needed.
 - Calendar: month title + live `HH:MM`, `<` / Today / `>` navigation, Monday-first 6-week
   grid with today highlighted, and footer buttons to switch to Quick settings or open Settings.
-- `panel quicksettings` and `panel calendar` toggle closed when the same mode is already
-  open and replace the other mode; clicking outside the panel (except the bar) closes it and
-  focus returns to the previously focused window.
+- `panel quicksettings`, `panel notifications` and `panel calendar` toggle closed when
+  the same mode is already open and replace another mode; clicking outside the panel
+  (except the bar) closes it and focus returns to the previously focused window.
 
-IPC additions: `panel [quicksettings|calendar|close]`, `showdesktop [on|off|toggle]`,
+IPC additions: `panel [quicksettings|notifications|calendar|close]`,
+`notifications-dismiss <id>`, `notifications-dnd`, `showdesktop [on|off|toggle]`,
 `pin-order <id>...` (must list every pinned id exactly once). `showdesktop on` hides all
 normal windows of the current workspace (state `showdesktop`); spawning/focusing a window
 brings windows back. Status/JSON expose `bar.position`, `bar.alignment`, `panel_open`,
@@ -369,9 +403,10 @@ block the event loop.
   urgency 0/1/2, timestamp, popup/deadline) in memory. They are serialised into
   `state.json` (`"notifications":[{id,timestamp,title,body,app,urgency}]` plus
   `notifications_dnd`), listed by `notifications [--json]`, cleared by
-  `notifications-clear`, and summarised in the subscribe snapshot as `notif <count>
-  <latest title>`. The bar draws `N  Title` in the accent colour before the status items.
-  See the notification popups/D-Bus section below for the service and overlay.
+  `notifications-clear`, removed individually by `notifications-dismiss <id>`, and
+  summarised in the subscribe snapshot as `notif <count> <latest title>`. The bar always
+  draws a bell icon before the status items, with a red dot while `notif_count > 0`.
+  See the notification popups/D-Bus/panel section below for the service and overlay.
 - **Clipboard history**: the seat's `set_selection` signal is observed after the accepted
   `selection_source` is installed; this catches Wayland copies (validated through
   `request_set_selection`, so only a focused client can set it) and Xwayland copies, which
@@ -498,6 +533,9 @@ for the look pass.
   returns `x/y/w/h`; for the bar it reports the full surface rect including the
   transparent tooltip strip along the output edge (the client draws the strip inside that
   surface). Launcher/panel report their compositor-assigned layout box.
+- **Blur mode default**: `blur_mode` defaults to `cached` — the frosted background is
+  pre-blurred and reused every frame rather than re-blurred live; `live` (blur current
+  scene per frame) and `hybrid` remain selectable in config/Settings.
 - **Compositor UI**: the context menu (`menu.c`), notification cards (`notify.c`) and OSD
   (`osd.c`) use `s->look.glass` directly with `local_scale = ui_scale` and the buffer
   origin, so they need no IPC. Notification cards are now 336 px wide with a 28 px rounded
@@ -794,6 +832,13 @@ timer, history dismissal) and `src/compositor/notifydbus.c` (session-bus service
   the wallpaper/desktop and below the compositor menu/screenshot overlay as normal
   `layer_overlay` children (raised to top when drawn). Pointer hit-testing uses the same
   work-area coordinates at ui_scale, matching the existing compositor menu.
+- **Panel**: the taskbar bell (`HIT_NOTIF`) opens `polaris-panel --mode notifications`,
+  which lists stored history grouped by app (cards with title/body, dismiss ×, Clear all,
+  DND toggle) and polls `notifications --json` / `notifications-dnd` every 1.5 s while
+  open. `server_toggle_panel()` and IPC `panel notifications` share that path. The
+  `notifications-dnd` IPC reply ends in a newline; the panel parses replies in
+  `panel_query()` with a non-blocking poll and 400 ms deadline so a stalled/malformed
+  reply cannot freeze panel creation.
 
 ## Volume, brightness and OSD (Phase C3)
 
@@ -891,5 +936,9 @@ Polaris should never surprise another desktop or leave anything running after it
   `DBUS_SESSION_BUS_ADDRESS` (bench unsets it; notification tests use a private
   `dbus-daemon` config with no service directories), use fake `wpctl`/`pactl` in `PATH`,
   `POLARIS_SYSFS` for backlight, `POLARIS_TEST_POWER_BLOCK=1` and
-  `POLARIS_VIRTUAL_INPUT=1` only on headless. `polaris --status`/`polaris-ctl --status`
+  `POLARIS_VIRTUAL_INPUT=1` only on headless. `scripts/test-ui.sh` drives notifications,
+  DND, dismiss/clear, Quick Settings probes and slider drags, recent apps and both start
+  menu styles headless with temp HOME/XDG, fake `wpctl` and fake sysfs; it builds the
+  virtual pointer helper (`scripts/vptr.c`) into its temp dir to click/drag real bar and
+  panel hit regions, and never touches a live session, audio, brightness, network or power. `polaris --status`/`polaris-ctl --status`
   only read the cached JSON and never wake a service or compositor.

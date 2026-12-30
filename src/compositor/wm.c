@@ -437,6 +437,19 @@ int server_bar_tip_px(struct polaris_server *s) {
 	return t;
 }
 
+/* Effective start-menu style shared with polaris-launcher: "auto" uses Nova
+ * when the taskbar is at the bottom (menu attached above/near the start
+ * button) and Orbit otherwise (floating centred launcher). */
+static bool start_menu_is_nova(const struct polaris_server *s) {
+	if (!s)
+		return false;
+	if (strcmp(s->config.start_menu_style, "nova") == 0)
+		return true;
+	if (strcmp(s->config.start_menu_style, "orbit") == 0)
+		return false;
+	return strcmp(s->config.bar_position, "bottom") == 0;
+}
+
 static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box from_client) {
 	(void)from_client;
 	double sc = s->config.ui_scale;
@@ -444,10 +457,13 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 		sc = 0.75;
 	if (sc > 2.0)
 		sc = 2.0;
-	/* The start menu (--menu) gets a little more height for its pinned grid,
-	 * all-apps list and power footer; the apps launcher keeps 620x400. */
-	int w = (int)lround(620.0 * sc);
-	int h = (int)lround((s->launcher_menu ? 480.0 : 400.0) * sc);
+	bool nova = s->launcher_menu && start_menu_is_nova(s);
+	/* Nova start menu (Menu 11 layout, default): compact two-column card
+	 * (search, pinned grid, recent and all-apps columns, user/power footer).
+	 * Orbit floats centred; the compact apps launcher keeps 620x400. */
+	int w = nova ? (int)lround(640.0 * sc) : (int)lround(620.0 * sc);
+	int h = nova ? (int)lround(440.0 * sc)
+		: (int)lround((s->launcher_menu ? 480.0 : 400.0) * sc);
 	struct polaris_output *po = server_primary_output(s);
 	struct wlr_box ob = po ? server_output_box(s, po->wlr_output)
 		: (struct wlr_box){0, 0, 1280, 800};
@@ -466,7 +482,32 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 		w = 200;
 	if (h < 120)
 		h = 120;
-	/* Centre in the work area so the taskbar never covers the launcher. */
+	if (nova) {
+		/* Attach near the start button along the bar edge: bottom bar -> above
+		 * at the left; top bar -> below at the left; side bars -> flush to the
+		 * work-area corner nearest the bar. */
+		int margin = (int)lround(8.0 * sc);
+		int x = wa.x + margin;
+		int y = wa.y + wa.height - h - margin;
+		if (strcmp(s->config.bar_position, "top") == 0)
+			y = wa.y + margin;
+		else if (strcmp(s->config.bar_position, "right") == 0)
+			x = wa.x + wa.width - w - margin;
+		if (x < wa.x)
+			x = wa.x;
+		if (y < wa.y)
+			y = wa.y;
+		if (x + w > wa.x + wa.width)
+			x = wa.x + wa.width - w;
+		if (y + h > wa.y + wa.height)
+			y = wa.y + wa.height - h;
+		if (x < wa.x)
+			x = wa.x;
+		if (y < wa.y)
+			y = wa.y;
+		return (struct wlr_box){ .x = x, .y = y, .width = w, .height = h };
+	}
+	/* Orbit: float centred in the work area so the taskbar never covers it. */
 	return (struct wlr_box){
 		.x = wa.x + (wa.width - w) / 2,
 		.y = wa.y + (wa.height - h) / 2,

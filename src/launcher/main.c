@@ -2,6 +2,7 @@
 #include "util.h"
 #include "log.h"
 #include "config.h"
+#include "state.h"
 #include "theme.h"
 #include "desktop.h"
 #include "ipc.h"
@@ -11,6 +12,7 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +25,7 @@
 
 #define L_MAX_RESULTS 256
 #define L_MAX_PINS 32
+#define L_MAX_RECENT 4
 #define L_ID_LEN 256
 #define L_QUERY_LEN 128
 #define L_SETTINGS_ID "polaris-settings.desktop"
@@ -36,6 +39,11 @@ struct pin_hit {
 struct power_hit {
 	double x, y, w, h;
 	int action;
+};
+
+struct recent_hit {
+	double x, y, w, h;
+	int index;
 };
 
 struct launcher_state {
@@ -60,6 +68,16 @@ struct launcher_state {
 	int npower_hits;
 	int hover_pin;
 	int hover_power;
+
+	/* Recent items (most recent first) shown in the Nova start menu. */
+	char recent[L_MAX_RECENT][L_ID_LEN];
+	int nrecent;
+	struct recent_hit recent_hits[L_MAX_RECENT];
+	int nrecent_hits;
+	int hover_recent;
+
+	/* Nova footer user chip bounds. */
+	double user_x, user_y, user_w, user_h;
 
 	/* Power footer: -1 when idle, else action index awaiting confirmation. */
 	int armed_power;
@@ -133,6 +151,19 @@ static double ui_scale(const struct launcher_state *st) {
 	if (sc > 2.0)
 		sc = 2.0;
 	return sc;
+}
+
+/* Effective start-menu style, mirroring start_menu_is_nova() in the compositor:
+ * "nova" is the default Menu 11 layout; "auto" picks Nova when the taskbar is
+ * at the bottom, Orbit otherwise. */
+static bool start_menu_nova(const struct launcher_state *st) {
+	if (!st || !st->menu)
+		return false;
+	if (strcmp(st->config.start_menu_style, "nova") == 0)
+		return true;
+	if (strcmp(st->config.start_menu_style, "orbit") == 0)
+		return false;
+	return strcmp(st->config.bar_position, "bottom") == 0;
 }
 
 static const char *entry_name(const struct desktop_entry *e) {
@@ -422,6 +453,22 @@ static void fetch_pins(struct launcher_state *st) {
 	close(fd);
 }
 
+static void fetch_recent(struct launcher_state *st) {
+	st->nrecent = 0;
+	if (!st->menu)
+		return;
+	struct pinned_list rec;
+	if (!recent_load(&rec))
+		return;
+	for (int i = 0; i < rec.count && st->nrecent < L_MAX_RECENT; i++) {
+		const char *id = rec.ids[i];
+		if (!id || !*id || !desktop_list_find(&st->desktops, id))
+			continue;
+		snprintf(st->recent[st->nrecent++], L_ID_LEN, "%s", id);
+	}
+	pinned_list_free(&rec);
+}
+
 static void launch_desktop(struct launcher_state *st, const char *id) {
 	if (!st || !id || !*id)
 		return;
@@ -474,6 +521,8 @@ static void launch_desktop(struct launcher_state *st, const char *id) {
 }
 
 /* ------------------------------------------------------------------ power footer */
+
+static bool entry_is_settings(const struct desktop_entry *e);
 
 static const char *const power_action_ids[4] = { "logout", "suspend", "reboot", "poweroff" };
 static const char *const power_action_labels[4] = { "Log out", "Suspend", "Reboot", "Power off" };
@@ -532,6 +581,146 @@ static void run_power(struct launcher_state *st, int action) {
 
 /* ------------------------------------------------------------------ drawing */
 
+static void badge_letter_of(const char *name, char out[8]) {
+	snprintf(out, 8, "?");
+	if (!name || !*name)
+		return;
+	unsigned char c0 = (unsigned char)name[0];
+	size_t cl = c0 < 0x80 ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
+	if (cl > strlen(name))
+		return;
+	memcpy(out, name, cl);
+	out[cl] = 0;
+	if (c0 >= 'a' && c0 <= 'z')
+		out[0] = (char)(c0 - 'a' + 'A');
+}
+
+/* Nova left column: pinned applications in a compact grid. Returns the y after
+ * the grid. */
+static double nova_draw_pins(struct launcher_state *st, cairo_t *cr, const char *font,
+		double sc, double x, double y, double w, int max_shown) {
+	double header_h = 18.0 * sc;
+	char hdr[64];
+	if (st->npins > max_shown)
+		snprintf(hdr, sizeof(hdr), "Pinned (%d)", st->npins);
+	else
+		snprintf(hdr, sizeof(hdr), "Pinned");
+	pui_draw_text(cr, font, sc * 0.82, hdr, x + 2.0 * sc, y,
+		w - 4.0 * sc, 16.0 * sc, st->theme.fg_dim, 0, true);
+	y += header_h;
+
+	int cols = 4;
+	double tgap = 7.0 * sc;
+	double th = 52.0 * sc;
+	double tw = (w - (double)(cols - 1) * tgap) / (double)cols;
+	int shown = st->npins < max_shown ? st->npins : max_shown;
+	if (shown <= 0) {
+		pui_draw_text(cr, font, sc * 0.82, "No pinned applications",
+			x + 2.0 * sc, y, w - 4.0 * sc, th * 0.5,
+			st->theme.fg_dim, 0, true);
+		return y + th * 0.5 + 6.0 * sc;
+	}
+	if (tw < 20.0 * sc)
+		return y;
+	int rows = (shown + cols - 1) / cols;
+	double badge = 22.0 * sc;
+	for (int i = 0; i < shown; i++) {
+		int rr = i / cols;
+		int cc = i % cols;
+		double px = x + (double)cc * (tw + tgap);
+		double py = y + (double)rr * (th + 5.0 * sc);
+		struct desktop_entry *e = desktop_list_find(&st->desktops, st->pins[i]);
+		const char *label = entry_name(e);
+		char idbuf[L_ID_LEN];
+		if (!e || !label[0]) {
+			id_display(st->pins[i], idbuf, sizeof(idbuf));
+			label = idbuf;
+		}
+		bool hov = st->hover_pin == i;
+		pui_rgba(cr, hov ? st->theme.selection : st->theme.bg_alt);
+		pui_rrect(cr, px, py, tw, th, 7.0 * sc);
+		cairo_fill(cr);
+		double bx = px + (tw - badge) / 2.0;
+		double by = py + 6.0 * sc;
+		pui_rgba(cr, st->theme.accent);
+		pui_rrect(cr, bx, by, badge, badge, 5.0 * sc);
+		cairo_fill(cr);
+		char letter[8];
+		badge_letter_of(label, letter);
+		pui_draw_text(cr, font, sc * 0.85, letter, bx, by, badge, badge,
+			st->theme.bg, 1, false);
+		pui_draw_text(cr, font, sc * 0.78, label, px + 4.0 * sc, py + 30.0 * sc,
+			tw - 8.0 * sc, 17.0 * sc, st->theme.fg, 1, true);
+		if (st->npin_hits < L_MAX_PINS) {
+			struct pin_hit *h = &st->pin_hits[st->npin_hits++];
+			h->x = px;
+			h->y = py;
+			h->w = tw;
+			h->h = th;
+			h->index = i;
+		}
+	}
+	return y + (double)rows * (th + 5.0 * sc) - 5.0 * sc;
+}
+
+/* Nova right column: recent applications (most recent first). Returns the y
+ * below the recent block so the all-apps list can continue underneath. */
+static double nova_draw_recent(struct launcher_state *st, cairo_t *cr, const char *font,
+		double sc, double x, double y, double w, double bottom) {
+	double header_h = 18.0 * sc;
+	pui_draw_text(cr, font, sc * 0.82, "Recent", x + 2.0 * sc, y,
+		w - 4.0 * sc, 16.0 * sc, st->theme.fg_dim, 0, true);
+	y += header_h;
+	if (st->nrecent <= 0) {
+		pui_draw_text(cr, font, sc * 0.82, "No recent applications",
+			x + 2.0 * sc, y, w - 4.0 * sc, 22.0 * sc,
+			st->theme.fg_dim, 0, true);
+		return y + 26.0 * sc;
+	}
+	double row_h = 29.0 * sc;
+	double gap = 2.0 * sc;
+	double reserve = 18.0 * sc;
+	for (int i = 0; i < st->nrecent; i++) {
+		if (y + row_h + reserve > bottom)
+			break;
+		struct desktop_entry *e = desktop_list_find(&st->desktops, st->recent[i]);
+		const char *label = entry_name(e);
+		char idbuf[L_ID_LEN];
+		if (!e || !label[0]) {
+			id_display(st->recent[i], idbuf, sizeof(idbuf));
+			label = idbuf;
+		}
+		bool hov = st->hover_recent == i;
+		if (hov) {
+			pui_rgba(cr, st->theme.bg_alt);
+			pui_rrect(cr, x, y, w, row_h, 6.0 * sc);
+			cairo_fill(cr);
+		}
+		double badge = 19.0 * sc;
+		double bx = x + 6.0 * sc;
+		double by = y + (row_h - badge) / 2.0;
+		pui_rgba(cr, st->theme.accent);
+		pui_rrect(cr, bx, by, badge, badge, 4.0 * sc);
+		cairo_fill(cr);
+		char letter[8];
+		badge_letter_of(label, letter);
+		pui_draw_text(cr, font, sc * 0.74, letter, bx, by, badge, badge,
+			st->theme.bg, 1, false);
+		pui_draw_text(cr, font, sc * 0.88, label, bx + badge + 8.0 * sc, y,
+			w - (bx - x) - badge - 16.0 * sc, row_h, st->theme.fg, 0, true);
+		if (st->nrecent_hits < L_MAX_RECENT) {
+			struct recent_hit *h = &st->recent_hits[st->nrecent_hits++];
+			h->x = x;
+			h->y = y;
+			h->w = w;
+			h->h = row_h;
+			h->index = i;
+		}
+		y += row_h + gap;
+	}
+	return y + 4.0 * sc;
+}
+
 static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
 	(void)app;
 	struct launcher_state *st = user;
@@ -540,7 +729,8 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	double sc = ui_scale(st);
 	const char *font = st->config.font[0] ? st->config.font : "Sans 10";
 	double pad = 14.0 * sc;
-	double radius = 10.0 * sc;
+	bool nova = start_menu_nova(st);
+	double radius = (nova ? 14.0 : 10.0) * sc;
 
 	/* Until the compositor reports our layout rect there is no point reading or
 	 * painting the blurred backdrop; the main loop polls for the rect and asks
@@ -598,6 +788,11 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	double y = sy + sh + 10.0 * sc;
 	st->npin_hits = 0;
 	st->npower_hits = 0;
+	st->nrecent_hits = 0;
+	st->user_x = -1;
+	st->user_y = -1;
+	st->user_w = 0;
+	st->user_h = 0;
 	st->calc_x = -1;
 	st->calc_y = -1;
 	st->calc_w = 0;
@@ -633,8 +828,98 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	double list_end = foot_y - 6.0 * sc;
 	double status_y = 0.0;
 	double status_h = 0.0;
+	double list_x = pad;
+	double list_w = width - pad * 2.0;
 
-	if (st->menu) {
+	if (nova) {
+		/* Nova start menu: user chip + power footer, then pinned grid on the
+		 * left and recent items + all apps on the right. Typing hides the
+		 * columns and turns the whole body into a search result list. */
+		double btn_h = 32.0 * sc;
+		double footer_y = height - pad - btn_h;
+		status_h = 18.0 * sc;
+		status_y = footer_y - 4.0 * sc - status_h;
+		list_end = status_y - 6.0 * sc;
+
+		double chip_w = 156.0 * sc;
+		double inner_w = width - pad * 2.0;
+		if (chip_w > inner_w * 0.32)
+			chip_w = inner_w * 0.32;
+		const char *uname = getenv("USER");
+		if (!uname || !*uname) {
+			struct passwd *pw = getpwuid(getuid());
+			uname = (pw && pw->pw_name && *pw->pw_name) ? pw->pw_name : "User";
+		}
+		pui_rgba(cr, st->theme.bg_alt);
+		pui_rrect(cr, pad, footer_y, chip_w, btn_h, 8.0 * sc);
+		cairo_fill(cr);
+		double av = 22.0 * sc;
+		double ax = pad + 6.0 * sc;
+		double ay = footer_y + (btn_h - av) / 2.0;
+		pui_rgba(cr, st->theme.accent);
+		cairo_arc(cr, ax + av / 2.0, ay + av / 2.0, av / 2.0, 0, 6.283185307179586);
+		cairo_fill(cr);
+		char initial[8] = "?";
+		unsigned char u0 = (unsigned char)uname[0];
+		if (u0 >= 'a' && u0 <= 'z')
+			u0 = (unsigned char)(u0 - 'a' + 'A');
+		initial[0] = (char)u0;
+		initial[1] = 0;
+		pui_draw_text(cr, font, sc * 0.9, initial, ax, ay, av, av,
+			st->theme.bg, 1, false);
+		pui_draw_text(cr, font, sc * 0.88, uname, ax + av + 8.0 * sc, footer_y,
+			chip_w - av - 18.0 * sc, btn_h, st->theme.fg, 0, true);
+		st->user_x = pad;
+		st->user_y = footer_y;
+		st->user_w = chip_w;
+		st->user_h = btn_h;
+
+		double pgap = 6.0 * sc;
+		double px0 = pad + chip_w + 10.0 * sc;
+		double avail = (width - pad) - px0;
+		double bw = (avail - 3.0 * pgap) / 4.0;
+		for (int a = 0; a < 4 && bw >= 8.0 * sc; a++) {
+			double rx = px0 + (double)a * (bw + pgap);
+			bool armed = st->armed_power == a;
+			bool hov = st->hover_power == a && !armed;
+			pui_rgba(cr, armed || hov ? st->theme.selection : st->theme.bg_alt);
+			pui_rrect(cr, rx, footer_y, bw, btn_h, 6.0 * sc);
+			cairo_fill(cr);
+			if (armed) {
+				pui_rgba(cr, st->theme.urgent);
+				cairo_set_line_width(cr, 1.2 * sc);
+				pui_rrect(cr, rx + 0.6 * sc, footer_y + 0.6 * sc, bw - 1.2 * sc,
+					btn_h - 1.2 * sc, 6.0 * sc);
+				cairo_stroke(cr);
+			}
+			pui_draw_text(cr, font, sc * 0.86, power_action_labels[a], rx, footer_y, bw, btn_h,
+				armed ? st->theme.urgent : st->theme.fg, 1, true);
+			if (st->npower_hits < 4) {
+				struct power_hit *ph = &st->power_hits[st->npower_hits++];
+				ph->x = rx;
+				ph->y = footer_y;
+				ph->w = bw;
+				ph->h = btn_h;
+				ph->action = a;
+			}
+		}
+
+		if (!has_query) {
+			double gap = 14.0 * sc;
+			double left_w = (inner_w - gap) * 0.54;
+			double right_x = pad + left_w + gap;
+			double right_w = inner_w - left_w - gap;
+			nova_draw_pins(st, cr, font, sc, pad, y, left_w, 12);
+			double ry = nova_draw_recent(st, cr, font, sc, right_x, y, right_w, list_end);
+			pui_draw_text(cr, font, sc * 0.82, "All apps", right_x + 2.0 * sc, ry,
+				right_w - 4.0 * sc, 16.0 * sc, st->theme.fg_dim, 0, true);
+			y = ry + 18.0 * sc;
+			list_x = right_x;
+			list_w = right_w;
+		}
+	}
+
+	if (st->menu && !nova) {
 		/* Start menu layout: reserved status strip + power footer at the bottom. */
 		double btn_h = 32.0 * sc;
 		double footer_y = height - pad - btn_h;
@@ -763,9 +1048,9 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 		vis = 1;
 	st->row_h = row_h;
 	st->vis_rows = vis;
-	st->list_x = pad;
+	st->list_x = list_x;
 	st->list_y = y;
-	st->list_w = width - pad * 2.0;
+	st->list_w = list_w;
 
 	if (st->selected < 0)
 		st->selected = st->nresults > 0 ? 0 : -1;
@@ -787,7 +1072,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 			snprintf(msg, sizeof(msg), "No applications match \"%s\"", st->query);
 		else
 			snprintf(msg, sizeof(msg), "No applications found");
-		pui_draw_text(cr, font, sc, msg, pad, y, width - pad * 2.0, row_h * 2.0,
+		pui_draw_text(cr, font, sc, msg, st->list_x, y, st->list_w, row_h * 2.0,
 			st->theme.fg_dim, 1, true);
 	} else {
 		double badge = 26.0 * sc;
@@ -803,10 +1088,10 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 			bool hov = idx == st->hover && !sel;
 			if (sel || hov) {
 				pui_rgba(cr, sel ? st->theme.selection : st->theme.bg_alt);
-				pui_rrect(cr, pad, ry + 1.0 * sc, st->list_w, row_h - 2.0 * sc, 6.0 * sc);
+				pui_rrect(cr, st->list_x, ry + 1.0 * sc, st->list_w, row_h - 2.0 * sc, 6.0 * sc);
 				cairo_fill(cr);
 			}
-			double bx = pad + 8.0 * sc;
+			double bx = st->list_x + 8.0 * sc;
 			double by = ry + (row_h - badge) / 2.0;
 			pui_rgba(cr, sel ? st->theme.accent : st->theme.bg_alt);
 			pui_rrect(cr, bx, by, badge, badge, 6.0 * sc);
@@ -827,7 +1112,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 				sel ? st->theme.bg : st->theme.accent, 1, false);
 
 			double text_x = bx + badge + 10.0 * sc;
-			double text_w = width - pad - 12.0 * sc - text_x;
+			double text_w = st->list_x + st->list_w - 12.0 * sc - text_x;
 			if (text_w > 20.0 * sc) {
 				pui_draw_text(cr, font, sc, nm, text_x, ry + row_h * 0.10,
 					text_w, row_h * 0.46, st->theme.fg, 0, true);
@@ -838,7 +1123,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 			}
 		}
 		if (st->nresults > vis) {
-			double track_x = width - pad - 4.0 * sc;
+			double track_x = st->list_x + st->list_w - 4.0 * sc;
 			double track_y = y + 2.0 * sc;
 			double track_h = (double)vis * row_h - 4.0 * sc;
 			if (track_h > 4.0 * sc) {
@@ -1028,6 +1313,20 @@ static int hit_pin(struct launcher_state *st, double x, double y) {
 	return -1;
 }
 
+static int hit_recent(struct launcher_state *st, double x, double y) {
+	for (int i = 0; i < st->nrecent_hits; i++) {
+		struct recent_hit *h = &st->recent_hits[i];
+		if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h)
+			return h->index;
+	}
+	return -1;
+}
+
+static bool hit_user(struct launcher_state *st, double x, double y) {
+	return st->user_w > 0 && x >= st->user_x && x < st->user_x + st->user_w &&
+		y >= st->user_y && y < st->user_y + st->user_h;
+}
+
 static int hit_power(struct launcher_state *st, double x, double y) {
 	for (int i = 0; i < st->npower_hits; i++) {
 		struct power_hit *h = &st->power_hits[i];
@@ -1058,10 +1357,13 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 	int idx = hit_row(st, x, y);
 	int pin = st->menu ? hit_pin(st, x, y) : -1;
 	int pw = st->menu ? hit_power(st, x, y) : -1;
-	if (idx != st->hover || pin != st->hover_pin || pw != st->hover_power) {
+	int rec = st->menu ? hit_recent(st, x, y) : -1;
+	if (idx != st->hover || pin != st->hover_pin || pw != st->hover_power ||
+			rec != st->hover_recent) {
 		st->hover = idx;
 		st->hover_pin = pin;
 		st->hover_power = pw;
+		st->hover_recent = rec;
 		pui_app_request_redraw(app);
 	}
 }
@@ -1095,6 +1397,23 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			/* Clicking anywhere else cancels the pending confirmation. */
 			st->armed_power = -1;
 			pui_app_request_redraw(app);
+		}
+		if (hit_user(st, x, y)) {
+			/* User chip opens Settings (or the first settings entry). */
+			for (int i = 0; i < st->desktops.count; i++) {
+				if (entry_is_settings(&st->desktops.items[i]) &&
+						st->desktops.items[i].id) {
+					launch_desktop(st, st->desktops.items[i].id);
+					return;
+				}
+			}
+			launch_desktop(st, L_SETTINGS_ID);
+			return;
+		}
+		int rec = hit_recent(st, x, y);
+		if (rec >= 0 && rec < st->nrecent) {
+			launch_desktop(st, st->recent[rec]);
+			return;
 		}
 		int pin = hit_pin(st, x, y);
 		if (pin >= 0 && pin < st->npins) {
@@ -1250,6 +1569,7 @@ int main(int argc, char **argv) {
 	st->hover = -1;
 	st->hover_pin = -1;
 	st->hover_power = -1;
+	st->hover_recent = -1;
 	st->armed_power = -1;
 	st->armed_ms = 0;
 	char *dir = polaris_config_dir();
@@ -1259,11 +1579,13 @@ int main(int argc, char **argv) {
 	desktop_list_load(&st->desktops);
 	add_synthetic_settings(st);
 	fetch_pins(st);
+	fetch_recent(st);
 	refresh_results(st, true);
 
 	double sc = ui_scale(st);
-	int pref_w = (int)lround(620.0 * sc);
-	int pref_h = (int)lround(400.0 * sc);
+	bool nova = start_menu_nova(st);
+	int pref_w = (int)lround((nova ? 640.0 : 620.0) * sc);
+	int pref_h = (int)lround((nova ? 440.0 : (menu ? 480.0 : 400.0)) * sc);
 	if (pref_w < 200)
 		pref_w = 200;
 	if (pref_h < 120)

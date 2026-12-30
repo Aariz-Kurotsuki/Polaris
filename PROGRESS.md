@@ -2250,3 +2250,51 @@
   - **UNVERIFIED:** real-laptop feel of dwindle focus/swap keys and visual layout after
     reinstall + fresh Polaris session (live session was not disturbed); earlier open
     items remain: ATEX portal re-login, real-session drag-select, real drag-lag root cause.
+
+- **Round 8 (2026-12-30) — UI batch: notification bell/panel, Quick Settings sliders, Menu 11 start menu (Nova/Orbit), cached blur default:**
+  - **Notifications**: the taskbar now always shows a notification **bell** with a red dot
+    when unread (instead of `N  Title`). Clicking it opens the new notifications panel
+    (`polaris-panel --mode notifications`): cards grouped by app with count headers,
+    per-card dismiss (×), **Clear all**, and a **Do Not Disturb** toggle; the list polls
+    every 1.5 s while open. New IPC: `panel notifications`, `notifications-dismiss <id>`,
+    `notifications-dnd` (replies `on`/`off`). Popup click still only hides the popup;
+    panel dismiss removes the stored history entry. Popup rendering in `notify.c` was
+    re-verified live/headless with the exact user config.
+  - **Quick Settings**: new dedicated separate sliders button in the taskbar (legacy
+    `bar_arrangement` files missing `quick` get it appended to the right zone
+    automatically; edit mode/reset include it). The Quick Settings panel now has real
+    **Volume** and **Brightness** sliders (click or drag, throttled IPC to
+    `volume set` / `brightness set` with pending flush; volume from IPC status/wpctl/pactl,
+    brightness from sysfs respecting `POLARIS_SYSFS`).
+  - **Start menu (Menu 11 layout / Nova, default)**: compact two-column card
+    **640×440 logical px** anchored at the bar edge: search + calculator strip, left pinned
+    grid (4 cols, up to 12), right Recent (up to 4) + scrollable All apps, footer user chip
+    (click opens Settings) and four power buttons with two-click confirm. **Orbit** remains
+    the floating centred launcher; `start_menu_style = auto|nova|orbit` now defaults to
+    `nova` (`auto` = Nova when bar is bottom, else Orbit). Recent apps are recorded by the
+    compositor on successful desktop launches into
+    `$XDG_STATE_HOME/polaris/recent-apps` (most recent first, max 12, atomic).
+  - **Blur**: default `blur_mode` is now `cached` (pre-blurred frosted glass reused every
+    frame); `live` and `hybrid` remain selectable.
+  - **Fixes found during isolated testing**: `notifications-dnd` IPC reply lacked a trailing
+    newline (broke the panel reply parser); `panel_query()` rewritten to non-blocking poll
+    with a hard 400 ms deadline; `pui_run_capture()` used `getppid()` instead of `getpid()`
+    so all child probes exited 127 (restores wpctl/nmcli/bluetoothctl/powerprofilesctl);
+    panel now maps its window before running external probes and queues clicks until they
+    finish.
+  - **Tests/docs/artifacts**: added `scripts/test-ui.sh` + `scripts/vptr.c` (isolated
+    headless UI regression: notifications/popups/DND/dismiss/clear, bell and Quick Settings
+    clicks, real slider drags, fake wpctl + fake sysfs, recent apps, Nova/Orbit menu
+    styles, cached blur default); extended `tests/test_config.c` (start_menu_style default/
+    validation, cached blur) and `tests/test_state.c` (recent-apps load/touch/order/cap);
+    docs updated (`docs/user-guide.md`, `docs/architecture.md`); screenshots committed under
+    `artifacts/` (`nova.png`, `orbit.png`, `notifications.png`, `quicksettings.png`,
+    `popup.png`) with `!artifacts/*.png` in `.gitignore`.
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-ui.sh` ALL UI CHECKS PASSED (24 checks, including
+    pointer click/drag via virtual pointer). Live session (PID 167863) was not restarted
+    or disturbed.
+  - **UNVERIFIED:** real-laptop look/feel of the compact Menu 11 start menu, real-session
+    bell/panel/slider interaction after reinstall + fresh Polaris session (installed build
+    only takes effect on next session start); earlier open items remain: ATEX portal
+    re-login, real-session ATEX drag-select, real drag-lag root cause.
