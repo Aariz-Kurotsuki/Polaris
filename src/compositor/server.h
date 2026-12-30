@@ -434,6 +434,9 @@ struct polaris_extras {
 	struct extras_session_entry pending[EXTRAS_MAX_PENDING];
 	int pending_count;
 	bool session_sealed;
+	/* Last successfully written session body, to skip unchanged saves. */
+	char *session_cache;
+	size_t session_cache_len;
 };
 
 /* Aggregate output commit/present timings (frames.c). */

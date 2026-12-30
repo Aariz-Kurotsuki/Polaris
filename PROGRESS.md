@@ -2448,3 +2448,36 @@
     locking needs real hardware. Earlier open items remain: Nova context menu/drag-pin
     feel, PrintScreen animation, real-session ATEX portal re-login/drag-select, real
     drag-lag root cause.
+
+
+- **Round 12 follow-up (2026-12-30) — non-blocking, deduplicated session save (move/switch freeze fix):**
+  - Root cause: every window-to-workspace move and workspace switch called
+    `extras_session_save()`, which used synchronous `write_file_atomic()`
+    (`fsync` of the file and its directory). On the laptop's Btrfs this measured
+    ~100–130 ms per operation when idle and grew under disk load/frozen apps; with an
+    `fsync` delay of 2 s each move/switch IPC took ~4 s and logged `ipc command took`
+    /`loop dispatch` stalls.
+  - `extras_session_save()` now serializes into the existing strbuf, compares the body
+    with `extras.session_cache`/`session_cache_len` (new fields in
+    `struct polaris_extras`), and returns without touching the filesystem when unchanged
+    (pure workspace switches do no I/O). Changed sessions (moves, maps/unmaps) write with
+    `write_file_atomic_nosync()`, updating the cache only after a successful write; the
+    cache is freed on `extras_fini()` and when `session_restore` is disabled.
+  - Added `scripts/test-workspace.sh`: isolated headless run with `session_restore = on`
+    and an `LD_PRELOAD` `fsync` delay (1500 ms), launches `foot`, freezes it with
+    SIGSTOP, moves it between workspaces and switches workspaces, asserting each IPC
+    completes in <600 ms, the session file's workspace field updates on moves, pure
+    switches leave the file untouched, and no `ipc command took` stall is logged.
+    Measured with the 2 s delay repro: move/switch IPC 8–9 ms (old build ~4020 ms),
+    session body correct after moves and stat unchanged across switches.
+  - Docs updated (`docs/architecture.md`, `docs/user-guide.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-workspace.sh` PASSED on normal (9–13 ms/IPC) and
+    ASan (19–30 ms/IPC) builds with the 1500 ms fsync delay, `scripts/test-lock.sh`
+    all tests passed, `scripts/test-ui.sh` ALL UI CHECKS PASSED (one initial run hit a
+    transient check, clean rerun). Live session was not restarted or disturbed; the fix
+    takes effect after the next Polaris restart.
+  - **UNVERIFIED:** real-laptop move/switch feel on the live desktop under real disk load
+    and with a genuinely hung Electron app after restart; earlier open items remain
+    (lockscreen PAM/appearance, Nova context menu/drag-pin, PrintScreen animation,
+    ATEX portal re-login/drag-select, real drag-lag root cause).

@@ -956,6 +956,9 @@ void extras_reload(struct polaris_server *s) {
 	}
 	if (!s->config.session_restore) {
 		ex->pending_count = 0;
+		free(ex->session_cache);
+		ex->session_cache = NULL;
+		ex->session_cache_len = 0;
 	} else {
 		extras_session_save(s);
 	}
@@ -1019,13 +1022,35 @@ void extras_session_save(struct polaris_server *s) {
 			b.x, b.y, b.width, b.height);
 		count++;
 	}
+	/* Session state is reconstructable and written from the event loop: never
+	 * fsync here (a synchronous flush stalled moves/switches on busy disks), and
+	 * skip the write entirely when the content is unchanged (e.g. workspace
+	 * switching alone). */
+	struct polaris_extras *ex = &s->extras;
+	const char *body = sb.data ? sb.data : "";
+	size_t len = sb.len;
+	if (ex->session_cache && ex->session_cache_len == len &&
+			memcmp(ex->session_cache, body, len) == 0) {
+		strbuf_free(&sb);
+		return;
+	}
 	char *path = ex_session_path();
 	if (!path) {
 		strbuf_free(&sb);
 		return;
 	}
-	if (!write_file_atomic(path, sb.data ? sb.data : "", sb.len))
+	if (!write_file_atomic_nosync(path, body, len)) {
 		LOG_WARN("session restore: could not save %s", path);
+	} else {
+		char *copy = malloc(len + 1);
+		if (copy) {
+			memcpy(copy, body, len);
+			copy[len] = 0;
+			free(ex->session_cache);
+			ex->session_cache = copy;
+			ex->session_cache_len = len;
+		}
+	}
 	free(path);
 	strbuf_free(&sb);
 }
@@ -1140,4 +1165,7 @@ void extras_fini(struct polaris_server *s) {
 	s->extras.session_sealed = true;
 	extras_close(s);
 	s->extras.pending_count = 0;
+	free(s->extras.session_cache);
+	s->extras.session_cache = NULL;
+	s->extras.session_cache_len = 0;
 }

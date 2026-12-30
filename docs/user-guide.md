@@ -314,7 +314,9 @@ one off when you do not want it — nothing else changes.
 - **Session restore** (`session_restore`): on graceful exit Polaris writes the eligible
   normal windows (not Settings/transient popups) atomically to
   `$XDG_STATE_HOME/polaris/session`; on the next start it reopens their apps and restores
-  workspace and geometry. Turning it off stops both saving and reopening.
+  workspace and geometry. Saving is non-blocking and skips unchanged content, so moving
+  or switching workspaces stays responsive even when the disk is busy or an app is
+  frozen. Turning it off stops both saving and reopening.
 - **Bar workspace switcher** (`workspace_switcher`): the nine-dot switcher described
   under Taskbar.
 - **Calculator in the launcher** (`launcher_calculator`): the `= result` strip described

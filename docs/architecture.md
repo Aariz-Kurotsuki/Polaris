@@ -228,7 +228,12 @@ removes its keybinding/bar widget, with no background work attached.
 - **Session restore.** With `session_restore` on, map/unmap events keep the session file
   in sync by atomically (temp file + rename) writing one tab-separated line per eligible
   window (`workspace, app_id, floating, maximized, x, y, w, h`) to
-  `polaris_state_dir()/session`. On startup `extras_session_restore` spawns those apps
+  `polaris_state_dir()/session`. Saves are reconstructable state: they use
+  `write_file_atomic_nosync` (no `fsync`, so a busy disk cannot stall the compositor event
+  loop on a move or workspace switch) and compare the serialized body against the last
+  written copy in `extras.session_cache`, skipping the write when only the workspace
+  view changed. When `session_restore` is turned off the cache is dropped so re-enabling
+  writes the current windows. On startup `extras_session_restore` spawns those apps
   and matches their newly mapped windows to the pending entries to reapply workspace and
   geometry. `extras_fini` saves the final list and then sets `session_sealed` before
   client teardown so unmap hooks during shutdown cannot overwrite the saved file with an
@@ -1047,5 +1052,8 @@ Polaris should never surprise another desktop or leave anything running after it
   `scripts/test-lock.sh` exercises the opt-in session lock headless with fake lockers
   and isolated runtime/HOME; it builds the
   virtual pointer helper (`scripts/vptr.c`) into its temp dir to click/drag real bar and
-  panel hit regions, and never touches a live session, audio, brightness, network or power. `polaris --status`/`polaris-ctl --status`
+  panel hit regions; `scripts/test-workspace.sh` preloads an `fsync` delay into headless
+  Polaris with `session_restore = on`, freezes the test client, and checks that moves and
+  switches return in milliseconds while the session file updates only when membership
+  changes. None touches a live session, audio, brightness, network or power. `polaris --status`/`polaris-ctl --status`
   only read the cached JSON and never wake a service or compositor.
