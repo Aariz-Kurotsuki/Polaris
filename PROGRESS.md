@@ -2540,3 +2540,16 @@
     earlier open items remain (lockscreen PAM/appearance, Nova context menu/drag-pin
     feel, PrintScreen animation, ATEX portal re-login/drag-select, real drag-lag root
     cause).
+
+- **Disable Alt+1..9 secondary workspace shortcut (2026-12-30):**
+  - `Alt+1..9` and keypad `Alt+KP_1..9` were reserved for browser/application tab
+    switching, so the optional secondary workspace switcher added earlier is now
+    compiled in but disabled behind `#define POLARIS_ALT_DIGIT_WORKSPACES 0` in
+    `src/compositor/input.c`. When disabled the keys are not consumed and fall through
+    to `keyboard_forward_key()`, reaching the focused app; the implementation remains
+    intact for re-enabling by flipping the flag.
+  - Docs updated (`docs/keybinds.md`, `docs/architecture.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED,
+    `make -j1 asan` ALL TESTS PASSED, `scripts/test-workspace.sh` PASSED.
+  - **UNVERIFIED:** real-session `Alt+1..9` tab switching in a browser after the next
+    Polaris restart (no safe synthetic keyboard input is injected into the live session).

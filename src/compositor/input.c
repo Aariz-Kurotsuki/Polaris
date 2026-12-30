@@ -19,6 +19,11 @@
  * popping up unexpectedly. */
 #define POLARIS_MOD_TAP_MS 250
 
+/* Secondary Alt+1..9 workspace shortcut. Disabled for now so Alt+1..9 reaches
+ * applications (e.g. browser tab switching); set to 1 to re-enable the code in
+ * keyboard_key() without restoring anything else. */
+#define POLARIS_ALT_DIGIT_WORKSPACES 0
+
 /* ------------------------------------------------------------------ modifier helpers */
 
 bool server_mod_active(struct polaris_server *s, struct wlr_keyboard *kb) {
@@ -1108,14 +1113,17 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			if (server_mod_active(s, kb)) {
 				s->super_combo = true;
 				handled = handle_binding(s, kb, sym, base_sym);
-			} else if (alt_active(kb) && !server_shift_active(kb) &&
-					base_sym >= XKB_KEY_1 && base_sym <= XKB_KEY_9) {
-				/* Secondary workspace shortcut: Super stays primary, while
-				 * Alt+1..9 switches too when Alt is not the primary modifier. */
+			} else if (POLARIS_ALT_DIGIT_WORKSPACES && alt_active(kb) &&
+					!server_shift_active(kb) && base_sym >= XKB_KEY_1 &&
+					base_sym <= XKB_KEY_9) {
+				/* Optional secondary workspace shortcut: Super stays primary,
+				 * while Alt+1..9 switches too when Alt is not the primary
+				 * modifier. Off by default so Alt+1..9 reaches apps. */
 				wm_workspace_switch(s, (int)(base_sym - XKB_KEY_1));
 				handled = true;
-			} else if (alt_active(kb) && !server_shift_active(kb) &&
-					sym >= XKB_KEY_KP_1 && sym <= XKB_KEY_KP_9) {
+			} else if (POLARIS_ALT_DIGIT_WORKSPACES && alt_active(kb) &&
+					!server_shift_active(kb) && sym >= XKB_KEY_KP_1 &&
+					sym <= XKB_KEY_KP_9) {
 				wm_workspace_switch(s, (int)(sym - XKB_KEY_KP_1));
 				handled = true;
 			} else if (sym == XKB_KEY_Tab && alt_active(kb)) {

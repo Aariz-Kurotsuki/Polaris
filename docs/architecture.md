@@ -896,8 +896,10 @@ rejects malformed or truncated JSON without touching live state.
 - Keybindings match both the produced keysym and the unshifted keysym of the same keycode,
   so `Shift` combos (`Super+Shift+1..9`, `Super+Shift+R/E`, `Alt+Shift+Tab`) work.
   Workspace digits use the unshifted sym; when `Super` is the primary modifier,
-  `Alt+1..9` is accepted as a secondary workspace switcher (not when Ctrl/Shift is held,
-  and not duplicated in nested/`modifier = alt` runs where Alt is already primary).
+  `Alt+1..9`/keypad `Alt+KP_1..9` are forwarded to applications (browser tab switching)
+  because the optional secondary workspace switcher is disabled behind
+  `POLARIS_ALT_DIGIT_WORKSPACES 0` in `input.c`; the code remains for easy re-enable
+  and is not duplicated in nested/`modifier = alt` runs where Alt is already primary.
   `Print` and `Shift+Print` are matched as
   global bindings (Super/Alt not required; Ctrl+Print is forwarded to the client), with
   the unshifted-keysym fallback covering keycodes whose shifted level is `NoSymbol`.

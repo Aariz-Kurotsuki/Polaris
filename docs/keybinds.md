@@ -18,7 +18,6 @@ key overrides this.
 | `Super+P` | toggle the snap layout picker for the focused window (action `snap-picker`) |
 | `Super+T` | toggle tiling on the current workspace |
 | `Super+1..9` | go to workspace 1..9 |
-| `Alt+1..9` | also go to workspace 1..9 (secondary shortcut when `Super` is primary; in nested/`modifier = alt` runs it is the primary shortcut; Ctrl/Shift combinations are left to apps) |
 | `Super+Shift+1..9` | move focused window to workspace 1..9 |
 | `Print` | take a screenshot (flash, then shrinks into a preview notification) |
 | `Shift+Print` | take an area screenshot (drag to select, Esc or right-click cancels) |
@@ -29,7 +28,10 @@ key overrides this.
 | `Super+Shift+L` | lock the screen — starts `gtklock -d` (falls back to `swaylock`); needs `lock_enabled = on` |
 | `Super+Shift+E` | exit Polaris |
 
-`Ctrl+Alt+F1..F12` are left alone for VT switching. Holding a printable/editing key repeats
+`Alt+1..9` (and keypad `Alt+KP_1..9`) are left to applications, e.g. for browser tab
+switching; the optional secondary workspace shortcut is disabled in `input.c`
+(`POLARIS_ALT_DIGIT_WORKSPACES 0`). Ctrl+Alt+F1..F12 are left alone for VT switching.
+Holding a printable/editing key repeats
 it into the focused application at `keyboard_repeat_rate` after `keyboard_repeat_delay`;
 synthetic repeats never re-trigger compositor shortcuts.
 
