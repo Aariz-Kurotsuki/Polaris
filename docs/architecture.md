@@ -332,8 +332,18 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 
 ## Taskbar, panel and start menu (Phase B)
 
-`polaris-bar` is a bottom taskbar by default (`bar_height = 45`, `bar_position = bottom|top`,
-`bar_alignment = center|left|right`):
+`polaris-bar` is a bottom taskbar by default (`bar_height = 45`, `bar_position = bottom|top|left|right`,
+`bar_alignment = center|left|right`, `bar_length_mode = fill|fit|custom`,
+`bar_background = default|opaque|translucent`, `bar_extra_edges = top,...`). Extra-edge
+bars are separate `polaris-bar` processes (`POLARIS_BAR_OUTPUT=<output>|<edge>`,
+app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge:
+
+- Taskbar Settings is the `taskbarsettings` mode of `polaris-panel` (right-click taskbar
+  menu or `panel taskbarsettings` IPC), separate from System Settings. It only changes
+  `bar_length_mode`/`bar_background`/`bar_extra_edges` via `set-config`; fit-content
+  reuses the bar's zone measurement in `bar_geom_init()`, background modes only change
+  the pill/strip fill alpha in `bar_paint_body()` (icons untouched), and extra edges
+  spawn/drop live in `server_sync_bars()` (crash-restart encodes the slot edge):
 
 - left-to-right in the strip: aligned app cluster, flexible space, tray items
   (`bat 88%`, `eth`/`wifi`/`net down`, `vol 42%`, hidden when unavailable; clicked opens

@@ -294,7 +294,7 @@ struct wlr_box wm_toplevel_box(struct polaris_toplevel *t) {
 		int h = s->bar_height_px > 0 ? s->bar_height_px : t->bar_h;
 		if (h < 8)
 			h = 8;
-		const char *pos = s->config.bar_position;
+		const char *pos = server_toplevel_bar_edge(s, t);
 		if (strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0) {
 			int bx = strcmp(pos, "left") == 0 ? ob.x : ob.x + ob.width - h;
 			return (struct wlr_box){ .x = bx, .y = ob.y, .width = h,
@@ -302,7 +302,7 @@ struct wlr_box wm_toplevel_box(struct polaris_toplevel *t) {
 		}
 		int tip = h >= 12 ? server_bar_tip_px(s) : 0;
 		int sh = h + tip;
-		int by = server_bar_is_top(s) ? ob.y : ob.y + ob.height - sh;
+		int by = server_bar_edge_is_top(pos) ? ob.y : ob.y + ob.height - sh;
 		return (struct wlr_box){ .x = ob.x, .y = by, .width = ob.width,
 			.height = sh };
 	}
@@ -934,7 +934,7 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		int h = s->bar_height_px > 0 ? s->bar_height_px : t->bar_h;
 		if (h < 8)
 			h = 8;
-		const char *pos = s->config.bar_position;
+		const char *pos = server_toplevel_bar_edge(s, t);
 		if (strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0) {
 			int bx = strcmp(pos, "left") == 0 ? ob.x : ob.x + ob.width - h;
 			wlr_scene_node_set_position(&t->frame_tree->node, bx, ob.y);
@@ -958,7 +958,7 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 		 * work area and positions the surface flush with the output edge. */
 		int tip = h >= 12 ? server_bar_tip_px(s) : 0;
 		int sh = h + tip;
-		int by = server_bar_is_top(s) ? ob.y : ob.y + ob.height - sh;
+		int by = server_bar_edge_is_top(pos) ? ob.y : ob.y + ob.height - sh;
 		wlr_scene_node_set_position(&t->frame_tree->node, ob.x, by);
 		wlr_scene_node_set_position(&t->scene_tree->node, 0, 0);
 		wlr_scene_node_set_enabled(&t->titlebar->node, false);
@@ -1540,8 +1540,7 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 		if (strncmp(xdg->app_id, "polaris-bar", 11) == 0 &&
 				(xdg->app_id[11] == 0 || xdg->app_id[11] == ':')) {
 			t->is_bar = true;
-			snprintf(t->bar_output, sizeof(t->bar_output), "%s",
-				xdg->app_id[11] == ':' ? xdg->app_id + 12 : "");
+			{ const char *rest = xdg->app_id[11] == ':' ? xdg->app_id + 12 : ""; const char *barp = strchr(rest, '|'); if (barp) { snprintf(t->bar_output, sizeof(t->bar_output), "%.*s", (int)(barp-rest), rest); snprintf(t->bar_edge, sizeof(t->bar_edge), "%s", barp+1); } else snprintf(t->bar_output, sizeof(t->bar_output), "%s", rest); }
 		}
 		else if (strcmp(xdg->app_id, "polaris-launcher") == 0)
 			t->is_launcher = true;
@@ -1699,8 +1698,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		const char *app_id = t->xdg->app_id ? t->xdg->app_id : "";
 		if (strncmp(app_id, "polaris-bar", 11) == 0 && (app_id[11] == 0 || app_id[11] == ':')) {
 			t->is_bar = true;
-			snprintf(t->bar_output, sizeof(t->bar_output), "%s",
-				app_id[11] == ':' ? app_id + 12 : "");
+			{ const char *rest = app_id[11] == ':' ? app_id + 12 : ""; const char *barp = strchr(rest, '|'); if (barp) { snprintf(t->bar_output, sizeof(t->bar_output), "%.*s", (int)(barp-rest), rest); snprintf(t->bar_edge, sizeof(t->bar_edge), "%s", barp+1); } else snprintf(t->bar_output, sizeof(t->bar_output), "%s", rest); }
 		}
 		else if (strcmp(app_id, "polaris-launcher") == 0)
 			t->is_launcher = true;
@@ -3156,6 +3154,7 @@ void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly) {
 		struct polaris_output *po = server_bar_output(s, bar);
 		if (!slot || !po || !po->wlr_output)
 			continue;
+		pos = server_toplevel_bar_edge(s, bar);
 		struct wlr_box ob = server_output_box(s, po->wlr_output);
 		if (ob.width <= 0 || ob.height <= 0)
 			continue;
@@ -3166,7 +3165,7 @@ void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly) {
 		else if (strcmp(pos, "right") == 0)
 			in_reveal = lx >= ob.x + ob.width - strip && lx < ob.x + ob.width &&
 				ly >= ob.y && ly < ob.y + ob.height;
-		else if (server_bar_is_top(s))
+		else if (server_bar_edge_is_top(pos))
 			in_reveal = ly >= ob.y && ly < ob.y + strip &&
 				lx >= ob.x && lx < ob.x + ob.width;
 		else

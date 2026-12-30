@@ -227,7 +227,7 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
 - Hover tooltips work on icon/tile labels. The bar polls config mtime every 2 seconds and
   updates the clock/status every few seconds.
 
-`bar_position = bottom|top`, `bar_alignment = center|left|right` are config keys.
+`bar_position = bottom|top|left|right`, `bar_alignment = center|left|right` are config keys. Right-click the taskbar and choose **Taskbar Settings** (or `polaris-ctl panel taskbarsettings`) for a dedicated panel with **Length** (Fill/Fit content/Custom), **Background** (Default/Opaque/Translucent; only the bar background changes, icons stay sharp) and **Extra panels** (toggle `top`/`left`/`right`/`bottom` bars on the same screens; the main edge is marked `*`). The same settings are `bar_length_mode`, `bar_background` and `bar_extra_edges` in the config file.
 If the bar exits unexpectedly the compositor restarts it at most five times in a rolling
 minute, then waits and retries.
 
@@ -381,7 +381,7 @@ Search only matches rows visible in the current mode.
 | Page | What it changes |
 | --- | --- |
 | Desktop | layout cards (Nova, Orbit, Custom) + `tiling`, `gaps`, `desktop_icons`, `desktop_icon_size`, `desktop_auto_arrange` |
-| Bar (alias Taskbar) | `bar_floating`, `bar_position`, `bar_height`, `bar_length`, `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_blur` (backdrop blur in both styles), `bar_autohide` (tucked away until the pointer touches the bar's screen edge; windows use the full screen), `bar_icon_size`, `bar_spacing`, `bar_labels`, `bar_grouping` (one taskbar tile per app with a count badge), `bar_per_screen` (one bar on every connected output), `taskbar_style`, `bar_arrangement` and every `bar_show_*` item toggle |
+| Bar (alias Taskbar) | `bar_floating`, `bar_position`, `bar_height`, `bar_length`, `bar_length_mode` (fill|fit|custom), `bar_background` (default|opaque|translucent), `bar_extra_edges` (comma list, e.g. `top`), `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_blur` (backdrop blur in both styles), `bar_autohide` (tucked away until the pointer touches the bar's screen edge; windows use the full screen), `bar_icon_size`, `bar_spacing`, `bar_labels`, `bar_grouping` (one taskbar tile per app with a count badge), `bar_per_screen` (one bar on every connected output), `taskbar_style`, `bar_arrangement` and every `bar_show_*` item toggle |
 | Windows | `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`, `window_borders`, `window_transparency`, `window_animation_ms`, `focus_policy`, `focus_stealing`, `focus_rise_delay_ms` |
 | Window rules (alias Rules) | `window_rules` — per-window matching and placement/size/opacity/transparency/blur rules |
 | Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations`, `app_icon`; Advanced adds `blur_mode`, `blur_passes`, `blur_radius`, `frame_log` |
@@ -832,6 +832,9 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `default_file_manager` | empty | command for folders opened via `open-path` |
 | `default_editor` | empty | command for text files opened via `open-path` |
 | `bar_height` / `bar_position` / `bar_alignment` | `45` / `bottom` / `center` | bar size, edge and content alignment |
+| `bar_length_mode` | `fill` | bar length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length` px) |
+| `bar_background` | `default` | bar background only: `default` (existing `bar_opacity`/glass), `opaque` (solid), `translucent` (capped alpha); icons unchanged |
+| `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` (primary edge excluded), e.g. `top` |
 | `taskbar_style` | `modern` | `modern` (floating glass pill, drawn tray glyphs) or `classic` (original full-width strip, text tray labels) |
 | `ui_scale` | `1.0` | UI scale 0.75–2.0; affects bar, launcher, panel, desktop, OSD, settings |
 | `gaps` | `6` | tiling gap in logical pixels |
@@ -1025,7 +1028,7 @@ polaris-ctl workspace <1-9> | movetoworkspace <1-9> [id]
 polaris-ctl snap left|right|... | maximize | fullscreen | minimize | restore
 polaris-ctl float | tile | move <x> <y> | resize <w> <h> | tiling on|off|toggle
 polaris-ctl switch [next|prev] | launcher open|close|toggle|menu
-polaris-ctl panel [quicksettings|calendar|close] | showdesktop [on|off|toggle]
+polaris-ctl panel [quicksettings|calendar|notifications|taskbarsettings|close] | showdesktop [on|off|toggle]
 polaris-ctl wallpaper-picker                    # open the wallpaper picker window
 polaris-ctl pin <desktop-id> | unpin <desktop-id> | pinned | pin-order <ids...>
 polaris-ctl volume up|down|mute|set <0-100>

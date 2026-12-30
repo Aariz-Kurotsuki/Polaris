@@ -45,6 +45,9 @@ enum {
 	PB_NOTIF_CLEAR,
 	PB_NOTIF_DND,
 	PB_CLIPBOARD,
+	PB_TASKBAR_LEN,
+	PB_TASKBAR_BG,
+	PB_TASKBAR_EXTRA,
 };
 
 #define P_MAX_NOTIF 8
@@ -82,6 +85,7 @@ struct panel_state {
 	struct pui_icon_cache *icons;
 	bool calendar;
 	bool notifications;
+	bool taskbarsettings;
 	int pref_w, pref_h;
 
 	/* Wall clock. */
@@ -1236,6 +1240,44 @@ static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, i
 	draw_footer(st, cr, font, sc, pad, fy, inner, 26.0 * sc, confirm_label);
 }
 
+static void draw_taskbarsettings(struct panel_state *st, cairo_t *cr, int width, int height,
+		double sc, const char *font) {
+	(void)height;
+	double pad = 18.0 * sc;
+	double inner = width - 2.0 * pad;
+	pui_draw_text(cr, font, sc * 1.35, "Taskbar settings", pad, pad, inner - 60.0 * sc, 28.0 * sc, st->theme.fg, 0, true);
+	pui_draw_text(cr, font, sc * 0.85, "Esc", width - pad - 60.0 * sc, pad, 60.0 * sc, 28.0 * sc, st->theme.fg_dim, 2, false);
+	pui_draw_text(cr, font, sc * 0.85, "Bar only: icons stay sharp", pad, pad + 32.0 * sc, inner, 20.0 * sc, st->theme.fg_dim, 0, true);
+	struct { const char *label; const char *sub; const char *val; } rows[2] = {
+		{ "Length", "Fill shows the full bar; Fit shrinks to the items", st->config.bar_length_mode },
+		{ "Background", "Only the bar background changes", st->config.bar_background },
+	};
+	const char *len_opts[3] = { "fill", "fit", "custom" };
+	const char *bg_opts[3] = { "default", "oppaque", "translucent" };
+	const char *len_lbl[3] = { "Fill", "Fit content", "Custom" };
+	const char *bg_lbl[3] = { "Default", "Opaque", "Translucent" };
+	double y = pad + 66.0 * sc;
+	for (int r = 0; r < 2; r++) {
+		pui_draw_text(cr, font, sc * 1.1, rows[r].label, pad, y, inner, 22.0 * sc, st->theme.fg, 0, true);
+		pui_draw_text(cr, font, sc * 0.85, rows[r].sub, pad, y + 22.0 * sc, inner, 18.0 * sc, st->theme.fg_dim, 0, true);
+		double oy = y + 46.0 * sc; double gap = 8.0 * sc; double ow = (inner - 2.0 * gap) / 3.0; double oh = 40.0 * sc;
+		for (int i = 0; i < 3; i++) {
+			bool active = strcmp(rows[r].val, r == 0 ? len_opts[i] : bg_opts[i]) == 0;
+			int idx = st->nbtns;
+			double bx = pad + i * (ow + gap);
+			add_button(st, r == 0 ? PB_TASKBAR_LEN : PB_TASKBAR_BG, i, bx, oy, ow, oh);
+			/* draw_button highlights only via armed; use value text instead */
+			draw_button(cr, st, font, sc, idx, bx, oy, ow, oh, r == 0 ? len_lbl[i] : bg_lbl[i], active);
+		}
+		y = oy + oh + 18.0 * sc;
+	}
+	/* Extra panels row: toggle each non-primary edge (checkbox-style buttons). */
+	pui_draw_text(cr, font, sc * 1.1, "Extra panels", pad, y, inner, 22.0 * sc, st->theme.fg, 0, true);
+	pui_draw_text(cr, font, sc * 0.85, "Add another bar on this screen (* = main edge)", pad, y + 22.0 * sc, inner, 18.0 * sc, st->theme.fg_dim, 0, true);
+	{ double oy = y + 46.0 * sc; double gap2 = 8.0 * sc; double ow2 = (inner - 3.0 * gap2) / 4.0; double oh2 = 36.0 * sc; const char *edges[4] = { "bottom", "top", "left", "right" }; const char *elabel[4] = { "Bottom", "Top", "Left", "Right" }; for (int i = 0; i < 4; i++) { bool is_primary = strcmp(st->config.bar_position, edges[i])==0; bool on = false; if (!is_primary) { const char *q = st->config.bar_extra_edges; while (q && *q) { const char *c = strchr(q, ','); size_t len = c ? (size_t)(c-q) : strlen(q); while (len && (*q==' '||*q=='\t')) { q++; len--; } while (len && (q[len-1]==' '||q[len-1]=='\t')) len--; if (len==strlen(edges[i]) && strncmp(q, edges[i], len)==0) on = true; if (!c) break; q = c+1; } } int idx = st->nbtns; double bx = pad + i * (ow2 + gap2); add_button(st, PB_TASKBAR_EXTRA, i, bx, oy, ow2, oh2); char lbl[32]; if (is_primary) snprintf(lbl, sizeof(lbl), "%s*", elabel[i]); else snprintf(lbl, sizeof(lbl), "%s %s", elabel[i], on ? "on" : "off"); draw_button(cr, st, font, sc, idx, bx, oy, ow2, oh2, lbl, on); } y = oy + oh2 + 14.0 * sc; }
+	pui_draw_text(cr, font, sc * 0.85, "Fit content only shortens the bar to its items.", pad, y, inner, 18.0 * sc, st->theme.fg_dim, 0, true);
+	pui_draw_text(cr, font, sc * 0.85, "Custom uses the existing bar_length value.", pad, y + 20.0 * sc, inner, 18.0 * sc, st->theme.fg_dim, 0, true);
+}
 static void draw_x_glyph(cairo_t *cr, double cx, double cy, double s, uint32_t color, double sc) {
 	double r, g, b, a;
 	ptheme_rgba(color, &r, &g, &b, &a);
@@ -1535,6 +1577,8 @@ static void draw_panel(struct pui_app *app, cairo_t *cr, int width, int height, 
 		draw_calendar(st, cr, width, height, sc, font);
 	else if (st->notifications)
 		draw_notifications(st, cr, width, height, sc, font);
+	else if (st->taskbarsettings)
+		draw_taskbarsettings(st, cr, width, height, sc, font);
 	else
 		draw_quicksettings(st, cr, width, height, sc, font);
 	if (st->hover >= st->nbtns)
@@ -1764,6 +1808,46 @@ static void activate_button(struct panel_state *st, int idx) {
 		pui_app_request_redraw(st->app);
 		break;
 	}
+	case PB_TASKBAR_LEN: {
+		clear_confirm(st);
+		static const char *vals[3] = { "fill", "fit", "custom" };
+		if (b.arg < 0 || b.arg > 2) break;
+		char line[64]; snprintf(line, sizeof(line), "set-config bar_length_mode %s", vals[b.arg]);
+		bool ok = panel_ipc(line);
+		if (ok) { pconfig_apply_kv(&st->config, "bar_length_mode", vals[b.arg]); if (b.arg == 0) { panel_ipc("set-config bar_length 0"); pconfig_apply_kv(&st->config, "bar_length", "0"); } if (b.arg == 2 && st->config.bar_length <= 0) { panel_ipc("set-config bar_length 600"); pconfig_apply_kv(&st->config, "bar_length", "600"); } }
+		set_msg(st, ok ? 0 : 1, ok ? "Bar length updated" : "No compositor reachable");
+		pui_app_request_redraw(st->app); break;
+	}
+	case PB_TASKBAR_BG: {
+		clear_confirm(st);
+		static const char *vals[3] = { "default", "opaque", "translucent" };
+		if (b.arg < 0 || b.arg > 2) break;
+		char line[64]; snprintf(line, sizeof(line), "set-config bar_background %s", vals[b.arg]);
+		bool ok = panel_ipc(line);
+		if (ok) pconfig_apply_kv(&st->config, "bar_background", vals[b.arg]);
+		set_msg(st, ok ? 0 : 1, ok ? "Bar background updated" : "No compositor reachable");
+		pui_app_request_redraw(st->app); break;
+	}
+	case PB_TASKBAR_EXTRA: {
+		clear_confirm(st);
+		static const char *edges[4] = { "bottom", "top", "left", "right" };
+		if (b.arg < 0 || b.arg > 3) break;
+		if (strcmp(edges[b.arg], st->config.bar_position)==0) break; /* primary cannot toggle */
+		char cleaned[24]; cleaned[0]=0; bool has=false; const char *q = st->config.bar_extra_edges;
+		while (q && *q) { const char *c = strchr(q, ','); size_t len = c ? (size_t)(c-q) : strlen(q); while (len && (*q==' '||*q=='\t')) { q++; len--; } while (len && (q[len-1]==' '||q[len-1]=='\t')) len--; char tmp[8]; if (len && len < sizeof(tmp)) { memcpy(tmp, q, len); tmp[len]=0; if (strcmp(tmp, edges[b.arg])==0) has=true; else { if (cleaned[0]) strncat(cleaned, ",", sizeof(cleaned)-strlen(cleaned)-1); strncat(cleaned, tmp, sizeof(cleaned)-strlen(cleaned)-1); } } if (!c) break; q=c+1; }
+		if (!has) { if (cleaned[0]) strncat(cleaned, ",", sizeof(cleaned)-strlen(cleaned)-1); strncat(cleaned, edges[b.arg], sizeof(cleaned)-strlen(cleaned)-1); }
+		if (cleaned[0]==0) cleaned[0]=0;
+		char line[96]; snprintf(line, sizeof(line), "set-config bar_extra_edges %s", cleaned[0] ? cleaned : "none");
+		/* "none" is not a valid edge - use empty via direct ipc with trailing space handled by compositor? send off sentinel: use cleaned or remove last */
+		bool ok;
+		if (!cleaned[0]) { ok = panel_ipc("set-config bar_extra_edges "); if (!ok) ok = panel_ipc("set-config bar_extra_edges none"); }
+		else ok = panel_ipc(line);
+		/* Normalize: if we sent none, treat as empty locally */
+		if (ok) pconfig_apply_kv(&st->config, "bar_extra_edges", cleaned[0] ? cleaned : "");
+		else { /* try alternate empty form */ ok = panel_ipc("set-config bar_extra_edges off"); if (ok) pconfig_apply_kv(&st->config, "bar_extra_edges", ""); }
+		set_msg(st, ok ? 0 : 1, ok ? "Extra panels updated" : "No compositor reachable");
+		pui_app_request_redraw(st->app); break;
+	}
 	case PB_PREV:
 		clear_confirm(st);
 		shift_month(st, -1);
@@ -1888,7 +1972,7 @@ int main(int argc, char **argv) {
 		} else if (strcmp(argv[i], "--mode") == 0 && i + 1 < argc) {
 			mode = argv[++i];
 		} else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-			printf("Usage: polaris-panel [--mode quicksettings|calendar|notifications] [--version]\n");
+			printf("Usage: polaris-panel [--mode quicksettings|calendar|notifications|taskbarsettings] [--version]\n");
 			return 0;
 		}
 	}
@@ -1901,6 +1985,7 @@ int main(int argc, char **argv) {
 	st->pending_slider = -1;
 	st->calendar = strcmp(mode, "calendar") == 0;
 	st->notifications = strcmp(mode, "notifications") == 0;
+	st->taskbarsettings = strcmp(mode, "taskbarsettings") == 0;
 	char *dir = polaris_config_dir();
 	char *path = dir ? path_join(dir, "config") : NULL;
 	pconfig_defaults(&st->config);
@@ -1919,7 +2004,7 @@ int main(int argc, char **argv) {
 	/* External probes (wpctl, nmcli, bluetoothctl) run on the first loop pass,
 	 * after the window has mapped, so they never delay the panel appearing. */
 	st->next_status_at = 0;
-	st->next_toggle_at = (!st->calendar && !st->notifications) ? 0 : INT64_MAX;
+	st->next_toggle_at = (!st->calendar && !st->notifications && !st->taskbarsettings) ? 0 : INT64_MAX;
 	if (st->notifications)
 		refresh_notifications(st);
 	st->next_notif_at = st->notifications ? now_ms() + 1500 : INT64_MAX;
@@ -1927,7 +2012,9 @@ int main(int argc, char **argv) {
 	double sc = ui_scale_of(st);
 	st->pref_w = (int)lround(380.0 * sc);
 	double logical_h = 490.0;
-	if (st->calendar) {
+	if (st->taskbarsettings) {
+		logical_h = 470.0;
+	} else if (st->calendar) {
 		logical_h = 430.0;
 	} else if (st->notifications) {
 		if (st->nnotif == 0) {
@@ -1955,7 +2042,7 @@ int main(int argc, char **argv) {
 	}
 	st->pref_h = (int)lround(logical_h * sc);
 	const char *wtitle = st->calendar ? "Polaris Calendar" :
-		(st->notifications ? "Polaris Notifications" : "Polaris Quick Settings");
+		(st->notifications ? "Polaris Notifications" : (st->taskbarsettings ? "Polaris Taskbar Settings" : "Polaris Quick Settings"));
 	st->app = pui_app_create("polaris-panel", wtitle,
 		st->pref_w, st->pref_h, &panel_callbacks, st);
 	if (!st->app) {
@@ -1993,7 +2080,7 @@ int main(int argc, char **argv) {
 			st->next_status_at = now + 5000;
 			redraw = true;
 		}
-		if (!st->calendar && !st->notifications && now >= st->next_toggle_at) {
+		if (!st->calendar && !st->notifications && !st->taskbarsettings && now >= st->next_toggle_at) {
 			refresh_toggles(st);
 			st->next_toggle_at = now + 30000;
 			redraw = true;

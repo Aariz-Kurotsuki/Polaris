@@ -254,6 +254,8 @@ struct bar_state {
 	time_t config_mtime;
 	int64_t next_config_check;
 
+	/* This bar process's own edge: "" = use config bar_position (primary), else bottom|top|left|right from POLARIS_BAR_OUTPUT "output|edge". */
+	char own_edge[8];
 	/* Start button icon resolved from app_icon / the appearance folder. */
 	char app_icon_path[1200];
 	bool app_icon_resolved;
@@ -1037,8 +1039,9 @@ static double ui_scale_of(const struct bar_state *st) {
 	return sc;
 }
 
+static const char *bar_edge_of(const struct bar_state *st) { return st && st->own_edge[0] ? st->own_edge : (st ? st->config.bar_position : "bottom"); }
 static bool bar_is_top(const struct bar_state *st) {
-	return strcmp(st->config.bar_position, "top") == 0;
+	return strcmp(bar_edge_of(st), "top") == 0;
 }
 
 static int bar_tip_px(const struct bar_state *st) {
@@ -1054,7 +1057,7 @@ static int bar_tip_px(const struct bar_state *st) {
 }
 
 static bool bar_is_vertical(const struct bar_state *st) {
-	const char *p = st->config.bar_position;
+	const char *p = bar_edge_of(st);
 	return strcmp(p, "left") == 0 || strcmp(p, "right") == 0;
 }
 
@@ -1775,21 +1778,19 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 
 	/* Taskbar strip: blurred-wallpaper glass tinted with the theme background,
 	 * plus a hairline on the edge facing the windows. */
-	bool glass_on = st->config.glass && st->config.bar_blur;
-	if (glass_on) {
-		pui_glass_sync(&st->glass, "polaris-bar", false);
-		glass_on = st->glass.have_rect;
-	}
+	bool bg_opaque = strcmp(st->config.bar_background, "opaque") == 0;
+	bool bg_translucent = strcmp(st->config.bar_background, "translucent") == 0;
+	bool glass_on = (st->config.glass && st->config.bar_blur) || bg_translucent;
+	if (bg_opaque) glass_on = false;
+	if (glass_on && st->config.bar_blur) { pui_glass_sync(&st->glass, "polaris-bar", false); glass_on = st->glass.have_rect; } else if (glass_on) glass_on = false;
 	cairo_save(cr);
 	cairo_rectangle(cr, 0, strip_top, width, bar_h);
 	cairo_clip(cr);
 	if (glass_on)
 		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, pglass_tint_alpha(0.68, st->config.glass_strength), true);
-	else {
-		pui_rgba(cr, st->theme.bg);
-		cairo_paint(cr);
-	}
+			st->theme.bg, pglass_tint_alpha(bg_translucent ? 0.42 : 0.68, st->config.glass_strength), true);
+	else if (bg_translucent) { set_rgba_alpha(cr, st->theme.bg, 0.55); cairo_paint(cr); }
+	else { if (bg_opaque) set_rgba_alpha(cr, st->theme.bg, 1.0); else pui_rgba(cr, st->theme.bg); cairo_paint(cr); }
 	cairo_restore(cr);
 	double border = 1.0 * sc;
 	pui_rgba(cr, st->theme.border);
@@ -2518,6 +2519,13 @@ struct bar_draw {
 	int64_t now;
 };
 
+static void bar_layout_zone_measure(struct bar_draw *d, int zone, double *out_w,
+		int *out_n);
+static int bar_zone_spacer_count(struct bar_draw *d, int zone);
+static double bar_token_measure(struct bar_draw *d, int tok);
+static void collect_items(struct bar_state *st);
+static bool tray_idx_shown(struct bar_draw *d, int i);
+
 static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 		int width, int height) {
 	memset(d, 0, sizeof(*d));
@@ -2526,7 +2534,7 @@ static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 	d->font = st->config.font[0] ? st->config.font : "Sans 10";
 	d->sc = ui_scale_of(st);
 	d->vertical = bar_is_vertical(st);
-	d->top = strcmp(st->config.bar_position, "top") == 0;
+	d->top = strcmp(bar_edge_of(st), "top") == 0;
 	d->dark = ptheme_config_dark(&st->config);
 	d->now = now_ms();
 	int tip = bar_tip_px(st);
@@ -2559,7 +2567,7 @@ static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 		d->pw = width - 2 * mx;
 		d->py = my;
 		d->ph = height - 2 * my;
-		if (st->config.bar_length > 0) {
+		if (st->config.bar_length > 0 && strcmp(st->config.bar_length_mode, "fit") != 0) {
 			double want = st->config.bar_length * d->sc;
 			if (want < 80 * d->sc)
 				want = 80 * d->sc;
@@ -2584,7 +2592,7 @@ static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 		d->ph = bar_h - 2 * my;
 		if (d->pw < 24 || d->ph < 10)
 			return false;
-		if (st->config.bar_length > 0) {
+		if (st->config.bar_length > 0 && strcmp(st->config.bar_length_mode, "fit") != 0) {
 			double want = st->config.bar_length * d->sc;
 			if (want < 80 * d->sc)
 				want = 80 * d->sc;
@@ -2630,6 +2638,37 @@ static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 	d->content_r = d->px + d->pw - d->pad;
 	d->content_t = d->py + d->pad;
 	d->content_b = d->py + d->ph - d->pad;
+	/* Panel length "fit" (Plasma Fit Content): shrink pill to measured items only. Edit mode keeps full size. Icons untouched. */
+	if (strcmp(st->config.bar_length_mode, "fit") == 0 && !st->bar_edit) {
+		collect_items(st);
+		if (d->vertical) {
+			double bw = d->btn_h; double vgap = fmax(3.0 * d->sc, d->gap * 0.6); double total = 0; int zones_used = 0;
+			for (int z = 0; z < 3; z++) {
+				double h = 0; int n = 0; struct bar_arrangement *a = &st->arrangement; int seen = 0, rem_tokens = 0;
+				for (int i = 0; i < a->n[z]; i++) { int tk2 = a->zone[z][i]; if (bar_token_visible(st, tk2) && tk2 != TOK_SPACER) rem_tokens++; }
+				for (int i = 0; i < a->n[z]; i++) {
+					int tok = a->zone[z][i]; if (!bar_token_visible(st, tok)) continue;
+					if (tok == TOK_SPACER) { if (seen > 0 && rem_tokens > 0) { if (n) h += vgap; h += bw; n++; } continue; }
+					seen++; rem_tokens--;
+					double th = 0;
+					if (tok == TOK_APPS) th = st->nitems > 0 ? st->nitems * (bw + 3.0 * d->sc) - 3.0 * d->sc : 0;
+					else if (tok == TOK_TRAY) { int cnt = 0; for (int k = 0; k < BAR_MAX_TRAY; k++) if (tray_idx_shown(d, k)) cnt++; th = cnt > 0 ? cnt * (bw + 3.0 * d->sc) - 3.0 * d->sc : 0; }
+					else th = bw;
+					if (th <= 0) continue;
+					if (n) h += vgap;
+					h += th; n++;
+				}
+				if (h > 0) { if (zones_used) total += vgap; total += h; zones_used++; }
+			}
+			if (total > 0) { double want = total + 2.0 * d->pad; if (want < 80 * d->sc) want = 80 * d->sc;
+				if (want < d->ph) { if (strcmp(st->config.bar_alignment, "left") == 0) d->py = my; else if (strcmp(st->config.bar_alignment, "right") == 0) d->py = height - my - want; else d->py = (height - want) / 2.0; d->ph = want; d->pr = fmin((double)st->config.bar_radius * d->sc, fmin(d->pw, d->ph) / 2.0); if (d->pr < 0) d->pr = 0; d->cy = d->py + d->ph / 2.0; d->content_t = d->py + d->pad; d->content_b = d->py + d->ph - d->pad; } }
+		} else {
+			double zws[3]; int zns[3]; double total = 0; int zused = 0;
+			for (int z = 0; z < 3; z++) { bar_layout_zone_measure(d, z, &zws[z], &zns[z]); if (zws[z] > 0) { if (zused) total += d->gap; total += zws[z]; zused++; } }
+			if (total > 0) { double want = total + 2.0 * d->pad; if (want < 80 * d->sc) want = 80 * d->sc;
+				if (want < d->pw) { if (strcmp(st->config.bar_alignment, "left") == 0) d->px = mx; else if (strcmp(st->config.bar_alignment, "right") == 0) d->px = width - mx - want; else d->px = (width - want) / 2.0; d->pw = want; d->pr = fmin((double)st->config.bar_radius * d->sc, fmin(d->pw, d->ph) / 2.0); if (d->pr < 0) d->pr = 0; d->content_l = d->px + d->pad; d->content_r = d->px + d->pw - d->pad; } }
+		}
+	}
 	return true;
 }
 
@@ -2637,10 +2676,12 @@ static void bar_paint_body(struct bar_draw *d) {
 	struct bar_state *st = d->st;
 	cairo_t *cr = d->cr;
 	double op = st->config.bar_opacity / 100.0;
-	if (op < 0)
-		op = 0;
-	if (op > 1)
-		op = 1;
+	if (op < 0) op = 0;
+	if (op > 1) op = 1;
+	/* Panel background (Plasma Opacity): only pill fill changes; icons painted later at full alpha. */
+	bool bg_opaque = strcmp(st->config.bar_background, "opaque") == 0;
+	bool bg_translucent = strcmp(st->config.bar_background, "translucent") == 0;
+	if (bg_opaque) op = 1.0; else if (bg_translucent && op > 0.55) op = 0.55;
 	if (st->config.bar_floating) {
 		cairo_save(cr);
 		/* Three widening shadow layers, biased downward so the bar floats
@@ -2656,12 +2697,11 @@ static void bar_paint_body(struct bar_draw *d) {
 		}
 		cairo_restore(cr);
 	}
-	bool glass_on = st->config.glass && st->config.bar_blur;
-	if (glass_on) {
-		pui_glass_sync(&st->glass, "polaris-bar", false);
-		glass_on = st->glass.have_rect;
-	}
+	bool glass_on = (st->config.glass && st->config.bar_blur) || bg_translucent;
+	if (bg_opaque) glass_on = false;
+	if (glass_on && st->config.bar_blur) { pui_glass_sync(&st->glass, "polaris-bar", false); glass_on = st->glass.have_rect; } else if (glass_on) glass_on = false;
 	double tint_alpha = (d->dark ? 0.58 : 0.62) * op;
+	if (bg_translucent) tint_alpha = fmin(tint_alpha, 0.42);
 	cairo_save(cr);
 	pui_rrect(cr, d->px, d->py, d->pw, d->ph, d->pr);
 	cairo_clip(cr);
@@ -3438,7 +3478,7 @@ static void edit_toggle_token(struct bar_state *st, int tok) {
 }
 
 static void edit_cycle_edge(struct bar_state *st) {
-	const char *cur = st->config.bar_position;
+	const char *cur = bar_edge_of(st);
 	const char *next = "bottom";
 	if (strcmp(cur, "bottom") == 0)
 		next = "top";
@@ -3551,7 +3591,7 @@ static void draw_edit_bar(struct bar_draw *d) {
 	double h = d->btn_h;
 	const char *labels[6];
 	char edge_lbl[48], float_lbl[16];
-	snprintf(edge_lbl, sizeof(edge_lbl), "Edge: %s", st->config.bar_position);
+	snprintf(edge_lbl, sizeof(edge_lbl), "Edge: %s", bar_edge_of(st));
 	snprintf(float_lbl, sizeof(float_lbl), "%s",
 		st->config.bar_floating ? "Float" : "Flat");
 	labels[0] = edge_lbl;
@@ -3730,7 +3770,7 @@ static void draw_edit_bar(struct bar_draw *d) {
 				cairo_set_line_width(cr, fmax(1.0, 1.2 * sc));
 				pui_rrect(cr, ccx - sw / 2.0, ccy - sh / 2.0, sw, sh, 2.0 * sc);
 				cairo_stroke(cr);
-				const char *pos = st->config.bar_position;
+				const char *pos = bar_edge_of(st);
 				double ex = ccx - sw / 2.0, ey = ccy - sh / 2.0, ew = sw, eh = sh;
 				if (strcmp(pos, "top") == 0) {
 					eh = fmax(1.6 * sc, sh * 0.22);
@@ -4922,8 +4962,7 @@ int main(int argc, char **argv) {
 	char *dir = polaris_config_dir();
 	st->config_path = dir ? path_join(dir, "config") : NULL;
 	free(dir);
-	reload_config(st);
-	st->config_mtime = config_mtime_of(st->config_path);
+	{ const char *bo = getenv("POLARIS_BAR_OUTPUT"); if (bo) { const char *bp = strchr(bo, '|'); if (bp && bp[1]) snprintf(st->own_edge, sizeof(st->own_edge), "%s", bp+1); } } reload_config(st); st->config_mtime = config_mtime_of(st->config_path);
 	st->appearance_stamp = appearance_stamp(st);
 	st->next_config_check = now_ms() + 2000;
 	clock_update(st);

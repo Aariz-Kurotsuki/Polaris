@@ -186,6 +186,8 @@ struct polaris_toplevel {
 	int bar_w, bar_h;
 	/* Per-output bar: wlr_output name from app_id "polaris-bar:<name>". */
 	char bar_output[64];
+	/* Extra-panel edge for this bar: "" = primary bar_position, else bottom|top|left|right. */
+	char bar_edge[8];
 
 	struct wl_listener map;
 	struct wl_listener unmap;
@@ -575,6 +577,7 @@ struct polaris_bar {
 	pid_t pid;
 	struct polaris_toplevel *toplevel;
 	char output[64];
+	char edge[8]; /* bar_position for this slot: bottom|top|left|right ("" = primary bar_position) */
 	bool hidden;
 	int restarts;
 	time_t restart_window;
@@ -956,6 +959,11 @@ void server_bar_attach_toplevel(struct polaris_server *s, struct polaris_topleve
 void server_bar_detach_toplevel(struct polaris_server *s, struct polaris_toplevel *t);
 void server_bar_sync_mirrors(struct polaris_server *s);
 bool server_output_has_bar(struct polaris_server *s, struct polaris_output *o);
+bool server_bar_slot_has_edge(const struct polaris_bar *slot, const char *edge);
+const char *server_bar_slot_edge(const struct polaris_bar *slot);
+const char *server_toplevel_bar_edge(struct polaris_server *s, struct polaris_toplevel *t);
+bool server_bar_edge_is_top(const char *edge);
+bool server_bar_edge_is_vertical(const char *edge);
 int server_bar_height_px(struct polaris_server *s);
 void server_toggle_panel(struct polaris_server *s, const char *mode);
 void server_close_panel(struct polaris_server *s);

@@ -151,6 +151,9 @@ scheduled outside the `polaris-clock` process.
 | `bar_grouping` | `on` | group running windows of the same app into one taskbar tile with a count badge (`off` shows one tile per window) |
 | `bar_autohide` | `off` | hide the bar offscreen until the pointer touches its screen edge; the work area is never shrunk while auto-hide is on, and the bar reveals on the edge strip for every `bar_position` (`bottom`, `top`, `left`, `right`) |
 | `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area, and (with `bar_autohide`) reveals independently on its own edge |
+| `bar_length_mode` | `fill` | panel length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length`); also in Taskbar Settings (right-click taskbar) |
+| `bar_background` | `default` | panel background only: `default`, `opaque`, `translucent`; icons are unchanged, also in Taskbar Settings |
+| `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` excluding the main edge, e.g. `top`; toggled live in Taskbar Settings (`*` = main edge) |
 | `taskbar_style` | `modern` | `modern` (floating rounded glass pill, drawn tray glyphs) or `classic` (full-width strip, text tray labels) |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
 | `ui_scale` | `1.0` | global UI scale, clamped to 0.75–2.0 |

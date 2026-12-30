@@ -50,6 +50,9 @@ struct pconfig {
 	char bar_position[8];       /* bottom | top | left | right */
 	char bar_alignment[8];      /* center | left | right */
 	char taskbar_style[16];     /* modern | classic */
+	char bar_length_mode[8];    /* fill | fit | custom (Plasma panel length) */
+	char bar_background[16];    /* default | opaque | translucent (Plasma panel opacity) */
+	char bar_extra_edges[24];   /* extra panel edges on same screens, e.g. "top" or "top,left" */
 	bool bar_floating;
 	bool bar_blur;
 	bool bar_autohide;

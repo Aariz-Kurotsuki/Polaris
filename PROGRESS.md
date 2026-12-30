@@ -2580,3 +2580,23 @@
     the next Polaris restart; earlier open items remain (live-session clipboard copy/paste
     in apps, lockscreen PAM/appearance, Nova context menu/drag-pin feel, PrintScreen
     animation, ATEX portal re-login/drag-select, real drag-lag root cause).
+
+- **Taskbar Length / Background / Extra panels (2026-12-30):**
+  - Added `bar_length_mode` (`fill|fit|custom`, default `fill`), `bar_background`
+    (`default|opaque|translucent`, default `default`) and `bar_extra_edges` (comma list of
+    `top|bottom|left|right` on the same screens, default empty) in `src/common/config.c`.
+  - New separate **Taskbar Settings** panel (`polaris-panel --mode taskbarsettings`,
+    right-click taskbar menu / `panel taskbarsettings` IPC): Length Fill/Fit/Custom,
+    Background Default/Opaque/Translucent and Extra panels toggles. Only the bar
+    background/geometry changes - icons stay sharp and unchanged.
+  - Fit-content shrinks the pill to measured items (edit mode keeps full size);
+    `custom` uses `bar_length` (0 = full). Extra bars are separate processes per
+    (output, edge) slot; work area reserves each present edge; crash-restart
+    respawns extra bars on their own edge and drops removed edges.
+  - Docs updated (`docs/user-guide.md`, `docs/keybinds.md`, `docs/architecture.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED; isolated headless
+    session: extra top/left bars spawn/drop live via `set-config`, killed extra bar
+    respawns on its edge, fit+opaque verified by screenshot (panel height/controls).
+    Live Polaris session was not restarted or disturbed.
+  - **UNVERIFIED:** real-session Taskbar Settings clicks, per-screen + extras and
+    autohide with extra bars after the next Polaris restart; earlier open items remain.

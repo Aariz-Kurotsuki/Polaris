@@ -43,35 +43,28 @@ struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *ou
 
 struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out) {
 	struct wlr_box box = server_output_box(s, out);
-	/* Reserve this output's bar height unless the bar is auto-hidden (the bar
-	 * then overlays on reveal and windows keep the full screen). */
-	int reserve = 0;
-	if (s && !s->config.bar_autohide) {
-		struct polaris_output *oo = server_output_of(s, out);
-		if (oo && server_output_has_bar(s, oo))
-			reserve = server_bar_height_px(s);
-	}
-	if (reserve < 0)
-		reserve = 0;
-	const char *pos = s ? s->config.bar_position : "bottom";
-	if (strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0) {
-		if (box.width > 0 && box.width - reserve < 64)
-			reserve = box.width > 64 ? box.width - 64 : 0;
-		if (strcmp(pos, "left") == 0)
-			box.x += reserve;
-		box.width -= reserve;
-		if (box.width < 1)
-			box.width = 1;
+	if (!s || s->config.bar_autohide || !out)
 		return box;
+	/* Reserve each present bar edge on this output (primary + extras). */
+	struct polaris_output *oo = server_output_of(s, out);
+	if (!oo || !server_output_has_bar(s, oo))
+		return box;
+	int h = server_bar_height_px(s);
+	const char *name = out->name ? out->name : "";
+	int res_top = 0, res_bot = 0, res_left = 0, res_right = 0;
+	for (int i = 0; i < s->nbars; i++) {
+		struct polaris_bar *slot = &s->bars[i];
+		if (!(slot->pid > 0 || (slot->toplevel && slot->toplevel->mapped))) continue;
+		bool match = s->config.bar_per_screen ? strcmp(slot->output, name)==0 : true;
+		if (s->config.bar_per_screen && slot->output[0]==0) match = (oo == server_primary_output(s));
+		if (!match) continue;
+		const char *e = slot->edge[0] ? slot->edge : s->config.bar_position;
+		if (!strcmp(e,"top")) res_top = h; else if (!strcmp(e,"left")) res_left = h; else if (!strcmp(e,"right")) res_right = h; else res_bot = h;
 	}
-	if (box.height > 0 && box.height - reserve < 64)
-		reserve = box.height > 64 ? box.height - 64 : 0;
-	/* The taskbar sits at the bottom by default; a top taskbar shifts the work area down. */
-	if (s && server_bar_is_top(s))
-		box.y += reserve;
-	box.height -= reserve;
-	if (box.height < 1)
-		box.height = 1;
+	if (box.width > res_left+res_right+64) { box.x += res_left; box.width -= res_left+res_right; }
+	if (box.height > res_top+res_bot+64) { box.y += res_top; box.height -= res_top+res_bot; }
+	if (box.width < 1) box.width = 1;
+	if (box.height < 1) box.height = 1;
 	return box;
 }
 

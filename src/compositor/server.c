@@ -779,10 +779,33 @@ static struct polaris_bar *bar_find_output(struct polaris_server *s, const char 
 	return NULL;
 }
 
-static struct polaris_bar *bar_alloc_slot(struct polaris_server *s, const char *output) {
+static bool edge_name_ok(const char *e) { return e && (!strcmp(e,"bottom")||!strcmp(e,"top")||!strcmp(e,"left")||!strcmp(e,"right")); }
+bool server_bar_edge_is_top(const char *edge) { return edge && strcmp(edge,"top")==0; }
+bool server_bar_edge_is_vertical(const char *edge) { return edge && (!strcmp(edge,"left")||!strcmp(edge,"right")); }
+const char *server_bar_slot_edge(const struct polaris_bar *slot) { return slot && slot->edge[0] ? slot->edge : NULL; }
+bool server_bar_slot_has_edge(const struct polaris_bar *slot, const char *edge) {
+	if (!slot || !edge) return false;
+	return slot->edge[0] ? strcmp(slot->edge, edge)==0 : true; /* primary slot handled by caller via config */
+}
+static struct polaris_bar *bar_find_slot(struct polaris_server *s, const char *output, const char *edge) {
+	if (!s) return NULL;
+	const char *o = output ? output : "";
+	const char *e = edge && edge[0] ? edge : "";
+	for (int i = 0; i < s->nbars; i++) {
+		const char *se = s->bars[i].edge[0] ? s->bars[i].edge : "";
+		if (strcmp(s->bars[i].output, o)==0 && strcmp(se, e)==0) return &s->bars[i];
+	}
+	return NULL;
+}
+const char *server_toplevel_bar_edge(struct polaris_server *s, struct polaris_toplevel *t) {
+	if (!t) return s ? s->config.bar_position : "bottom";
+	if (t->bar_edge[0]) return t->bar_edge;
+	return s ? s->config.bar_position : "bottom";
+}
+static struct polaris_bar *bar_alloc_slot2(struct polaris_server *s, const char *output, const char *edge) {
 	if (!s)
 		return NULL;
-	struct polaris_bar *slot = bar_find_output(s, output);
+	struct polaris_bar *slot = bar_find_slot(s, output, edge);
 	if (slot)
 		return slot;
 	if (s->nbars >= POLARIS_MAX_BARS)
@@ -790,11 +813,13 @@ static struct polaris_bar *bar_alloc_slot(struct polaris_server *s, const char *
 	slot = &s->bars[s->nbars++];
 	memset(slot, 0, sizeof(*slot));
 	snprintf(slot->output, sizeof(slot->output), "%s", output ? output : "");
+	if (edge && edge[0] && edge_name_ok(edge)) snprintf(slot->edge, sizeof(slot->edge), "%s", edge);
 	/* A bar created while auto-hide is already active starts tucked away. */
 	slot->hidden = s->config.bar_autohide && s->bar_autohide_was_on;
 	return slot;
 }
 
+static struct polaris_bar *bar_alloc_slot(struct polaris_server *s, const char *output) { return bar_alloc_slot2(s, output, ""); }
 static void bar_free_slot(struct polaris_server *s, struct polaris_bar *slot) {
 	if (!s || !slot)
 		return;
@@ -805,7 +830,7 @@ static void bar_free_slot(struct polaris_server *s, struct polaris_bar *slot) {
 	slot->hidden = false;
 	slot->restarts = 0;
 	slot->restart_window = 0;
-	slot->output[0] = 0;
+	slot->output[0] = 0; slot->edge[0] = 0;
 	slot->has_start_anchor = false;
 	slot->start_x = slot->start_y = slot->start_w = slot->start_h = 0;
 }
@@ -822,14 +847,18 @@ static bool bar_output_exists(struct polaris_server *s, const char *output) {
 	return false;
 }
 
-static bool bar_spawn_slot(struct polaris_server *s, struct polaris_bar *slot) {
+static bool bar_spawn_slot(struct polaris_server *s, struct polaris_bar *slot);
+static bool bar_spawn_slot_impl(struct polaris_server *s, struct polaris_bar *slot) {
 	if (!s || !slot || !s->bar_path || access(s->bar_path, X_OK) != 0) {
 		LOG_WARN("bar binary not available at %s", s->bar_path ? s->bar_path : "?");
 		return false;
 	}
 	char *argv[] = { s->bar_path, NULL };
 	const char *env = slot->output[0] ? slot->output : NULL;
-	if (server_spawn_argv_env(s, argv, "POLARIS_BAR_OUTPUT", env, &slot->pid)) {
+	/* Extra edges encode output+edge in one env value: "<output>|<edge>" (output may be empty). */
+	char combined[96]; const char *env_out = env;
+	if (slot->edge[0]) { snprintf(combined, sizeof(combined), "%s|%s", slot->output, slot->edge); env_out = combined; }
+	if (server_spawn_argv_env(s, argv, "POLARIS_BAR_OUTPUT", env_out, &slot->pid)) {
 		LOG_INFO("started bar for %s (pid %d)", slot->output[0] ? slot->output : "primary",
 			(int)slot->pid);
 		return true;
@@ -838,6 +867,7 @@ static bool bar_spawn_slot(struct polaris_server *s, struct polaris_bar *slot) {
 	return false;
 }
 
+static bool bar_spawn_slot(struct polaris_server *s, struct polaris_bar *slot) { return bar_spawn_slot_impl(s, slot); }
 struct polaris_bar *server_bar_slot_by_pid(struct polaris_server *s, pid_t pid) {
 	if (!s || pid <= 0)
 		return NULL;
@@ -855,7 +885,7 @@ struct polaris_bar *server_bar_slot_for_toplevel(struct polaris_server *s, struc
 		if (s->bars[i].toplevel == t)
 			return &s->bars[i];
 	}
-	return bar_find_output(s, t->bar_output[0] ? t->bar_output : "");
+	return bar_find_slot(s, t->bar_output[0] ? t->bar_output : "", t->bar_edge[0] ? t->bar_edge : "");
 }
 
 struct polaris_bar *server_bar_primary_slot(struct polaris_server *s) {
@@ -899,11 +929,11 @@ void server_bar_attach_toplevel(struct polaris_server *s, struct polaris_topleve
 	if (!s || !t)
 		return;
 	const char *name = t->bar_output[0] ? t->bar_output : "";
-	struct polaris_bar *slot = bar_find_output(s, name);
+	struct polaris_bar *slot = bar_find_slot(s, name, t->bar_edge[0] ? t->bar_edge : "");
 	if (!slot) {
 		/* A bar without a matching slot (e.g. a stale process from an older
 		 * config): adopt it so it still gets sized and tracked. */
-		slot = bar_alloc_slot(s, name);
+		slot = bar_alloc_slot2(s, name, t->bar_edge[0] ? t->bar_edge : "");
 	}
 	if (slot)
 		slot->toplevel = t;
@@ -947,17 +977,21 @@ bool server_output_has_bar(struct polaris_server *s, struct polaris_output *o) {
 	if (!s || !o || !o->wlr_output)
 		return false;
 	const char *name = o->wlr_output->name ? o->wlr_output->name : "";
-	struct polaris_bar *slot = NULL;
-	if (!s->config.bar_per_screen) {
-		if (o != server_primary_output(s))
-			return false;
-		slot = bar_find_output(s, "");
-	} else {
-		slot = bar_find_output(s, name);
+	for (int i = 0; i < s->nbars; i++) {
+		struct polaris_bar *slot = &s->bars[i];
+		bool match = s->config.bar_per_screen ? strcmp(slot->output, name)==0 : (o == server_primary_output(s) && slot->output[0]==0);
+		/* extra-edge slots share the primary output name "" when not perscreen */
+		if (!match && !s->config.bar_per_screen && o == server_primary_output(s)) match = true;
+		if (!match && s->config.bar_per_screen && slot->output[0]==0) match = (o == server_primary_output(s));
+		if (match && (slot->pid > 0 || (slot->toplevel && slot->toplevel->mapped))) return true;
 	}
-	if (!slot)
-		return false;
-	return slot->pid > 0 || (slot->toplevel && slot->toplevel->mapped);
+	return false;
+}
+/* Parse bar_extra_edges into edge names (max 3). Returns count. */
+static int bar_extra_edge_list(const char *spec, char out[][8], int max) {
+	int n = 0; if (!spec) return 0; const char *q = spec;
+	while (*q && n < max) { const char *c = strchr(q, ','); size_t len = c ? (size_t)(c-q) : strlen(q); while (len && (*q==' '||*q=='	')) { q++; len--; } while (len && (q[len-1]==' '||q[len-1]=='	')) len--; if (len && len < 8) { memcpy(out[n], q, len); out[n][len]=0; n++; } if (!c) break; q = c+1; }
+	return n;
 }
 
 /* Make the set of running bar processes match the current outputs and the
@@ -973,11 +1007,16 @@ void server_sync_bars(struct polaris_server *s) {
 		return;
 	}
 	bool perscreen = s->config.bar_per_screen;
+	char extras[3][8]; int nextra = bar_extra_edge_list(s->config.bar_extra_edges, extras, 3);
 	/* Drop slots that no longer match the mode or a present output. */
 	for (int i = 0; i < s->nbars; i++) {
 		struct polaris_bar *slot = &s->bars[i];
 		bool keep;
-		if (!perscreen)
+		bool is_extra = slot->edge[0] != 0;
+		bool extra_ok = false;
+		for (int e = 0; e < nextra; e++) if (edge_name_ok(slot->edge) && strcmp(slot->edge, extras[e])==0 && strcmp(slot->edge, s->config.bar_position)!=0) extra_ok = true;
+		if (is_extra) keep = extra_ok && (perscreen ? (slot->output[0] != 0 && bar_output_exists(s, slot->output)) : slot->output[0] == 0);
+		else if (!perscreen)
 			keep = slot->output[0] == 0;
 		else
 			keep = slot->output[0] != 0 && bar_output_exists(s, slot->output);
@@ -1009,6 +1048,13 @@ void server_sync_bars(struct polaris_server *s) {
 					wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
 			}
 		}
+	}
+	/* Extra panels: one per extra edge on each relevant output (same screens as primary bars). */
+	for (int e = 0; e < nextra; e++) {
+		if (strcmp(extras[e], s->config.bar_position)==0) continue;
+		if (!edge_name_ok(extras[e])) continue;
+		if (!perscreen) { struct polaris_bar *slot = bar_alloc_slot2(s, "", extras[e]); if (slot && slot->pid <= 0 && !slot->toplevel) { if (!bar_spawn_slot(s, slot) && s->bar_retry_timer) wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms); } }
+		else { struct polaris_output *o; wl_list_for_each(o, &s->outputs, link) { const char *name = o->wlr_output && o->wlr_output->name ? o->wlr_output->name : ""; if (!*name) continue; struct polaris_bar *slot = bar_alloc_slot2(s, name, extras[e]); if (!slot) continue; if (slot->pid <= 0 && !slot->toplevel) { if (!bar_spawn_slot(s, slot) && s->bar_retry_timer) wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms); } } }
 	}
 	server_bar_sync_mirrors(s);
 }
@@ -1064,7 +1110,7 @@ void server_toggle_panel(struct polaris_server *s, const char *mode) {
 	if (!s || !mode)
 		return;
 	if (strcmp(mode, "quicksettings") != 0 && strcmp(mode, "calendar") != 0 &&
-			strcmp(mode, "notifications") != 0)
+			strcmp(mode, "notifications") != 0 && strcmp(mode, "taskbarsettings") != 0)
 		return;
 	/* Same panel again toggles it closed; a different one replaces it. */
 	if (s->panel_open && strcmp(s->panel_mode, mode) == 0) {

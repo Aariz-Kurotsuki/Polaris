@@ -127,8 +127,8 @@ static int sigchld_handler(int signal, void *data) {
 			break;
 		struct polaris_bar *bslot = server_bar_slot_by_pid(s, pid);
 		if (bslot) {
-			char oname[64];
-			snprintf(oname, sizeof(oname), "%s", bslot->output[0] ? bslot->output : "primary");
+			char oname[80];
+			snprintf(oname, sizeof(oname), "%s%s%s", bslot->output[0] ? bslot->output : "primary", bslot->edge[0] ? "|" : "", bslot->edge);
 			LOG_WARN("bar process %d (%s) exited (status %d)", (int)pid, oname, status);
 			bslot->pid = 0;
 			/* Restart policy: at most 5 times per minute per bar. */
@@ -138,7 +138,16 @@ static int sigchld_handler(int signal, void *data) {
 				bslot->restarts = 0;
 			}
 			bool wanted = !s->no_bar && s->running;
-			if (wanted && bslot->output[0]) {
+			/* Extra-edge slots are wanted only while their edge is in bar_extra_edges. */
+			if (wanted && bslot->edge[0]) {
+				wanted = false;
+				const char *eq = s->config.bar_extra_edges;
+				while (eq && *eq) { const char *ec = strchr(eq, ','); size_t elen = ec ? (size_t)(ec-eq) : strlen(eq); while (elen && (*eq==' '||*eq=='\t')) { eq++; elen--; } while (elen && (eq[elen-1]==' '||eq[elen-1]=='\t')) elen--; if (elen==strlen(bslot->edge) && strncmp(eq, bslot->edge, elen)==0 && strcmp(bslot->edge, s->config.bar_position)!=0) wanted = true; if (!ec) break; eq = ec+1; }
+				if (wanted && s->config.bar_per_screen && bslot->output[0]) { bool ef=false; struct polaris_output *eo; wl_list_for_each(eo, &s->outputs, link) { const char *en = eo->wlr_output && eo->wlr_output->name ? eo->wlr_output->name : ""; if (strcmp(en, bslot->output)==0) ef=true; } wanted = ef; }
+				else if (wanted && s->config.bar_per_screen && !bslot->output[0]) wanted = false;
+				else if (wanted && !s->config.bar_per_screen && bslot->output[0]) wanted = false;
+			}
+			if (wanted && bslot->output[0] && !bslot->edge[0]) {
 				wanted = s->config.bar_per_screen;
 				if (wanted) {
 					bool found = false;
@@ -152,14 +161,16 @@ static int sigchld_handler(int signal, void *data) {
 					}
 					wanted = found;
 				}
-			} else if (wanted) {
+			} else if (wanted && !bslot->edge[0]) {
 				wanted = !s->config.bar_per_screen;
 			}
 			if (wanted && bslot->restarts < 5) {
 				bslot->restarts++;
 				LOG_INFO("restarting bar %s (%d/5 this minute)", oname, bslot->restarts);
 				char *argv[] = { s->bar_path, NULL };
-				const char *env = bslot->output[0] ? bslot->output : NULL;
+				char combined[96]; const char *env = NULL;
+				if (bslot->edge[0]) { snprintf(combined, sizeof(combined), "%s|%s", bslot->output, bslot->edge); env = combined; }
+				else if (bslot->output[0]) env = bslot->output;
 				if (!server_spawn_argv_env(s, argv, "POLARIS_BAR_OUTPUT", env, &bslot->pid))
 					bslot->pid = 0;
 			} else if (wanted) {

@@ -46,6 +46,9 @@ void pconfig_defaults(struct pconfig *c) {
 	copy_str(c->bar_position, sizeof(c->bar_position), "bottom");
 	copy_str(c->bar_alignment, sizeof(c->bar_alignment), "center");
 	copy_str(c->taskbar_style, sizeof(c->taskbar_style), "modern");
+	copy_str(c->bar_length_mode, sizeof(c->bar_length_mode), "fill");
+	copy_str(c->bar_background, sizeof(c->bar_background), "default");
+	c->bar_extra_edges[0] = 0;
 	c->bar_floating = true;
 	c->bar_blur = true;
 	c->bar_autohide = false;
@@ -396,6 +399,21 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->bar_per_screen = parse_bool(value, c->bar_per_screen);
 	} else if (strcmp(key, "bar_length") == 0) {
 		c->bar_length = parse_int(value, c->bar_length, 0, 4000);
+	} else if (strcmp(key, "bar_length_mode") == 0) {
+		if (one_of(value, "fill", "available", NULL)) copy_str(c->bar_length_mode, sizeof(c->bar_length_mode), "fill");
+		else if (one_of(value, "fit", "fit-content", "content")) copy_str(c->bar_length_mode, sizeof(c->bar_length_mode), "fit");
+		else if (one_of(value, "custom", NULL, NULL)) copy_str(c->bar_length_mode, sizeof(c->bar_length_mode), "custom");
+		else { LOG_WARN("config: invalid bar_length_mode '%s' (fill|fit|custom)", value); return false; }
+	} else if (strcmp(key, "bar_background") == 0) {
+		if (one_of(value, "default", "adaptive", NULL)) copy_str(c->bar_background, sizeof(c->bar_background), "default");
+		else if (one_of(value, "opaque", NULL, NULL)) copy_str(c->bar_background, sizeof(c->bar_background), "opaque");
+		else if (one_of(value, "translucent", "transparent", NULL)) copy_str(c->bar_background, sizeof(c->bar_background), "translucent");
+		else { LOG_WARN("config: invalid bar_background '%s' (default|opaque|translucent)", value); return false; }
+	} else if (strcmp(key, "bar_extra_edges") == 0) {
+		/* Validate comma list of bottom|top|left|right, de-duped, <=3. */
+		char cleaned[24]; cleaned[0] = 0; const char *edges[4] = { "bottom", "top", "left", "right" };
+		if (value[0] && strcasecmp(value, "none") && strcasecmp(value, "off")) { const char *q = value; while (*q) { const char *comma = strchr(q, ','); size_t len = comma ? (size_t)(comma - q) : strlen(q); while (len && (q[0] == ' ' || q[0] == '	')) { q++; len--; } while (len && (q[len-1] == ' ' || q[len-1] == '	')) len--; if (len) { int ok = 0; for (int e = 0; e < 4; e++) if (strlen(edges[e]) == len && strncasecmp(q, edges[e], len) == 0) ok = 1; if (!ok) { LOG_WARN("config: invalid bar_extra_edges '%s'", value); return false; } char tmp[8]; if (len >= sizeof(tmp)) { LOG_WARN("config: invalid bar_extra_edges '%s'", value); return false; } memcpy(tmp, q, len); tmp[len] = 0; for (int e = 0; e < 4; e++) { char low[8]; size_t li = 0; for (; tmp[li] && li + 1 < sizeof(low); li++) low[li] = (char)tolower((unsigned char)tmp[li]); low[li] = 0; if (strcmp(low, edges[e]) == 0) { if (!strstr(cleaned, edges[e])) { if (cleaned[0]) strncat(cleaned, ",", sizeof(cleaned) - strlen(cleaned) - 1); strncat(cleaned, edges[e], sizeof(cleaned) - strlen(cleaned) - 1); } break; } } } if (!comma) break; q = comma + 1; } }
+		copy_str(c->bar_extra_edges, sizeof(c->bar_extra_edges), cleaned);
 	} else if (strcmp(key, "bar_margin") == 0) {
 		c->bar_margin = parse_int(value, c->bar_margin, 0, 64);
 	} else if (strcmp(key, "bar_radius") == 0) {
@@ -872,6 +890,9 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "bar_labels") == 0) copy_str(out, cap, c->bar_labels ? "on" : "off");
 	else if (strcmp(key, "bar_grouping") == 0) copy_str(out, cap, c->bar_grouping ? "on" : "off");
 	else if (strcmp(key, "bar_per_screen") == 0) copy_str(out, cap, c->bar_per_screen ? "on" : "off");
+	else if (strcmp(key, "bar_length_mode") == 0) copy_str(out, cap, c->bar_length_mode);
+	else if (strcmp(key, "bar_background") == 0) copy_str(out, cap, c->bar_background);
+	else if (strcmp(key, "bar_extra_edges") == 0) copy_str(out, cap, c->bar_extra_edges);
 	else if (strcmp(key, "bar_length") == 0) snprintf(out, cap, "%d", c->bar_length);
 	else if (strcmp(key, "bar_margin") == 0) snprintf(out, cap, "%d", c->bar_margin);
 	else if (strcmp(key, "bar_radius") == 0) snprintf(out, cap, "%d", c->bar_radius);

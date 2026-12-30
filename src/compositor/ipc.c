@@ -1054,10 +1054,10 @@ static void handle_command(struct ipc_client *c, char *line) {
 		if (strcmp(mode, "close") == 0) {
 			server_close_panel(s);
 		} else if (strcmp(mode, "quicksettings") == 0 || strcmp(mode, "calendar") == 0 ||
-				strcmp(mode, "notifications") == 0) {
+				strcmp(mode, "notifications") == 0 || strcmp(mode, "taskbarsettings") == 0) {
 			server_toggle_panel(s, mode);
 		} else {
-			client_err(c, "usage: panel quicksettings|calendar|notifications|close");
+			client_err(c, "usage: panel quicksettings|calendar|notifications|taskbarsettings|close");
 			free(orig);
 			return;
 		}
