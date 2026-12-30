@@ -2324,3 +2324,40 @@
     output scale, host icon theme picks for pinned Settings/user apps) after reinstall +
     fresh Polaris session (live session PID 167863 was not disturbed); earlier open items
     remain: ATEX portal re-login, real-session ATEX drag-select, real drag-lag root cause.
+
+- **Round 10 (2026-12-30) — PrintScreen keybind + screenshot flash/shrink preview notifications:**
+  - Screenshot defaults are now `Print` (whole output, action `screenshot`) and
+    `Shift+Print` (area, action `screenshot-area`), replacing Super+S/Super+Shift+S in
+    both `input.c` defaults and `src/settings/main.c` capture/display. Print bindings
+    run globally without Super/Alt (only Ctrl+Print is forwarded to apps); shifted or
+    no-level-1 keycodes (e.g. US `Sys_Req` with empty Shift level) fall back to the
+    unshifted symbol, and Settings hides the Super/Alt prefix for Print bindings.
+  - New `src/compositor/shotfx.c`: after a successful full or area capture, queues a
+    "Screenshot saved"/"Area screenshot saved" notification with an owned ARGB32 preview
+    (`services_notify_thumb`), flashes the screen white (~140 ms) on `layer_overlay`,
+    then shrinks the captured image from its source rectangle into the newest
+    notification card's thumbnail rectangle (~420 ms smoothstep, fading out over the last
+    ~15% to reveal the real thumbnail). One 16 ms timer runs only while active; new
+    captures cancel/restart, nodes/buffers are freed on finish, and `animations = off`
+    skips the effect while still showing the notification. DND shows only the flash.
+  - Notification cards (`notify.c`, `services.c`, `server.h`) reserve/draw a rounded
+    preview thumbnail and expose `notifications_ui_newest_thumb_rect()`; notification
+    cleanup frees thumbnail buffers. `area_capture()` gained the same GPU/dmabuf texture
+    readback fallback as `ipc_screenshot()` (fixes "buffer access failed" under the
+    headless test renderer).
+  - `scripts/test-ui.sh` covers ctl screenshot PNG + notification preview, screenshots
+    while DND, virtual-pointer area drag screenshot + notification, and waits for the
+    panel child to exit after `panel close` (panel probes can delay close by ~1–3 s) so
+    screenshots are clean; Quick Settings open now settles 0.5 s before slider probes.
+  - Refreshed `artifacts/` (`nova.png`, `orbit.png`, `notifications.png`,
+    `quicksettings.png`, `popup.png`, plus new `screenshot.png`,
+    `screenshot-anim.png`, `area-screenshot.png`, `area-anim.png`); docs updated
+    (`README.md`, `docs/keybinds.md`, `docs/user-guide.md`, `docs/architecture.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-ui.sh` ALL UI CHECKS PASSED; headless artifacts
+    visually inspected (thumbnail card, full/area shrink animation, clean desktop).
+  - **UNVERIFIED:** real-session PrintScreen keycode/animation feel and thumbnail
+    appearance on the laptop after reinstall + fresh Polaris session (live session PID
+    342579 was not restarted or disturbed); earlier open items remain: ATEX portal
+    re-login, real-session ATEX drag-select, real drag-lag root cause.
+

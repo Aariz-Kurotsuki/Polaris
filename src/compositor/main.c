@@ -488,6 +488,7 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	services_init(s);
+	screenshot_fx_init(s);
 	osd_init(s);
 	mesh_init(s);
 
@@ -553,6 +554,7 @@ int main(int argc, char **argv) {
 	server_look_fini(s);
 	wm_menu_fini(s);
 	screenshot_area_fini(s);
+	screenshot_fx_fini(s);
 	confirm_fini(s);
 	osd_fini(s);
 	mesh_fini(s);

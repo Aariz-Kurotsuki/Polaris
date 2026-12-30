@@ -61,10 +61,31 @@ struct polaris_notification *services_notification_find(struct polaris_server *s
 	return NULL;
 }
 
-uint64_t services_notify_ex(struct polaris_server *s, const char *app, const char *title,
-		const char *body, int expire_timeout_ms, int urgency, uint64_t replaces_id) {
-	if (!s)
+static void notif_clear_thumb(struct polaris_notification *n) {
+	if (!n)
+		return;
+	free(n->thumb);
+	n->thumb = NULL;
+	n->thumb_w = 0;
+	n->thumb_h = 0;
+}
+
+static uint64_t notify_add_internal(struct polaris_server *s, const char *app,
+		const char *title, const char *body, int expire_timeout_ms, int urgency,
+		uint64_t replaces_id, unsigned char *thumb, int thumb_w, int thumb_h) {
+	if (!s) {
+		free(thumb);
 		return 0;
+	}
+	if (thumb && (thumb_w <= 0 || thumb_h <= 0 || thumb_w > 4096 || thumb_h > 4096 ||
+			(size_t)thumb_w > SIZE_MAX / 4 / (size_t)thumb_h)) {
+		free(thumb);
+		thumb = NULL;
+	}
+	if (!thumb) {
+		thumb_w = 0;
+		thumb_h = 0;
+	}
 	struct polaris_notification *n = replaces_id
 		? services_notification_find(s, replaces_id) : NULL;
 	if (n) {
@@ -75,6 +96,10 @@ uint64_t services_notify_ex(struct polaris_server *s, const char *app, const cha
 			urgency = 1;
 		n->urgency = urgency;
 		n->timestamp = (long long)time(NULL);
+		free(n->thumb);
+		n->thumb = thumb;
+		n->thumb_w = thumb_w;
+		n->thumb_h = thumb_h;
 	} else {
 		if (s->notification_count >= POLARIS_NOTIF_MAX) {
 			struct polaris_notification old = s->notifications[0];
@@ -83,6 +108,7 @@ uint64_t services_notify_ex(struct polaris_server *s, const char *app, const cha
 			s->notification_count = POLARIS_NOTIF_MAX - 1;
 			if (old.popup)
 				notifications_emit_closed(s, old.id, 2);
+			free(old.thumb);
 		}
 		n = &s->notifications[s->notification_count++];
 		memset(n, 0, sizeof(*n));
@@ -94,6 +120,9 @@ uint64_t services_notify_ex(struct polaris_server *s, const char *app, const cha
 		if (urgency < 0 || urgency > 2)
 			urgency = 1;
 		n->urgency = urgency;
+		n->thumb = thumb;
+		n->thumb_w = thumb_w;
+		n->thumb_h = thumb_h;
 	}
 	n->popup = false;
 	n->popup_deadline_ms = 0;
@@ -111,6 +140,19 @@ uint64_t services_notify_ex(struct polaris_server *s, const char *app, const cha
 	return n->id;
 }
 
+uint64_t services_notify_ex(struct polaris_server *s, const char *app, const char *title,
+		const char *body, int expire_timeout_ms, int urgency, uint64_t replaces_id) {
+	return notify_add_internal(s, app, title, body, expire_timeout_ms, urgency,
+		replaces_id, NULL, 0, 0);
+}
+
+uint64_t services_notify_thumb(struct polaris_server *s, const char *app, const char *title,
+		const char *body, int expire_timeout_ms, int urgency,
+		unsigned char *thumb, int thumb_w, int thumb_h) {
+	return notify_add_internal(s, app, title, body, expire_timeout_ms, urgency,
+		0, thumb, thumb_w, thumb_h);
+}
+
 bool services_notify(struct polaris_server *s, const char *title, const char *body) {
 	return services_notify_ex(s, "Polaris", title, body, -1, 1, 0) != 0;
 }
@@ -122,6 +164,8 @@ void services_notifications_clear(struct polaris_server *s) {
 		return;
 	}
 	notifications_dismiss_all(s, 2);
+	for (int i = 0; i < s->notification_count; i++)
+		notif_clear_thumb(&s->notifications[i]);
 	s->notification_count = 0;
 	notifications_ui_sync(s);
 	server_notify_changed(s);
@@ -139,6 +183,7 @@ bool services_notification_remove(struct polaris_server *s, uint64_t id, uint32_
 				sizeof(s->notifications[0]) * (size_t)(s->notification_count - i - 1));
 		s->notification_count--;
 		memset(&s->notifications[s->notification_count], 0, sizeof(s->notifications[0]));
+		notif_clear_thumb(&old);
 		notifications_emit_closed(s, old.id, reason);
 		notifications_ui_sync(s);
 		server_notify_changed(s);
@@ -729,7 +774,9 @@ void services_fini(struct polaris_server *s) {
 	services_clipboard_clear(s);
 	notif_dbus_fini(s);
 	notifications_ui_fini(s);
-	for (int i = 0; i < s->notification_count; i++)
+	for (int i = 0; i < s->notification_count; i++) {
+		notif_clear_thumb(&s->notifications[i]);
 		memset(&s->notifications[i], 0, sizeof(s->notifications[i]));
+	}
 	s->notification_count = 0;
 }

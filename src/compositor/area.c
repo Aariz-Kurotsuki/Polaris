@@ -11,6 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/render/wlr_texture.h>
 #include <xkbcommon/xkbcommon.h>
 
 /* Interactive area screenshot: a transparent/dimmed selection layer drawn on the
@@ -245,6 +246,7 @@ static bool area_capture(struct polaris_server *s, const char *path, double lx, 
 		snprintf(err, errcap, "bad output size");
 		return false;
 	}
+	screenshot_fx_cancel(s);
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	bool hid_night = nightlight_capture_hide(s);
@@ -258,17 +260,51 @@ static bool area_capture(struct polaris_server *s, const char *path, double lx, 
 	void *data = NULL;
 	uint32_t format = 0;
 	size_t stride = 0;
+	bool owned_data = false;
 	if (!wlr_buffer_begin_data_ptr_access(state.buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
 			&data, &format, &stride) || !data) {
-		wlr_output_state_finish(&state);
-		snprintf(err, errcap, "buffer access failed");
-		return false;
+		/* GPU-backed output buffers (dmabuf / GL FBO) cannot be mapped
+		 * directly: import as a texture and read the pixels back, like
+		 * the full-output screenshot path. */
+		int bw0 = state.buffer->width;
+		int bh0 = state.buffer->height;
+		if (bw0 <= 0 || bh0 <= 0 || bw0 > 16384 || bh0 > 16384) {
+			wlr_output_state_finish(&state);
+			snprintf(err, errcap, "bad buffer");
+			return false;
+		}
+		struct wlr_texture *tex = wlr_texture_from_buffer(s->renderer, state.buffer);
+		size_t st = (size_t)bw0 * 4;
+		unsigned char *pixels = tex ? calloc(1, st * (size_t)bh0) : NULL;
+		struct wlr_texture_read_pixels_options ro = {
+			.data = pixels,
+			.format = DRM_FORMAT_ARGB8888,
+			.stride = (uint32_t)st,
+			.dst_x = 0, .dst_y = 0,
+			.src_box = { .x = 0, .y = 0, .width = bw0, .height = bh0 },
+		};
+		bool read_ok = pixels && tex && wlr_texture_read_pixels(tex, &ro);
+		if (tex)
+			wlr_texture_destroy(tex);
+		if (!read_ok) {
+			free(pixels);
+			wlr_output_state_finish(&state);
+			snprintf(err, errcap, "buffer access failed");
+			return false;
+		}
+		data = pixels;
+		format = DRM_FORMAT_ARGB8888;
+		stride = st;
+		owned_data = true;
 	}
 	int bw = state.buffer->width;
 	int bh = state.buffer->height;
 	if (bw <= 0 || bh <= 0 || bw > 16384 || bh > 16384 ||
 			stride < (size_t)bw * 4) {
-		wlr_buffer_end_data_ptr_access(state.buffer);
+		if (owned_data)
+			free(data);
+		else
+			wlr_buffer_end_data_ptr_access(state.buffer);
 		wlr_output_state_finish(&state);
 		snprintf(err, errcap, "bad buffer");
 		return false;
@@ -303,13 +339,19 @@ static bool area_capture(struct polaris_server *s, const char *path, double lx, 
 			}
 			cairo_destroy(cr);
 			ok = write_png_atomic(path, out);
+			if (ok)
+				screenshot_fx_show(s, out, lx, ly, lw, lh, path,
+					"Area screenshot saved");
 		}
 		if (out)
 			cairo_surface_destroy(out);
 	}
 	if (full)
 		cairo_surface_destroy(full);
-	wlr_buffer_end_data_ptr_access(state.buffer);
+	if (owned_data)
+		free(data);
+	else
+		wlr_buffer_end_data_ptr_access(state.buffer);
 	wlr_output_state_finish(&state);
 	if (!ok)
 		snprintf(err, errcap, "write failed");

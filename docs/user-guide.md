@@ -517,6 +517,9 @@ emits `NotificationClosed`.
   the first letter, app name, title and body; `compact` is a narrower card with a slim
   accent rail and shorter text. Urgency level 2 uses the urgent accent; new cards slide in
   from their edge when animations are on.
+- Screenshot notifications (`Screenshots` app) include a preview thumbnail rendered in
+  the card; the capture first flashes and shrinks from its source rectangle into that
+  thumbnail when animations are on.
 - Sender expiry is capped at 60 seconds. When a sender does not specify a timeout,
   `notifications_timeout` applies (seconds, default `5`; `0` keeps the card open until
   dismissed). Apps that send their own timeout keep it.
@@ -637,11 +640,17 @@ line under 256 characters; invalid values are rejected and leave the old value i
 
 ### Screenshots
 
-- `Super+S` or `polaris-ctl screenshot [path]` — whole output.
-- `Super+Shift+S` or `polaris-ctl screenshot-area [path]` — dims the screen for a modal
+- `Print` or `polaris-ctl screenshot [path]` — whole output.
+- `Shift+Print` or `polaris-ctl screenshot-area [path]` — dims the screen for a modal
   drag selection: left-drag selects, live `W × H` badge, accent border/corner ticks,
   right-click or `Esc` cancels, tiny (<4×4) clicks are ignored, selection is clipped to
   the output.
+- After a successful capture the screen flashes white briefly, then the captured image
+  shrinks from where it was taken into a preview on the "Screenshot saved" notification
+  (for area capture, from the selected rectangle). With `animations = off` the flash and
+  shrink are skipped and the notification appears immediately.
+- `Print`/`Shift+Print` work without Super or Alt; `Ctrl+Print` is left to the focused
+  application (handy for terminal copy shortcuts).
 - Without a path, files go to `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it
   exists, else `$HOME`, named `polaris-YYYYMMDD-HHMMSS.png`.
 
@@ -763,7 +772,8 @@ uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
   `polaris-ctl set-config glass off`) disables blur/shadow nodes, removes the shared
   cache if one was published, redraws open cards/menus as flat opaque theme colours and
   leaves translucent windows unblurred; `animations = off` makes menus, notifications
-  and the OSD appear instantly. Neither setting affects input, screenshots or the bar.
+  and the OSD appear instantly and skips the screenshot flash/shrink (the preview
+  notification still appears). Neither setting affects input, screenshots or the bar.
 
 ## Configuration reference
 
@@ -803,7 +813,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `focus_rise_delay_ms` | `0` | milliseconds before a newly focused window is raised in the stack, clamped to 0–2000 |
 | `app_icon` | empty | Start button icon: path (`/` or `~`) or theme icon name; falls back to `$XDG_CONFIG_HOME/polaris/appearance/app-icon.{svg,png}` |
 | `window_rules` | empty | one line of per-window rules (`;` separated, comma clauses); see Window rules above |
-| `animations` | `on` | short menu fade, notification slide and OSD fade; `off` = instant |
+| `animations` | `on` | short menu fade, notification slide, OSD fade and screenshot flash/shrink; `off` = instant (screenshot notification still appears) |
 | `font` | `Sans 10` | UI font family and size |
 | `notifications_dnd` | `off` | do not disturb |
 | `notifications_timeout` | `5` | popup seconds when the sender gives no timeout (0–60; 0 = stay until dismissed) |

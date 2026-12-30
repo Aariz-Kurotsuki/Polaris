@@ -106,6 +106,9 @@ struct card_text {
 	char app[64];
 	char title[128];
 	char body[256];
+	const unsigned char *thumb;
+	int thumb_w, thumb_h;
+	bool has_thumb;
 };
 
 static PangoLayout *make_layout(cairo_t *cr, const char *font, PangoWeight weight,
@@ -156,6 +159,31 @@ static double card_width_for(const struct pconfig *cfg, bool compact, double sc)
 	return (compact ? NOTIF_COMPACT_W : NOTIF_CARD_W) * sc;
 }
 
+static void card_thumb_size(const struct card_text *ct, double twidth, double sc,
+		double *pw, double *ph) {
+	*pw = 0;
+	*ph = 0;
+	if (!ct || !ct->has_thumb || ct->thumb_w <= 0 || ct->thumb_h <= 0)
+		return;
+	double w = twidth;
+	double h = w * (double)ct->thumb_h / (double)ct->thumb_w;
+	double max_h = 112.0 * sc;
+	if (h > max_h) {
+		h = max_h;
+		w = h * (double)ct->thumb_w / (double)ct->thumb_h;
+	}
+	if (w > twidth) {
+		w = twidth;
+		h = w * (double)ct->thumb_h / (double)ct->thumb_w;
+	}
+	if (w < 1.0)
+		w = 1.0;
+	if (h < 1.0)
+		h = 1.0;
+	*pw = w;
+	*ph = h;
+}
+
 static double card_height(cairo_t *cr, const struct card_text *ct,
 		const char *font, double sc, bool compact, double card_wd) {
 	double pad = (compact ? 9.0 : 12.0) * sc;
@@ -171,6 +199,12 @@ static double card_height(cairo_t *cr, const struct card_text *ct,
 	h += th;
 	if (bh > 0)
 		h += 2.0 * sc + bh;
+	if (ct->has_thumb) {
+		double pw = 0, ph = 0;
+		card_thumb_size(ct, twidth, sc, &pw, &ph);
+		if (ph > 0)
+			h += 6.0 * sc + ph;
+	}
 	h += pad;
 	double minh = (compact ? 40.0 : 52.0) * sc;
 	if (h < minh)
@@ -279,6 +313,7 @@ static int notif_anim_cb(void *data) {
 		notify_fx_move(s, (int)round(ui->x), (int)round(ui->y), 1.0f);
 		fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
 		s->config.glass ? ui->blur : NULL, ui->buffer);
+	screenshot_fx_raise(s);
 		wl_event_source_timer_update(ui->anim_timer, 0);
 		return 0;
 	}
@@ -295,6 +330,7 @@ static int notif_anim_cb(void *data) {
 	notify_fx_move(s, (int)round(ui->x + dx), (int)round(ui->y + dy), (float)ease);
 	fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
 		s->config.glass ? ui->blur : NULL, ui->buffer);
+	screenshot_fx_raise(s);
 	wl_event_source_timer_update(ui->anim_timer, 16);
 	return 0;
 }
@@ -305,6 +341,8 @@ static void notify_ui_hide(struct polaris_server *s) {
 	ui->w = 0;
 	ui->h = 0;
 	ui->animating = false;
+	for (int i = 0; i < NOTIF_VISIBLE; i++)
+		ui->thumb_valid[i] = false;
 	if (ui->anim_timer)
 		wl_event_source_timer_update(ui->anim_timer, 0);
 	if (ui->buffer) {
@@ -358,6 +396,12 @@ static void notify_ui_render(struct polaris_server *s) {
 		snprintf(ct->app, sizeof(ct->app), "%s", n->app);
 		snprintf(ct->title, sizeof(ct->title), "%s", n->title);
 		snprintf(ct->body, sizeof(ct->body), "%s", n->body);
+		if (n->thumb && n->thumb_w > 0 && n->thumb_h > 0) {
+			ct->has_thumb = true;
+			ct->thumb = n->thumb;
+			ct->thumb_w = n->thumb_w;
+			ct->thumb_h = n->thumb_h;
+		}
 		ids[nc] = (int)n->id;
 		nc++;
 	}
@@ -368,6 +412,8 @@ static void notify_ui_render(struct polaris_server *s) {
 
 	double card_wd = card_width_for(&s->config, compact, sc);
 	int card_w = (int)lround(card_wd);
+	for (int i = 0; i < NOTIF_VISIBLE; i++)
+		ui->thumb_valid[i] = false;
 	double gap = 8.0 * sc;
 	cairo_surface_t *scratch = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t *scr = cairo_create(scratch);
@@ -516,10 +562,48 @@ static void notify_ui_render(struct polaris_server *s) {
 			draw_text(cr, ct->title, font, PANGO_WEIGHT_BOLD, 10.5 * sc,
 				tx, ty, twidth, tlines, s->theme.fg, 1.0);
 			ty += th;
+			double body_h = 0;
 			if (ct->body[0]) {
 				ty += 2.0 * sc;
 				draw_text(cr, ct->body, font, PANGO_WEIGHT_NORMAL, 9.5 * sc,
 					tx, ty, twidth, blines, s->theme.fg_dim, 1.0);
+				body_h = measure_layout(cr, ct->body, font, PANGO_WEIGHT_NORMAL,
+					9.5 * sc, twidth, blines);
+			}
+			if (ct->has_thumb) {
+				double pw = 0, ph = 0;
+				card_thumb_size(ct, twidth, sc, &pw, &ph);
+				double py = ty + body_h + 6.0 * sc;
+				cairo_surface_t *ts = cairo_image_surface_create_for_data(
+					(unsigned char *)ct->thumb, CAIRO_FORMAT_ARGB32,
+					ct->thumb_w, ct->thumb_h, ct->thumb_w * 4);
+				if (ts && cairo_surface_status(ts) == CAIRO_STATUS_SUCCESS) {
+					cairo_surface_mark_dirty(ts);
+					cairo_save(cr);
+					rounded_rect(cr, tx, py, pw, ph, 6.0 * sc);
+					cairo_clip(cr);
+					cairo_save(cr);
+					cairo_translate(cr, tx, py);
+					cairo_scale(cr, pw / (double)ct->thumb_w,
+						ph / (double)ct->thumb_h);
+					cairo_set_source_surface(cr, ts, 0, 0);
+					cairo_pattern_set_filter(cairo_get_source(cr),
+						CAIRO_FILTER_GOOD);
+					cairo_paint(cr);
+					cairo_restore(cr);
+					cairo_restore(cr);
+				}
+				if (ts)
+					cairo_surface_destroy(ts);
+				rounded_rect(cr, tx, py, pw, ph, 6.0 * sc);
+				set_source_hex(cr, s->theme.border, 0.65);
+				cairo_set_line_width(cr, 1.0);
+				cairo_stroke(cr);
+				ui->thumb_x[i] = tx;
+				ui->thumb_y[i] = cy + (py - cy);
+				ui->thumb_w[i] = pw;
+				ui->thumb_h[i] = ph;
+				ui->thumb_valid[i] = true;
 			}
 			ui->ids[i] = (uint64_t)ids[i];
 			ui->card_y[i] = cy;
@@ -591,6 +675,7 @@ static void notify_ui_render(struct polaris_server *s) {
 	wlr_scene_node_set_enabled(&ui->buffer->node, true);
 	fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
 		s->config.glass ? ui->blur : NULL, ui->buffer);
+	screenshot_fx_raise(s);
 }
 
 void notifications_ui_init(struct polaris_server *s) {
@@ -634,6 +719,25 @@ void notifications_ui_sync(struct polaris_server *s) {
 		return;
 	notify_ui_render(s);
 	notif_ui_update_timer(s);
+}
+
+bool notifications_ui_newest_thumb_rect(struct polaris_server *s,
+		double *x, double *y, double *w, double *h) {
+	if (!s)
+		return false;
+	struct notification_ui *ui = &s->notif_ui;
+	if (ui->count <= 0 || !ui->thumb_valid[0] ||
+			ui->thumb_w[0] <= 0 || ui->thumb_h[0] <= 0)
+		return false;
+	if (x)
+		*x = ui->x + ui->thumb_x[0];
+	if (y)
+		*y = ui->y + ui->thumb_y[0];
+	if (w)
+		*w = ui->thumb_w[0];
+	if (h)
+		*h = ui->thumb_h[0];
+	return true;
 }
 
 void notifications_ui_apply_config(struct polaris_server *s) {

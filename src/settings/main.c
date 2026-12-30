@@ -304,7 +304,7 @@ static const char *const bind_actions[S_MAX_BINDS] = {
 	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down", NULL
 };
 static const char *const bind_defaults[S_MAX_BINDS] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space",
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "Print", "Shift+Print", "v", "space",
 	"o", "p", "Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right",
 	"Shift+Up", "Shift+Down", NULL
 };
@@ -1512,7 +1512,11 @@ static void format_bind_display(const struct settings_state *st, const char *spe
 	char *last = plus ? plus + 1 : key;
 	if (last[0] >= 'a' && last[0] <= 'z' && last[1] == 0)
 		last[0] = (char)(last[0] - 'a' + 'A');
-	snprintf(out, cap, "%s+%s", mod, key);
+	/* PrintScreen bindings are global, without the Super/Alt modifier. */
+	if (strcmp(last, "Print") == 0 || strcmp(last, "Sys_Req") == 0)
+		snprintf(out, cap, "%s", key);
+	else
+		snprintf(out, cap, "%s+%s", mod, key);
 }
 
 static void get_row_value(const struct settings_state *st, const struct srow *row, char *out, size_t cap) {

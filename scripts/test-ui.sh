@@ -114,6 +114,14 @@ wait_panel() { # mode
 	done
 	return 1
 }
+wait_no_panel() { # wait for this test's panel child to exit
+	local i
+	for i in $(seq 1 50); do
+		pgrep -P "$P" -x polaris-panel >/dev/null 2>&1 || return 0
+		sleep 0.1
+	done
+	return 1
+}
 
 sleep 0.6
 # --- blur default ---------------------------------------------------------
@@ -171,6 +179,8 @@ if wait_panel quicksettings; then
 else
 	fail "quick settings panel did not open"
 fi
+# Let the panel surface commit its first frame before probing/dragging.
+sleep 0.5
 # Panel's own wpctl probe must run (bar also probes, so require >= 2 calls).
 for _ in $(seq 1 40); do
 	[ "$(grep -c 'wpctl get-volume' "$T/audio.log" 2>/dev/null)" -ge 2 ] && break
@@ -297,14 +307,82 @@ if [ -n "$VPTR" ]; then
 	J=$(ctl notifications --json)
 	[ "$J" = "[]" ] && note "Clear all click empties notifications" || fail "Clear all click left: $J"
 	ctl panel close >/dev/null 2>&1
-	sleep 0.3
+	wait_no_panel || true
+	sleep 0.2
 	vptr click 1255 697
 	if wait_panel quicksettings; then
 		note "quick settings button opens panel"
 		ctl panel close >/dev/null 2>&1
+		wait_no_panel || true
+		sleep 0.2
 	else
 		fail "quick settings button did not open panel"
 	fi
+fi
+
+# --- screenshot: PNG, thumbnail notification, flash/shrink animation -------
+ctl notifications-clear >/dev/null 2>&1
+rm -f "$T/artifacts/ctl-shot.png"
+if ctl screenshot "$T/artifacts/ctl-shot.png" >/dev/null 2>&1 &&
+   [ -s "$T/artifacts/ctl-shot.png" ]; then
+	note "ctl screenshot writes a PNG"
+else
+	fail "ctl screenshot did not write $T/artifacts/ctl-shot.png"
+fi
+sleep 0.2
+J=$(ctl notifications --json)
+case "$J" in
+	*'"title":"Screenshot saved"'*"$T/artifacts/ctl-shot.png"*)
+		note "screenshot notification has title, path and preview" ;;
+	*) fail "screenshot notification missing: $J" ;;
+esac
+[ -n "$VPTR" ] && shot screenshot-anim
+sleep 0.7
+[ -n "$VPTR" ] && shot screenshot-notif
+
+# DND: still saves and queues the notification, but no popup/animation.
+ctl set-config notifications_dnd on >/dev/null
+ctl notifications-clear >/dev/null 2>&1
+rm -f "$T/artifacts/ctl-shot-dnd.png"
+if ctl screenshot "$T/artifacts/ctl-shot-dnd.png" >/dev/null 2>&1 &&
+   [ -s "$T/artifacts/ctl-shot-dnd.png" ]; then
+	note "screenshot while DND saves PNG"
+else
+	fail "screenshot while DND failed"
+fi
+J=$(ctl notifications --json)
+case "$J" in
+	*'"title":"Screenshot saved"'*) note "DND screenshot still stored" ;;
+	*) fail "DND screenshot notification missing: $J" ;;
+esac
+ctl set-config notifications_dnd off >/dev/null
+ctl notifications-clear >/dev/null 2>&1
+
+# Area screenshot via virtual-pointer drag; checks crop file + notification.
+if [ -n "$VPTR" ]; then
+	rm -f "$T/artifacts/ctl-area-shot.png"
+	ctl screenshot-area "$T/artifacts/ctl-area-shot.png" >/dev/null 2>&1
+	sleep 0.3
+	vptr drag 100 100 500 400
+	for _ in $(seq 1 40); do
+		[ -s "$T/artifacts/ctl-area-shot.png" ] && break
+		sleep 0.1
+	done
+	if [ -s "$T/artifacts/ctl-area-shot.png" ]; then
+		note "area screenshot drag writes a PNG"
+	else
+		fail "area screenshot drag did not write a PNG"
+	fi
+	sleep 0.2
+	J=$(ctl notifications --json)
+	case "$J" in
+		*'"title":"Area screenshot saved"'*"$T/artifacts/ctl-area-shot.png"*)
+			note "area screenshot notification has title, path and preview" ;;
+		*) fail "area screenshot notification missing: $J" ;;
+	esac
+	shot area-anim
+	sleep 0.7
+	shot area-notif
 fi
 
 if [ "$fail_count" = "0" ]; then

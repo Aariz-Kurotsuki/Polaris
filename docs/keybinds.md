@@ -19,8 +19,8 @@ key overrides this.
 | `Super+T` | toggle tiling on the current workspace |
 | `Super+1..9` | go to workspace 1..9 |
 | `Super+Shift+1..9` | move focused window to workspace 1..9 |
-| `Super+S` | take a screenshot (saved to the pictures directory) |
-| `Super+Shift+S` | take an area screenshot (drag to select, Esc or right-click cancels) |
+| `Print` | take a screenshot (flash, then shrinks into a preview notification) |
+| `Shift+Print` | take an area screenshot (drag to select, Esc or right-click cancels) |
 | `Super+V` | open the clipboard history window (focus it if already open) |
 | `Super+Space` | switch to the next keyboard layout (when more than one is configured) |
 | `Super+F` | toggle fullscreen |
@@ -159,7 +159,7 @@ scheduled outside the `polaris-clock` process.
 | `window_borders` | `on` | 1 px theme-coloured border around normal windows, cut at `window_radius` corners |
 | `window_animation_ms` | `150` | window open fade-in, clamped to 0–1000 ms (needs `animations = on` and non-zero) |
 | `focus_policy` | `click` | `click` (click to focus) or `follow` (hover focuses normal windows) |
-| `animations` | `on` | short menu/notification/OSD/window animations |
+| `animations` | `on` | short menu/notification/OSD/window animations, including the screenshot flash/shrink (skipped when off; the preview notification still appears) |
 | `settings_advanced` | `off` | Settings window shows all rows (Advanced) instead of common rows (Normal) |
 | `pinned` | `polaris-settings.desktop` on first run | comma-separated desktop ids pinned to the bar |
 | `autostart` | (empty) | comma-separated desktop ids or commands started at login |
@@ -218,10 +218,12 @@ are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit`,
 `screenshot`, `screenshot-area`, `clipboard`, `keyboard-layout`, `overview`,
 `snap-picker`, `focus-left`, `focus-right`, `focus-up`, `focus-down`,
 `swap-left`, `swap-right`, `swap-up` and `swap-down` (defaults `Return`, `d`,
-`q`, `t`, `f`, `Shift+r`, `Shift+e`, `s`, `Shift+s`, `v`, `space`, `o`, `p`,
+`q`, `t`, `f`, `Shift+r`, `Shift+e`, `Print`, `Shift+Print`, `v`, `space`, `o`, `p`,
 `Left`, `Right`, `Up`, `Down`, `Shift+Left`, `Shift+Right`, `Shift+Up`,
-`Shift+Down`). The focus and swap actions only move tiles while the focused window is
-tiled; in floating mode they keep the snap, maximize and minimize behaviour described
+`Shift+Down`). `Print`/`Shift+Print` work globally without Super or Alt (only
+Ctrl+Print is passed through to the focused app), and shifted/no-level-1 keycodes fall
+back to the unshifted key symbol. The focus and swap actions only move tiles while the
+focused window is tiled; in floating mode they keep the snap, maximize and minimize behaviour described
 above. Example:
 
     keybinds = launcher=w;quit=Shift+x

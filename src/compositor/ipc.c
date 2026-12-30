@@ -395,6 +395,7 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 	/* wlr_scene_output_build_state renders into the output's swapchain and
 	 * publishes the rendered buffer in state.buffer. Warm night light tint is
 	 * hidden during capture so screenshots show untinted colours. */
+	screenshot_fx_cancel(s);
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	bool hid_night = nightlight_capture_hide(s);
@@ -466,6 +467,17 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 	if (surface && cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
 		cairo_surface_mark_dirty(surface);
 		ok = write_png_atomic(path, surface);
+		if (ok) {
+			struct wlr_box obox = server_output_box(s, wo);
+			if (obox.width <= 0 || obox.height <= 0) {
+				obox.x = 0;
+				obox.y = 0;
+				obox.width = w;
+				obox.height = h;
+			}
+			screenshot_fx_show(s, surface, obox.x, obox.y, obox.width,
+				obox.height, path, "Screenshot saved");
+		}
 	}
 	if (surface)
 		cairo_surface_destroy(surface);

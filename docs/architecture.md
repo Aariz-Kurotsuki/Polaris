@@ -443,7 +443,7 @@ block the event loop.
 
 ## Area screenshot (Phase C)
 
-`screenshot-area [path]` (default key `Super+Shift+S`, action `screenshot-area`) starts a
+`screenshot-area [path]` (default key `Shift+Print`, action `screenshot-area`) starts a
 modal selection on the overlay layer: `src/compositor/area.c` draws a dimmed buffer with
 the selected rectangle punched clear, accent border/corner ticks and a live `W × H` badge.
 While active, pointer motion/buttons and all keys are intercepted before normal dispatch
@@ -751,6 +751,24 @@ before clients are torn down.
 Screenshots render through the output's scene buffer; opaque XRGB output buffers are decoded
 as RGB24 so the unused alpha byte is ignored when writing PNG. Both `ipc_screenshot()`
 and `area_capture()` hide the night light rect for the render so captures are untinted.
+When direct buffer mapping is unavailable (GPU dmabuf / GL FBO, including the headless
+pixman test renderer) both paths import the output buffer as a texture and read pixels
+back through `wlr_texture_read_pixels`.
+
+### Screenshot feedback (`shotfx.c`)
+
+After a successful capture both paths call `screenshot_fx_show(s, surface, x, y, w, h,
+path, title)` (the desktop rectangle of the captured image). `shotfx.c` scales the
+captured cairo surface into an owned ARGB32 preview, queues a `services_notify_thumb()`
+notification (title + saved path + preview), shows a ~140 ms white flash on
+`layer_overlay`, then shrinks the captured image from its source rectangle into the newest
+notification card's preview rectangle over ~420 ms with smoothstep easing and fades it out
+in the last ~15% to reveal the real thumbnail behind it. The card height/geometry in
+`notify.c` accounts for the preview, and `notifications_ui_newest_thumb_rect()` reports
+the drawn preview rect in output coordinates. One 16 ms timer drives the effect and is
+disarmed when idle; new captures cancel/restart it, nodes are hidden and buffers freed at
+the end, and with `animations = off` the effect is skipped (notification still appears).
+If no popup target exists (e.g. DND), only the flash plays.
 
 ## State while stopped
 
@@ -778,8 +796,10 @@ rejects malformed or truncated JSON without touching live state.
   (`xsurface->maximized_horz/vert`, `xsurface->fullscreen`) instead of forcing `true`, so
   clients can leave fullscreen/maximized again.
 - Keybindings match both the produced keysym and the unshifted keysym of the same keycode,
-  so `Shift` combos (`Super+Shift+1..9`, `Super+Shift+R/E/S`) and `Alt+Shift+Tab` work.
-  Workspace digits use the unshifted sym.
+  so `Shift` combos (`Super+Shift+1..9`, `Super+Shift+R/E`, `Alt+Shift+Tab`) work.
+  Workspace digits use the unshifted sym. `Print` and `Shift+Print` are matched as
+  global bindings (Super/Alt not required; Ctrl+Print is forwarded to the client), with
+  the unshifted-keysym fallback covering keycodes whose shifted level is `NoSymbol`.
 - **Keyboard layouts** (`input.c`): `keyboard_layout` is validated/normalized in
   `config.c` (`pconfig_layout_count`/`pconfig_layout_at`, max 4 names of `[A-Za-z0-9_-]`,
   lowercased). The active index lives in `server->keyboard_layout_index` (0-based);
@@ -829,7 +849,9 @@ timer, history dismissal) and `src/compositor/notifydbus.c` (session-bus service
   rounded glass cards at the top-right of the primary work area (336 x ui_scale wide,
   rounded accent badge with the first letter, app label, bold title up to 2 lines, body
   up to 4 lines, accent using `theme.accent` or `theme.urgent` for urgency 2, glass
-  background and layered shadow) into a small cairo CPU buffer on `layer_overlay`; the
+  background and layered shadow) into a small cairo CPU buffer on `layer_overlay`;
+  notifications carrying a preview (screenshot notifications) reserve a 16:9 thumbnail
+  area below the text and draw the owned ARGB32 image with rounded corners; the
   buffer exists only while at least one popup is visible. A single timer armed for the
   nearest deadline expires popups, emits `NotificationClosed(..., 1)`, re-renders and
   reschedules. Left clicks are intercepted in `input.c` before menus/windows and hit-test

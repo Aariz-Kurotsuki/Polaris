@@ -258,13 +258,14 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   `--yes` the request is refused with a confirmation message. `logout` quits the
   compositor; the other actions run `systemctl --no-ask-password <action>` directly
   (no shell, no sudo).
-- **Screenshots** — `Super+S` or `polaris-ctl screenshot [path]` captures the whole
-  output. `Super+Shift+S` or `polaris-ctl screenshot-area [path]` dims the screen and lets
+- **Screenshots** — `Print` or `polaris-ctl screenshot [path]` captures the whole
+  output. `Shift+Print` or `polaris-ctl screenshot-area [path]` dims the screen and lets
   you drag a rectangle; the selection is cropped at full resolution (a size badge and
   corner ticks show the area, Esc or right-click cancels, clicks smaller than 4x4 are
-  ignored) and the normal desktop returns when saved. Without a path both commands write
-  to `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it exists, else `$HOME`,
-  named `polaris-YYYYMMDD-HHMMSS.png`.
+  ignored) and the normal desktop returns when saved. On success the screen flashes, the
+  captured image shrinks into a preview on a "Screenshot saved" notification, and the file
+  lands in `$XDG_PICTURES_DIR` if it exists, else `~/Pictures` if it exists, else
+  `$HOME`, named `polaris-YYYYMMDD-HHMMSS.png`.
 
 ## Documentation
 

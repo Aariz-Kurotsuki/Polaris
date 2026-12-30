@@ -586,7 +586,7 @@ static const char *const bind_action_names[BA_COUNT] = {
 	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
-	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "s", "Shift+s", "v", "space",
+	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "Print", "Shift+Print", "v", "space",
 	"o", "p", "Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right",
 	"Shift+Up", "Shift+Down"
 };
@@ -1030,6 +1030,8 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 		} else if (s->use_alt) {
 			if (server_mod_active(s, kb))
 				handled = handle_binding(s, kb, sym, base_sym);
+			else if (sym == XKB_KEY_Print || base_sym == XKB_KEY_Print)
+				handled = handle_binding(s, kb, sym, base_sym);
 		} else {
 			if (server_mod_active(s, kb)) {
 				s->super_combo = true;
@@ -1037,6 +1039,8 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			} else if (sym == XKB_KEY_Tab && alt_active(kb)) {
 				wm_focus_next(s, server_shift_active(kb));
 				handled = true;
+			} else if (sym == XKB_KEY_Print || base_sym == XKB_KEY_Print) {
+				handled = handle_binding(s, kb, sym, base_sym);
 			}
 		}
 		if (!handled && sym == XKB_KEY_Escape && s->focused && s->focused->is_panel) {

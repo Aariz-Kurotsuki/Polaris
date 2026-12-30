@@ -60,6 +60,9 @@ struct polaris_notification {
 	int urgency;
 	bool popup;
 	int64_t popup_deadline_ms;
+	/* Optional ARGB32 preview (owned); NULL for plain notifications. */
+	unsigned char *thumb;
+	int thumb_w, thumb_h;
 };
 
 enum cursor_mode {
@@ -272,6 +275,8 @@ struct notification_ui {
 	uint64_t ids[3];
 	double card_y[3];
 	double card_h[3];
+	bool thumb_valid[3];
+	double thumb_x[3], thumb_y[3], thumb_w[3], thumb_h[3];
 	double slide_x, slide_y;
 };
 
@@ -318,6 +323,22 @@ struct screenshot_area {
 	double x0, y0, x1, y1;
 	char *path;
 	struct wlr_scene_buffer *buffer;
+};
+
+/* Screenshot feedback: a brief white overlay flash followed by the captured
+ * image shrinking from its source rectangle into the notification thumbnail.
+ * Allocated only while a capture animation is running (shotfx.c). */
+struct screenshot_fx {
+	bool active;
+	int stage; /* 0 = flash, 1 = shrink */
+	int64_t stage_start_ms;
+	struct wl_event_source *timer;
+	struct wlr_scene_rect *flash;
+	struct wlr_scene_buffer *image;
+	double src_x, src_y, src_w, src_h;
+	double dst_x, dst_y, dst_w, dst_h;
+	bool have_dst;
+	struct wlr_box out_box;
 };
 
 /* Optional desktop extras. The overlay buffer, screenshot pixels and pending
@@ -713,6 +734,9 @@ struct polaris_server {
 	/* Interactive area screenshot selection overlay. */
 	struct screenshot_area area;
 
+	/* Screenshot flash + shrink-to-notification animation. */
+	struct screenshot_fx shotfx;
+
 	/* Opt-in desktop extras (Alt+Tab previews, overview, snap picker, gestures). */
 	struct polaris_extras extras;
 
@@ -788,6 +812,10 @@ void server_apply_idle_config(struct polaris_server *s);
 bool services_notify(struct polaris_server *s, const char *title, const char *body);
 uint64_t services_notify_ex(struct polaris_server *s, const char *app, const char *title,
 	const char *body, int expire_timeout_ms, int urgency, uint64_t replaces_id);
+/* Like services_notify_ex but attaches an owned ARGB32 preview (thumb_w*thumb_h*4). */
+uint64_t services_notify_thumb(struct polaris_server *s, const char *app, const char *title,
+	const char *body, int expire_timeout_ms, int urgency,
+	unsigned char *thumb, int thumb_w, int thumb_h);
 struct polaris_notification *services_notification_find(struct polaris_server *s, uint64_t id);
 char *services_notifications_json(struct polaris_server *s);
 char *services_notifications_text(struct polaris_server *s);
@@ -811,6 +839,18 @@ void notifications_emit_closed(struct polaris_server *s, uint64_t id, uint32_t r
 void notifications_dismiss_id(struct polaris_server *s, uint64_t id, uint32_t reason);
 void notifications_dismiss_all(struct polaris_server *s, uint32_t reason);
 bool notifications_ui_click(struct polaris_server *s, double x, double y);
+/* Final screen rectangle of the newest popup card's preview image, if any. */
+bool notifications_ui_newest_thumb_rect(struct polaris_server *s,
+	double *x, double *y, double *w, double *h);
+/* shotfx.c */
+struct _cairo_surface;
+void screenshot_fx_init(struct polaris_server *s);
+void screenshot_fx_fini(struct polaris_server *s);
+void screenshot_fx_show(struct polaris_server *s, struct _cairo_surface *shot,
+	double src_x, double src_y, double src_w, double src_h,
+	const char *path, const char *title);
+void screenshot_fx_cancel(struct polaris_server *s);
+void screenshot_fx_raise(struct polaris_server *s);
 /* systemtheme.c */
 void system_theme_init(void);
 /* notifydbus.c */
