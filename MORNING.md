@@ -28,6 +28,24 @@ and older rounds are in `PROGRESS.md`; measurements in `docs/benchmarks.md`._
 | 7 | `cc4e098` | Settings: Tiled windows page, Personalization controls, app pickers, numeric rows, keybinds, window rules |
 | 8 | ATeX `b06a27c` | Rubber-band selection, chooser image previews, Enter-always Save/Open, Trash/Delete permanently |
 | 9 | `0e9575c` (docs `7c3152f`) | On-demand extras + toggles + measurements |
+| Follow-up | `ea24bcb` | Blur tuning/modes, frame timing, blur/transparency rules, focus rise delay, appearance icon, glass text lift |
+| Follow-up | `d5d348a` | Fix install path of bundled icon README |
+| Follow-up | `db46d9d` | Client min/max resize limits, X11 titlebar auto-hide, fullscreen blur, hybrid blur default |
+
+## Follow-up fixes (real-hardware feedback, 2026-12-30)
+
+- **Resize limits:** floating windows clamp to xdg-shell/X11 min/max sizes during edge
+  drags, `polaris-ctl resize`, placement and client state updates; left/top drags keep the
+  opposite edge fixed. Test in a fresh session or isolated headless session.
+- **Title bar auto-hide:** X11 apps with `_MOTIF_WM_HINTS` no-title (and runtime changes)
+  hide the Polaris title bar like Wayland CSD apps; `window_titlebar = on` still shows it
+  for default-decorated clients.
+- **Fullscreen blur/transparency:** fullscreen windows keep their blurred backdrop and
+  window transparency.
+- **Default `blur_mode = hybrid`:** cached wallpaper blur while dragging/resizing, live
+  blur when still. `live` and `cached` remain selectable in Personalization → Advanced.
+- **Docs:** `PROGRESS.md` records the follow-up commits; `BLUR_EXPERIMENT.md` tracks the
+  slow-GPU blur experiments.
 
 ## How to test each item
 

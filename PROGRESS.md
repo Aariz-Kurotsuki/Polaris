@@ -2127,3 +2127,24 @@
     pointer; code path reviewed only), real-GPU overlay smoothness/hot-corner/cursor feel,
     and real DRM session restore on the actual desktop (headless isolated tests only; the
     live Mango session was never touched).
+
+- **Round 6 follow-up (2026-12-30 real-hardware feedback) — DONE** (`ea24bcb`, `d5d348a`, `db46d9d`):
+  - `ea24bcb`: `blur_passes`/`blur_radius`/`blur_mode` (`live`/`cached`/`hybrid`), `blur-status`
+    and `frame-times` IPC, optional `frame_log`; window rules `blur=on|off` and
+    `transparency=0..80`; `focus_rise_delay_ms` defers only the stacking raise; `app_icon`
+    and appearance folder for the Start button; built-in glass text lifted for contrast;
+    bar/personalization and rule tuning tests updated.
+  - `d5d348a`: install rule reads `assets/icons/README.md` from its actual path (staged
+    install verified with 37 files including icon licence/README).
+  - `db46d9d`: floating windows honor xdg-shell and X11 min/max size limits across
+    interactive edge drags, `polaris-ctl resize`, placement and client state changes (outer
+    frame includes the title bar, opposite edge stays fixed on left/top drags); X11
+    `_MOTIF_WM_HINTS` no-title hides the Polaris title bar and follows runtime
+    `set_decorations`; fullscreen windows keep their blur/transparency backdrop;
+    `blur_mode` defaults to `hybrid` so drag/resize uses the cached wallpaper blur while
+    still uses live blur. Docs updated (`architecture.md`, `user-guide.md`, `keybinds.md`).
+  - Verified: `make -j1 test` ALL TESTS PASSED; previous session verified resize clamping
+    (CSD min/max, 0.75 scale edge drags), fullscreen blur/transparency, X11 auto-hide and
+    dynamic decoration restore, X11 size hints in isolated headless sessions.
+  - **UNVERIFIED:** real DRM session feel of freecode/Electron resize and X11 auto-hide,
+    and real-GPU fullscreen blur/transparency on the HD 3000.
