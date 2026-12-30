@@ -147,13 +147,14 @@ scheduled outside the `polaris-clock` process.
 | `default_file_manager` | empty | command line for directories opened with `open-path`; empty = `xdg-open` |
 | `default_editor` | empty | command line for text files opened with `open-path`; empty = `xdg-open` |
 | `bar_height` | `45` | bar height in logical pixels before `ui_scale` |
-| `bar_blur` | `on` | blurred backdrop behind the bar (`glass` must also be `on`; `off` draws the flat opaque tint in both taskbar styles and disables the compositor blur behind the bar) |
+| `bar_blur` | `on` | blurred backdrop for the bar and every other Polaris Shell surface (`glass` must also be `on`; `off` draws flat tinted surfaces at the effective `bar_opacity`) |
 | `bar_grouping` | `on` | group running windows of the same app into one taskbar tile with a count badge (`off` shows one tile per window) |
 | `bar_visibility` | `always` | taskbar visibility for every `bar_position`: `always` (reserves its edge in the work area), `autohide` (hidden offscreen until the pointer touches the screen-edge strip, stays while the pointer is on the bar or a bar menu/popup is open), `dodge` (hides after a window on the same screen/workspace overlaps the bar and returns when clear) or `below` (never hides, but normal windows may cover it). Only `always` shrinks the work area, so hiding never reflows windows; fullscreen covers the bar in every mode. Legacy `bar_autohide = on` maps to `autohide` and stays in sync |
 | `bar_hide_delay_ms` | `300` | delay before an auto-hide or dodge bar hides, 0–5000 ms (the same delay is used before a dodge bar hides; reveal from the edge is immediate) |
 | `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area in `always` mode, and reveals/hides independently under `autohide`/`dodge` |
 | `bar_length_mode` | `fill` | panel length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length`); also in Settings → Taskbar (right-click taskbar → Taskbar Settings…) |
-| `bar_background` | `default` | panel background only: `default`, `opaque`, `translucent`; icons are unchanged; also in Settings → Taskbar → Look |
+| `bar_background` | `default` | Polaris Shell background for the bar, launcher, panels, menus, notifications, OSD and confirm card: `default`, `opaque`, `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text are unchanged; also in Settings → Taskbar → Look |
+| `bar_opacity` | `78` | effective background opacity 0–100 for the bar and every other Polaris Shell surface; also scales the glass tint; in Settings → Taskbar → Look |
 | `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` excluding the main edge, e.g. `top`; also in Settings → Taskbar → General (Advanced) |
 | `taskbar_style` | `modern` | `modern` (floating rounded glass pill, drawn tray glyphs) or `classic` (full-width strip, text tray labels) |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
@@ -169,8 +170,8 @@ scheduled outside the `polaris-clock` process.
 | `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a user theme file name in `~/.config/polaris/themes/` |
 | `wallpaper` | (empty) | background image path, or `default` for the built-in image (empty = Mira active wallpaper, then built-in) |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
-| `glass` | `on` | blurred-wallpaper glass; `off` = flat opaque tint |
-| `glass_strength` | `50` | glass tint strength 0–100: 0 opaque, 50 classic, 100 half the base tint alpha |
+| `glass` | `on` | blurred backdrop for Polaris Shell surfaces, windows and compositor UI; `off` = flat tint at the effective Polaris Shell opacity |
+| `glass_strength` | `50` | glass tint strength 0–100 on every glass surface: 0 opaque, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80) |
 | `window_solid_fullscreen` | `on` | fullscreen windows are fully opaque with no backdrop blur; transparency and blur return when the window leaves fullscreen (window rules included) |
 | `blur_mode` | `hybrid` | `live`, `cached` (reuse a wallpaper-only blur) or `hybrid` (cached while dragging/resizing, live when still) |
@@ -221,12 +222,12 @@ scheduled outside the `polaris-clock` process.
 | `notifications_position` | `top-right` | `top-right`, `top-left`, `bottom-right`, `bottom-left` |
 | `notifications_style` | `card` | `card` (badge and full text) or `compact` (narrower card with accent rail) |
 | `notifications_urgency` | `all` | which popups appear: `all`, `normal` (urgency ≥ 1) or `critical` (urgency 2 only) |
-| `notifications_opacity` | `85` | popup card tint opacity, clamped to 30–100 |
+| `notifications_opacity` | `85` | popup card base tint opacity when glass is active (30–100), then scaled by `bar_opacity`; flat fallback uses the Polaris Shell opacity |
 | `notifications_width` | `0` | fixed popup card width in logical pixels, clamped to 0–560 (`0` = auto: 336 card, 264 compact; any non-zero width is at least 200) |
 | `notifications_radius` | `12` | popup card corner radius in logical pixels, clamped to 0–32 (limited to half the card size) |
 | `notifications_shadow` | `on` | soft drop shadow behind notification cards |
 | `osd` | `on` | show the volume/brightness OSD card (`off` still applies the change and hides a visible card) |
-| `osd_opacity` | `85` | OSD card tint opacity, clamped to 30–100 |
+| `osd_opacity` | `85` | OSD card base tint opacity when glass is active (30–100), then scaled by `bar_opacity`; flat fallback uses the Polaris Shell opacity |
 | `osd_radius` | `14` | OSD card corner radius in logical pixels, clamped to 0–32 (limited to half the card height) |
 | `night_light` | `off` | `off`, `on` (always) or `auto` (between from and to) |
 | `night_light_temp` | `3500` | colour temperature in Kelvin, clamped to 1500–6500 (lower is warmer; 6500 is neutral) |

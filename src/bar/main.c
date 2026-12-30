@@ -6,6 +6,7 @@
 #include "ipc.h"
 #include "desktop.h"
 #include "icons.h"
+#include "shellstyle.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -1776,21 +1777,18 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 	double pad = 8.0 * sc;
 	double gap = 4.0 * sc;
 
-	/* Taskbar strip: blurred-wallpaper glass tinted with the theme background,
-	 * plus a hairline on the edge facing the windows. */
-	bool bg_opaque = strcmp(st->config.bar_background, "opaque") == 0;
-	bool bg_translucent = strcmp(st->config.bar_background, "translucent") == 0;
-	bool glass_on = (st->config.glass && st->config.bar_blur) || bg_translucent;
-	if (bg_opaque) glass_on = false;
-	if (glass_on && st->config.bar_blur) { pui_glass_sync(&st->glass, "polaris-bar", false); glass_on = st->glass.have_rect; } else if (glass_on) glass_on = false;
+	/* Taskbar strip: Polaris Shell background, plus a hairline on the edge
+	 * facing the windows. */
+	struct pshell_style shell_style;
+	pshell_style_resolve(&shell_style, st->config.bar_background, st->config.bar_opacity,
+		st->config.glass, st->config.bar_blur, st->config.glass_strength, 0.68);
+	if (shell_style.glass)
+		pui_glass_sync(&st->glass, "polaris-bar", false);
 	cairo_save(cr);
 	cairo_rectangle(cr, 0, strip_top, width, bar_h);
 	cairo_clip(cr);
-	if (glass_on)
-		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, pglass_tint_alpha(bg_translucent ? 0.42 : 0.68, st->config.glass_strength), true);
-	else if (bg_translucent) { set_rgba_alpha(cr, st->theme.bg, 0.55); cairo_paint(cr); }
-	else { if (bg_opaque) set_rgba_alpha(cr, st->theme.bg, 1.0); else pui_rgba(cr, st->theme.bg); cairo_paint(cr); }
+	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect);
 	cairo_restore(cr);
 	double border = 1.0 * sc;
 	pui_rgba(cr, st->theme.border);
@@ -2675,13 +2673,13 @@ static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 static void bar_paint_body(struct bar_draw *d) {
 	struct bar_state *st = d->st;
 	cairo_t *cr = d->cr;
-	double op = st->config.bar_opacity / 100.0;
-	if (op < 0) op = 0;
-	if (op > 1) op = 1;
-	/* Panel background (Plasma Opacity): only pill fill changes; icons painted later at full alpha. */
-	bool bg_opaque = strcmp(st->config.bar_background, "opaque") == 0;
-	bool bg_translucent = strcmp(st->config.bar_background, "translucent") == 0;
-	if (bg_opaque) op = 1.0; else if (bg_translucent && op > 0.55) op = 0.55;
+	/* Polaris Shell background: the taskbar Look controls also style every
+	 * other Polaris Shell surface through pshell_style_resolve(). */
+	struct pshell_style shell_style;
+	pshell_style_resolve(&shell_style, st->config.bar_background, st->config.bar_opacity,
+		st->config.glass, st->config.bar_blur, st->config.glass_strength,
+		d->dark ? 0.58 : 0.62);
+	double op = shell_style.opacity;
 	if (st->config.bar_floating) {
 		cairo_save(cr);
 		/* Three widening shadow layers, biased downward so the bar floats
@@ -2697,21 +2695,13 @@ static void bar_paint_body(struct bar_draw *d) {
 		}
 		cairo_restore(cr);
 	}
-	bool glass_on = (st->config.glass && st->config.bar_blur) || bg_translucent;
-	if (bg_opaque) glass_on = false;
-	if (glass_on && st->config.bar_blur) { pui_glass_sync(&st->glass, "polaris-bar", false); glass_on = st->glass.have_rect; } else if (glass_on) glass_on = false;
-	double tint_alpha = (d->dark ? 0.58 : 0.62) * op;
-	if (bg_translucent) tint_alpha = fmin(tint_alpha, 0.42);
+	if (shell_style.glass)
+		pui_glass_sync(&st->glass, "polaris-bar", false);
 	cairo_save(cr);
 	pui_rrect(cr, d->px, d->py, d->pw, d->ph, d->pr);
 	cairo_clip(cr);
-	if (glass_on)
-		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, pglass_tint_alpha(tint_alpha, st->config.glass_strength), true);
-	else {
-		set_rgba_alpha(cr, st->theme.bg, op);
-		cairo_paint(cr);
-	}
+	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect);
 	cairo_pattern_t *sheen = cairo_pattern_create_linear(0, d->py, 0, d->py + d->ph);
 	if (sheen && cairo_pattern_status(sheen) == CAIRO_STATUS_SUCCESS) {
 		double sa = (d->dark ? 0.075 : 0.14) * op;
@@ -5044,7 +5034,8 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 60000)
 			timeout = 60000;
-		if (st->config.glass && st->config.bar_blur && !st->glass.have_rect) {
+		if (st->config.glass && st->config.bar_blur &&
+				strcmp(st->config.bar_background, "opaque") != 0 && !st->glass.have_rect) {
 			if (pui_glass_sync(&st->glass, "polaris-bar", false))
 				pui_app_request_redraw(st->app);
 			if (timeout > 80)

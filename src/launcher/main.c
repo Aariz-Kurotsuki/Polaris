@@ -7,6 +7,7 @@
 #include "desktop.h"
 #include "ipc.h"
 #include "icons.h"
+#include "shellstyle.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -967,24 +968,19 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	bool nova = start_menu_nova(st);
 	double radius = (nova ? 14.0 : 10.0) * sc;
 
-	/* Until the compositor reports our layout rect there is no point reading or
-	 * painting the blurred backdrop; the main loop polls for the rect and asks
-	 * for a redraw as soon as it is available. */
-	bool glass_on = false;
-	if (st->config.glass && st->glass.have_rect) {
+	/* Polaris Shell background: taskbar Look background/opacity/blur and the
+	 * global glass settings style the launcher too. Until the compositor
+	 * reports our layout rect there is no backdrop; the main loop polls for it. */
+	struct pshell_style shell_style;
+	pshell_style_resolve(&shell_style, st->config.bar_background, st->config.bar_opacity,
+		st->config.glass, st->config.bar_blur, st->config.glass_strength, 0.74);
+	if (shell_style.glass && st->glass.have_rect)
 		pui_glass_sync(&st->glass, "polaris-launcher", false);
-		glass_on = st->glass.g.ok;
-	}
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, width, height, radius);
 	cairo_clip(cr);
-	if (glass_on)
-		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, pglass_tint_alpha(0.74, st->config.glass_strength), true);
-	else {
-		pui_rgba(cr, st->theme.bg);
-		cairo_paint(cr);
-	}
+	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect);
 	cairo_restore(cr);
 	pui_rgba(cr, st->theme.border);
 	cairo_set_line_width(cr, 1.0 * sc);
@@ -2002,7 +1998,9 @@ int main(int argc, char **argv) {
 		/* While the glass backdrop is still missing, poll until the compositor
 		 * reports our rect (forced, short interval) and the blur cache is loaded,
 		 * then let the draw callback take over. */
-		if (st->config.glass && (!st->glass.have_rect || !st->glass.g.ok)) {
+		if (st->config.glass && st->config.bar_blur &&
+				strcmp(st->config.bar_background, "opaque") != 0 &&
+				(!st->glass.have_rect || !st->glass.g.ok)) {
 			bool changed = pui_glass_sync(&st->glass, "polaris-launcher",
 				!st->glass.have_rect);
 			if (changed && st->glass.have_rect)

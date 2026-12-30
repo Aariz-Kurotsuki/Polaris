@@ -1,6 +1,7 @@
 #include "server.h"
 #include "util.h"
 #include "log.h"
+#include "shellstyle.h"
 
 #include <cairo/cairo.h>
 #include <drm_fourcc.h>
@@ -305,14 +306,16 @@ void confirm_redraw(struct polaris_server *s) {
 			cairo_fill(cr);
 		}
 
-		/* Glass panel with rounded clip. */
+		/* Polaris Shell confirm card with rounded clip: taskbar Look
+		 * background/opacity/blur and global glass settings apply too. */
 		rounded_rect(cr, CONF_PANEL_X, CONF_PANEL_Y, CONF_PANEL_W, CONF_PANEL_H, 16.0);
 		cairo_save(cr);
 		cairo_clip(cr);
-		pglass_fill(&s->look.glass, cr, box_x, box_y,
-			CONF_BASE_W / (double)lw, s->theme.bg_alt,
-			pglass_tint_alpha(0.90, s->config.glass_strength),
-			s->config.glass && s->look.glass.ok);
+		struct pshell_style shell_style;
+		pshell_style_resolve(&shell_style, s->config.bar_background, s->config.bar_opacity,
+			s->config.glass, s->config.bar_blur, s->config.glass_strength, 0.90);
+		pshell_style_fill(&shell_style, &s->look.glass, cr, box_x, box_y,
+			CONF_BASE_W / (double)lw, s->theme.bg_alt, s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, CONF_PANEL_X + 0.75, CONF_PANEL_Y + 0.75,
 			CONF_PANEL_W - 1.5, CONF_PANEL_H - 1.5, 16.0);

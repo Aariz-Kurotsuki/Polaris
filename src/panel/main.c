@@ -5,6 +5,7 @@
 #include "theme.h"
 #include "ipc.h"
 #include "icons.h"
+#include "shellstyle.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -875,23 +876,19 @@ static void fill_tinted(cairo_t *cr, uint32_t color, double alpha) {
 
 static void draw_card(struct panel_state *st, cairo_t *cr, int width, int height, double sc) {
 	double radius = 12.0 * sc;
-	bool glass_on = st->config.glass;
-	if (glass_on) {
+	/* Polaris Shell card: taskbar Look background/opacity/blur and the global
+	 * glass settings apply to Quick Settings and calendar panels too. */
+	struct pshell_style shell_style;
+	pshell_style_resolve(&shell_style, st->config.bar_background, st->config.bar_opacity,
+		st->config.glass, st->config.bar_blur, st->config.glass_strength, 0.72);
+	if (shell_style.glass) {
 		pui_glass_sync(&st->glass, "polaris-panel", false);
-		glass_on = st->glass.have_rect;
 	}
-	/* Rounded glass card: blurred wallpaper aligned with our layout origin,
-	 * tinted with the theme background; opaque fallback when glass is off. */
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, width, height, radius);
 	cairo_clip(cr);
-	if (glass_on)
-		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, pglass_tint_alpha(0.72, st->config.glass_strength), true);
-	else {
-		pui_rgba(cr, st->theme.bg);
-		cairo_paint(cr);
-	}
+	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect);
 	cairo_restore(cr);
 	pui_rgba(cr, st->theme.border);
 	cairo_set_line_width(cr, 1.0 * sc);
@@ -2024,7 +2021,8 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 1000)
 			timeout = 1000;
-		if (st->config.glass && !st->glass.have_rect) {
+		if (st->config.glass && st->config.bar_blur &&
+				strcmp(st->config.bar_background, "opaque") != 0 && !st->glass.have_rect) {
 			/* The window is mapped a moment after its first frame; retry soon
 			 * so the first visible frame already has the aligned backdrop. */
 			if (pui_glass_sync(&st->glass, "polaris-panel", false))

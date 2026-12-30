@@ -361,7 +361,11 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 
 `polaris-bar` is a bottom taskbar by default (`bar_height = 45`, `bar_position = bottom|top|left|right`,
 `bar_alignment = center|left|right`, `bar_length_mode = fill|fit|custom`,
-`bar_background = default|opaque|translucent`, `bar_extra_edges = top,...`). Extra-edge
+`bar_background = default|opaque|translucent`, `bar_extra_edges = top,...`). The taskbar
+Look controls (`bar_background`, `bar_opacity`, `bar_blur`) feed the shared **Polaris Shell**
+style resolver (`src/common/shellstyle.h/.c`), so the bar, launcher, Quick Settings/calendar
+panels, context menus, notification cards, OSD and display confirm card share one look.
+Polaris Shell means Polaris's own desktop UI, never `$SHELL`. Extra-edge
 bars are separate `polaris-bar` processes (`POLARIS_BAR_OUTPUT=<output>|<edge>`,
 app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge:
 
@@ -371,8 +375,9 @@ app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge
   / `panel taskbar` IPC does the same. There is no separate panel mode or window. The
   page changes `bar_visibility`, `bar_length_mode`, `bar_background`,
   `bar_extra_edges` and the other bar keys via `set-config`; fit-content reuses the bar's
-  zone measurement in `bar_geom_init()`, background modes only change the pill/strip
-  fill alpha in `bar_paint_body()` (icons untouched), and extra edges spawn/drop live in
+  zone measurement in `bar_geom_init()`, background modes, opacity and backdrop blur are
+  resolved by `pshell_style_resolve()` and only change the pill/strip/shell-surface
+  fill (icons and text untouched), and extra edges spawn/drop live in
   `server_sync_bars()` (crash-restart encodes the slot edge):
 
 **Taskbar visibility (`bar_visibility`, `src/compositor/wm.c`).** `always` is the
@@ -687,6 +692,18 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   `glass_strength` (0–100): 0 → 1.0 (opaque tint), 50 → base unchanged, 100 → half the
   base alpha; values are clamped. `pglass_fill` paints the backdrop and then an
   alpha-scaled theme tint; with glass off or missing it paints the opaque tint.
+- **Polaris Shell style** (`src/common/shellstyle.h/.c`): `pshell_style_resolve()` turns
+  the taskbar Look settings (`bar_background`, `bar_opacity`, `bar_blur`) plus the global
+  `glass` and `glass_strength` into one effective surface style. Each caller supplies its
+  local base tint: modern bar 0.58 dark / 0.62 light, classic bar 0.68, launcher 0.74,
+  panel 0.72, menu/notifications/OSD their opacity keys, confirm card 0.90. `default`
+  keeps the base tint multiplied by the effective opacity; `opaque` forces opacity 1 and
+  disables backdrop blur; `translucent` caps opacity at 0.55 and the glass tint base at
+  0.42. Backdrop blur is requested only when `glass && bar_blur` and the surface is not
+  opaque. `pshell_style_fill()` paints the aligned backdrop with the strength-mapped tint
+  when available, otherwise a flat theme tint at the effective opacity. It is shared by
+  `bar` (modern and classic), `launcher`, `panel`, `menu.c`, `notify.c`, `osd.c` and
+  `confirm.c`; Settings clients and compositor overlays cannot drift apart.
 - **Compositor look state** (`src/compositor/look.c`): owns the wallpaper scene node and
   publishes/removes the cache on init, `look_reload` (config reload) and
   `server_look_layout` (output resize/layout, called after background updates).
@@ -717,7 +734,9 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   created in `notif_ui_init`, removed in fini, reset on hide); OSD 130 ms fade-in on a
   hidden→visible transition (`osd_fade_cb` timer in `osd_init`/`osd_fini`). All timers
   disable themselves when the animation completes.
-- **Settings**: Appearance → Effects has `Glass effects` (`glass`, default on), `Glass
+- **Settings**: Taskbar → Look has `Background` (`bar_background`), `Opacity`
+  (`bar_opacity`) and `Backdrop blur` (`bar_blur`), the shared Polaris Shell style
+  controls. Appearance → Effects has `Glass effects` (`glass`, default on), `Glass
   strength` (`glass_strength`, 0–100 step 5, default 50), `Animations` (`animations`),
   `Blur quality` (`blur_mode`), `Solid when fullscreen` (`window_solid_fullscreen`,
   default on) and Advanced `Blur passes`, `Blur radius`, `Menu corner radius` and `Menu

@@ -227,7 +227,7 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
 - Hover tooltips work on icon/tile labels. The bar polls config mtime every 2 seconds and
   updates the clock/status every few seconds.
 
-`bar_position = bottom|top|left|right`, `bar_alignment = center|left|right` are config keys. Right-click the taskbar and choose **Taskbar Settings...** (or run `polaris-ctl panel taskbarsettings`) to open **Settings → Taskbar**; there is no separate taskbar settings window. The **General** tab holds **Length** (Fill the screen / Fit the items / Custom), **Extra panels**, **Visibility** and the bar position/size options; **Look** has **Background** (Default/Opaque/Translucent; only the bar background changes, icons stay sharp); **Items** has the element switches. The same settings are `bar_visibility`, `bar_length_mode`, `bar_background` and `bar_extra_edges` in the config file.
+`bar_position = bottom|top|left|right`, `bar_alignment = center|left|right` are config keys. Right-click the taskbar and choose **Taskbar Settings...** (or run `polaris-ctl panel taskbarsettings`) to open **Settings → Taskbar**; there is no separate taskbar settings window. The **General** tab holds **Length** (Fill the screen / Fit the items / Custom), **Extra panels**, **Visibility** and the bar position/size options; **Look** has **Background** (Default/Opaque/Translucent; applies to the bar and every other Polaris Shell surface, while icons and text stay sharp), **Opacity** and **Backdrop blur**; **Items** has the element switches. The same settings are `bar_visibility`, `bar_length_mode`, `bar_background` and `bar_extra_edges` in the config file.
 
 **Taskbar visibility** (`bar_visibility`, General tab) has four modes:
 
@@ -800,23 +800,44 @@ theme tint over that blur, so `glass_strength` (0–100, default 50) behaves the
 base tint alpha so the blurred backdrop shows through most clearly. The compositor
 uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
 
+**Polaris Shell** is the name of Polaris's own desktop UI: the taskbar, launcher and
+start menu, Quick Settings and calendar panels, context menus, notification cards, OSD,
+display confirm card and other Polaris-drawn chrome. It is not `$SHELL`. The taskbar
+**Look** controls under **Settings → Taskbar → Look** style every Polaris Shell surface,
+not only the bar:
+
+- **Background** (`bar_background`) — `default` (theme tint), `opaque` (full-strength
+theme tint, no backdrop blur) or `translucent` (opacity capped at 55% and glass tint at
+0.42). Icons, text and controls stay at full strength.
+- **Opacity** (`bar_opacity`, 0–100) — the effective background opacity for Polaris
+Shell, and it scales the glass tint on top of each surface's own base tint (modern taskbar
+0.58 dark / 0.62 light, classic taskbar 0.68, launcher 0.74, panel 0.72, menus /
+notifications / OSD use their opacity keys, confirm card 0.90).
+- **Backdrop blur** (`bar_blur`) — lets Polaris Shell surfaces use the blurred backdrop;
+it still requires **Glass effects** (`glass`) to be on. With glass or backdrop blur off,
+surfaces are drawn as flat tinted cards at the same effective opacity.
+
+The bar, launcher, panel and compositor overlays all use the shared resolver in
+`src/common/shellstyle.h/.c`, so these controls cannot drift apart.
+
 - **Rounded corners and shadows** apply to all Polaris-drawn surfaces and popups
   (bar, launcher, panel, menu, notifications, OSD) and to ordinary app windows as well
   (full-frame rounded blur including a translucent Polaris title bar; X11/Xwayland
   windows included). Shadows and blur nodes are
   disabled or destroyed when a surface hides, so idle rendering is zero.
-- **Live settings** — changing `glass` or reloading the config updates open menus,
-  notification cards, OSD and the display-confirm card immediately: turning glass off
-  redraws them as opaque flat cards and hides the blur nodes.
+- **Live settings** — changing `glass`, `bar_background`, `bar_opacity`, `bar_blur` or
+  reloading the config updates open menus, notification cards, OSD and the display-confirm
+  card immediately: turning glass or backdrop blur off redraws them as flat tinted cards
+  at the Polaris Shell opacity and hides their blur nodes.
 - **Animations** are short and calm: the context menu fades in over 120 ms, a new
   notification card slides 22 px into place while fading over 150 ms, and the volume or
   brightness OSD fades in over 130 ms. A second card arriving beside an existing one does
   not re-animate it, and animation timers are created only while an animation runs.
 - **Window transparency** — `window_transparency` (0–80%, default 0) lowers the opacity
   of ordinary application windows through the wlroots scene graph's per-buffer opacity.
-  Polaris shell surfaces (bar, launcher, panel, menus, notifications, OSD), Settings, the
-  wallpaper picker and desktop layer stay fully opaque. The desktop and other windows
-  show through, and with GPU glass on the area behind the translucent window is
+  Polaris Shell surfaces (bar, launcher, panel, menus, notifications, OSD), Settings, the
+  wallpaper picker and desktop layer are not affected by `window_transparency`. The desktop
+  and other windows show through, and with GPU glass on the area behind the translucent window is
   blurred and clipped to its rounded corners.
 - **Text over glass** — while `glass = on`, the built-in themes lift primary and secondary
   text slightly toward higher contrast so labels stay crisp over the blurred backdrop; custom
@@ -844,8 +865,8 @@ uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
   never waits.
 - **Turning it off** — `glass = off` (Settings → Appearance → Effects → Glass effects or
   `polaris-ctl set-config glass off`) disables blur/shadow nodes, removes the shared
-  cache if one was published, redraws open cards/menus as flat opaque theme colours and
-  leaves translucent windows unblurred; `animations = off` makes menus, notifications
+  cache if one was published, redraws open cards/menus as flat tinted cards at the
+  Polaris Shell opacity and leaves translucent windows unblurred; `animations = off` makes menus, notifications
   and the OSD appear instantly and skips the screenshot flash/shrink (the preview
   notification still appears). Neither setting affects input, screenshots or the bar.
 
@@ -867,7 +888,9 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `default_editor` | empty | command for text files opened via `open-path` |
 | `bar_height` / `bar_position` / `bar_alignment` | `45` / `bottom` / `center` | bar size, edge and content alignment |
 | `bar_length_mode` | `fill` | bar length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length` px) |
-| `bar_background` | `default` | bar background only: `default` (existing `bar_opacity`/glass), `opaque` (solid), `translucent` (capped alpha); icons unchanged |
+| `bar_background` | `default` | Polaris Shell background: `default` (theme tint), `opaque` (solid, no glass), `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text unchanged |
+| `bar_opacity` | `78` | effective background opacity 0–100 for the taskbar and every Polaris Shell surface (opaque = 100, translucent capped at 55); scales the glass tint |
+| `bar_blur` | `on` | backdrop blur for the taskbar and every Polaris Shell surface; needs `glass = on`; off draws flat tinted cards at the effective opacity |
 | `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` (primary edge excluded), e.g. `top` |
 | `bar_visibility` | `always` | taskbar visibility: `always` (reserves its edge), `autohide` (reveal from the screen edge), `dodge` (hide while a window overlaps it) or `below` (normal windows may cover it); fullscreen covers the bar in every mode. `bar_autohide = on` is the legacy alias for `autohide` |
 | `bar_hide_delay_ms` | `300` | delay before an auto-hide or dodge bar hides, 0–5000 ms |
@@ -882,7 +905,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
 | `wallpaper` | empty | background image path, or `default` for the built-in image; empty = Mira active wallpaper, then built-in |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
-| `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
+| `glass` | `on` | blurred-wallpaper glass on Polaris Shell surfaces, windows and compositor UI; `off` = flat tint at the Polaris Shell opacity |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque tint, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80); shell/desktop surfaces stay opaque |
 | `window_solid_fullscreen` | `on` | fullscreen windows are fully opaque with no backdrop blur (applies to window rules too); transparency and blur return when the window leaves fullscreen |
@@ -1245,4 +1268,4 @@ absent.
 - `window_transparency` is applied per buffer (title bar, client surface and
   subsurfaces) on map, commit and config reload. With GPU glass on, translucent normal
   windows blur the backdrop; with glass off they simply blend with what is behind them.
-  Polaris shell surfaces and Settings stay opaque.
+  Polaris Shell surfaces and Settings are unaffected by `window_transparency`.

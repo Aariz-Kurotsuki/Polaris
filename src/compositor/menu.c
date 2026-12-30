@@ -1,6 +1,7 @@
 #include "server.h"
 #include "util.h"
 #include "log.h"
+#include "shellstyle.h"
 
 #include <cairo/cairo.h>
 #include <drm_fourcc.h>
@@ -210,20 +211,23 @@ static void menu_draw(struct polaris_server *s) {
 		double mr = (double)s->config.menu_radius * sc;
 		if (mr < 0.0)
 			mr = 0.0;
-		double mop = (double)s->config.menu_opacity / 100.0;
-		if (mop < 0.3)
-			mop = 0.3;
-		if (mop > 1.0)
-			mop = 1.0;
-		/* Rounded glass panel: blurred wallpaper aligned to the menu position
-		 * (buffer pixels are ui_scale times layout pixels), tinted with bg_alt;
-		 * opaque fallback when glass effects are off. */
+		double menu_base = (double)s->config.menu_opacity / 100.0;
+		if (menu_base < 0.3)
+			menu_base = 0.3;
+		if (menu_base > 1.0)
+			menu_base = 1.0;
+		/* Polaris Shell menu card: taskbar Look background/opacity/blur and
+		 * global glass settings apply here too; backdrop aligned to the menu
+		 * position (buffer pixels are ui_scale times layout pixels). */
+		struct pshell_style shell_style;
+		pshell_style_resolve(&shell_style, s->config.bar_background, s->config.bar_opacity,
+			s->config.glass, s->config.bar_blur, s->config.glass_strength,
+			menu_base);
 		cairo_save(cr);
 		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, mr);
 		cairo_clip(cr);
-		pglass_fill(&s->look.glass, cr, m->x, m->y, sc, s->theme.bg_alt,
-			pglass_tint_alpha(mop, s->config.glass_strength),
-			s->config.glass && s->look.glass.ok);
+		pshell_style_fill(&shell_style, &s->look.glass, cr, m->x, m->y, sc,
+			s->theme.bg_alt, s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, mr);
 		set_source_hex(cr, s->theme.border, 1.0);

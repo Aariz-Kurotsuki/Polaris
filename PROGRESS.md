@@ -2686,3 +2686,43 @@
     notifications and desktop icons above the taskbar after reinstalling/restarting
     Polaris (including with the user's 0.75 UI scale and bar arrangement); earlier
     live-session open items remain.
+
+- **Style every Polaris Shell surface from the taskbar Look controls (2026-12-31):**
+  - Rule applied: the taskbar, launcher/start menu, Quick Settings and calendar panels,
+    context menus, notification cards, OSD, display confirm card and other Polaris-drawn
+    chrome are collectively **Polaris Shell** (not `$SHELL`), and the taskbar theme/effects
+    apply to all of them as they do to the launcher.
+  - Added `src/common/shellstyle.h/.c` with `pshell_style_resolve()` and
+    `pshell_style_fill()`. The taskbar Look controls (`bar_background`, `bar_opacity`,
+    `bar_blur`) and global `glass`/`glass_strength` now resolve one shared surface style:
+    each surface keeps its local base tint (modern bar 0.58 dark / 0.62 light, classic bar
+    0.68, launcher 0.74, panel 0.72, menu/notifications/OSD their opacity keys, confirm card
+    0.90); `default` multiplies that base tint by the effective opacity; `opaque` forces
+    opacity 1 and no backdrop blur; `translucent` caps opacity at 0.55 and glass tint at
+    0.42; backdrop blur is used only when `glass && bar_blur`; the flat fallback paints the
+    effective opacity. Text and icons remain at full strength.
+  - Refactored the bar (modern and classic), launcher, Quick Settings/calendar panel and
+    compositor overlays (`menu.c`, `notify.c`, `osd.c`, `confirm.c`) to use the shared
+    helper instead of each reading only `glass` or its own opacity. Bar/launcher/panel
+    glass polling now skips `bar_background = opaque`. The shared helper only gates whether a
+    surface uses the backdrop; `blur_mode` still chooses live, cached or hybrid, and the
+    CPU `pglass_paint` path remains in use when the cached backdrop applies.
+  - Updated Settings wording (`Taskbar → Look` Background/Opacity/Backdrop blur and
+    Appearance → Effects Glass effects descriptions) and docs (`README.md`,
+    `docs/user-guide.md`, `docs/keybinds.md`, `docs/architecture.md`) with the Polaris
+    Shell naming rule and style semantics.
+  - Added `tests/test_shellstyle.c` (added to `make test`) covering background parsing,
+    default/opaque/translucent resolution, local-base scaling, opacity/tint caps, glass and
+    blur gating, strength mapping, clamping, malformed inputs and flat-fill alpha.
+  - Verified headlessly in isolated temp `HOME`/`XDG_RUNTIME_DIR` sessions: `make -j1`
+    clean; `make -j1 test` ALL TESTS PASSED including `test_shellstyle`;
+    `scripts/test-launcher-position.sh` LAUNCHER POSITION TEST PASSED;
+    `/tmp/opencode/test_vis.sh` rc=0; `scripts/test-quicksettings-clipboard.sh` ALL QUICK
+    SETTINGS CLIPBOARD CHECKS PASSED; style screenshots for opaque, translucent,
+    `bar_opacity` 50/100, `glass = off`, `bar_blur = off` and a classic-bar case reviewed in
+    `/tmp/polaris-shellstyle-*` (bar, launcher, panel, notification and OSD surfaces all
+    change together). Live Polaris session was not restarted or disturbed.
+  - **UNVERIFIED:** real-session appearance after rebuilding/reinstalling and restarting
+    Polaris — including GPU backdrop alignment in hybrid mode (live while still, cached
+    during drags/resizes) on the fixed launcher, panels and overlays at the user's 0.75 UI
+    scale, and the user's real config; earlier live-session open items remain.

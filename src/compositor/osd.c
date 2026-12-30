@@ -1,6 +1,7 @@
 #include "server.h"
 #include "util.h"
 #include "log.h"
+#include "shellstyle.h"
 
 #include <cairo/cairo.h>
 #include <dirent.h>
@@ -1312,19 +1313,22 @@ static void osd_render(struct polaris_server *s) {
 			cairo_set_source_rgba(cr, 0, 0, 0, 0.12);
 			cairo_fill(cr);
 		}
-		/* Glass panel: blurred wallpaper aligned to the OSD position, tinted
-		 * with bg_alt; opaque fallback when glass is off/absent. */
-		double tint_a = s->config.osd_opacity / 100.0;
-		if (tint_a < 0.3)
-			tint_a = 0.3;
-		if (tint_a > 1.0)
-			tint_a = 1.0;
+		/* Polaris Shell OSD card: taskbar Look background/opacity/blur and
+		 * global glass settings apply too. */
+		double osd_base = s->config.osd_opacity / 100.0;
+		if (osd_base < 0.3)
+			osd_base = 0.3;
+		if (osd_base > 1.0)
+			osd_base = 1.0;
+		struct pshell_style shell_style;
+		pshell_style_resolve(&shell_style, s->config.bar_background, s->config.bar_opacity,
+			s->config.glass, s->config.bar_blur, s->config.glass_strength,
+			osd_base);
 		cairo_save(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
 		cairo_clip(cr);
-		pglass_fill(&s->look.glass, cr, x, y, sc, s->theme.bg_alt,
-			pglass_tint_alpha(tint_a, s->config.glass_strength),
-			s->config.glass && s->look.glass.ok);
+		pshell_style_fill(&shell_style, &s->look.glass, cr, x, y, sc,
+			s->theme.bg_alt, s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
 		set_source_hex(cr, s->theme.border, 1.0);

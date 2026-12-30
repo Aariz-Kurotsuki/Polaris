@@ -9,6 +9,11 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-bar` — the bottom taskbar (start button, pinned apps, window tiles, tray, clock, show-desktop strip).
 - `polaris-panel` — quick settings and calendar popup card opened from the taskbar.
 - `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
+
+These Polaris-drawn desktop surfaces — taskbar, launcher/start menu, Quick Settings and
+calendar panels, context menus, notification cards, OSD and the display confirm card — are
+collectively **Polaris Shell** (not `$SHELL`). The taskbar **Look** background, opacity and
+backdrop-blur settings style every Polaris Shell surface, not just the bar.
 - `polaris-settings` — single-window settings for layout, appearance, wallpaper, taskbar, windows, display, mouse/keyboard, shortcuts, notifications, quick settings/OSD, apps, power/session and advanced system options (live edits, tabs, search, reset page; `--print`, `--section NAME`).
 - `polaris-wallpaper` — wallpaper picker opened from Settings → Wallpaper & Desktop → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
 - `polaris-clock` — clock, alarms, timer and stopwatch app (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).
@@ -172,8 +177,9 @@ through the compositor's `set-config` IPC and written to the config file (with n
 compositor running the file is written directly). `polaris-settings --print` prints every
 setting and binding; `--section Keybinds` opens Shortcuts directly (aliases: `Bar` =
 Taskbar, `Input` = Mouse & Keyboard, `Personalization` = Appearance, `Services` = Quick
-Settings & OSD, `System` = Power & Session). Appearance → Effects holds glass strength
-(0–100), animations, blur mode/passes/radius and Solid when fullscreen; the Start icon
+Settings & OSD, `System` = Power & Session). Taskbar → Look holds Background, Opacity and
+Backdrop blur, which style Polaris Shell as a whole; Appearance → Effects holds glass
+strength (0–100), animations, blur mode/passes/radius and Solid when fullscreen; the Start icon
 (`app_icon`, or `app-icon.svg`/`app-icon.png` in `$XDG_CONFIG_HOME/polaris/appearance/`)
 is under Appearance → Fonts & icons and window transparency (0–80%) under Windows →
 General; Mouse & Keyboard covers pointer speed/acceleration, scroll factor and touchpad

@@ -1,0 +1,48 @@
+#ifndef POLARIS_SHELLSTYLE_H
+#define POLARIS_SHELLSTYLE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "glass.h"
+
+/* Polaris Shell surface styling. The taskbar, launcher, Quick Settings and
+ * calendar panels, context menus, notification cards, OSD, display confirm card
+ * and other Polaris Shell surfaces share one look. The taskbar Look controls
+ * (background mode, opacity and backdrop blur) plus the global glass switch and
+ * strength therefore apply to every one of these surfaces. */
+
+enum pshell_bg_mode {
+	PSHELL_BG_DEFAULT = 0,   /* theme tint at bar_opacity */
+	PSHELL_BG_OPAQUE,        /* full opacity, no backdrop blur */
+	PSHELL_BG_TRANSLUCENT,   /* opacity capped at 0.55, tint capped at 0.42 */
+};
+
+struct pshell_style {
+	enum pshell_bg_mode background;
+	double opacity;      /* effective flat-fill alpha (bar_opacity after mode rules) */
+	double tint;         /* glass tint base before glass_strength mapping */
+	double glass_alpha;  /* tint alpha after glass_strength mapping */
+	bool glass;          /* backdrop blur should be used when available */
+	bool opaque;
+	bool translucent;
+};
+
+enum pshell_bg_mode pshell_bg_parse(const char *value);
+
+/* Resolves one Polaris Shell surface from the taskbar Look settings and the
+ * global glass settings. local_base is the surface's own base tint
+ * (0..1): modern bar 0.58 dark / 0.62 light, classic bar 0.68, launcher 0.74,
+ * panel 0.72, menu/notifications/OSD opacity, confirm card 0.90. */
+void pshell_style_resolve(struct pshell_style *out, const char *background,
+	int bar_opacity, bool glass, bool bar_blur, int glass_strength,
+	double local_base);
+
+/* Paints the current clip as a Polaris Shell surface: blurred backdrop plus
+ * theme tint when style->glass is active and backdrop_ok is true, otherwise a
+ * flat theme tint at style->opacity. Returns true when the glass backdrop was
+ * used. */
+bool pshell_style_fill(const struct pshell_style *st, struct pglass *backdrop,
+	cairo_t *cr, double gx, double gy, double local_scale, uint32_t tint,
+	bool backdrop_ok);
+
+#endif
