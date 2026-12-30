@@ -98,18 +98,28 @@ HOME=/tmp/empty XDG_CONFIG_HOME=/tmp/empty/cfg build/polaris-lock --print-layout
 
 If a headless test leaves a process behind, kill by PID (`ps -eo pid,args | grep
 'build/polaris'`), never `pkill -f` and never touch the live `/usr/local/bin/polaris`
-session (PID 1283028 at the time of writing).
+session (PID 1283028 at the time of writing; PID 1438364 when the handoff was
+continued).
 
 ## Not verified / next steps
 
-- **Real session (UNVERIFIED):** installing/restarting Polaris with the new binary and
-  checking appearance, blur quality and animation smoothness on the real outputs,
-  wallpaper, theme, `ui_scale` and real PAM `login`; live idle CPU/RSS with the user's
-  wallpaper; real touchpad two-finger scroll and mouse wheel behaviour (only a virtual
-  pointer axis event was tested); multi-output focus blur.
-- Push to the remote fails from this sandbox (SSH access denied); `db561cc` and this
-  handoff commit are local only. Push from the host: `git push`.
-- No packages were installed. Live Polaris session was not restarted or disturbed.
+- **Real session (UNVERIFIED):** checking appearance, blur quality and animation
+  smoothness on the real outputs, wallpaper, theme, `ui_scale` and real PAM `login`;
+  live idle CPU/RSS with the user's wallpaper; real touchpad two-finger scroll and
+  mouse wheel behaviour (only a virtual pointer axis event was tested); multi-output
+  focus blur.
+- **Continued 2026-12-31 (host workspace):** `git push` succeeded — `db561cc`, the
+  handoff commit and the docs follow-up are on `origin/main`. `make -j1`,
+  `make -j1 test` and `bash scripts/test-lock.sh` re-run green. Only
+  `/usr/local/bin/polaris-lock` was stale (605672 bytes, built 01:27); the other
+  installed binaries already matched `build/`. It was replaced with the tested
+  `build/polaris-lock` (sha256 `515c81e7…`, 642480 bytes; previous binary kept at
+  `/usr/local/bin/polaris-lock.bak-pre-db561cc`). The compositor resolves
+  `polaris-lock` on `PATH` at lock time, so the new lock screen takes effect on the
+  next lock without restarting the session. Live Polaris session (PID 1438364 at
+  that time) was not restarted, locked or disturbed; no packages were installed.
+  Still to do by the user: lock once to see the new screen on the real outputs and
+  unlock with the real password.
 - Possible follow-ups if asked: touch swipe-up gesture on the seal (currently scroll,
   click or typing), per-monitor wallpapers, music/weather cards from the reference
   (intentionally not implemented), easing curve tuning after seeing it on real 60 Hz

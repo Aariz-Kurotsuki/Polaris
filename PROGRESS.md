@@ -2854,5 +2854,13 @@
   disturbed; no packages installed.
 - **UNVERIFIED:** real-session appearance, animation smoothness and idle CPU/RSS on
   the user's actual outputs/wallpaper/compositor backend (headless pixman only here);
-  popup/reveal animation frames in real time on 60 Hz hardware; push to the remote
-  still fails from this sandbox (SSH access denied), so the new commit is local only.
+  popup/reveal animation frames in real time on 60 Hz hardware.
+- **Follow-up (2026-12-31, host workspace):** pushed `main` to `origin/main`
+  (`db561cc`, handoff commit `d833b7b`); re-ran `make -j1`, `make -j1 test` and
+  `scripts/test-lock.sh` — all green. Only `/usr/local/bin/polaris-lock` differed
+  from `build/` (old binary 605672 bytes built 01:27); installed the tested
+  `build/polaris-lock` (642480 bytes, sha256 `515c81e7…`) and kept the previous one as
+  `/usr/local/bin/polaris-lock.bak-pre-db561cc`. The compositor resolves
+  `polaris-lock` on `PATH` at lock time, so no session restart is needed. Live
+  session (PID 1438364) not restarted/locked/disturbed. Real-session visual and PAM
+  login check still pending with the user.
