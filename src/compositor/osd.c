@@ -1270,7 +1270,7 @@ static void osd_render(struct polaris_server *s) {
 	struct polaris_output *po = server_primary_output(s);
 	if (!po || !po->wlr_output || !s->layer_overlay)
 		return;
-	struct wlr_box wa = server_work_area(s, po->wlr_output);
+	struct wlr_box wa = server_overlay_area(s, po->wlr_output);
 	if (wa.width < 64 || wa.height < 64)
 		return;
 	double sc = ui_scale(s);

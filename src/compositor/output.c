@@ -41,11 +41,16 @@ struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *ou
 	return box;
 }
 
-struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out) {
+/* Output box minus each present bar edge on this output (primary + extras).
+ * When reserve_non_always is false, non-always visibility modes keep the full
+ * output so hiding the bar never resizes or reflows windows. */
+static struct wlr_box work_area_with_bar(struct polaris_server *s, struct wlr_output *out,
+		bool reserve_non_always) {
 	struct wlr_box box = server_output_box(s, out);
-	if (!s || !wm_bar_mode_is_always(s) || !out)
+	if (!s || !out)
 		return box;
-	/* Reserve each present bar edge on this output (primary + extras). */
+	if (!reserve_non_always && !wm_bar_mode_is_always(s))
+		return box;
 	struct polaris_output *oo = server_output_of(s, out);
 	if (!oo || !server_output_has_bar(s, oo))
 		return box;
@@ -66,6 +71,20 @@ struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out
 	if (box.width < 1) box.width = 1;
 	if (box.height < 1) box.height = 1;
 	return box;
+}
+
+/* Area for windows: only Always visible reserves the bar edge. */
+struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out) {
+	return work_area_with_bar(s, out, false);
+}
+
+/* Area for compositor-drawn overlays (launcher, panels, notifications, OSD,
+ * context menus, confirm card and desktop icons). The bar edge is always
+ * reserved while a bar exists there, even in Auto-hide/Dodge/Windows go below
+ * modes, so overlays never appear underneath or behind the taskbar. Windows
+ * still use server_work_area() and are not reflowed when the bar hides. */
+struct wlr_box server_overlay_area(struct polaris_server *s, struct wlr_output *out) {
+	return work_area_with_bar(s, out, true);
 }
 
 struct wlr_output *server_output_for_box(struct polaris_server *s, const struct wlr_box *box) {

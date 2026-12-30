@@ -236,7 +236,7 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
 - **Dodge windows** — the bar stays visible until a normal window on the same screen and workspace overlaps its area; it hides after the overlap appears and returns when the window moves away or closes. Windows are not reflowed.
 - **Windows go below** — the bar never hides, but normal windows are allowed to cover it; it reappears when they move away.
 
-In every mode a fullscreen window covers the bar. Auto-hide and Dodge use `bar_hide_delay_ms` (0–5000 ms, default 300; **Hide delay** is in Advanced mode) and a short slide when `animations = on` (instant when animations are off). The legacy `bar_autohide = on` still works and selects **Auto-hide** (and saving Auto-hide writes `bar_autohide = on` for older tools).
+In every mode a fullscreen window covers the bar. Auto-hide and Dodge use `bar_hide_delay_ms` (0–5000 ms, default 300; **Hide delay** is in Advanced mode) and a short slide when `animations = on` (instant when animations are off). The legacy `bar_autohide = on` still works and selects **Auto-hide** (and saving Auto-hide writes `bar_autohide = on` for older tools). The Nova start menu, app launcher, Quick Settings/calendar panels, notifications, OSD, context menus and desktop icons always open clear of the bar edge in every mode, so they are never drawn underneath the taskbar.
 If the bar exits unexpectedly the compositor restarts it at most five times in a rolling
 minute, then waits and retries.
 

@@ -365,7 +365,7 @@ static void notify_ui_render(struct polaris_server *s) {
 		notify_ui_hide(s);
 		return;
 	}
-	struct wlr_box wa = server_work_area(s, po->wlr_output);
+	struct wlr_box wa = server_overlay_area(s, po->wlr_output);
 	if (wa.width < 64 || wa.height < 64) {
 		notify_ui_hide(s);
 		return;

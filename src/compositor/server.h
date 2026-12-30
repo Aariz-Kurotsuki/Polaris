@@ -1012,6 +1012,7 @@ void server_look_fini(struct polaris_server *s);
 void server_handle_new_output(struct wl_listener *listener, void *data);
 struct wlr_box server_output_box(struct polaris_server *s, struct wlr_output *out);
 struct wlr_box server_work_area(struct polaris_server *s, struct wlr_output *out);
+struct wlr_box server_overlay_area(struct polaris_server *s, struct wlr_output *out);
 struct wlr_output *server_output_for_box(struct polaris_server *s, const struct wlr_box *box);
 struct polaris_output *server_primary_output(struct polaris_server *s);
 struct polaris_output *server_output_of(struct polaris_server *s, struct wlr_output *out);

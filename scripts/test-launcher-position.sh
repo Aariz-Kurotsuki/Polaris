@@ -1,8 +1,10 @@
 #!/bin/bash
 # Polaris Nova launcher placement regression: the start menu must open centred
-# over the actual start button (reported by the bar) and clamp to the work
-# area/output border when the icon is near any edge. Runs fully headless with
-# isolated HOME/XDG and never touches a live session.
+# over the actual start button (reported by the bar), clamp to the work
+# area/output border when the icon is near any edge, and stay above/below the
+# bar in every bar_visibility mode. Quick Settings must also clear the bar in
+# those modes. Runs fully headless with isolated HOME/XDG and never touches a
+# live session.
 #
 # Usage: scripts/test-launcher-position.sh
 # Env:   POLARIS_BUILD_DIR (default: <repo>/build), KEEP=1 (keep temp dir)
@@ -266,6 +268,55 @@ if [ -n "${R:-}" ]; then
 	check_clamped "right bar bottom edge" "$EX" "$EY"
 fi
 close_menu
+
+# --- overlays clear the bar in every bar_visibility mode -------------------
+# Auto-hide/Dodge/Windows go below do not reserve the bar for normal windows,
+# but compositor overlays (Nova menu, Quick Settings, notifications, OSD,
+# menus, confirm card, desktop icons) must still use the bar-free area.
+OLD=$(anchor_line)
+ctl set-config bar_position bottom >/dev/null
+ctl set-config bar_arrangement "$ARRL" >/dev/null
+ctl set-config bar_hide_delay_ms 0 >/dev/null
+wait_anchor "$OLD" >/dev/null || fail "bar did not return to the bottom edge"
+for MODE in always below dodge autohide; do
+	ctl set-config bar_visibility "$MODE" >/dev/null
+	sleep 0.3
+	open_menu || true
+	if [ -n "${R:-}" ]; then
+		EY=$((OH - BH - 440 - 8))
+		if [ "$MY" = "$EY" ] && inside_output; then
+			note "$MODE: Nova menu sits above the bar (${MX},${MY} ${MW}x${MH})"
+		else
+			fail "$MODE: Nova menu expected y=$EY above bar, got ${MX},${MY} ${MW}x${MH}"
+		fi
+	fi
+	close_menu
+	ctl panel quicksettings >/dev/null
+	for _ in $(seq 1 40); do
+		status | grep -q '^panel open mode quicksettings' && break
+		sleep 0.1
+	done
+	PX=""; PY=""; PW=""; PH=""
+	for _ in $(seq 1 30); do
+		read -r PX PY PW PH < <(ctl rect polaris-panel | awk '$1=="x"{print $2, $4, $6, $8}')
+		[ -n "${PH:-}" ] && [ "$PH" != "0" ] && break
+		sleep 0.1
+	done
+	if [ -n "${PH:-}" ] && [ "$PH" != "0" ]; then
+		if [ $((PY + PH)) -le $((OH - BH)) ] && [ "$PY" -ge 0 ] && [ $((PX + PW)) -le "$OW" ]; then
+			note "$MODE: Quick Settings clears the bar (${PX},${PY} ${PW}x${PH})"
+		else
+			fail "$MODE: Quick Settings overlaps the bar: ${PX},${PY} ${PW}x${PH} in ${OW}x${OH}, bar height $BH"
+		fi
+	else
+		fail "$MODE: Quick Settings rect unavailable"
+	fi
+	ctl panel close >/dev/null 2>&1
+	for _ in $(seq 1 40); do
+		status | grep -q '^panel closed' && break
+		sleep 0.1
+	done
+done
 
 if [ "$fail_count" = 0 ]; then
 	echo "LAUNCHER POSITION TEST PASSED"

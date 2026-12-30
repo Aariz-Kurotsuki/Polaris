@@ -2655,3 +2655,34 @@
     clicks/drag on sliders and colour picker, Taskbar Visibility modes with real windows
     on each edge, Solid when fullscreen with real fullscreen apps and window rules, and
     the screenshot path on the real desktop; earlier live-session open items remain.
+
+- **Fix overlays appearing under the taskbar in non-Always visibility modes (2026-12-31):**
+  - Root cause: `server_work_area()` no longer reserves the bar edge unless
+    `bar_visibility = always` (so Auto-hide/Dodge/Windows go below do not reflow
+    windows). Overlay placement reused that window work area, so the Nova start menu,
+    Quick Settings panel, bottom notifications, OSD, context menus, display confirm
+    card and desktop icons were anchored to the full output edge and drawn underneath
+    the bar (Nova menu at 0.75 scale sat at `y = 720 - 330 - 8 = 382`, bottom 712 under
+    a bar starting at 675).
+  - Added `server_overlay_area()` in `src/compositor/output.c` (shared bar-edge
+    calculation, always reserving present bar edges) and switched only overlay
+    placement to it: `launcher_geometry()`, `panel_geometry()`, `desktop_geometry()` in
+    `wm.c`; `menu_show()` in `menu.c`; `osd_render()` in `osd.c`; `notify_ui_render()` in
+    `notify.c`; `confirm_redraw()` in `confirm.c`. Normal window placement, tiling,
+    maximizing, snapping and cascade still use `server_work_area()`, so bars still hide
+    without resizing or moving windows.
+  - Extended `scripts/test-launcher-position.sh`: after the edge/anchor checks it now
+    loops `always`, `below`, `dodge` and `autohide` and asserts the Nova menu and Quick
+    Settings panel both clear the 45 px bar. Docs updated (`docs/user-guide.md`,
+    `docs/architecture.md`).
+  - Verified headlessly in isolated temp `HOME`/`XDG_RUNTIME_DIR` sessions: `make -j1`
+    clean; `scripts/test-launcher-position.sh` LAUNCHER POSITION TEST PASSED (all four
+    modes, launcher and Quick Settings clear the bar); `scripts/test_vis.sh` visibility
+    modes/edges still pass; overlay screenshots for launcher, Quick Settings and
+    bottom-right notifications reviewed in `/tmp/polaris-overlay-after-*` and
+    `/tmp/polaris-overlay-br/shots/`. Live Polaris session was not restarted or
+    disturbed.
+  - **UNVERIFIED:** real-session appearance of the Nova menu, Quick Settings, OSD,
+    notifications and desktop icons above the taskbar after reinstalling/restarting
+    Polaris (including with the user's 0.75 UI scale and bar arrangement); earlier
+    live-session open items remain.

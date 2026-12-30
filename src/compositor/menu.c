@@ -460,7 +460,7 @@ static void menu_show(struct polaris_server *s) {
 	int ox = 0, oy = 0, ow = 1280, oh = 800;
 	struct polaris_output *po = server_primary_output(s);
 	if (po && po->wlr_output) {
-		struct wlr_box box = server_work_area(s, po->wlr_output);
+		struct wlr_box box = server_overlay_area(s, po->wlr_output);
 		ox = box.x;
 		oy = box.y;
 		ow = box.width;

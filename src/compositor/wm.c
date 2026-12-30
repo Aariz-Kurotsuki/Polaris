@@ -491,7 +491,7 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 	struct polaris_output *po = server_primary_output(s);
 	struct wlr_box ob = po ? server_output_box(s, po->wlr_output)
 		: (struct wlr_box){0, 0, 1280, 800};
-	struct wlr_box wa = po ? server_work_area(s, po->wlr_output) : ob;
+	struct wlr_box wa = po ? server_overlay_area(s, po->wlr_output) : ob;
 	/* Fit inside the work area (not just the output): at a large ui_scale
 	 * the menu would otherwise overlap the taskbar or run off the edge. */
 	if (wa.width > 20 && w > wa.width - 20)
@@ -567,7 +567,7 @@ static struct wlr_box panel_geometry(struct polaris_server *s, struct wlr_box fr
 	struct polaris_output *po = server_primary_output(s);
 	if (!po)
 		return (struct wlr_box){0, 0, w, h};
-	struct wlr_box wa = server_work_area(s, po->wlr_output);
+	struct wlr_box wa = server_overlay_area(s, po->wlr_output);
 	int margin = (int)lround(8.0 * sc);
 	if (w > wa.width - 2 * margin)
 		w = wa.width - 2 * margin;
@@ -589,7 +589,7 @@ static struct wlr_box panel_geometry(struct polaris_server *s, struct wlr_box fr
 static struct wlr_box desktop_geometry(struct polaris_server *s) {
 	struct polaris_output *po = s ? server_primary_output(s) : NULL;
 	if (po && po->wlr_output)
-		return server_work_area(s, po->wlr_output);
+		return server_overlay_area(s, po->wlr_output);
 	return (struct wlr_box){0, 0, 1280, 800};
 }
 

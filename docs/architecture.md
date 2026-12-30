@@ -376,9 +376,13 @@ app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge
   `server_sync_bars()` (crash-restart encodes the slot edge):
 
 **Taskbar visibility (`bar_visibility`, `src/compositor/wm.c`).** `always` is the
-  default and the only mode for which `server_work_area()` reserves the bar edge.
-  `autohide`, `dodge` and `below` overlay the work area, so hiding never resizes or
-  reflows windows. A hidden bar's frame tree is disabled; `autohide` and `dodge` slide
+  default and the only mode for which `server_work_area()` (in `output.c`) reserves
+  the bar edge. `autohide`, `dodge` and `below` overlay the window work area, so hiding
+  never resizes or reflows windows. Overlay placement uses `server_overlay_area()`,
+  which shares the same bar-edge calculation but always reserves each present bar edge
+  regardless of mode: the Nova launcher, Quick Settings/calendar panels, notifications,
+  OSD, context menus, the display confirm card and desktop icons therefore stay clear
+  of the taskbar in every mode, while normal windows still use `server_work_area()`. A hidden bar's frame tree is disabled; `autohide` and `dodge` slide
   it toward its edge with `vis_offset` in up to ten timer steps when `animations = on`
   (instantly otherwise). Auto-hide is event-driven by pointer motion
   (`wm_bar_autohide_motion`): a `3 * ui_scale` strip along the bar's screen edge reveals
