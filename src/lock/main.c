@@ -3,8 +3,10 @@
  *
  * One process renders every output, authenticates through PAM in a worker
  * thread, and draws Polaris Shell glass cards from the active theme and
- * wallpaper. It redraws only on input, authentication results, minute changes,
- * a short reveal animation, or the two-second system sample timer.
+ * wallpaper. The full scene is cached as a "still" layer; while locked, the
+ * seal emblem animates at a low frame rate and each idle frame repaints only
+ * the seal's small region. Reveal, power menu and confirmation transitions
+ * are short 30 fps runs. System stats refresh every 0.5 s.
  * SPDX-License-Identifier: MIT */
 #include "auth.h"
 #include "draw.h"
@@ -54,7 +56,11 @@
 #endif
 
 #define REVEAL_SECONDS 0.45
-#define STATS_INTERVAL 2.0
+#define STATS_INTERVAL 0.5
+#define MENU_SECONDS 0.18
+#define CONFIRM_SECONDS 0.20
+#define FRAME_PERIOD (1.0 / 30.0)     /* transitions run at 30 fps */
+#define AMBIENT_PERIOD (1.0 / 10.0)   /* idle seal motion runs at 10 fps */
 #define MAX_PASS 255
 
 struct lock_app;
@@ -79,10 +85,14 @@ struct lock_output {
 	int scale;
 	uint32_t w, h;
 	bool configured;
-	bool dirty;
+	bool dirty;          /* full redraw needed */
+	bool stats_due;      /* repaint only the SYSTEM card region */
+	bool ambient_due;    /* ambient-only repaint of the seal region */
 	struct lock_buf *buf;
 	struct lock_bg bg;
 	bool bg_valid;
+	cairo_surface_t *still; /* logical-size static scene (no seal motion) */
+	bool still_valid;
 };
 
 struct auth_result {
@@ -123,6 +133,12 @@ struct lock_app {
 	double ptr_x, ptr_y;
 	double reveal_start;
 	bool relayout;
+	double anim_start;      /* monotonic reference for the ambient seal clock */
+	double next_anim;       /* deadline of the next ambient frame */
+	double menu_start;      /* power menu open animation start */
+	double confirm_start;   /* confirmation dialog open animation start */
+	bool menu_done;         /* final menu frame drawn */
+	bool confirm_done;      /* final confirmation frame drawn */
 
 	/* keyboard */
 	struct xkb_context *xkb_ctx;
@@ -195,6 +211,27 @@ static void mark_all_dirty(struct lock_app *app) {
 		out->dirty = true;
 }
 
+/* Requests a cheap partial frame (seal region only) on every output that is
+ * not already scheduled for a full redraw. */
+static void mark_ambient(struct lock_app *app) {
+	if (!app)
+		return;
+	struct lock_output *out;
+	wl_list_for_each(out, &app->outputs, link)
+		if (!out->dirty)
+			out->ambient_due = true;
+}
+
+/* Requests a SYSTEM-card-only frame after a stats sample. */
+static void mark_stats(struct lock_app *app) {
+	if (!app)
+		return;
+	struct lock_output *out;
+	wl_list_for_each(out, &app->outputs, link)
+		if (!out->dirty)
+			out->stats_due = true;
+}
+
 static struct lock_output *output_for_surface(struct lock_app *app,
 		struct wl_surface *surface) {
 	if (!app || !surface)
@@ -214,7 +251,7 @@ static void buffer_release(void *data, struct wl_buffer *buffer) {
 	if (!b)
 		return;
 	b->busy = false;
-	if (b->out && b->out->dirty)
+	if (b->out && (b->out->dirty || b->out->stats_due || b->out->ambient_due))
 		render_output(b->out);
 }
 
@@ -295,14 +332,32 @@ static void fill_view(struct lock_app *app, struct lock_view *v) {
 	v->hover_item = app->hover_item;
 	v->hover_confirm = app->hover_confirm;
 	v->power_hover = app->power_hover;
+	double now = mono_now();
 	v->reveal = 0.0;
 	if (app->phase == LOCK_PHASE_REVEAL) {
-		double t = (mono_now() - app->reveal_start) / REVEAL_SECONDS;
+		double t = (now - app->reveal_start) / REVEAL_SECONDS;
 		if (t < 0.0) t = 0.0;
 		if (t > 1.0) t = 1.0;
 		v->reveal = 1.0 - pow(1.0 - t, 3.0);
 	} else if (app->phase != LOCK_PHASE_SEAL) {
 		v->reveal = 1.0;
+	}
+	v->t = now - app->anim_start;
+	if (v->t < 0.0)
+		v->t = 0.0;
+	v->menu_t = 0.0;
+	if (app->popup == LOCK_POPUP_MENU) {
+		double t = (now - app->menu_start) / MENU_SECONDS;
+		if (t < 0.0) t = 0.0;
+		if (t > 1.0) t = 1.0;
+		v->menu_t = 1.0 - pow(1.0 - t, 3.0);
+	}
+	v->confirm_t = 0.0;
+	if (app->popup == LOCK_POPUP_CONFIRM) {
+		double t = (now - app->confirm_start) / CONFIRM_SECONDS;
+		if (t < 0.0) t = 0.0;
+		if (t > 1.0) t = 1.0;
+		v->confirm_t = 1.0 - pow(1.0 - t, 3.0);
 	}
 	v->pass_chars = app->pass_chars;
 	v->stats = &app->stats;
@@ -340,24 +395,31 @@ static void render_output(struct lock_output *out) {
 		return;
 	if (out->w < 1 || out->h < 1 || out->w > 16384 || out->h > 16384)
 		return;
-	if (out->buf && out->buf->busy) {
-		out->dirty = true;
+	/* A buffer still held by the compositor keeps its flags; the release
+	 * callback re-enters here so the latest state is never lost. */
+	if (out->buf && out->buf->busy)
 		return;
-	}
-	if (!out->bg_valid || out->bg.w != (int)out->w || out->bg.h != (int)out->h) {
+	int iw = (int)out->w, ih = (int)out->h;
+	bool cache_ok = out->still_valid && out->still &&
+		cairo_image_surface_get_width(out->still) == iw &&
+		cairo_image_surface_get_height(out->still) == ih;
+	bool do_full = out->dirty || !cache_ok;
+	bool do_stats = !do_full && out->stats_due && cache_ok;
+	if (!do_full && !do_stats && !out->ambient_due)
+		return;
+	if (!out->bg_valid || out->bg.w != iw || out->bg.h != ih) {
 		lock_bg_free(&out->bg);
-		if (!lock_bg_build(&out->bg, (int)out->w, (int)out->h, app->wall,
-				app->wall_w, app->wall_h, &app->cfg, &app->theme)) {
-			LOG_WARN("could not build lock background (%ux%u)",
-				out->w, out->h);
+		if (!lock_bg_build(&out->bg, iw, ih, app->wall, app->wall_w,
+				app->wall_h, &app->cfg, &app->theme)) {
+			LOG_WARN("could not build lock background (%dx%d)", iw, ih);
 			out->bg_valid = false;
 		} else {
 			out->bg_valid = true;
 		}
 	}
 	int scale = out->scale > 0 ? out->scale : 1;
-	int pw = (int)out->w * scale;
-	int ph = (int)out->h * scale;
+	int pw = iw * scale;
+	int ph = ih * scale;
 	if (!out->buf || out->buf->size != (size_t)pw * (size_t)ph * 4) {
 		/* The old buffer may still be busy; the compositor keeps its pool
 		 * mapping alive until it is done with the buffer. */
@@ -365,10 +427,58 @@ static void render_output(struct lock_output *out) {
 		out->buf = buffer_create(out, pw, ph);
 		if (!out->buf) {
 			LOG_WARN("could not allocate lock buffer (%dx%d)", pw, ph);
-			out->dirty = false;
 			return;
 		}
 	}
+	struct lock_view v;
+	fill_view(app, &v);
+	const struct lock_bg *bgp = out->bg_valid ? &out->bg : NULL;
+
+	/* Still layer: the complete static scene at logical size, rebuilt only
+	 * for full redraws. Ambient frames reuse it. */
+	if (do_full) {
+		if (out->still)
+			cairo_surface_destroy(out->still);
+		out->still = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
+		if (cairo_surface_status(out->still) != CAIRO_STATUS_SUCCESS) {
+			cairo_surface_destroy(out->still);
+			out->still = NULL;
+		}
+		if (out->still) {
+			cairo_t *scr = cairo_create(out->still);
+			if (cairo_status(scr) == CAIRO_STATUS_SUCCESS)
+				lock_draw_static(scr, iw, ih, bgp, &v);
+			cairo_destroy(scr);
+			cairo_surface_flush(out->still);
+			out->still_valid = true;
+		} else {
+			out->still_valid = false;
+		}
+	}
+	bool use_still = out->still_valid && out->still;
+	struct lock_rect amb, stats_reg;
+	bool have_amb = lock_seal_ambient_rect(iw, ih, app->cfg.ui_scale, &amb);
+	bool have_stats = use_still && do_stats &&
+		lock_stats_region(iw, ih, app->cfg.ui_scale, &stats_reg);
+	/* Stats-only frame: refresh the SYSTEM card region inside the still
+	 * layer, then copy that region to the output buffer. */
+	if (have_stats) {
+		cairo_t *scr = cairo_create(out->still);
+		if (cairo_status(scr) == CAIRO_STATUS_SUCCESS) {
+			cairo_save(scr);
+			cairo_rectangle(scr, stats_reg.x, stats_reg.y,
+				stats_reg.w, stats_reg.h);
+			cairo_clip(scr);
+			lock_draw_stats(scr, iw, ih, bgp, &v);
+			cairo_restore(scr);
+		}
+		cairo_destroy(scr);
+		cairo_surface_flush(out->still);
+	}
+	/* Ambient-only frame: clip to the seal's motion region, copy it from
+	 * the still layer and redraw just the animated seal parts. */
+	bool partial = use_still && !do_full && !have_stats && have_amb;
+
 	cairo_surface_t *surf = cairo_image_surface_create_for_data(out->buf->data,
 		CAIRO_FORMAT_ARGB32, pw, ph, pw * 4);
 	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
@@ -378,26 +488,71 @@ static void render_output(struct lock_output *out) {
 	cairo_t *cr = cairo_create(surf);
 	if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
 		cairo_scale(cr, (double)scale, (double)scale);
-		struct lock_view v;
-		fill_view(app, &v);
-		lock_draw_screen(cr, (int)out->w, (int)out->h,
-			out->bg_valid ? &out->bg : NULL, &v);
+		if (!use_still) {
+			lock_draw_screen(cr, iw, ih, bgp, &v);
+		} else if (have_stats) {
+			cairo_save(cr);
+			cairo_rectangle(cr, stats_reg.x, stats_reg.y,
+				stats_reg.w, stats_reg.h);
+			cairo_clip(cr);
+			cairo_set_source_surface(cr, out->still, 0, 0);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		} else {
+			if (partial) {
+				cairo_save(cr);
+				cairo_rectangle(cr, amb.x, amb.y, amb.w, amb.h);
+				cairo_clip(cr);
+			}
+			cairo_set_source_surface(cr, out->still, 0, 0);
+			cairo_paint(cr);
+			lock_draw_seal_motion(cr, iw, ih, &v);
+			if (partial)
+				cairo_restore(cr);
+		}
 	}
 	cairo_destroy(cr);
 	cairo_surface_flush(surf);
 	cairo_surface_destroy(surf);
 
+	bool damaged_partial = false;
+	const struct lock_rect *dmg = NULL;
+	if (partial)
+		dmg = &amb;
+	else if (have_stats)
+		dmg = &stats_reg;
+	if (dmg) {
+		int dx = (int)floor(dmg->x * scale), dy = (int)floor(dmg->y * scale);
+		int ex = (int)ceil((dmg->x + dmg->w) * scale);
+		int ey = (int)ceil((dmg->y + dmg->h) * scale);
+		if (dx < 0) dx = 0;
+		if (dy < 0) dy = 0;
+		if (ex > pw) ex = pw;
+		if (ey > ph) ey = ph;
+		if (ex > dx && ey > dy) {
+			if (app->compositor_version >= 4) {
+				wl_surface_damage_buffer(out->surface, dx, dy, ex - dx, ey - dy);
+			} else {
+				wl_surface_damage(out->surface, (int32_t)floor(dmg->x),
+					(int32_t)floor(dmg->y), (int32_t)ceil(dmg->w),
+					(int32_t)ceil(dmg->h));
+			}
+			damaged_partial = true;
+		}
+	}
 	wl_surface_attach(out->surface, out->buf->buffer, 0, 0);
-	if (app->compositor_version >= 4)
-		wl_surface_damage_buffer(out->surface, 0, 0, pw, ph);
-	else
-		wl_surface_damage(out->surface, 0, 0, (int32_t)out->w, (int32_t)out->h);
+	if (!damaged_partial) {
+		if (app->compositor_version >= 4)
+			wl_surface_damage_buffer(out->surface, 0, 0, pw, ph);
+		else
+			wl_surface_damage(out->surface, 0, 0, iw, ih);
+	}
 	wl_surface_commit(out->surface);
 	out->buf->busy = true;
 	out->dirty = false;
+	out->stats_due = false;
+	out->ambient_due = false;
 }
-
-/* ---- lock surfaces and outputs ---------------------------------------- */
 
 static const struct ext_session_lock_surface_v1_listener lock_surface_listener;
 
@@ -451,6 +606,8 @@ static void lock_handle_locked(void *data, struct ext_session_lock_v1 *lock) {
 	}
 	if (count == 0)
 		LOG_WARN("session locked with no outputs");
+	app->anim_start = mono_now();
+	app->next_anim = app->anim_start + AMBIENT_PERIOD;
 	update_clock(app, true);
 	mark_all_dirty(app);
 	LOG_INFO("session locked on %d output%s; click the seal or start typing",
@@ -499,6 +656,8 @@ static void output_free(struct lock_output *out, bool send_requests) {
 		}
 	}
 	lock_bg_free(&out->bg);
+	if (out->still)
+		cairo_surface_destroy(out->still);
 	if (app && app->ptr_out == out)
 		app->ptr_out = NULL;
 	free(out);
@@ -645,6 +804,8 @@ static void pointer_handle_button(void *data, struct wl_pointer *pointer,
 		if (item >= 0) {
 			app->pending_action = item;
 			app->popup = LOCK_POPUP_CONFIRM;
+			app->confirm_start = mono_now();
+			app->confirm_done = false;
 			app->hover_item = -1;
 			app->hover_confirm = 0;
 			update_pointer_hover(app, out);
@@ -658,6 +819,8 @@ static void pointer_handle_button(void *data, struct wl_pointer *pointer,
 	}
 	if (app->cfg.lock_show_power && lock_hit_power(&l, x, y)) {
 		app->popup = LOCK_POPUP_MENU;
+		app->menu_start = mono_now();
+		app->menu_done = false;
 		app->hover_item = -1;
 		update_pointer_hover(app, out);
 		mark_all_dirty(app);
@@ -669,7 +832,16 @@ static void pointer_handle_button(void *data, struct wl_pointer *pointer,
 
 static void pointer_handle_axis(void *data, struct wl_pointer *pointer,
 		uint32_t time, uint32_t axis, wl_fixed_t value) {
-	(void)data; (void)pointer; (void)time; (void)axis; (void)value;
+	(void)pointer; (void)time;
+	struct lock_app *app = data;
+	if (!app || !app->locked || axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
+		return;
+	if (value == 0 || app->phase != LOCK_PHASE_SEAL ||
+			app->popup != LOCK_POPUP_NONE)
+		return;
+	/* A vertical scroll (mouse wheel or a two-finger swipe, either
+	 * direction) opens the password prompt like clicking the seal. */
+	begin_reveal(app);
 }
 
 static void pointer_handle_frame(void *data, struct wl_pointer *pointer) {
@@ -1288,10 +1460,32 @@ static int compute_timeout_ms(struct lock_app *app) {
 		if (rem < 0.0)
 			rem = 0.0;
 		/* 30 fps is plenty for this short one-shot reveal. */
-		double frame = rem < 0.033 ? rem : 0.033;
+		double frame = rem < FRAME_PERIOD ? rem : FRAME_PERIOD;
 		if (frame < deadline - now)
 			deadline = now + frame;
 	}
+	/* Power menu and confirmation dialog open transitions. */
+	if (app->popup == LOCK_POPUP_MENU && !app->menu_done) {
+		double rem = app->menu_start + MENU_SECONDS - now;
+		if (rem < 0.0)
+			rem = 0.0;
+		double frame = rem < FRAME_PERIOD ? rem : FRAME_PERIOD;
+		if (frame < deadline - now)
+			deadline = now + frame;
+	}
+	if (app->popup == LOCK_POPUP_CONFIRM && !app->confirm_done) {
+		double rem = app->confirm_start + CONFIRM_SECONDS - now;
+		if (rem < 0.0)
+			rem = 0.0;
+		double frame = rem < FRAME_PERIOD ? rem : FRAME_PERIOD;
+		if (frame < deadline - now)
+			deadline = now + frame;
+	}
+	/* Ambient seal motion while locked: one small frame at a time, paused
+	 * while the prompt (which hides the seal) is open. */
+	if (app->popup == LOCK_POPUP_NONE && app->phase != LOCK_PHASE_REVEAL &&
+			app->phase != LOCK_PHASE_INPUT && app->next_anim < deadline)
+		deadline = app->next_anim;
 	if (app->repeat_keycode >= 0 && app->repeat_next < deadline)
 		deadline = app->repeat_next;
 	double ms = (deadline - now) * 1000.0;
@@ -1307,13 +1501,28 @@ static void tick_timers(struct lock_app *app) {
 		return;
 	double now = mono_now();
 	if (app->phase == LOCK_PHASE_REVEAL) {
-		double elapsed = now - app->reveal_start;
-		if (elapsed >= REVEAL_SECONDS) {
+		if (now - app->reveal_start >= REVEAL_SECONDS)
 			app->phase = LOCK_PHASE_INPUT;
-			mark_all_dirty(app);
-		} else {
-			mark_all_dirty(app);
-		}
+		mark_all_dirty(app);
+	}
+	if (app->popup == LOCK_POPUP_MENU && !app->menu_done) {
+		if (now - app->menu_start >= MENU_SECONDS)
+			app->menu_done = true;
+		mark_all_dirty(app);
+	}
+	if (app->popup == LOCK_POPUP_CONFIRM && !app->confirm_done) {
+		if (now - app->confirm_start >= CONFIRM_SECONDS)
+			app->confirm_done = true;
+		mark_all_dirty(app);
+	}
+	/* Ambient seal motion: keep the clock advancing even while a popup is
+	 * open, but only request frames when the seal is actually visible.
+	 * The seal is hidden behind the blurred prompt while it is open. */
+	if (now >= app->next_anim) {
+		app->next_anim = now + AMBIENT_PERIOD;
+		if (app->popup == LOCK_POPUP_NONE && app->phase != LOCK_PHASE_REVEAL &&
+				app->phase != LOCK_PHASE_INPUT)
+			mark_ambient(app);
 	}
 	if (app->repeat_keycode >= 0 && now >= app->repeat_next) {
 		press_key(app, (xkb_keycode_t)(app->repeat_keycode + 8), true);
@@ -1325,7 +1534,9 @@ static void tick_timers(struct lock_app *app) {
 	if (now >= app->next_stats) {
 		lock_stats_sample(&app->stats);
 		app->next_stats = now + STATS_INTERVAL;
-		mark_all_dirty(app);
+		/* Only the SYSTEM card shows sampled values, so repaint just that
+		 * small region instead of the whole screen twice a second. */
+		mark_stats(app);
 	}
 	update_clock(app, false);
 }
@@ -1438,6 +1649,10 @@ static int print_layout(double w, double h) {
 		l.confirm_ok.y + l.confirm_ok.h / 2.0);
 	printf("monitor=%.2f,%.2f,%.2f,%.2f\n", l.monitor.x, l.monitor.y, l.monitor.w, l.monitor.h);
 	printf("session=%.2f,%.2f,%.2f,%.2f\n", l.session.x, l.session.y, l.session.w, l.session.h);
+	printf("quote-card=%.2f,%.2f,%.2f,%.2f\n", l.quote_card.x, l.quote_card.y,
+		l.quote_card.w, l.quote_card.h);
+	printf("clock=%.2f,%.2f\n", l.clock_x, l.clock_y);
+	printf("hint=%.2f,%.2f\n", l.seal_x, l.hint_seal_y);
 	return 0;
 }
 
@@ -1529,7 +1744,9 @@ int main(int argc, char **argv) {
 	load_settings(&app);
 	load_wallpaper(&app);
 	lock_stats_init(&app.stats);
-	app.next_stats = mono_now() + STATS_INTERVAL;
+	app.anim_start = mono_now();
+	app.next_anim = app.anim_start + AMBIENT_PERIOD;
+	app.next_stats = app.anim_start + STATS_INTERVAL;
 	update_clock(&app, true);
 
 	app.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);

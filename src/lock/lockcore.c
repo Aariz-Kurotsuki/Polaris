@@ -43,39 +43,61 @@ void lock_layout_compute(double w, double h, double ui_scale, struct lock_layout
 	out->side = U >= 1500.0;
 
 	double cx = U / 2.0;
-	out->seal_x = cx * s;
-	out->seal_y = V * 0.49 * s;
-	out->seal_r = 72.0 * s;
-	/* The clock, date and quote are stacked above the seal with fixed
-	 * spacing so the block never collapses into the emblem when the UI
-	 * scale grows (V can be as small as 864 design units at ui_scale 1.25).
-	 * The constellation reaches 1.42 * seal_r above the seal centre. */
+
+	/* Reference layout: a small brand mark top-left, the clock/date/tagline
+	 * stack top-centre, the seal low-centre with the hint/chevron under it,
+	 * and compact cards in the two side columns (system + quote on the
+	 * left, session bottom-right). */
+	out->brand_x = LOCK_CARD_MARGIN * s;
+	out->brand_y = 32.0 * s;
 	out->clock_x = cx * s;
-	out->clock_y = (V * 0.49 - 330.0) * s;
-	out->clock_h = 110.0 * s;
-	out->date_y = (V * 0.49 - 218.0) * s;
-	out->quote_x = (cx - 330.0) * s;
-	out->quote_y = (V * 0.49 - 178.0) * s;
-	out->quote_w = 660.0 * s;
+	out->clock_y = V * 0.09 * s;
+	out->clock_h = 150.0 * s;
+	out->date_y = out->clock_y + 180.0 * s;
+	out->tag_y = out->date_y + 44.0 * s;
+	out->tag_w = 420.0 * s;
 
-	double pw = fmin(560.0, U - 48.0);
-	out->prompt = rect_units(cx - pw / 2.0, V * 0.68 - 35.0, pw, 70.0, s);
-	out->hint_y = (V * 0.68 + 56.0) * s;
+	out->seal_x = cx * s;
+	out->seal_y = V * 0.73 * s;
+	out->seal_r = 72.0 * s;
 
-	out->monitor = rect_units(LOCK_CARD_MARGIN, V / 2.0 - 140.0,
-		LOCK_CARD_W, LOCK_CARD_H, s);
+	/* Left column: SYSTEM card in the upper-middle, quote card at the
+	 * bottom. Right column: SESSION card at the bottom with the power
+	 * button in its lower-right corner. The card areas never cross the
+	 * centre column, so the prompt/seal can never overlap them. */
+	double quote_y = V - LOCK_CARD_BOTTOM - LOCK_CARD_QUOTE_H;
+	double mon_y = V * 0.31;
+	if (mon_y + LOCK_CARD_MONITOR_H > quote_y - 10.0)
+		mon_y = quote_y - 10.0 - LOCK_CARD_MONITOR_H;
+	if (mon_y < 96.0)
+		mon_y = 96.0;
+	out->monitor = rect_units(LOCK_CARD_MARGIN, mon_y,
+		LOCK_CARD_W, LOCK_CARD_MONITOR_H, s);
+	out->quote_card = rect_units(LOCK_CARD_MARGIN, quote_y,
+		LOCK_CARD_W, LOCK_CARD_QUOTE_H, s);
 	out->session = rect_units(U - LOCK_CARD_MARGIN - LOCK_CARD_W,
-		V / 2.0 - 140.0, LOCK_CARD_W, LOCK_CARD_H, s);
+		V - LOCK_CARD_BOTTOM - LOCK_CARD_SESSION_H, LOCK_CARD_W,
+		LOCK_CARD_SESSION_H, s);
+
+	/* Password prompt opens under the seal; when it is hidden the hint
+	 * sits directly under the seal instead (drawn from hint_seal_y). */
+	double pw = fmin(480.0, U - 48.0);
+	out->prompt = rect_units(cx - pw / 2.0,
+		(V * 0.73 + 72.0 + 30.0), pw, 62.0, s);
+	out->hint_seal_y = (V * 0.73 + 72.0 + 12.0) * s;
+	out->hint_y = out->prompt.y + out->prompt.h + 8.0 * s;
+	out->chevron_y = out->hint_y + 26.0 * s;
+	out->chevron_seal_y = out->hint_seal_y + 26.0 * s;
 
 	/* Power button in the session card's bottom-right corner. It keeps the
 	 * same anchor when the session card is hidden so the layout stays stable. */
-	double pb_x = U - LOCK_CARD_MARGIN - 48.0;
-	double pb_y = V / 2.0 - 140.0 + LOCK_CARD_H - 48.0;
-	out->power_btn = rect_units(pb_x - 24.0, pb_y - 24.0, 48.0, 48.0, s);
+	double pb_x = U - LOCK_CARD_MARGIN - 14.0 - LOCK_POWER_BTN;
+	double pb_y = V - LOCK_CARD_BOTTOM - 14.0 - LOCK_POWER_BTN;
+	out->power_btn = rect_units(pb_x, pb_y, LOCK_POWER_BTN, LOCK_POWER_BTN, s);
 
 	double menu_h = LOCK_MENU_ITEMS * LOCK_MENU_ITEM_H;
 	double mx = U - LOCK_CARD_MARGIN - LOCK_MENU_W;
-	double my = (pb_y - 26.0) - menu_h;
+	double my = (pb_y - 14.0) - menu_h;
 	if (my < 16.0)
 		my = 16.0;
 	out->menu = rect_units(mx, my, LOCK_MENU_W, menu_h, s);

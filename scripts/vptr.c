@@ -1,6 +1,6 @@
 /* Minimal virtual pointer injector for Polaris headless UI tests.
  * Requires the compositor to run with POLARIS_VIRTUAL_INPUT=1.
- * Usage: vptr move X Y | click X Y [button] | drag X1 Y1 X2 Y2
+ * Usage: vptr move X Y | click X Y [button] | drag X1 Y1 X2 Y2 | scroll X Y STEPS
  * Coordinates are output pixels in the headless (single output) session.
  * SPDX-License-Identifier: MIT */
 #define _POSIX_C_SOURCE 200809L
@@ -89,6 +89,16 @@ int main(int argc, char **argv) {
 		sleep_ms(40);
 		zwlr_virtual_pointer_v1_button(ptr, now_ms(), btn, 0);
 		zwlr_virtual_pointer_v1_frame(ptr);
+	} else if (strcmp(argv[1], "scroll") == 0 && argc >= 5) {
+		double steps = atof(argv[4]);
+		abs_move(ptr, x, y);
+		wl_display_roundtrip(dp);
+		sleep_ms(30);
+		zwlr_virtual_pointer_v1_axis_source(ptr, WL_POINTER_AXIS_SOURCE_WHEEL);
+		zwlr_virtual_pointer_v1_axis(ptr, now_ms(),
+			WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(steps));
+		zwlr_virtual_pointer_v1_frame(ptr);
+		wl_display_roundtrip(dp);
 	} else if (strcmp(argv[1], "drag") == 0 && argc >= 6) {
 		int x2 = atoi(argv[4]), y2 = atoi(argv[5]);
 		abs_move(ptr, x, y);

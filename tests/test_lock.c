@@ -92,24 +92,78 @@ static void test_layout(void) {
 	CHECK(near(l.U, 1920.0) && near(l.V, 1080.0));
 	CHECK(l.side);
 	CHECK(near(l.seal_x, 960.0));
-	CHECK(near(l.seal_y, 0.49 * 1080.0));
+	CHECK(near(l.seal_y, 0.73 * 1080.0));
 	CHECK(near(l.seal_r, 72.0));
-	CHECK(l.clock_y > 0 && l.clock_y + l.clock_h < l.quote_y + 40.0);
-	CHECK(l.quote_y < l.seal_y - l.seal_r);
+
+	/* Reference layout: brand top-left, clock/date/tagline stack top-centre
+	 * above the seal, hint + chevron directly under the closed seal. */
+	CHECK(near(l.brand_x, LOCK_CARD_MARGIN * l.s));
+	CHECK(l.brand_y > 0 && l.brand_y < l.clock_y + l.clock_h);
+	CHECK(near(l.clock_x, 960.0));
+	CHECK(l.clock_y > 0 && l.clock_y < l.seal_y - l.seal_r);
+	CHECK(l.date_y > l.clock_y + l.clock_h);
+	CHECK(l.tag_y > l.date_y);
+	CHECK(l.tag_y + 20.0 < l.seal_y - l.seal_r);
+	CHECK(near(l.tag_w, 420.0));
+	CHECK(l.hint_seal_y > l.seal_y + l.seal_r);
+	CHECK(l.hint_seal_y < l.prompt.y);
+	CHECK(l.chevron_seal_y > l.hint_seal_y);
+
+	/* The prompt opens under the seal and the hint/chevron glide under it. */
 	CHECK(l.prompt.y > l.seal_y + l.seal_r);
 	CHECK(l.hint_y > l.prompt.y + l.prompt.h);
-	CHECK(l.hint_y < 1080.0);
+	CHECK(l.chevron_y > l.hint_y);
+	CHECK(l.chevron_y < 1080.0);
 
 	CHECK(rect_inside(&l.monitor, 1920, 1080));
+	CHECK(rect_inside(&l.quote_card, 1920, 1080));
 	CHECK(rect_inside(&l.session, 1920, 1080));
 	CHECK(rect_inside(&l.prompt, 1920, 1080));
 	CHECK(rect_inside(&l.menu, 1920, 1080));
 	CHECK(rect_inside(&l.power_btn, 1920, 1080));
 	CHECK(rect_inside(&l.confirm, 1920, 1080));
+
+	/* Compact side cards: SYSTEM + quote on the left, SESSION bottom-right,
+	 * all clear of the centre column and of each other. */
+	CHECK(near(l.monitor.w, LOCK_CARD_W));
+	CHECK(near(l.monitor.h, LOCK_CARD_MONITOR_H));
+	CHECK(near(l.quote_card.w, LOCK_CARD_W));
+	CHECK(near(l.quote_card.h, LOCK_CARD_QUOTE_H));
+	CHECK(near(l.session.w, LOCK_CARD_W));
+	CHECK(near(l.session.h, LOCK_CARD_SESSION_H));
+	CHECK(near(l.monitor.x, LOCK_CARD_MARGIN * l.s));
+	CHECK(near(l.quote_card.x, LOCK_CARD_MARGIN * l.s));
+	CHECK(near(l.monitor.y, 0.31 * 1080.0 * l.s));
+	CHECK(near(l.quote_card.y + l.quote_card.h,
+		1080.0 - LOCK_CARD_BOTTOM * l.s));
+	CHECK(near(l.session.x + l.session.w, 1920.0 - LOCK_CARD_MARGIN * l.s));
+	CHECK(near(l.session.y + l.session.h, 1080.0 - LOCK_CARD_BOTTOM * l.s));
+	CHECK(l.monitor.y + l.monitor.h < l.quote_card.y);
+	CHECK(l.monitor.x + l.monitor.w < l.seal_x - l.seal_r);
+	CHECK(l.quote_card.x + l.quote_card.w < l.prompt.x);
+	CHECK(l.session.x > l.prompt.x + l.prompt.w);
+	CHECK(!rect_overlap(&l.monitor, &l.quote_card));
 	CHECK(!rect_overlap(&l.monitor, &l.prompt));
+	CHECK(!rect_overlap(&l.quote_card, &l.prompt));
 	CHECK(!rect_overlap(&l.session, &l.prompt));
 	CHECK(!rect_overlap(&l.monitor, &l.session));
+	CHECK(!rect_overlap(&l.quote_card, &l.session));
 	CHECK(!rect_overlap(&l.menu, &l.prompt));
+	CHECK(!rect_overlap(&l.menu, &l.power_btn));
+
+	/* The power button sits in the SESSION card's bottom-right corner. */
+	CHECK(near(l.power_btn.w, LOCK_POWER_BTN));
+	CHECK(near(l.power_btn.h, LOCK_POWER_BTN));
+	CHECK(l.power_btn.x >= l.session.x && l.power_btn.y >= l.session.y);
+	CHECK(l.power_btn.x + l.power_btn.w <= l.session.x + l.session.w + 0.01);
+	CHECK(l.power_btn.y + l.power_btn.h <= l.session.y + l.session.h + 0.01);
+	CHECK(near(l.power_btn.x + l.power_btn.w,
+		l.session.x + l.session.w - 14.0 * l.s));
+	CHECK(near(l.power_btn.y + l.power_btn.h,
+		l.session.y + l.session.h - 14.0 * l.s));
+
+	/* Tagline is a fixed constant, independent of the user quote. */
+	CHECK_STR(LOCK_TAGLINE, "Beyond the desktop");
 
 	/* Hit-testing uses the same geometry as drawing. */
 	double cx = l.seal_x, cy = l.seal_y;
@@ -144,10 +198,14 @@ static void test_layout(void) {
 	CHECK(near(l.U, 1536.0));
 	CHECK(near(l.seal_x, 960.0));
 	CHECK(l.prompt.y > l.seal_y + l.seal_r);
+	CHECK(l.chevron_y < 1080.0);
 	CHECK(rect_inside(&l.power_btn, 1920, 1080));
 	CHECK(rect_inside(&l.menu, 1920, 1080));
 	CHECK(rect_inside(&l.prompt, 1920, 1080));
+	CHECK(rect_inside(&l.quote_card, 1920, 1080));
+	CHECK(rect_inside(&l.confirm, 1920, 1080));
 	CHECK(!rect_overlap(&l.session, &l.prompt));
+	CHECK(!rect_overlap(&l.quote_card, &l.prompt));
 
 	lock_layout_compute(1920, 1080, 0.1, &l);
 	CHECK(near(l.s, 0.75));
@@ -155,11 +213,19 @@ static void test_layout(void) {
 	CHECK(near(l.seal_x, 960.0));
 	CHECK(rect_inside(&l.power_btn, 1920, 1080));
 
-	/* Large UI scale on a small output: prompt still fits and is inside. */
+	/* Large UI scale on a small output: prompt, hint and popups still fit. */
 	lock_layout_compute(1280, 720, 1.25, &l);
 	CHECK(rect_inside(&l.prompt, 1280, 720));
 	CHECK(rect_inside(&l.menu, 1280, 720));
+	CHECK(rect_inside(&l.confirm, 1280, 720));
+	CHECK(rect_inside(&l.power_btn, 1280, 720));
+	CHECK(rect_inside(&l.monitor, 1280, 720));
+	CHECK(rect_inside(&l.quote_card, 1280, 720));
+	CHECK(rect_inside(&l.session, 1280, 720));
 	CHECK(l.prompt.y > l.seal_y + l.seal_r);
+	CHECK(l.chevron_y < 720.0);
+	CHECK(!rect_overlap(&l.session, &l.prompt));
+	CHECK(!rect_overlap(&l.menu, &l.prompt));
 
 	/* With the clamped UI scale the design width is always at least 1536
 	 * units, so the side cards still fit on a tall/narrow surface. */
@@ -167,8 +233,18 @@ static void test_layout(void) {
 	CHECK(near(l.s, 1280.0 / 1920.0));
 	CHECK(near(l.U, 1920.0));
 	CHECK(l.side);
+	CHECK(near(l.seal_y, 0.73 * 2400.0 * l.s));
 	CHECK(rect_inside(&l.prompt, 1280, 1600));
 	CHECK(rect_inside(&l.power_btn, 1280, 1600));
+	CHECK(rect_inside(&l.monitor, 1280, 1600));
+	CHECK(rect_inside(&l.quote_card, 1280, 1600));
+	CHECK(rect_inside(&l.session, 1280, 1600));
+	CHECK(rect_inside(&l.menu, 1280, 1600));
+	CHECK(rect_inside(&l.confirm, 1280, 1600));
+	CHECK(l.chevron_y < 1600.0);
+	CHECK(!rect_overlap(&l.monitor, &l.quote_card));
+	CHECK(!rect_overlap(&l.power_btn, &l.menu));
+	CHECK(!rect_overlap(&l.session, &l.prompt));
 
 	/* Zero and invalid sizes never produce NaN hit testing. */
 	struct lock_layout z;
@@ -177,7 +253,7 @@ static void test_layout(void) {
 	CHECK(!lock_hit_seal(&z, 0, 0));
 	CHECK(!lock_hit_power(&z, 0, 0));
 	CHECK(lock_hit_menu_item(&z, 0, 0) == -1);
-	CHECK(lock_hit_confirm(&z, 0, 0) == 0);
+	CHECK(lock_hit_confirm(&z, 0, 0) == 1 - 1);
 }
 
 static void test_formats(void) {

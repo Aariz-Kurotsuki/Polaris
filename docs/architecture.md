@@ -42,7 +42,16 @@ boundary and the abandoned-lock dark red backdrop; `polaris-lock` is one native
 wallpaper, Polaris Shell style, widgets) and authenticates through PAM in a worker
 thread. IPC power actions while locked are limited to the exact confirmed
 `power <action> --yes` form. `gtklock -d`/`swaylock` remain fallbacks only when
-`polaris-lock` is not on `PATH`.
+`polaris-lock` is not on `PATH`. The lock client keeps a cached still layer per
+output (background, clock stack, cards, prompt, popups); idle ticks repaint only the
+seal's ambient region (10 fps, skipped while a popup is open) or the `SYSTEM` card
+region when the 0.5 s stats sample changes, with damage limited to that region.
+Popups, typing, reveal and resize rebuild the full still layer and repaint the frame.
+While the password prompt is open (no popup) the still layer is drawn blurred and
+dimmed (the scene rendered at 1/12 scale and upscaled bilinearly), the seal animation
+and its partial frames pause, and only the prompt and hint stay sharp; a vertical
+pointer-axis event in the seal phase opens the prompt like a seal click.
+`lock --print-layout W H` prints the computed geometry for tests and layout checks.
 `xdg-decoration` answers an explicit
 CLIENT_SIDE request with CLIENT_SIDE and sets `toplevel->csd`, which hides Polaris's
 title bar buffer (title offset 0) so CSD browsers/header-bar apps show a single header;

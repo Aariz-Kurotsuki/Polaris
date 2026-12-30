@@ -268,27 +268,6 @@ static void draw_card(cairo_t *cr, const struct lock_bg *bg,
 	cairo_stroke(cr);
 }
 
-static void draw_progress(cairo_t *cr, double x, double y, double w, double h,
-		double pct, uint32_t track, uint32_t fill) {
-	if (pct < 0.0)
-		pct = 0.0;
-	if (pct > 100.0)
-		pct = 100.0;
-	rounded_rect(cr, x, y, w, h, h / 2.0);
-	set_source(track, 0.18, cr);
-	cairo_fill(cr);
-	if (pct > 0.01) {
-		double fw = w * pct / 100.0;
-		if (fw < h)
-			fw = h;
-		if (fw > w)
-			fw = w;
-		rounded_rect(cr, x, y, fw, h, h / 2.0);
-		set_source(fill, 0.95, cr);
-		cairo_fill(cr);
-	}
-}
-
 /* ---- icons ------------------------------------------------------------ */
 
 static void draw_power_icon(cairo_t *cr, double cx, double cy, double s, uint32_t col) {
@@ -337,12 +316,24 @@ static void draw_star(cairo_t *cr, double cx, double cy, double outer, double in
 	cairo_fill(cr);
 }
 
-static void draw_seal(cairo_t *cr, const struct lock_layout *l, const struct lock_view *v) {
-	double cx = l->seal_x, cy = l->seal_y, r = l->seal_r, s = l->s;
+/* Soft accent halo behind the emblem. Static, so it lives in the still
+ * layer and idle frames do not repaint it. */
+/* While the password prompt is open (and no popup is up) the rest of the
+ * lock screen is blurred and dimmed so only the input stays sharp. */
+static bool prompt_focused(const struct lock_view *v) {
+	return v && v->popup == LOCK_POPUP_NONE &&
+		(v->phase == LOCK_PHASE_REVEAL || v->phase == LOCK_PHASE_INPUT);
+}
+
+static void draw_seal_glow(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v) {
+	double cx = l->seal_x, cy = l->seal_y, r = l->seal_r;
 	const struct ptheme *th = v->theme;
 	double r_, g_, b_, a_;
 	ptheme_rgba(th->accent, &r_, &g_, &b_, &a_);
 	cairo_pattern_t *glow = cairo_pattern_create_radial(cx, cy, r * 0.2, cx, cy, r * 2.5);
+	if (!glow)
+		return;
 	cairo_pattern_add_color_stop_rgba(glow, 0.0, r_, g_, b_, 0.30);
 	cairo_pattern_add_color_stop_rgba(glow, 0.55, r_, g_, b_, 0.09);
 	cairo_pattern_add_color_stop_rgba(glow, 1.0, r_, g_, b_, 0.0);
@@ -350,8 +341,26 @@ static void draw_seal(cairo_t *cr, const struct lock_layout *l, const struct loc
 	cairo_arc(cr, cx, cy, r * 2.5, 0.0, 2.0 * M_PI);
 	cairo_fill(cr);
 	cairo_pattern_destroy(glow);
+}
 
+/* Animated seal parts: orbit rings turn slowly, two markers drift along the
+ * accent ring, the constellation sways and twinkles and the Polaris star
+ * breathes. Everything stays inside the rectangle reported by
+ * lock_seal_ambient_rect() so idle frames only repaint that small area. */
+void lock_draw_seal_motion(cairo_t *cr, int w, int h, const struct lock_view *v) {
+	(void)w; (void)h;
+	if (!cr || !v || !v->cfg || !v->theme || prompt_focused(v))
+		return;
+	struct lock_layout l;
+	lock_layout_compute((double)(w > 0 ? w : 1920), (double)(h > 0 ? h : 1080),
+		v->cfg->ui_scale, &l);
+	double cx = l.seal_x, cy = l.seal_y, r = l.seal_r, s = l.s;
+	const struct ptheme *th = v->theme;
+	double t = v->t;
 	double pulse = v->phase == LOCK_PHASE_REVEAL ? 1.0 - v->reveal : 0.0;
+	double rot_a = -0.55 + t * 0.07;
+	double rot_b = 0.55 - t * 0.05;
+
 	/* Orbit rings. */
 	set_source(th->fg, 0.20, cr);
 	cairo_set_line_width(cr, 1.1 * s);
@@ -361,7 +370,7 @@ static void draw_seal(cairo_t *cr, const struct lock_layout *l, const struct loc
 	cairo_set_line_width(cr, 1.8 * s);
 	cairo_save(cr);
 	cairo_translate(cr, cx, cy);
-	cairo_rotate(cr, -0.55);
+	cairo_rotate(cr, rot_a);
 	cairo_scale(cr, 1.0, 0.46);
 	cairo_arc(cr, 0, 0, r * 0.96, 0.0, 2.0 * M_PI);
 	cairo_restore(cr);
@@ -370,44 +379,50 @@ static void draw_seal(cairo_t *cr, const struct lock_layout *l, const struct loc
 	cairo_set_line_width(cr, 1.1 * s);
 	cairo_save(cr);
 	cairo_translate(cr, cx, cy);
-	cairo_rotate(cr, 0.55);
+	cairo_rotate(cr, rot_b);
 	cairo_scale(cr, 1.0, 0.46);
 	cairo_arc(cr, 0, 0, r * 0.96, 0.0, 2.0 * M_PI);
 	cairo_restore(cr);
 	cairo_stroke(cr);
 
-	/* Small orbit markers. */
-	for (int i = 0; i < 4; i++) {
-		double ang = -0.55 + (double)i * M_PI / 2.0 + (i % 2 ? 0.3 : 0.0);
-		double px = cx + cos(ang) * r * 0.96;
-		double py = cy + sin(ang) * r * 0.96 * 0.46;
-		set_source(i == 0 ? th->accent : th->fg, i == 0 ? 0.95 : 0.55, cr);
-		cairo_arc(cr, px, py, (i == 0 ? 3.4 : 2.0) * s, 0.0, 2.0 * M_PI);
+	/* Two markers drifting along the accent ring. */
+	for (int k = 0; k < 2; k++) {
+		double ang = (k == 0 ? 0.0 : M_PI) + t * 0.36;
+		double ox = cos(ang) * r * 0.96, oy = sin(ang) * r * 0.96 * 0.46;
+		double px = cx + ox * cos(rot_a) - oy * sin(rot_a);
+		double py = cy + ox * sin(rot_a) + oy * cos(rot_a);
+		double tw = 0.85 + 0.15 * sin(t * 2.1 + k * 2.4);
+		set_source(k == 0 ? th->accent : th->fg, (k == 0 ? 0.95 : 0.62) * tw, cr);
+		cairo_arc(cr, px, py, (k == 0 ? 3.4 : 2.2) * s, 0.0, 2.0 * M_PI);
 		cairo_fill(cr);
 	}
 
-	/* Constellation reveals progressively around the emblem. */
+	/* Constellation: reveals progressively around the emblem, then sways
+	 * and twinkles while the screen stays locked. */
 	static const double pts[7][2] = {
 		{-1.62, -0.55}, {-1.05, -1.18}, {-0.28, -1.02}, {0.48, -1.42},
 		{1.22, -0.92}, {0.90, -0.20}, {1.72, 0.26},
 	};
 	double p = v->phase == LOCK_PHASE_SEAL ? 0.28 :
 		v->phase == LOCK_PHASE_REVEAL ? v->reveal : 1.0;
+	double sway = 0.085 * sin(t * 0.45);
+	double cs = cos(sway), sn = sin(sway);
+	double qx[7], qy[7];
+	for (int i = 0; i < 7; i++) {
+		qx[i] = cx + (pts[i][0] * cs - pts[i][1] * sn) * r;
+		qy[i] = cy + (pts[i][0] * sn + pts[i][1] * cs) * r;
+	}
 	for (int i = 0; i < 7; i++) {
 		double thresh = (double)i / 6.0;
 		if (p + 0.0001 < thresh)
 			continue;
-		double px = cx + pts[i][0] * r, py = cy + pts[i][1] * r;
 		if (i > 0) {
-			double prev_thresh = (double)i / 6.0;
-			if (p + 0.0001 >= prev_thresh) {
-				double ox = cx + pts[i - 1][0] * r, oy = cy + pts[i - 1][1] * r;
-				set_source(th->accent, 0.32, cr);
-				cairo_set_line_width(cr, 1.0 * s);
-				cairo_move_to(cr, ox, oy);
-				cairo_line_to(cr, px, py);
-				cairo_stroke(cr);
-			}
+			double la = 0.24 + 0.10 * sin(t * 0.9 + i * 1.3);
+			set_source(th->accent, la, cr);
+			cairo_set_line_width(cr, 1.0 * s);
+			cairo_move_to(cr, qx[i - 1], qy[i - 1]);
+			cairo_line_to(cr, qx[i], qy[i]);
+			cairo_stroke(cr);
 		}
 		double local = (p - thresh) / 0.16;
 		if (local > 1.0)
@@ -415,22 +430,93 @@ static void draw_seal(cairo_t *cr, const struct lock_layout *l, const struct loc
 		if (local < 0.0)
 			local = 0.0;
 		double rr = (2.0 + 1.4 * (i % 3 == 0 ? 1.4 : 0.0)) * s;
-		set_source(i % 3 == 0 ? th->accent : th->fg, 0.45 + 0.45 * local, cr);
-		cairo_arc(cr, px, py, rr * (0.6 + 0.4 * local), 0.0, 2.0 * M_PI);
+		double tw = 0.84 + 0.16 * sin(t * 1.25 + (double)i * 1.7);
+		set_source(i % 3 == 0 ? th->accent : th->fg, (0.50 + 0.42 * local) * tw, cr);
+		cairo_arc(cr, qx[i], qy[i], rr * (0.6 + 0.4 * local), 0.0, 2.0 * M_PI);
 		cairo_fill(cr);
 	}
 
-	/* Eight-point Polaris star. */
-	double star_scale = 1.0 + 0.05 * pulse;
-	draw_star(cr, cx, cy, 30.0 * s * star_scale, 11.0 * s * star_scale, 8,
-		th->accent, 0.96);
-	draw_star(cr, cx, cy, 14.0 * s, 5.0 * s, 4, th->fg, 0.92);
+	/* Eight-point Polaris star with a slow breath and a faster twinkle. */
+	double breath = 1.0 + 0.030 * sin(t * 1.15) + 0.05 * pulse;
+	double glint = 0.92 + 0.08 * sin(t * 2.3 + 0.6);
+	draw_star(cr, cx, cy, 30.0 * s * breath, 11.0 * s * breath, 8,
+		th->accent, 0.96 * glint);
+	draw_star(cr, cx, cy, 14.0 * s * (2.0 - breath), 5.0 * s, 4, th->fg, 0.92);
 	set_source(th->fg, 0.82, cr);
 	cairo_arc(cr, cx, cy, 2.4 * s, 0.0, 2.0 * M_PI);
 	cairo_fill(cr);
 }
 
+bool lock_seal_ambient_rect(int w, int h, double ui_scale, struct lock_rect *out) {
+	if (!out || w < 1 || h < 1)
+		return false;
+	struct lock_layout l;
+	lock_layout_compute((double)w, (double)h, ui_scale, &l);
+	if (l.seal_r <= 0.0 || l.s <= 0.0)
+		return false;
+	double x0 = l.seal_x - l.seal_r * 1.95 - 6.0 * l.s;
+	double x1 = l.seal_x + l.seal_r * 1.95 + 6.0 * l.s;
+	double y0 = l.seal_y - l.seal_r * 1.62 - 6.0 * l.s;
+	/* Keep the bottom above the hint/chevron and the password prompt,
+	 * which start a little below the orbit ring. */
+	double y1 = l.seal_y + l.seal_r * 1.08 + 4.0 * l.s;
+	x0 = floor(x0);
+	y0 = floor(y0);
+	x1 = ceil(x1);
+	y1 = ceil(y1);
+	if (x0 < 0.0) x0 = 0.0;
+	if (y0 < 0.0) y0 = 0.0;
+	if (x1 > (double)w) x1 = (double)w;
+	if (y1 > (double)h) y1 = (double)h;
+	if (x1 <= x0 || y1 <= y0)
+		return false;
+	out->x = x0;
+	out->y = y0;
+	out->w = x1 - x0;
+	out->h = y1 - y0;
+	return true;
+}
+
 /* ---- monitor card ----------------------------------------------------- */
+
+static void draw_mini_spark(cairo_t *cr, double x, double y, double w, double h,
+		const double *hist, int n, uint32_t col, double s) {
+	if (n > LOCK_STATS_HIST)
+		n = LOCK_STATS_HIST;
+	if (n < 1)
+		return;
+	cairo_save(cr);
+	set_source(col, 0.16, cr);
+	cairo_set_line_width(cr, 1.0);
+	cairo_move_to(cr, x, y + h - 0.5);
+	cairo_line_to(cr, x + w, y + h - 0.5);
+	cairo_stroke(cr);
+	double step = n > 1 ? w / (double)(n - 1) : 0.0;
+	double last_x = x, last_y = y + h * 0.5;
+	for (int i = 0; i < n; i++) {
+		double pct = hist[i];
+		if (pct < 0.0) pct = 0.0;
+		if (pct > 100.0) pct = 100.0;
+		double px = x + step * (double)i;
+		double py = y + h - h * 0.84 * pct / 100.0 - h * 0.08;
+		if (i == 0) {
+			cairo_move_to(cr, px, py);
+		} else {
+			cairo_line_to(cr, px, py);
+		}
+		last_x = px;
+		last_y = py;
+	}
+	set_source(col, 0.92, cr);
+	cairo_set_line_width(cr, 1.5 * s);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_stroke(cr);
+	set_source(col, 0.95, cr);
+	cairo_arc(cr, last_x, last_y, 1.9 * s, 0.0, 2.0 * M_PI);
+	cairo_fill(cr);
+	cairo_restore(cr);
+}
 
 static void draw_monitor_card(cairo_t *cr, const struct lock_layout *l,
 		const struct lock_view *v, const struct lock_bg *bg) {
@@ -438,101 +524,70 @@ static void draw_monitor_card(cairo_t *cr, const struct lock_layout *l,
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
 	struct lock_rect c = l->monitor;
-	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h, 22.0 * s);
-	double x = c.x + 22.0 * s;
-	double w = c.w - 44.0 * s;
+	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h, 20.0 * s);
+	double x = c.x + 20.0 * s;
+	double w = c.w - 40.0 * s;
 	double top = c.y;
 	draw_text(cr, "SYSTEM", fam, 12.0 * s, 600, false, th->fg_dim, 0.9,
-		x, top + 16.0 * s, w, 18.0 * s, TA_LEFT, false, false);
+		x, top + 14.0 * s, w, 18.0 * s, TA_LEFT, false, false);
 
 	const struct lock_stats *st = v->stats;
 	if (!st)
 		return;
-	/* CPU sparkline. */
-	double sx = x, sy = top + 46.0 * s, sw = w, sh = 56.0 * s;
-	cairo_save(cr);
-	rounded_rect(cr, sx, sy, sw, sh, 8.0 * s);
-	cairo_clip(cr);
-	set_source(th->fg, 0.05, cr);
-	cairo_paint(cr);
-	set_source(th->fg, 0.10, cr);
-	cairo_set_line_width(cr, 1.0);
-	for (int g = 1; g <= 2; g++) {
-		double gy = sy + sh * (double)g / 3.0;
-		cairo_move_to(cr, sx, gy);
-		cairo_line_to(cr, sx + sw, gy);
-		cairo_stroke(cr);
-	}
-	int n = st->hist_len;
-	if (n > LOCK_STATS_HIST)
-		n = LOCK_STATS_HIST;
-	if (n >= 1) {
-		double step = sw / (double)(n > 1 ? n - 1 : 1);
-		if (n == 1) {
-			double py = sy + sh - (sh * 0.8 * st->cpu_hist[0] / 100.0) - sh * 0.1;
-			set_source(th->accent, 0.95, cr);
-			cairo_arc(cr, sx + 6.0 * s, py, 3.0 * s, 0.0, 2.0 * M_PI);
-			cairo_fill(cr);
-		} else {
-			/* Soft area under the curve. */
-			cairo_new_path(cr);
-			cairo_move_to(cr, sx, sy + sh);
-			for (int i = 0; i < n; i++) {
-				double px = sx + step * (double)i;
-				double pct = st->cpu_hist[i];
-				if (pct > 100.0) pct = 100.0;
-				double py = sy + sh - (sh * 0.82 * pct / 100.0) - sh * 0.08;
-				cairo_line_to(cr, px, py);
-			}
-			cairo_line_to(cr, sx + step * (double)(n - 1), sy + sh);
-			cairo_close_path(cr);
-			set_source(th->accent, 0.16, cr);
-			cairo_fill(cr);
-			set_source(th->accent, 0.95, cr);
-			cairo_set_line_width(cr, 1.8 * s);
-			cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-			for (int i = 0; i < n; i++) {
-				double px = sx + step * (double)i;
-				double pct = st->cpu_hist[i];
-				if (pct > 100.0) pct = 100.0;
-				double py = sy + sh - (sh * 0.82 * pct / 100.0) - sh * 0.08;
-				if (i == 0)
-					cairo_move_to(cr, px, py);
-				else
-					cairo_line_to(cr, px, py);
-			}
-			cairo_stroke(cr);
+	static const char *const labels[4] = { "CPU", "Memory", "Disk", "Net" };
+	for (int i = 0; i < 4; i++) {
+		double ry = top + (44.0 + i * 38.0) * s;
+		char val[40];
+		val[0] = 0;
+		if (i < 3) {
+			double pct = i == 0 ? st->cpu : (i == 1 ? st->mem : st->disk);
+			if (pct < 0.0) pct = 0.0;
+			if (pct > 100.0) pct = 100.0;
+			snprintf(val, sizeof(val), "%d%%", (int)lround(pct));
 		}
-	}
-	cairo_restore(cr);
-
-	double rows[3] = { st->cpu, st->mem, st->disk };
-	const char *labels[3] = { "CPU", "Memory", "Disk" };
-	for (int i = 0; i < 3; i++) {
-		double ry = top + (118.0 + i * 34.0) * s;
-		char val[24];
-		snprintf(val, sizeof(val), "%d%%", (int)lround(rows[i]));
 		draw_text(cr, labels[i], fam, 14.0 * s, 500, false, th->fg, 0.94,
-			x, ry, w * 0.6, 18.0 * s, TA_LEFT, false, false);
-		draw_text(cr, val, fam, 13.0 * s, 500, false, th->fg_dim, 1.0,
-			x + w * 0.6, ry, w * 0.4, 18.0 * s, TA_RIGHT, false, false);
-		draw_progress(cr, x, ry + 19.0 * s, w, 5.0 * s, rows[i],
-			th->fg, i == 0 ? th->accent : th->fg);
+			x, ry, 70.0 * s, 22.0 * s, TA_LEFT, false, false);
+		if (i < 3) {
+			draw_text(cr, val, fam, 14.0 * s, 600, false, th->fg, 0.96,
+				x + 68.0 * s, ry, 100.0 * s, 22.0 * s, TA_LEFT, false, false);
+		} else if (st->net_available) {
+			char rxbuf[40];
+			snprintf(rxbuf, sizeof(rxbuf), "\xE2\x86\x93 %s", st->rx_rate);
+			draw_text(cr, rxbuf, fam, 13.0 * s, 600, false, th->fg, 0.94,
+				x + 68.0 * s, ry, 104.0 * s, 22.0 * s, TA_LEFT, true, false);
+			char txbuf[40];
+			snprintf(txbuf, sizeof(txbuf), "\xE2\x86\x91 %s", st->tx_rate);
+			draw_text(cr, txbuf, fam, 11.5 * s, 500, false, th->fg_dim, 0.95,
+				x + w - 92.0 * s, ry + 2.0 * s, 92.0 * s, 18.0 * s,
+				TA_RIGHT, true, false);
+		} else {
+			draw_text(cr, "no data", fam, 13.0 * s, 500, false, th->fg_dim, 0.8,
+				x + 68.0 * s, ry, 100.0 * s, 22.0 * s, TA_LEFT, false, false);
+		}
+		if (i == 0 && st->hist_len > 0)
+			draw_mini_spark(cr, x + w - 60.0 * s, ry + 2.0 * s, 60.0 * s,
+				18.0 * s, st->cpu_hist, st->hist_len, th->accent, s);
 	}
-	/* Network rates. */
-	double ny = top + 230.0 * s;
-	if (st->net_available) {
-		char rxbuf[40], txbuf[40];
-		snprintf(rxbuf, sizeof(rxbuf), "\xE2\x86\x93 %s", st->rx_rate);
-		snprintf(txbuf, sizeof(txbuf), "\xE2\x86\x91 %s", st->tx_rate);
-		draw_text(cr, rxbuf, fam, 12.0 * s, 500, false, th->fg_dim, 1.0,
-			x, ny, w * 0.52, 18.0 * s, TA_LEFT, true, false);
-		draw_text(cr, txbuf, fam, 12.0 * s, 500, false, th->fg_dim, 1.0,
-			x + w * 0.48, ny, w * 0.52, 18.0 * s, TA_RIGHT, true, false);
-	} else {
-		draw_text(cr, "No network data", fam, 12.0 * s, 500, false,
-			th->fg_dim, 0.8, x, ny, w, 18.0 * s, TA_LEFT, false, false);
-	}
+}
+
+/* ---- quote card (bottom-left) ----------------------------------------- */
+
+static void draw_quote_card(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v, const struct lock_bg *bg) {
+	double s = l->s;
+	const struct ptheme *th = v->theme;
+	const char *fam = v->cfg->font;
+	struct lock_rect c = l->quote_card;
+	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h, 18.0 * s);
+	/* Decorative opening quotation mark, then up to three lines. */
+	draw_text(cr, "\xE2\x80\x9C", fam, 34.0 * s, 700, false, th->accent, 0.85,
+		c.x + 14.0 * s, c.y + 4.0 * s, 36.0 * s, 36.0 * s, TA_LEFT, false, false);
+	double tx = c.x + 44.0 * s;
+	double tw = c.w - 44.0 * s - 16.0 * s;
+	draw_text(cr, v->quote, fam, 13.5 * s, 400, false, th->fg, 0.92,
+		tx, c.y + 20.0 * s, tw, 66.0 * s, TA_LEFT, true, true);
+	draw_text(cr, "\xE2\x80\x94 Polaris", fam, 11.5 * s, 500, false, th->fg_dim, 0.9,
+		tx, c.y + c.h - 27.0 * s, tw, 16.0 * s, TA_LEFT, true, false);
 }
 
 /* ---- session card ----------------------------------------------------- */
@@ -544,7 +599,7 @@ static void draw_power_button(cairo_t *cr, const struct lock_layout *l,
 	double s = l->s;
 	const struct ptheme *th = v->theme;
 	struct lock_rect b = l->power_btn;
-	double rad = 16.0 * s;
+	double rad = 14.0 * s;
 	cairo_save(cr);
 	rounded_rect(cr, b.x, b.y, b.w, b.h, rad);
 	cairo_clip(cr);
@@ -559,7 +614,7 @@ static void draw_power_button(cairo_t *cr, const struct lock_layout *l,
 	set_source(th->border, 0.65, cr);
 	cairo_set_line_width(cr, 1.0);
 	cairo_stroke(cr);
-	draw_power_icon(cr, b.x + b.w / 2.0, b.y + b.h / 2.0, s,
+	draw_power_icon(cr, b.x + b.w / 2.0, b.y + b.h / 2.0, s * 0.85,
 		(v->power_hover || v->popup == LOCK_POPUP_MENU) ? th->bg : th->fg);
 }
 
@@ -569,67 +624,100 @@ static void draw_session_card(cairo_t *cr, const struct lock_layout *l,
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
 	struct lock_rect c = l->session;
-	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h, 22.0 * s);
-	double x = c.x + 22.0 * s;
-	double w = c.w - 44.0 * s;
+	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h, 20.0 * s);
+	double x = c.x + 20.0 * s;
+	double w = c.w - 40.0 * s;
 	double top = c.y;
 	draw_text(cr, "SESSION", fam, 12.0 * s, 600, false, th->fg_dim, 0.9,
-		x, top + 16.0 * s, w, 18.0 * s, TA_LEFT, false, false);
+		x, top + 14.0 * s, w, 18.0 * s, TA_LEFT, false, false);
 	char who[160];
 	snprintf(who, sizeof(who), "%s@%s", v->user && *v->user ? v->user : "user",
 		v->host && *v->host ? v->host : "polaris");
-	draw_text(cr, who, fam, 18.0 * s, 700, false, th->fg, 0.97,
-		x, top + 42.0 * s, w, 26.0 * s, TA_LEFT, true, false);
+	draw_text(cr, who, fam, 17.0 * s, 700, false, th->fg, 0.97,
+		x, top + 35.0 * s, w, 24.0 * s, TA_LEFT, true, false);
 
+	/* Two compact stat columns: uptime and power source. The right column
+	 * stops before the power button in the card's lower-right corner. */
+	double colw = (w - 52.0 * s) / 2.0;
 	char up[48];
 	if (v->stats)
 		lock_format_uptime(v->stats->uptime, up, sizeof(up));
 	else
 		snprintf(up, sizeof(up), "-");
-	draw_text(cr, "Uptime", fam, 12.0 * s, 500, false, th->fg_dim, 0.9,
-		x, top + 82.0 * s, w * 0.5, 16.0 * s, TA_LEFT, false, false);
-	draw_text(cr, up, fam, 15.0 * s, 600, false, th->fg, 0.95,
-		x, top + 100.0 * s, w, 20.0 * s, TA_LEFT, true, false);
-
 	char power[64];
 	if (v->stats && v->stats->has_battery) {
 		snprintf(power, sizeof(power), "%d%% \xC2\xB7 %s", v->stats->battery_pct,
 			v->stats->charging ? "Charging" : (v->stats->ac ? "Plugged in" : "On battery"));
-	} else if (v->stats && v->stats->ac) {
-		snprintf(power, sizeof(power), "AC power");
 	} else {
 		snprintf(power, sizeof(power), "AC power");
 	}
-	draw_text(cr, "Power", fam, 12.0 * s, 500, false, th->fg_dim, 0.9,
-		x, top + 134.0 * s, w * 0.5, 16.0 * s, TA_LEFT, false, false);
-	draw_text(cr, power, fam, 15.0 * s, 600, false, th->fg, 0.95,
-		x, top + 152.0 * s, w - 46.0 * s, 20.0 * s, TA_LEFT, true, false);
+	draw_text(cr, "Uptime", fam, 11.5 * s, 500, false, th->fg_dim, 0.9,
+		x, top + 68.0 * s, colw, 16.0 * s, TA_LEFT, false, false);
+	draw_text(cr, up, fam, 14.0 * s, 600, false, th->fg, 0.95,
+		x, top + 84.0 * s, colw, 20.0 * s, TA_LEFT, true, false);
+	double rx = x + colw + 10.0 * s;
+	draw_text(cr, "Power", fam, 11.5 * s, 500, false, th->fg_dim, 0.9,
+		rx, top + 68.0 * s, colw, 16.0 * s, TA_LEFT, false, false);
+	draw_text(cr, power, fam, 14.0 * s, 600, false, th->fg, 0.95,
+		rx, top + 84.0 * s, colw, 20.0 * s, TA_LEFT, true, false);
 
-	/* Separator and shell attribution. */
-	set_source(th->border, 0.45, cr);
-	cairo_set_line_width(cr, 1.0);
-	cairo_move_to(cr, x, top + 190.0 * s);
-	cairo_line_to(cr, x + w, top + 190.0 * s);
-	cairo_stroke(cr);
-	draw_text(cr, "Polaris Shell", fam, 13.0 * s, 600, false, th->fg, 0.9,
-		x, top + 202.0 * s, w - 44.0 * s, 18.0 * s, TA_LEFT, true, false);
-	draw_text(cr, "Locked with PAM", fam, 12.0 * s, 500, false, th->fg_dim, 0.9,
-		x, top + 224.0 * s, w - 44.0 * s, 18.0 * s, TA_LEFT, true, false);
+	draw_text(cr, "Polaris Shell \xC2\xB7 PAM", fam, 11.5 * s, 500, false,
+		th->fg_dim, 0.85, x, top + 124.0 * s, w - 46.0 * s, 16.0 * s,
+		TA_LEFT, true, false);
 }
 
-/* ---- password prompt -------------------------------------------------- */
+/* ---- password prompt, hint and chevron -------------------------------- */
 
-static void draw_prompt(cairo_t *cr, const struct lock_layout *l,
-		const struct lock_view *v, const struct lock_bg *bg) {
-	if (v->phase == LOCK_PHASE_SEAL)
-		return;
+static void draw_chevron(cairo_t *cr, double cx, double cy, double s,
+		uint32_t col, double alpha) {
+	cairo_save(cr);
+	set_source(col, alpha, cr);
+	cairo_set_line_width(cr, 2.0 * s);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_move_to(cr, cx - 7.0 * s, cy + 3.5 * s);
+	cairo_line_to(cr, cx, cy - 3.5 * s);
+	cairo_line_to(cr, cx + 7.0 * s, cy + 3.5 * s);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
+static void draw_hint(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v, double hint_y, double chev_y, double alpha) {
 	double s = l->s;
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
-	double alpha = 1.0;
-	if (v->phase == LOCK_PHASE_REVEAL)
-		alpha = 0.10 + 0.90 * v->reveal;
+	bool err = v->error && *v->error;
+	const char *line = err ? v->error :
+		(v->phase == LOCK_PHASE_SEAL ? "Scroll, click or type to unlock" :
+		"Enter to unlock  \xC2\xB7  Esc to clear");
+	uint32_t col = err ? th->urgent : th->fg_dim;
+	double tw = fmin(560.0, l->U - 48.0) * s;
+	draw_text(cr, line, fam, 14.0 * s, 500, false, col,
+		alpha * (err ? 0.98 : 0.85), l->seal_x - tw / 2.0, hint_y, tw,
+		24.0 * s, TA_CENTER, true, false);
+	draw_chevron(cr, l->seal_x, chev_y, s, th->fg_dim, alpha * 0.8);
+}
+
+static void draw_prompt(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v, const struct lock_bg *bg) {
+	double s = l->s;
+	const struct ptheme *th = v->theme;
+	const char *fam = v->cfg->font;
+	if (v->phase == LOCK_PHASE_SEAL) {
+		draw_hint(cr, l, v, l->hint_seal_y, l->chevron_seal_y, 1.0);
+		return;
+	}
+	/* 0 = sealed, 1 = fully revealed. The card slides up and fades in
+	 * while the hint/chevron glide down to make room for it. */
+	double e = v->phase == LOCK_PHASE_REVEAL ? v->reveal : 1.0;
+	if (e < 0.0)
+		e = 0.0;
+	if (e > 1.0)
+		e = 1.0;
+	double dy = (1.0 - e) * 12.0 * s;
 	struct lock_rect p = l->prompt;
+	p.y += dy;
 	cairo_push_group(cr);
 	draw_card(cr, bg, &v->card_style, th, p.x, p.y, p.w, p.h, 24.0 * s);
 	double cy = p.y + p.h / 2.0;
@@ -665,15 +753,13 @@ static void draw_prompt(cairo_t *cr, const struct lock_layout *l,
 				dx + gap * shown, cy - 13.0 * s, 24.0 * s, 26.0 * s, TA_LEFT, false, false);
 	}
 	cairo_pop_group_to_source(cr);
-	cairo_paint_with_alpha(cr, alpha);
+	cairo_paint_with_alpha(cr, 0.10 + 0.90 * e);
 
-	/* Hint or error under the card. */
-	const char *line = (v->error && *v->error) ? v->error :
-		"Enter to unlock  \xC2\xB7  Esc to clear";
-	uint32_t col = (v->error && *v->error) ? th->urgent : th->fg_dim;
-	draw_text(cr, line, fam, 14.0 * s, 500, false, col,
-		(v->error && *v->error) ? 0.98 : 0.82,
-		p.x, l->hint_y, p.w, 24.0 * s, TA_CENTER, true, false);
+	/* Hint and error line: slides from just under the seal to under the
+	 * prompt card as it opens. */
+	double hint_y = l->hint_seal_y + (l->hint_y - l->hint_seal_y) * e;
+	double chev_y = hint_y + (l->chevron_y - l->hint_y);
+	draw_hint(cr, l, v, hint_y, chev_y, 0.25 + 0.75 * e);
 }
 
 /* ---- power menu and confirmation -------------------------------------- */
@@ -685,10 +771,20 @@ static void draw_power_menu(cairo_t *cr, const struct lock_layout *l,
 	double s = l->s;
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
+	double e = v->menu_t;
+	if (!(e >= 0.0))
+		e = 0.0;
+	if (e > 1.0)
+		e = 1.0;
+	if (e <= 0.001)
+		return;
+	double off = (1.0 - e) * 10.0 * s;
 	struct lock_rect m = l->menu;
-	draw_card(cr, bg, &v->menu_style, th, m.x, m.y, m.w, m.h, 16.0 * s);
+	cairo_push_group(cr);
+	draw_card(cr, bg, &v->menu_style, th, m.x, m.y + off, m.w, m.h, 16.0 * s);
 	for (int i = 0; i < LOCK_MENU_ITEMS; i++) {
 		struct lock_rect it = l->menu_items[i];
+		it.y += off;
 		bool hot = v->hover_item == i;
 		if (hot) {
 			rounded_rect(cr, it.x + 6.0 * s, it.y + 4.0 * s, it.w - 12.0 * s,
@@ -704,6 +800,8 @@ static void draw_power_menu(cairo_t *cr, const struct lock_layout *l,
 			th->fg, hot ? 1.0 : 0.92, it.x + 40.0 * s, it.y + (it.h - 20.0 * s) / 2.0,
 			it.w - 52.0 * s, 20.0 * s, TA_LEFT, true, false);
 	}
+	cairo_pop_group_to_source(cr);
+	cairo_paint_with_alpha(cr, 0.12 + 0.88 * e);
 }
 
 static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
@@ -713,9 +811,16 @@ static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
 	double s = l->s;
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
-	cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.46);
+	double e = v->confirm_t;
+	if (!(e >= 0.0))
+		e = 0.0;
+	if (e > 1.0)
+		e = 1.0;
+	cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.46 * e);
 	cairo_rectangle(cr, 0, 0, w, h);
 	cairo_fill(cr);
+	if (e <= 0.001)
+		return;
 
 	int act = v->pending_action;
 	if (act < 0 || act >= LOCK_MENU_ITEMS)
@@ -730,6 +835,14 @@ static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
 		"Log out of this session? Open applications will close.",
 	};
 	struct lock_rect c = l->confirm;
+	cairo_push_group(cr);
+	/* The dialog scales up slightly from its centre while it fades in. */
+	double cxm = c.x + c.w / 2.0, cym = c.y + c.h / 2.0;
+	double k = 0.96 + 0.04 * e;
+	cairo_save(cr);
+	cairo_translate(cr, cxm, cym + (1.0 - e) * 8.0 * s);
+	cairo_scale(cr, k, k);
+	cairo_translate(cr, -cxm, -cym);
 	draw_card(cr, bg, &v->confirm_style, th, c.x, c.y, c.w, c.h, 20.0 * s);
 	double x = c.x + 28.0 * s, ww = c.w - 56.0 * s;
 	draw_text(cr, titles[act], fam, 24.0 * s, 700, false, th->fg, 1.0,
@@ -759,17 +872,106 @@ static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
 	cairo_fill(cr);
 	draw_text(cr, lock_power_labels[act], fam, 14.0 * s, 700, false, th->bg, 1.0,
 		ok.x, ok.y + (ok.h - 19.0 * s) / 2.0, ok.w, 19.0 * s, TA_CENTER, true, false);
+	cairo_restore(cr);
+	cairo_pop_group_to_source(cr);
+	cairo_paint_with_alpha(cr, 0.15 + 0.85 * e);
 }
 
 /* ---- top-level -------------------------------------------------------- */
 
-void lock_draw_screen(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+static void draw_brand(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v) {
+	double s = l->s;
+	const struct ptheme *th = v->theme;
+	const char *fam = v->cfg->font;
+	double bx = l->brand_x + 14.0 * s;
+	double by = l->brand_y + 15.0 * s;
+	draw_star(cr, bx, by, 12.0 * s, 3.4 * s, 8, th->accent, 0.95);
+	draw_star(cr, bx, by, 4.2 * s, 1.5 * s, 4, th->fg, 0.9);
+	draw_text(cr, "Polaris", fam, 17.0 * s, 600, false, th->fg, 0.94,
+		l->brand_x + 34.0 * s, l->brand_y + 3.0 * s, 220.0 * s, 26.0 * s,
+		TA_LEFT, true, false);
+}
+
+/* Tagline with thin rules on either side, under the date. */
+static void draw_tagline(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v) {
+	double s = l->s;
+	const struct ptheme *th = v->theme;
+	const char *fam = v->cfg->font;
+	double x0 = l->clock_x - l->tag_w / 2.0;
+	draw_text(cr, LOCK_TAGLINE, fam, 17.0 * s, 400, true, th->fg, 0.80,
+		x0, l->tag_y, l->tag_w, 24.0 * s, TA_CENTER, true, false);
+	double ly = l->tag_y + 13.0 * s;
+	set_source(th->fg, 0.28, cr);
+	cairo_set_line_width(cr, 1.0 * s);
+	cairo_move_to(cr, x0 - 64.0 * s, ly);
+	cairo_line_to(cr, x0 - 14.0 * s, ly);
+	cairo_move_to(cr, x0 + l->tag_w + 14.0 * s, ly);
+	cairo_line_to(cr, x0 + l->tag_w + 64.0 * s, ly);
+	cairo_stroke(cr);
+}
+
+bool lock_stats_region(int w, int h, double ui_scale, struct lock_rect *out) {
+	if (!out || w < 1 || h < 1)
+		return false;
+	struct lock_layout l;
+	lock_layout_compute((double)w, (double)h, ui_scale, &l);
+	if (!l.side || l.s <= 0.0)
+		return false;
+	/* Card border stroke and rounded corners sit just outside the rect. */
+	double x0 = floor(l.monitor.x - 3.0 * l.s);
+	double y0 = floor(l.monitor.y - 3.0 * l.s);
+	double x1 = ceil(l.monitor.x + l.monitor.w + 3.0 * l.s);
+	double y1 = ceil(l.monitor.y + l.monitor.h + 3.0 * l.s);
+	if (x0 < 0.0) x0 = 0.0;
+	if (y0 < 0.0) y0 = 0.0;
+	if (x1 > (double)w) x1 = (double)w;
+	if (y1 > (double)h) y1 = (double)h;
+	if (x1 <= x0 || y1 <= y0)
+		return false;
+	out->x = x0;
+	out->y = y0;
+	out->w = x1 - x0;
+	out->h = y1 - y0;
+	return true;
+}
+
+/* Redraws the background plus the SYSTEM card only; the caller's clip is
+ * narrowed to lock_stats_region() so nothing else in the still layer or the
+ * output buffer is disturbed. */
+void lock_draw_stats(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 		const struct lock_view *v) {
 	if (!cr || !v || !v->cfg || !v->theme || w < 1 || h < 1)
 		return;
 	struct lock_layout l;
 	lock_layout_compute((double)w, (double)h, v->cfg->ui_scale, &l);
-	double s = l.s;
+	if (!l.side || !v->show_monitor || prompt_focused(v))
+		return;
+	struct lock_rect reg;
+	if (!lock_stats_region(w, h, v->cfg->ui_scale, &reg))
+		return;
+	cairo_save(cr);
+	cairo_rectangle(cr, reg.x, reg.y, reg.w, reg.h);
+	cairo_clip(cr);
+	if (bg && bg->bg && bg->w == w && bg->h == h) {
+		/* Glass cards sample the small blurred backdrop under the same
+		 * region, so the card looks identical to a full frame. */
+		cairo_set_source_surface(cr, bg->bg, 0, 0);
+		cairo_paint(cr);
+	} else {
+		set_source(v->theme->bg, 1.0, cr);
+		cairo_paint(cr);
+	}
+	draw_monitor_card(cr, &l, v, bg);
+	cairo_restore(cr);
+}
+
+/* Background, brand, clock stack, seal halo, side cards and power button:
+ * everything that sits behind the password prompt. */
+static void draw_scene(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+		const struct lock_view *v, const struct lock_layout *l) {
+	double s = l->s;
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
 
@@ -784,33 +986,139 @@ void lock_draw_screen(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 		cairo_paint(cr);
 	}
 
-	/* Clock and date. The date sits below the clock's cap height rather
-	 * than its line box, so it can never collide with the digits. */
-	draw_text(cr, v->clock, fam, 98.0 * s, 300, false, th->fg, 0.97,
-		l.clock_x - 360.0 * s, l.clock_y, 720.0 * s, l.clock_h, TA_CENTER, false, false);
+	draw_brand(cr, l, v);
+
+	/* Clock, date and tagline, top-centre like the reference. The date
+	 * sits below the clock's cap height rather than its line box, so it
+	 * can never collide with the digits. */
+	draw_text(cr, v->clock, fam, 130.0 * s, 300, false, th->fg, 0.97,
+		l->clock_x - 460.0 * s, l->clock_y, 920.0 * s, l->clock_h, TA_CENTER,
+		false, false);
 	draw_text(cr, v->date, fam, 22.0 * s, 500, false, th->fg, 0.92,
-		l.clock_x - 420.0 * s, l.date_y, 840.0 * s, 30.0 * s, TA_CENTER, true, false);
+		l->clock_x - 420.0 * s, l->date_y, 840.0 * s, 30.0 * s, TA_CENTER, true, false);
+	draw_tagline(cr, l, v);
 
-	/* Quote: two lines at most, ellipsized if the user's quote is long. It
-	 * must stay above the constellation around the seal. */
-	double qy = l.quote_y;
-	double seal_top = l.seal_y - l.seal_r * 1.42 - 10.0 * s;
-	double qavail = seal_top - qy;
-	if (qavail < 30.0 * s)
-		qavail = 30.0 * s;
-	if (qavail > 66.0 * s)
-		qavail = 66.0 * s;
-	draw_text(cr, v->quote, fam, 19.0 * s, 400, true, th->fg, 0.82,
-		l.quote_x, qy, l.quote_w, qavail, TA_CENTER, true, true);
+	/* Seal halo; the animated seal parts are drawn on top by
+	 * lock_draw_seal_motion(). */
+	draw_seal_glow(cr, l, v);
 
-	draw_seal(cr, &l, v);
+	/* Side columns: system monitor and quote on the left, session card
+	 * (with the power button in its corner) bottom-right. */
+	if (l->side && v->show_monitor) {
+		draw_monitor_card(cr, l, v, bg);
+		draw_quote_card(cr, l, v, bg);
+	}
+	if (l->side && v->show_session)
+		draw_session_card(cr, l, v, bg);
+	draw_power_button(cr, l, v, bg);
+}
 
-	if (l.side && v->show_monitor)
-		draw_monitor_card(cr, &l, v, bg);
-	if (l.side && v->show_session)
-		draw_session_card(cr, &l, v, bg);
-	draw_power_button(cr, &l, v, bg);
+/* Darkens the whole screen with the theme background so the prompt card is
+ * the only thing that reads as active. */
+static void dim_screen(cairo_t *cr, int w, int h, const struct ptheme *th,
+		double alpha) {
+	(void)w; (void)h;
+	cairo_save(cr);
+	set_source(th->bg, alpha, cr);
+	cairo_paint(cr);
+	cairo_restore(cr);
+}
+
+/* Draws the scene blurred: rendered at 1/12 scale, then upscaled with
+ * bilinear filtering in two steps (1/12 -> 1/3 -> full). That reads as a
+ * soft blur, runs only when the prompt opens or a key is typed, and the
+ * result is cached in the still layer. Falls back to an unblurred dim if
+ * the scratch surfaces cannot be allocated. */
+static void draw_scene_blurred(cairo_t *cr, int w, int h,
+		const struct lock_bg *bg, const struct lock_view *v,
+		const struct lock_layout *l) {
+	int bw = w / 12, bh = h / 12;
+	if (bw < 8)
+		bw = 8;
+	if (bh < 8)
+		bh = 8;
+	int mw = w / 3, mh = h / 3;
+	if (mw < bw)
+		mw = bw;
+	if (mh < bh)
+		mh = bh;
+	cairo_surface_t *small = new_surface(bw, bh);
+	cairo_surface_t *mid = new_surface(mw, mh);
+	if (!small || !mid) {
+		if (small)
+			cairo_surface_destroy(small);
+		if (mid)
+			cairo_surface_destroy(mid);
+		draw_scene(cr, w, h, bg, v, l);
+		return;
+	}
+
+	cairo_t *sc = cairo_create(small);
+	if (cairo_status(sc) == CAIRO_STATUS_SUCCESS) {
+		cairo_scale(sc, (double)bw / (double)w, (double)bh / (double)h);
+		draw_scene(sc, w, h, bg, v, l);
+	}
+	cairo_destroy(sc);
+	cairo_surface_flush(small);
+
+	/* small -> mid at mid's native resolution. */
+	cairo_t *mc = cairo_create(mid);
+	if (cairo_status(mc) == CAIRO_STATUS_SUCCESS) {
+		cairo_pattern_t *pat = cairo_pattern_create_for_surface(small);
+		cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
+		cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
+		cairo_matrix_t m;
+		cairo_matrix_init_scale(&m, (double)bw / (double)mw, (double)bh / (double)mh);
+		cairo_pattern_set_matrix(pat, &m);
+		cairo_set_source(mc, pat);
+		cairo_paint(mc);
+		cairo_pattern_destroy(pat);
+	}
+	cairo_destroy(mc);
+	cairo_surface_flush(mid);
+
+	/* mid -> full, in the caller's logical coordinates. */
+	cairo_save(cr);
+	cairo_pattern_t *pat = cairo_pattern_create_for_surface(mid);
+	cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
+	cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
+	cairo_matrix_t m;
+	cairo_matrix_init_scale(&m, (double)mw / (double)w, (double)mh / (double)h);
+	cairo_pattern_set_matrix(pat, &m);
+	cairo_set_source(cr, pat);
+	cairo_paint(cr);
+	cairo_pattern_destroy(pat);
+	cairo_restore(cr);
+	cairo_surface_destroy(mid);
+	cairo_surface_destroy(small);
+}
+
+void lock_draw_static(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+		const struct lock_view *v) {
+	if (!cr || !v || !v->cfg || !v->theme || w < 1 || h < 1)
+		return;
+	struct lock_layout l;
+	lock_layout_compute((double)w, (double)h, v->cfg->ui_scale, &l);
+
+	/* Password input open: blur and dim the scene, keep only the prompt
+	 * and its hint/chevron sharp. Popups always draw over a sharp scene. */
+	if (prompt_focused(v)) {
+		draw_scene_blurred(cr, w, h, bg, v, &l);
+		dim_screen(cr, w, h, v->theme, 0.46);
+		draw_prompt(cr, &l, v, bg);
+		return;
+	}
+
+	draw_scene(cr, w, h, bg, v, &l);
 	draw_prompt(cr, &l, v, bg);
 	draw_power_menu(cr, &l, v, bg);
 	draw_confirm(cr, w, h, &l, v, bg);
+}
+
+void lock_draw_screen(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+		const struct lock_view *v) {
+	if (!cr || !v || !v->cfg || !v->theme || w < 1 || h < 1)
+		return;
+	lock_draw_static(cr, w, h, bg, v);
+	lock_draw_seal_motion(cr, w, h, v);
 }

@@ -723,19 +723,28 @@ line under 256 characters; invalid values are rejected and leave the old value i
   `lid_action = lock` starts the native `polaris-lock` client (searched on `PATH`,
   next to the other Polaris binaries). Only when `polaris-lock` is absent does Polaris
   fall back to `gtklock -d` and then `swaylock` without `-d`.
-- **What the lock screen shows** — the active wallpaper/theme with Polaris Shell glass
-  cards, a clock, date and quote (or `lock_quote`), and a central seal. Click the seal
-  or start typing to reveal the password prompt; `Enter` authenticates, `Esc` clears
-  or hides the prompt, `Ctrl+U` clears the field, `BackSpace` edits. The password is
-  verified through PAM (default service `login`) and is never stored on disk or logged;
-  a wrong password shows a generic message and keeps the session locked. The left
-  `SYSTEM` card (CPU, memory, disk, network), right `SESSION` card (user, uptime,
-  power source, Polaris Shell) and their data sources are data-gated: unavailable
-  sources hide their rows. `lock_show_monitor`, `lock_show_session` and
-  `lock_show_power` hide the cards/power button. When shown, the power button opens a
-  menu with Suspend, Restart, Power off and Log out; each asks for confirmation first
-  (`Enter`/`Esc` cancel, only clicking the confirm button acts). Confirmed actions are
-  the only mutating IPC accepted while locked.
+- **What the lock screen shows** — the active wallpaper/theme with a layout borrowed
+  from the Starlit reference (artwork not copied): brand mark top-left, a large clock,
+  date and the tagline "Beyond the desktop" with thin side rules top-centre, and the
+  seal low-centre with its hint and `^` chevron under it. Compact Polaris Shell cards
+  sit in the side columns: `SYSTEM` (CPU with a mini sparkline, memory, disk, network
+  rates) in the upper-left, the quote card (your `lock_quote` or the built-in one,
+  attributed) bottom-left, and `SESSION` (user@host, uptime, power source) bottom-right
+  with a power button in its corner. Click the seal, scroll anywhere (mouse wheel or
+  two-finger swipe) or start typing to open the password prompt: the rest of the lock
+  screen blurs and dims so only the input stays sharp, and the seal's ambient
+  animation pauses while you type. `Enter` authenticates, `Esc` clears the field or
+  hides the prompt when it is empty, `Ctrl+U` clears the field, `BackSpace` edits. The password is verified through PAM (default
+  service `login`) and is never stored on disk or logged; a wrong password shows a
+  generic message and keeps the session locked. System stats refresh every 0.5 s. The
+  seal has a slow ambient animation (orbiting rings, drifting markers, twinkling
+  constellation) at about 10 fps; the prompt slide/fade, power-menu and
+  confirmation-dialog transitions run for 0.2 s. Only the seal region (or the `SYSTEM`
+  card when stats change) is repainted on those ticks, so idle cost stays low. Unavailable data sources hide their rows; `lock_show_monitor`,
+  `lock_show_session` and `lock_show_power` hide the cards/power button. When shown,
+  the power button opens a menu with Suspend, Restart, Power off and Log out; each asks
+  for confirmation first (`Enter`/`Esc` cancel, only clicking the confirm button
+  acts). Confirmed actions are the only mutating IPC accepted while locked.
 - **Lock security boundary** — while locked, an opaque backdrop and the locker's
   per-output surfaces cover every layer; compositor shortcuts, menus and OSD are
   bypassed, pointer and keyboard input go to the locker, and `polaris-ctl` accepts only

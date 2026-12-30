@@ -194,6 +194,10 @@ wait_json() { # substring
 	done
 	return 1
 }
+# Layout coordinates for the native phase are read from polaris-lock itself
+# so pointer clicks follow the layout instead of hardcoded positions.
+lay() { env -i $ENVV "$TIMEOUT" 5 "$BIN/polaris-lock" --print-layout 1280 720 | sed -n "s/^$1=//p"; }
+layxy() { lay "$1" | awk -F, '{printf "%d %d", $1 + 0.5, $2 + 0.5}'; }
 wait_log() { # file substring
 	local i
 	for i in $(seq 1 100); do
@@ -353,7 +357,18 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 		note "native client locked the output" ||
 		fail "native client did not report locking"
 
-	# Idle behaviour: stop rendering when nothing changes.
+	SEAL_XY=$(layxy seal)
+	POWER_XY=$(layxy power)
+	MENU0_XY=$(layxy "menu-item-0")
+	OK_XY=$(layxy "confirm-ok")
+	if [ -n "$SEAL_XY" ] && [ -n "$POWER_XY" ] && [ -n "$MENU0_XY" ] && [ -n "$OK_XY" ]; then
+		note "click coordinates come from --print-layout (seal=$SEAL_XY power=$POWER_XY menu=$MENU0_XY ok=$OK_XY)"
+	else
+		fail "polaris-lock --print-layout did not report click coordinates (seal='$SEAL_XY' power='$POWER_XY' menu='$MENU0_XY' ok='$OK_XY')"
+	fi
+
+	# Idle behaviour: light ambient seal animation plus the 0.5 s stats
+	# refresh must stay cheap (only small regions are repainted).
 	if wait_log "$DIR/p.log" 'lock surface configured'; then
 		sleep 1.0
 		CP=$(pgrep -P "$P" -f 'polaris-lock' | head -1)
@@ -364,7 +379,7 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 			RSS=$(awk '/VmRSS/{print $2}' "/proc/$CP/status" 2>/dev/null)
 			DT=$(( ${T1:-0} - ${T0:-0} ))
 			if [ "$DT" -le 8 ] && [ "${RSS:-999999}" -le 200000 ]; then
-				note "idle lock client is light (cpu_ticks_3s=$DT rss_kb=$RSS)"
+				note "idle lock client is light with ambient animation and 0.5 s stats (cpu_ticks_3s=$DT rss_kb=$RSS)"
 			else
 				fail "idle lock client too heavy (cpu_ticks_3s=$DT rss_kb=$RSS)"
 			fi
@@ -405,11 +420,36 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 	[ "$PRC" = "0" ] && note "native lock surface is rendered ($PV)" ||
 		fail "native lock screenshot looks blank/theme-only: $PV"
 
-	# Pointer: clicking the seal reveals the password prompt.
-	vptr click 640 353 >/dev/null 2>&1
-	wait_log "$DIR/p.log" 'password prompt revealed' &&
-		note "clicking the seal reveals the password prompt" ||
+	# Scrolling (mouse wheel or two-finger swipe) opens the prompt and
+	# focuses the password input; Esc hides it again without unlocking.
+	PR0=$(count_log "$DIR/p.log" 'password prompt revealed')
+	vptr scroll 640 420 -3 >/dev/null 2>&1
+	sleep 0.4
+	PR1=$(count_log "$DIR/p.log" 'password prompt revealed')
+	if [ "$PR1" -gt "$PR0" ]; then
+		note "scrolling opens the focused password prompt"
+	else
+		fail "scroll did not reveal the password prompt"
+	fi
+	shot "$T/artifacts/native-focus.png"
+	PV=$(pixunlike "$T/artifacts/native-focus.png" 0d1510 24); PRC=$?
+	[ "$PRC" = "0" ] && note "focused prompt frame is rendered ($PV)" ||
+		fail "focused prompt screenshot looks blank/theme-only: $PV"
+	vkey key Escape >/dev/null 2>&1
+	sleep 0.4
+	wait_json '"locked":true' && note "Esc hides the prompt and keeps the session locked" ||
+		fail "Esc on the open prompt unlocked the session"
+
+	# Pointer: clicking the seal also reveals the password prompt.
+	PR0=$(count_log "$DIR/p.log" 'password prompt revealed')
+	vptr click $SEAL_XY >/dev/null 2>&1
+	sleep 0.4
+	PR1=$(count_log "$DIR/p.log" 'password prompt revealed')
+	if [ "$PR1" -gt "$PR0" ]; then
+		note "clicking the seal reveals the password prompt"
+	else
 		fail "seal click did not reveal prompt"
+	fi
 
 	# Wrong password is denied and keeps the session locked.
 	vkey type wrongpass >/dev/null 2>&1
@@ -455,12 +495,12 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 		fail "native lock did not re-engage"
 	fi
 	sleep 0.4
-	vptr click 1213 421 >/dev/null 2>&1
+	vptr click $POWER_XY >/dev/null 2>&1
 	sleep 0.3
-	vptr click 1162 297 >/dev/null 2>&1
+	vptr click $MENU0_XY >/dev/null 2>&1
 	sleep 0.3
 	shot "$T/artifacts/native-power-confirm.png"
-	vptr click 752 399 >/dev/null 2>&1
+	vptr click $OK_XY >/dev/null 2>&1
 	if wait_log "$DIR/p.log" 'power (test block): suspend requested'; then
 		note "confirmed Suspend from the power menu reaches the blocked power action"
 	else
@@ -474,9 +514,9 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 
 	# Enter cancels a confirmation dialog without confirming.
 	CT0=$(count_log "$DIR/p.log" 'power (test block): suspend requested')
-	vptr click 1213 421 >/dev/null 2>&1
+	vptr click $POWER_XY >/dev/null 2>&1
 	sleep 0.3
-	vptr click 1162 297 >/dev/null 2>&1
+	vptr click $MENU0_XY >/dev/null 2>&1
 	sleep 0.3
 	vkey key Return >/dev/null 2>&1
 	sleep 0.5

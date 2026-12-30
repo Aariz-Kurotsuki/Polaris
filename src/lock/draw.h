@@ -53,6 +53,9 @@ struct lock_view {
 	int hover_confirm;    /* 0 none, 1 cancel, 2 confirm */
 	bool power_hover;
 	double reveal;        /* eased 0..1 for the constellation reveal */
+	double t;             /* ambient time in seconds (seal motion) */
+	double menu_t;        /* eased 0..1 power menu open progress */
+	double confirm_t;     /* eased 0..1 confirmation dialog open progress */
 	int pass_chars;       /* number of password characters (never the text) */
 	const struct lock_stats *stats;
 	bool show_monitor;
@@ -66,8 +69,27 @@ bool lock_bg_build(struct lock_bg *b, int w, int h, cairo_surface_t *wall,
 	int wall_w, int wall_h, const struct pconfig *cfg, const struct ptheme *th);
 void lock_bg_free(struct lock_bg *b);
 
-/* Draws the complete lock screen in logical surface coordinates. */
+/* Draws the complete lock screen in logical surface coordinates (static
+ * scene plus the seal motion for v->t). */
 void lock_draw_screen(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 	const struct lock_view *v);
+
+/* Draws everything except the animated seal motion. The client caches this
+ * as its "still" layer so ambient frames only repaint the seal region. */
+void lock_draw_static(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+	const struct lock_view *v);
+
+/* Draws only the animated parts of the seal (orbit rings, markers,
+ * constellation, star) using v->t and v->reveal. Nothing outside the
+ * rectangle reported by lock_seal_ambient_rect is touched. */
+void lock_draw_seal_motion(cairo_t *cr, int w, int h, const struct lock_view *v);
+bool lock_seal_ambient_rect(int w, int h, double ui_scale, struct lock_rect *out);
+
+/* Repaints only the cached background and the SYSTEM monitor card inside
+ * lock_stats_region(). Used on the 0.5 s stats tick so the rest of the
+ * still layer and the output buffer stay untouched. */
+void lock_draw_stats(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+	const struct lock_view *v);
+bool lock_stats_region(int w, int h, double ui_scale, struct lock_rect *out);
 
 #endif

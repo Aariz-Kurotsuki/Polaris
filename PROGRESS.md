@@ -2780,3 +2780,79 @@
     Polaris with the user's wallpapers, theme/palette, `ui_scale` and real PAM `login`
     password (including multi-output, real keyboard/pointer input and PAM conversation);
     live idle CPU/RSS with the user's wallpaper; earlier live-session open items remain.
+
+## Checkpoint — Lock screen reference layout, animations and 0.5 s stats
+
+- **Layout (follows the Starlit reference for placement only; no artwork copied):**
+  `src/lock/lockcore.h/.c` now place a brand star + "Polaris" top-left; a clock
+  (`V*0.09`, 130 px weight 300, 150-unit box), date and the new fixed tagline
+  `LOCK_TAGLINE` ("Beyond the desktop") with thin side rules top-centre; the seal
+  low-centre at `V*0.73` with hint + `^` chevron under it. Compact cards: `SYSTEM`
+  (330x212 units, upper-left), quote card (330x116, bottom-left, holds the user
+  `lock_quote` with decorative quote mark + "— Polaris"), `SESSION` (330x164,
+  bottom-right) with a 42-unit power button in its corner. Left/right columns never
+  cross the centre column, so the prompt/seal cannot overlap cards; `side` is
+  `U >= 1500`. Popups unchanged apart from the menu anchoring above the power button.
+  `--print-layout` additionally prints `quote-card`, `clock` and `hint`.
+- **Cards:** `SYSTEM` header + CPU (value + 60x18 mini sparkline from `cpu_hist`),
+  Memory, Disk, Net (`↓ rx` / `↑ tx`, or "no data"); `SESSION` header, user@host,
+  Uptime/Power columns, "Polaris Shell · PAM" footer; power button is a separate rounded
+  glass button. Single-line quote above the seal was removed; the centre line is now
+  the static tagline.
+- **Animations:** `STATS_INTERVAL 0.5`; ambient seal motion at 10 fps (orbit rings
+  rotate, two markers drift, constellation sways/twinkles, star breath) paused while a
+  popup covers the seal; prompt slides up 12 units + fades, hint/chevron glide from
+  under the seal to under the prompt; power menu slides 10 units + fades (0.18 s);
+  confirm scrim fades in, dialog scales 0.96→1.0 + slides 8 units + fades (0.20 s);
+  30 fps during transitions only. All timers use the existing poll timeout, no extra
+  threads.
+- **Idle cost:** `src/lock/main.c` keeps a cached "still" layer per output (logical
+  w×h cairo surface). Full rebuild on dirty (input, reveal, popups, resize, first
+  frame); the 0.5 s stats tick redraws only the `SYSTEM` card region inside the still
+  layer and copies that region to the buffer, and each ambient tick copies + redraws
+  only the seal's motion region (`lock_seal_ambient_rect`). Damage is limited to the
+  same region (`damage_buffer` on compositor v4+). Buffer busy defers and re-renders
+  on release. Measured headless 1280x720 (pixman, glass off, isolated temp HOME/rt):
+  **2 CPU ticks / 10 s, RSS ≈ 44 MB** while locked and animating (was 24–31 ticks /
+  10 s with full-frame stats redraws).
+- **Prompt hints:** seal phase shows "Click or type to unlock" + `^` chevron;
+  input phase shows "Enter to unlock  ·  Esc to clear"; PAM errors override in the
+  urgent colour.
+- **Tests:** `tests/test_lock.c` layout test rewritten for the new geometry (card
+  rects/sizes/anchors, card/prompt/menu/power non-overlap, power button inside the
+  session card, hint/chevron positions, tagline constant, 1920x1080 @ ui_scale 0.1
+  and 2.0, 1280x720 @ ui_scale 1.25 and 1280x1600 bounding checks). `scripts/test-lock.sh`
+  now derives click coordinates from `polaris-lock --print-layout 1280 720` (seal,
+  power, menu item 0, confirm OK) instead of hardcoded positions, and the idle check
+  wording reflects the ambient animation + 0.5 s stats.
+- **Verification:** `make -j1` clean; `make -j1 test` ALL TESTS PASSED;
+  `scripts/test-lock.sh` all 84 checks passed (idle sample 1 CPU tick / 3 s, ~44 MB
+  RSS); `scripts/test-launcher-position.sh` and
+  `scripts/test-quicksettings-clipboard.sh` passed; manual headless run reviewed
+  screenshots of the locked screen, revealed prompt, error state, power menu,
+  confirmation dialog and post-action state. `draw.c` stays ASCII (special glyphs as
+  C \x escapes).
+- **Focus mode + scroll-to-open:** in the seal phase a vertical pointer-axis event
+  (mouse wheel or two-finger swipe, either direction) opens the password prompt just
+  like clicking the seal or typing. While the prompt is open (no popup), the still
+  layer is drawn as a blurred, dimmed scene (scene rendered at 1/12 scale, upscaled
+  bilinearly in two steps 1/12 -> 1/3 -> full, then a 0.46 theme-background dim) and
+  only the prompt card, hint/error line and chevron are drawn sharp on top. Seal
+  motion and its partial frames pause while the prompt is focused, and the 0.5 s
+  stats tick no longer paints the sharp SYSTEM card on top of focus mode. Popups
+  (power menu, confirm) still draw over a sharp scene. Seal hint now reads
+  "Scroll, click or type to unlock". `scripts/vptr.c` gained
+  `scroll X Y STEPS` (virtual pointer axis) and `scripts/test-lock.sh` covers scroll
+  reveal, a rendered focus frame and Esc hiding the prompt before the seal click.
+- **Verification (this step):** `make -j1` clean; `make -j1 test` ALL TESTS PASSED;
+  `scripts/test-lock.sh` all 87 checks passed (idle 0-1 CPU ticks / 3 s, ~44 MB RSS);
+  manual headless run: scroll reveals (log count), focus-mode idle 1 CPU tick / 4 s,
+  wrong password shows the red error under the prompt, correct password unlocks,
+  relock + scroll + Esc hides (no unlock) + seal click reveals again; screenshots
+  reviewed for the blurred focus view and the error state.
+- Live Polaris session (`/usr/local/bin/polaris`, PID 1283028) was not restarted or
+  disturbed; no packages installed.
+- **UNVERIFIED:** real-session appearance, animation smoothness and idle CPU/RSS on
+  the user's actual outputs/wallpaper/compositor backend (headless pixman only here);
+  popup/reveal animation frames in real time on 60 Hz hardware; push to the remote
+  still fails from this sandbox (SSH access denied), so the new commit is local only.

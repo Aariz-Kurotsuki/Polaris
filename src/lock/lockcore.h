@@ -10,9 +10,14 @@
 
 #define LOCK_QUOTE_DEFAULT "Look up. The night is full of quiet light."
 #define LOCK_QUOTE_MAX 240
+#define LOCK_TAGLINE "Beyond the desktop"
 #define LOCK_CARD_W 330.0
-#define LOCK_CARD_H 280.0
-#define LOCK_CARD_MARGIN 52.0
+#define LOCK_CARD_MONITOR_H 212.0
+#define LOCK_CARD_SESSION_H 164.0
+#define LOCK_CARD_QUOTE_H 116.0
+#define LOCK_CARD_MARGIN 40.0
+#define LOCK_CARD_BOTTOM 44.0
+#define LOCK_POWER_BTN 42.0
 #define LOCK_MENU_W 250.0
 #define LOCK_MENU_ITEM_H 46.0
 #define LOCK_MENU_ITEMS 4
@@ -30,6 +35,7 @@ struct lock_layout {
 	bool side;         /* side cards fit beside the centre column */
 	struct lock_rect monitor;
 	struct lock_rect session;
+	struct lock_rect quote_card;
 	struct lock_rect prompt;
 	struct lock_rect power_btn;
 	struct lock_rect menu;
@@ -39,9 +45,11 @@ struct lock_layout {
 	struct lock_rect confirm_ok;
 	double clock_x, clock_y, clock_h;
 	double date_y;
-	double quote_x, quote_y, quote_w;
+	double tag_y, tag_w; /* single tagline with thin side rules under the date */
 	double seal_x, seal_y, seal_r;
-	double hint_y;
+	double hint_y, hint_seal_y;
+	double chevron_y, chevron_seal_y;
+	double brand_x, brand_y;
 };
 
 /* ui_scale is the configured UI scale, clamped to 0.75..1.25 for the lock
