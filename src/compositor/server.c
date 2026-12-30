@@ -303,6 +303,37 @@ void server_close_extra_fds(void) {
 		close(fd);
 }
 
+/* Runs in a freshly forked child before any disk I/O or exec. Everything a
+ * spawned app needs is set up here, so the parent compositor never waits on a
+ * slow/failing disk while opening apps. */
+static void spawn_child_prepare(struct polaris_server *s, const char *env_name,
+		const char *env_val) {
+	/* Give every spawned app its own session and process group so signals
+	 * aimed at a process group (Ctrl-C, kill -- -PGID, terminal hangup) can
+	 * never reach the compositor or its other children. */
+	(void)setsid();
+	server_close_extra_fds();
+	signal(SIGPIPE, SIG_DFL);
+	signal(SIGCHLD, SIG_DFL);
+	signal(SIGTERM, SIG_DFL);
+	signal(SIGINT, SIG_DFL);
+	signal(SIGHUP, SIG_DFL);
+	sigset_t empty;
+	sigemptyset(&empty);
+	sigprocmask(SIG_SETMASK, &empty, NULL);
+	/* Children talk to our XWayland only; never leak an outer DISPLAY. */
+	if (s && s->xwayland && s->xwayland->display_name && s->xwayland->display_name[0])
+		setenv("DISPLAY", s->xwayland->display_name, 1);
+	else
+		unsetenv("DISPLAY");
+	if (env_name) {
+		if (env_val)
+			setenv(env_name, env_val, 1);
+		else
+			unsetenv(env_name);
+	}
+}
+
 bool server_spawn_argv_env(struct polaris_server *s, char *const argv[],
 		const char *env_name, const char *env_val, pid_t *pid_out) {
 	if (!argv || !argv[0] || !argv[0][0])
@@ -313,30 +344,7 @@ bool server_spawn_argv_env(struct polaris_server *s, char *const argv[],
 		return false;
 	}
 	if (pid == 0) {
-		/* Give every spawned app its own session and process group so signals
-		 * aimed at a process group (Ctrl-C, kill -- -PGID, terminal hangup) can
-		 * never reach the compositor or its other children. */
-		(void)setsid();
-		server_close_extra_fds();
-		signal(SIGPIPE, SIG_DFL);
-		signal(SIGCHLD, SIG_DFL);
-		signal(SIGTERM, SIG_DFL);
-		signal(SIGINT, SIG_DFL);
-		signal(SIGHUP, SIG_DFL);
-		sigset_t empty;
-		sigemptyset(&empty);
-		sigprocmask(SIG_SETMASK, &empty, NULL);
-		/* Children talk to our XWayland only; never leak an outer DISPLAY. */
-		if (s && s->xwayland && s->xwayland->display_name && s->xwayland->display_name[0])
-			setenv("DISPLAY", s->xwayland->display_name, 1);
-		else
-			unsetenv("DISPLAY");
-		if (env_name) {
-			if (env_val)
-				setenv(env_name, env_val, 1);
-			else
-				unsetenv(env_name);
-		}
+		spawn_child_prepare(s, env_name, env_val);
 		execvp(argv[0], argv);
 		_exit(127);
 	}
@@ -430,17 +438,19 @@ bool server_spawn_line(struct polaris_server *s, const char *line, pid_t *pid_ou
 bool server_spawn_settings(struct polaris_server *s) {
 	if (!s)
 		return false;
-	if (s->settings_path && access(s->settings_path, X_OK) == 0) {
+	if (s->settings_path && s->settings_path[0]) {
 		char *argv[] = { s->settings_path, NULL };
 		return server_spawn_argv(s, argv, NULL);
 	}
 	return server_spawn_line(s, POLARIS_SETTINGS_BIN, NULL);
 }
 
-bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
-	if (!desktop_id || !*desktop_id)
-		return false;
-	uint64_t stall_t0 = STALL_BEGIN();
+/* Desktop-entry lookup scans every applications directory and reads every
+ * .desktop file. Do that in the forked child, not in the compositor's event
+ * loop: on a failing/slow HDD a synchronous scan freezes the pointer and every
+ * input event for seconds while an app opens. */
+static void spawn_desktop_child(struct polaris_server *s, const char *desktop_id) {
+	spawn_child_prepare(s, NULL, NULL);
 	struct desktop_list list;
 	memset(&list, 0, sizeof(list));
 	desktop_list_load(&list);
@@ -451,46 +461,55 @@ bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
 		e = desktop_list_find(&list, with_suffix);
 	}
 	if (!e) {
+		free(with_suffix);
+		desktop_list_free(&list);
 		/* Settings is built in; launch it even when no desktop entry is
 		 * installed yet (source checkout, custom prefix, minimal distro). */
 		if (desktop_id_is_settings(desktop_id)) {
-			free(with_suffix);
-			desktop_list_free(&list);
-			return server_spawn_settings(s);
+			if (s->settings_path && s->settings_path[0]) {
+				char *argv[] = { s->settings_path, NULL };
+				execvp(argv[0], argv);
+			} else {
+				char *argv[] = { (char *)POLARIS_SETTINGS_BIN, NULL };
+				execvp(argv[0], argv);
+			}
 		}
-		LOG_WARN("spawn: desktop entry '%s' not found", desktop_id);
-		free(with_suffix);
-		desktop_list_free(&list);
-		return false;
+		_exit(127);
 	}
 	char **argv = NULL;
 	int argc = 0;
-	bool ok = false;
 	if (desktop_build_argv(e, &argv, &argc) && argc > 0) {
 		if (e->terminal) {
 			char *term = server_default_terminal(s);
 			if (term) {
-				char **targv = xcalloc((size_t)argc + 4, sizeof(char *));
+				int tcap = argc + 4;
+				char **targv = xcalloc((size_t)tcap, sizeof(char *));
 				int ti = 0;
 				targv[ti++] = term;
 				targv[ti++] = "-e";
 				for (int i = 0; i < argc; i++)
 					targv[ti++] = argv[i];
 				targv[ti] = NULL;
-				ok = server_spawn_argv(s, targv, NULL);
-				free(targv);
-				/* term points to heap string owned by targv[0] which we did not free. */
-				/* (kept simple; tiny one-time allocation on desktop launch) */
+				execvp(targv[0], targv);
 			}
 		} else {
-			ok = server_spawn_argv(s, argv, NULL);
+			execvp(argv[0], argv);
 		}
-		desktop_argv_free(argv, argc);
 	}
-	free(with_suffix);
-	desktop_list_free(&list);
-	STALL_END(stall_t0, "spawn desktop lookup");
-	return ok;
+	_exit(127);
+}
+
+bool server_spawn_desktop(struct polaris_server *s, const char *desktop_id) {
+	if (!desktop_id || !*desktop_id)
+		return false;
+	pid_t pid = fork();
+	if (pid < 0) {
+		LOG_ERR("fork failed: %s", strerror(errno));
+		return false;
+	}
+	if (pid == 0)
+		spawn_desktop_child(s, desktop_id);
+	return true;
 }
 
 /* True when prog is an executable path or found on PATH. */
@@ -709,8 +728,8 @@ void server_ensure_launcher(struct polaris_server *s, bool menu_mode) {
 			return;
 		s->launcher_pid = 0;
 	}
-	if (!s->launcher_path || access(s->launcher_path, X_OK) != 0) {
-		LOG_WARN("launcher binary not available at %s", s->launcher_path ? s->launcher_path : "?");
+	if (!s->launcher_path || !s->launcher_path[0]) {
+		LOG_WARN("launcher binary not available");
 		return;
 	}
 	s->launcher_menu = menu_mode;

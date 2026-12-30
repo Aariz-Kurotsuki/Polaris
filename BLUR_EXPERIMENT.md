@@ -97,3 +97,18 @@ real-laptop verification (UNVERIFIED until user checks), docs, commit/push.
 - Clipboard capture was also fixed in the same pass (seat `set_selection` listener plus
   pipe ownership fix for Xwayland); see `PROGRESS.md`.
 - **UNVERIFIED:** real HD 3000 feel after reinstalling/restarting the session.
+
+### 2026-12-30 — non-blur lag/stutter findings
+
+- The earlier 28 fps `frame-times` snapshot was stale (07:22 old build/config), so it is
+  not reliable evidence for the current lag. Live tty1 is currently on Mango and no
+  Polaris session is running, so fresh real-hardware frame timing is still pending.
+- The "cursor stuck when opening an app" symptom matched synchronous disk I/O in the
+  compositor: `spawn-desktop` scanned every XDG applications directory and read every
+  `.desktop` file inside the event loop before forking. That scan now runs in the forked
+  child, so slow/failing HDD reads do not stall pointer input.
+- Recurring `cursor_button` SIGSEGV at shutdown was a teardown use-after-free: wlroots
+  injects held-button releases during `wlr_pointer_finish()`, after Polaris had already
+  destroyed clients/seat state. Cursor listeners are now detached before display teardown.
+- Still to verify on real hardware: cursor/window-drag smoothness and fresh `frame-times`
+  after reinstalling and starting a new Polaris session.

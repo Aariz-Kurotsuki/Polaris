@@ -2191,3 +2191,21 @@
   - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, isolated virtual-keyboard
     repeat test. **UNVERIFIED:** real-laptop held-key repeat in Settings/browser/terminal
     and real desktop fullscreen behavior after reinstall + fresh session.
+
+- **Round 6 follow-up (2026-12-30) — non-blocking app launch + shutdown cursor crash:**
+  - `server_spawn_desktop()` no longer scans all XDG `.desktop` directories and reads every
+    desktop file in the compositor event loop. The lookup now happens in the forked child
+    before `execvp`, so a slow/failing HDD can no longer freeze the pointer and input while
+    an app is opening. `server_spawn_settings()` also skips the synchronous `access()`
+    check in the parent. Verified spawn still executes a desktop entry in isolated
+    headless Polaris (`/tmp/opencode/blurexp/spawntest.sh`).
+  - Fixed recurring SIGSEGV in `cursor_button` at session shutdown (PID 23620 / PID 955):
+    `wlr_pointer_finish()` injects release events for still-held buttons during backend
+    teardown, which ran after `wl_display_destroy_clients()` had already freed the seat
+    client/pointer-grab state. Polaris now removes all cursor listeners and destroys the
+    cursor/xcursor manager before destroying clients/display. Verified isolated headless
+    shutdown while a virtual pointer button is held exits cleanly (exit 0, no crash,
+    `/tmp/opencode/blurexp/exitcrash.sh`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED.
+  - **UNVERIFIED:** real-laptop cursor movement while opening an app on the failing HDD,
+    and real-session clean shutdown after reinstall + fresh session.

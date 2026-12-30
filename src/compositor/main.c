@@ -615,6 +615,23 @@ int main(int argc, char **argv) {
 		wl_list_remove(&s->new_layer_surface.link);
 		if (s->decoration_mgr)
 			wl_list_remove(&s->new_decoration.link);
+		/* Detach all cursor listeners before clients/backend devices are torn
+		 * down. wlr_pointer_finish() injects release events for still-held
+		 * buttons; after clients/seat resources are gone those events would
+		 * dispatch into a dangling seat pointer grab and crash. */
+		if (s->cursor) {
+			wl_list_remove(&s->cursor_motion.link);
+			wl_list_remove(&s->cursor_motion_absolute.link);
+			wl_list_remove(&s->cursor_button.link);
+			wl_list_remove(&s->cursor_axis.link);
+			wl_list_remove(&s->cursor_frame.link);
+			wlr_cursor_destroy(s->cursor);
+			s->cursor = NULL;
+		}
+		if (s->cursor_mgr) {
+			wlr_xcursor_manager_destroy(s->cursor_mgr);
+			s->cursor_mgr = NULL;
+		}
 		wl_display_destroy_clients(s->display);
 		wl_display_destroy(s->display);
 	}
