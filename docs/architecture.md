@@ -44,13 +44,20 @@ thread. IPC power actions while locked are limited to the exact confirmed
 `power <action> --yes` form. `gtklock -d`/`swaylock` remain fallbacks only when
 `polaris-lock` is not on `PATH`. The lock client keeps a cached still layer per
 output (background, clock stack, cards, prompt, popups); idle ticks repaint only the
-seal's ambient region (10 fps, skipped while a popup is open) or the `SYSTEM` card
-region when the 0.5 s stats sample changes, with damage limited to that region.
+seal's ambient region (30 fps, skipped while a popup is open) or the `SYSTEM` card
+region when the 0.5 s stats sample changes, with damage limited to those regions (a
+stats tick that lands on an ambient frame repaints both in one commit). The main loop
+renders whenever a full-dirty or partial flag is set; a busy buffer defers the frame
+to the release callback.
 Popups, typing, reveal and resize rebuild the full still layer and repaint the frame.
-While the password prompt is open (no popup) the still layer is drawn blurred and
-dimmed (the scene rendered at 1/12 scale and upscaled bilinearly), the seal animation
-and its partial frames pause, and only the prompt and hint stay sharp; a vertical
-pointer-axis event in the seal phase opens the prompt like a seal click.
+While the password prompt is open (no popup) the scene is blurred and dimmed (rendered
+at 1/12 scale and upscaled bilinearly) and only the prompt and hint stay sharp. That
+blurred backdrop is built once per focus session into the per-output cache (keyed by
+clock/date and size) and reused frame to frame, so reveal, typing and retry frames
+only blit it and redraw the prompt card, hint and chevron; the seal animation and
+partial ticks pause while focused, and the prompt stays focused through the PAM
+`Checking` phase. A vertical pointer-axis event in the seal phase opens the prompt
+like a seal click.
 `lock --print-layout W H` prints the computed geometry for tests and layout checks.
 `xdg-decoration` answers an explicit
 CLIENT_SIDE request with CLIENT_SIDE and sets `toplevel->csd`, which hides Polaris's

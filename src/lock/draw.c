@@ -320,9 +320,10 @@ static void draw_star(cairo_t *cr, double cx, double cy, double outer, double in
  * layer and idle frames do not repaint it. */
 /* While the password prompt is open (and no popup is up) the rest of the
  * lock screen is blurred and dimmed so only the input stays sharp. */
-static bool prompt_focused(const struct lock_view *v) {
+bool lock_prompt_focused(const struct lock_view *v) {
 	return v && v->popup == LOCK_POPUP_NONE &&
-		(v->phase == LOCK_PHASE_REVEAL || v->phase == LOCK_PHASE_INPUT);
+		(v->phase == LOCK_PHASE_REVEAL || v->phase == LOCK_PHASE_INPUT ||
+		 v->phase == LOCK_PHASE_CHECKING);
 }
 
 static void draw_seal_glow(cairo_t *cr, const struct lock_layout *l,
@@ -349,7 +350,7 @@ static void draw_seal_glow(cairo_t *cr, const struct lock_layout *l,
  * lock_seal_ambient_rect() so idle frames only repaint that small area. */
 void lock_draw_seal_motion(cairo_t *cr, int w, int h, const struct lock_view *v) {
 	(void)w; (void)h;
-	if (!cr || !v || !v->cfg || !v->theme || prompt_focused(v))
+	if (!cr || !v || !v->cfg || !v->theme || lock_prompt_focused(v))
 		return;
 	struct lock_layout l;
 	lock_layout_compute((double)(w > 0 ? w : 1920), (double)(h > 0 ? h : 1080),
@@ -946,7 +947,7 @@ void lock_draw_stats(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 		return;
 	struct lock_layout l;
 	lock_layout_compute((double)w, (double)h, v->cfg->ui_scale, &l);
-	if (!l.side || !v->show_monitor || prompt_focused(v))
+	if (!l.side || !v->show_monitor || lock_prompt_focused(v))
 		return;
 	struct lock_rect reg;
 	if (!lock_stats_region(w, h, v->cfg->ui_scale, &reg))
@@ -1102,7 +1103,7 @@ void lock_draw_static(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 
 	/* Password input open: blur and dim the scene, keep only the prompt
 	 * and its hint/chevron sharp. Popups always draw over a sharp scene. */
-	if (prompt_focused(v)) {
+	if (lock_prompt_focused(v)) {
 		draw_scene_blurred(cr, w, h, bg, v, &l);
 		dim_screen(cr, w, h, v->theme, 0.46);
 		draw_prompt(cr, &l, v, bg);
@@ -1121,4 +1122,43 @@ void lock_draw_screen(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 		return;
 	lock_draw_static(cr, w, h, bg, v);
 	lock_draw_seal_motion(cr, w, h, v);
+}
+
+/* Focus mode, split in two so the client can cache the expensive part:
+ * lock_draw_focus_base() fills dst (logical w x h, ARGB32) with the blurred,
+ * dimmed scene and nothing else; lock_draw_focus_prompt() then draws only the
+ * prompt card, hint/error line and chevron over it. The base does not depend
+ * on the reveal progress, typed dots or the error line, so it is built once
+ * per focus session and every later frame is a blit plus the prompt. */
+bool lock_draw_focus_base(cairo_surface_t *dst, int w, int h,
+		const struct lock_bg *bg, const struct lock_view *v) {
+	if (!dst || !v || !v->cfg || !v->theme || w < 1 || h < 1)
+		return false;
+	if (cairo_surface_status(dst) != CAIRO_STATUS_SUCCESS ||
+			cairo_image_surface_get_width(dst) != w ||
+			cairo_image_surface_get_height(dst) != h)
+		return false;
+	struct lock_layout l;
+	lock_layout_compute((double)w, (double)h, v->cfg->ui_scale, &l);
+	cairo_t *cr = cairo_create(dst);
+	if (cairo_status(cr) != CAIRO_STATUS_SUCCESS) {
+		cairo_destroy(cr);
+		return false;
+	}
+	draw_scene_blurred(cr, w, h, bg, v, &l);
+	dim_screen(cr, w, h, v->theme, 0.46);
+	cairo_destroy(cr);
+	cairo_surface_flush(dst);
+	return true;
+}
+
+void lock_draw_focus_prompt(cairo_t *cr, int w, int h,
+		const struct lock_bg *bg, const struct lock_view *v) {
+	if (!cr || !v || !v->cfg || !v->theme || w < 1 || h < 1)
+		return;
+	if (!lock_prompt_focused(v))
+		return;
+	struct lock_layout l;
+	lock_layout_compute((double)w, (double)h, v->cfg->ui_scale, &l);
+	draw_prompt(cr, &l, v, bg);
 }

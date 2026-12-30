@@ -60,7 +60,7 @@
 #define MENU_SECONDS 0.18
 #define CONFIRM_SECONDS 0.20
 #define FRAME_PERIOD (1.0 / 30.0)     /* transitions run at 30 fps */
-#define AMBIENT_PERIOD (1.0 / 10.0)   /* idle seal motion runs at 10 fps */
+#define AMBIENT_PERIOD (1.0 / 30.0)   /* idle seal motion runs at 30 fps */
 #define MAX_PASS 255
 
 struct lock_app;
@@ -93,6 +93,13 @@ struct lock_output {
 	bool bg_valid;
 	cairo_surface_t *still; /* logical-size static scene (no seal motion) */
 	bool still_valid;
+	/* While the prompt is focused out->still holds the cached blurred and
+	 * dimmed backdrop ("focus base") instead of the still layer, and
+	 * still_valid stays false so partial ticks redraw a full focus frame.
+	 * The base is reused as long as the minute and output size match. */
+	bool focus_valid;
+	char focus_clock[16];
+	char focus_date[64];
 };
 
 struct auth_result {
@@ -387,6 +394,31 @@ static void fill_view(struct lock_app *app, struct lock_view *v) {
 		v->confirm_style.opacity = fmax(v->confirm_style.opacity, 0.98);
 }
 
+/* Damages a logical rect on the output surface. Returns true when any pixel
+ * was damaged so the caller knows a full-surface damage is not needed. */
+static bool damage_rect(struct lock_output *out, const struct lock_rect *r,
+		int scale, int pw, int ph, uint32_t compositor_version) {
+	if (!out || !out->surface || !r || r->w <= 0 || r->h <= 0)
+		return false;
+	int dx = (int)floor(r->x * scale), dy = (int)floor(r->y * scale);
+	int ex = (int)ceil((r->x + r->w) * scale);
+	int ey = (int)ceil((r->y + r->h) * scale);
+	if (dx < 0) dx = 0;
+	if (dy < 0) dy = 0;
+	if (ex > pw) ex = pw;
+	if (ey > ph) ey = ph;
+	if (ex <= dx || ey <= dy)
+		return false;
+	if (compositor_version >= 4) {
+		wl_surface_damage_buffer(out->surface, dx, dy, ex - dx, ey - dy);
+	} else {
+		wl_surface_damage(out->surface, (int32_t)floor(r->x),
+			(int32_t)floor(r->y), (int32_t)ceil(r->w),
+			(int32_t)ceil(r->h));
+	}
+	return true;
+}
+
 static void render_output(struct lock_output *out) {
 	if (!out || !out->app)
 		return;
@@ -400,11 +432,11 @@ static void render_output(struct lock_output *out) {
 	if (out->buf && out->buf->busy)
 		return;
 	int iw = (int)out->w, ih = (int)out->h;
-	bool cache_ok = out->still_valid && out->still &&
+	bool still_ok = out->still_valid && out->still &&
 		cairo_image_surface_get_width(out->still) == iw &&
 		cairo_image_surface_get_height(out->still) == ih;
-	bool do_full = out->dirty || !cache_ok;
-	bool do_stats = !do_full && out->stats_due && cache_ok;
+	bool do_full = out->dirty || !still_ok;
+	bool do_stats = !do_full && out->stats_due && still_ok;
 	if (!do_full && !do_stats && !out->ambient_due)
 		return;
 	if (!out->bg_valid || out->bg.w != iw || out->bg.h != ih) {
@@ -433,14 +465,86 @@ static void render_output(struct lock_output *out) {
 	struct lock_view v;
 	fill_view(app, &v);
 	const struct lock_bg *bgp = out->bg_valid ? &out->bg : NULL;
+	bool focused = lock_prompt_focused(&v);
+
+	/* Focus mode (prompt open, no popup): the blurred, dimmed backdrop is
+	 * the expensive part of a frame (tens of ms on CPU) but it is identical
+	 * for the whole focus session. It is built once into out->still
+	 * (guarded by focus_valid) and every frame only blits that base and
+	 * draws the prompt card, hint and chevron on top. The base is rebuilt
+	 * when the minute (clock/date text) or the output size changes. */
+	if (do_full && focused) {
+		bool base_ok = out->focus_valid && out->still &&
+			cairo_image_surface_get_width(out->still) == iw &&
+			cairo_image_surface_get_height(out->still) == ih &&
+			strcmp(out->focus_clock, v.clock) == 0 &&
+			strcmp(out->focus_date, v.date) == 0;
+		if (!base_ok) {
+			if (out->still &&
+					(cairo_image_surface_get_width(out->still) != iw ||
+					 cairo_image_surface_get_height(out->still) != ih)) {
+				cairo_surface_destroy(out->still);
+				out->still = NULL;
+			}
+			if (!out->still)
+				out->still = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
+			out->focus_valid = false;
+			if (out->still && lock_draw_focus_base(out->still, iw, ih, bgp, &v)) {
+				out->focus_valid = true;
+				snprintf(out->focus_clock, sizeof(out->focus_clock), "%s", v.clock);
+				snprintf(out->focus_date, sizeof(out->focus_date), "%s", v.date);
+			}
+			base_ok = out->focus_valid;
+		}
+		if (base_ok) {
+			cairo_surface_t *surf = cairo_image_surface_create_for_data(out->buf->data,
+				CAIRO_FORMAT_ARGB32, pw, ph, pw * 4);
+			if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+				cairo_surface_destroy(surf);
+				return;
+			}
+			cairo_t *cr = cairo_create(surf);
+			if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
+				cairo_save(cr);
+				cairo_scale(cr, (double)scale, (double)scale);
+				cairo_set_source_surface(cr, out->still, 0, 0);
+				cairo_paint(cr);
+				lock_draw_focus_prompt(cr, iw, ih, bgp, &v);
+				cairo_restore(cr);
+			}
+			cairo_destroy(cr);
+			cairo_surface_flush(surf);
+			cairo_surface_destroy(surf);
+			if (app->compositor_version >= 4)
+				wl_surface_damage_buffer(out->surface, 0, 0, pw, ph);
+			else
+				wl_surface_damage(out->surface, 0, 0, iw, ih);
+			wl_surface_attach(out->surface, out->buf->buffer, 0, 0);
+			wl_surface_commit(out->surface);
+			out->buf->busy = true;
+			out->still_valid = false; /* holds the focus base, not the still layer */
+			out->dirty = false;
+			out->stats_due = false;
+			out->ambient_due = false;
+			return;
+		}
+		/* Base could not be built: fall through to the generic path, whose
+		 * lock_draw_static() call has its own fallback. */
+	}
 
 	/* Still layer: the complete static scene at logical size, rebuilt only
-	 * for full redraws. Ambient frames reuse it. */
+	 * for full redraws. Ambient and stats frames reuse it. The surface is
+	 * reused across redraws so dirty frames do not re-fault a fresh mapping. */
 	if (do_full) {
-		if (out->still)
-			cairo_surface_destroy(out->still);
-		out->still = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
-		if (cairo_surface_status(out->still) != CAIRO_STATUS_SUCCESS) {
+		out->focus_valid = false;
+		if (!out->still ||
+				cairo_image_surface_get_width(out->still) != iw ||
+				cairo_image_surface_get_height(out->still) != ih) {
+			if (out->still)
+				cairo_surface_destroy(out->still);
+			out->still = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
+		}
+		if (out->still && cairo_surface_status(out->still) != CAIRO_STATUS_SUCCESS) {
 			cairo_surface_destroy(out->still);
 			out->still = NULL;
 		}
@@ -455,13 +559,19 @@ static void render_output(struct lock_output *out) {
 			out->still_valid = false;
 		}
 	}
-	bool use_still = out->still_valid && out->still;
+	bool use_still = out->still_valid && out->still &&
+		cairo_image_surface_get_width(out->still) == iw &&
+		cairo_image_surface_get_height(out->still) == ih;
 	struct lock_rect amb, stats_reg;
 	bool have_amb = lock_seal_ambient_rect(iw, ih, app->cfg.ui_scale, &amb);
 	bool have_stats = use_still && do_stats &&
 		lock_stats_region(iw, ih, app->cfg.ui_scale, &stats_reg);
-	/* Stats-only frame: refresh the SYSTEM card region inside the still
-	 * layer, then copy that region to the output buffer. */
+	/* Partial frames: stats-only, ambient-only, or both together when the
+	 * 0.5 s stats tick lands on an ambient frame. */
+	bool partial_stats = !do_full && use_still && have_stats;
+	bool partial_amb = !do_full && use_still && have_amb && out->ambient_due;
+	/* Stats tick: refresh the SYSTEM card region inside the still layer
+	 * first so later copies from the still pick up the new values. */
 	if (have_stats) {
 		cairo_t *scr = cairo_create(out->still);
 		if (cairo_status(scr) == CAIRO_STATUS_SUCCESS) {
@@ -475,9 +585,6 @@ static void render_output(struct lock_output *out) {
 		cairo_destroy(scr);
 		cairo_surface_flush(out->still);
 	}
-	/* Ambient-only frame: clip to the seal's motion region, copy it from
-	 * the still layer and redraw just the animated seal parts. */
-	bool partial = use_still && !do_full && !have_stats && have_amb;
 
 	cairo_surface_t *surf = cairo_image_surface_create_for_data(out->buf->data,
 		CAIRO_FORMAT_ARGB32, pw, ph, pw * 4);
@@ -490,25 +597,35 @@ static void render_output(struct lock_output *out) {
 		cairo_scale(cr, (double)scale, (double)scale);
 		if (!use_still) {
 			lock_draw_screen(cr, iw, ih, bgp, &v);
-		} else if (have_stats) {
-			cairo_save(cr);
-			cairo_rectangle(cr, stats_reg.x, stats_reg.y,
-				stats_reg.w, stats_reg.h);
-			cairo_clip(cr);
-			cairo_set_source_surface(cr, out->still, 0, 0);
-			cairo_paint(cr);
-			cairo_restore(cr);
-		} else {
-			if (partial) {
+		} else if (partial_stats || partial_amb) {
+			if (partial_stats) {
+				cairo_save(cr);
+				cairo_rectangle(cr, stats_reg.x, stats_reg.y,
+					stats_reg.w, stats_reg.h);
+				cairo_clip(cr);
+				cairo_set_source_surface(cr, out->still, 0, 0);
+				cairo_paint(cr);
+				cairo_restore(cr);
+			}
+			if (partial_amb) {
 				cairo_save(cr);
 				cairo_rectangle(cr, amb.x, amb.y, amb.w, amb.h);
 				cairo_clip(cr);
+				cairo_set_source_surface(cr, out->still, 0, 0);
+				cairo_paint(cr);
+				cairo_restore(cr);
+				cairo_save(cr);
+				cairo_rectangle(cr, amb.x, amb.y, amb.w, amb.h);
+				cairo_clip(cr);
+				lock_draw_seal_motion(cr, iw, ih, &v);
+				cairo_restore(cr);
 			}
+		} else {
+			/* Full frame (dirty), or an ambient tick without a known
+			 * seal rect: paint the whole still and the seal motion. */
 			cairo_set_source_surface(cr, out->still, 0, 0);
 			cairo_paint(cr);
 			lock_draw_seal_motion(cr, iw, ih, &v);
-			if (partial)
-				cairo_restore(cr);
 		}
 	}
 	cairo_destroy(cr);
@@ -516,29 +633,13 @@ static void render_output(struct lock_output *out) {
 	cairo_surface_destroy(surf);
 
 	bool damaged_partial = false;
-	const struct lock_rect *dmg = NULL;
-	if (partial)
-		dmg = &amb;
-	else if (have_stats)
-		dmg = &stats_reg;
-	if (dmg) {
-		int dx = (int)floor(dmg->x * scale), dy = (int)floor(dmg->y * scale);
-		int ex = (int)ceil((dmg->x + dmg->w) * scale);
-		int ey = (int)ceil((dmg->y + dmg->h) * scale);
-		if (dx < 0) dx = 0;
-		if (dy < 0) dy = 0;
-		if (ex > pw) ex = pw;
-		if (ey > ph) ey = ph;
-		if (ex > dx && ey > dy) {
-			if (app->compositor_version >= 4) {
-				wl_surface_damage_buffer(out->surface, dx, dy, ex - dx, ey - dy);
-			} else {
-				wl_surface_damage(out->surface, (int32_t)floor(dmg->x),
-					(int32_t)floor(dmg->y), (int32_t)ceil(dmg->w),
-					(int32_t)ceil(dmg->h));
-			}
+	if (partial_stats || partial_amb) {
+		if (partial_stats && damage_rect(out, &stats_reg, scale, pw, ph,
+				app->compositor_version))
 			damaged_partial = true;
-		}
+		if (partial_amb && damage_rect(out, &amb, scale, pw, ph,
+				app->compositor_version))
+			damaged_partial = true;
 	}
 	wl_surface_attach(out->surface, out->buf->buffer, 0, 0);
 	if (!damaged_partial) {
@@ -1860,7 +1961,10 @@ int main(int argc, char **argv) {
 		tick_timers(&app);
 		struct lock_output *o;
 		wl_list_for_each(o, &app.outputs, link) {
-			if (o->dirty)
+			/* Ambient and stats ticks only set their partial-frame flags;
+			 * without this check those frames would wait for some other
+			 * event (a buffer release or dirty input) before painting. */
+			if (o->dirty || o->stats_due || o->ambient_due)
 				render_output(o);
 		}
 	}

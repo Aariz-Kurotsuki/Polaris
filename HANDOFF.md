@@ -43,7 +43,7 @@ Interaction:
 
 Animations and timers:
 
-- `STATS_INTERVAL 0.5` s. Ambient seal motion at 10 fps (orbit rings, drifting
+- `STATS_INTERVAL 0.5` s. Ambient seal motion at 30 fps (orbit rings, drifting
   markers, constellation sway/twinkle, star breath), paused while a popup is open or
   the prompt is focused.
 - Prompt slide/fade and hint/chevron glide during reveal; power menu slides + fades
@@ -51,17 +51,23 @@ Animations and timers:
   during transitions. All driven by the existing poll timeout, no extra threads.
 - Idle CPU is kept low by caching a logical-size "still" per output and repainting
   only small regions: the seal motion rect on ambient ticks, the SYSTEM card rect on
-  stats ticks (cairo clip + `damage_buffer` on compositor v4+; buffer-busy defers and
-  re-renders on release). Full still rebuild happens on dirty frames (input, reveal,
-  popups, resize, focus change; each focus frame re-renders the blurred scene at 1/12
-  scale and upscales 1/12 -> 1/3 -> full bilinearly).
+  stats ticks (both in one commit when they coincide), via cairo clip +
+  `damage_buffer` on compositor v4+; buffer-busy defers and re-renders on release.
+  The main loop renders whenever `dirty`, `stats_due` or `ambient_due` is set. Full
+  still rebuild happens on non-focus dirty frames (input, popups, resize, clock
+  minute); the still surface is reused across rebuilds.
+- Focus mode is cached: while the prompt is open (`REVEAL`/`INPUT`/`CHECKING`, no
+  popup) the blurred + dimmed scene is built once into the per-output surface
+  (`lock_draw_focus_base`, keyed by clock/date and size) and every frame only blits it
+  and draws the prompt, hint and chevron (`lock_draw_focus_prompt`). `still_valid` stays
+  false during focus so partial ticks produce a full focus frame.
 
 ## Key files
 
 | File | Role |
 | --- | --- |
 | `src/lock/lockcore.h/.c` | Design-unit layout (`lock_layout_compute`), card constants, hit tests, formatting helpers. Shared with unit tests (no cairo). |
-| `src/lock/draw.h/.c` | `lock_view`, `lock_draw_static` (full still layer incl. focus blur), `lock_draw_seal_motion` (animated seal only), `lock_seal_ambient_rect`, `lock_draw_stats` / `lock_stats_region`, `lock_draw_screen`. **Keep this file ASCII**: special glyphs are C `\x` escapes. |
+| `src/lock/draw.h/.c` | `lock_view`, `lock_draw_static` (full still layer incl. focus blur), `lock_draw_seal_motion` (animated seal only), `lock_seal_ambient_rect`, `lock_draw_stats` / `lock_stats_region`, `lock_draw_screen`, `lock_prompt_focused`, `lock_draw_focus_base` / `lock_draw_focus_prompt` (cached focus mode). **Keep this file ASCII**: special glyphs are C `\x` escapes. |
 | `src/lock/main.c` | Wayland client, input (pointer incl. axis scroll, keyboard, virtual keyboard), timers, still-layer cache and partial rendering, PAM worker handoff, `--print-layout`. |
 | `src/lock/stats.c` | CPU/memory/disk/network sampling, `LOCK_STATS_HIST 48` (24 s CPU history at 0.5 s). |
 | `tests/test_lock.c` | Config, layout (+ popup/power/hint geometry, scales, 1280x720, 1280x1600), hit tests, formats, PAM (temp conf dirs), wipe. |
@@ -103,6 +109,22 @@ continued).
 
 ## Not verified / next steps
 
+- **Frame-rate fix (2026-12-31, after the first continuation):** the live lock screen
+  felt low-fps for three reasons, all fixed: (1) the main loop only called
+  `render_output` for `dirty`, so stats and ambient ticks never painted unless a
+  buffer release happened to arrive (seal animation effectively frozen, stats not
+  updating); the loop now also renders on `stats_due`/`ambient_due`. (2) ambient seal
+  motion raised from 10 to 30 fps. (3) focus frames rebuilt the blur + dim + copy every
+  frame (66-77 ms CPU at the live 2428x1365 logical size, ~13-15 fps); the blurred,
+  dimmed base is now built once per focus session and reused, prompt drawn on top
+  (~11 ms/frame, pixel-identical to the old renderer). Stats and ambient ticks that
+  coincide draw in one commit. The prompt now stays focused through `CHECKING` too, so
+  PAM verification and the error message no longer flash the sharp scene. Verified:
+  `make -j1`, `make -j1 test`, `scripts/test-lock.sh` green (87 checks; idle 7-10 CPU
+  ticks / 3 s at 1280x720, ~44 MB RSS; threshold raised to 15 ticks; one power-menu
+  timing flake in one of four runs). Installed `build/polaris-lock` (sha256
+  `6afb79c2…`, 647896 bytes) to `/usr/local/bin/polaris-lock`, same backup as before.
+  Still to check by the user: real-session smoothness and CPU after the next lock.
 - **Real session (UNVERIFIED):** checking appearance, blur quality and animation
   smoothness on the real outputs, wallpaper, theme, `ui_scale` and real PAM `login`;
   live idle CPU/RSS with the user's wallpaper; real touchpad two-finger scroll and

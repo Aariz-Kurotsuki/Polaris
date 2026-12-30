@@ -92,4 +92,16 @@ void lock_draw_stats(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 	const struct lock_view *v);
 bool lock_stats_region(int w, int h, double ui_scale, struct lock_rect *out);
 
+/* True while the password prompt is open (REVEAL, INPUT or CHECKING) and no
+ * popup is up: the scene is drawn blurred/dimmed and only the prompt is sharp. */
+bool lock_prompt_focused(const struct lock_view *v);
+
+/* Focus mode in two halves for the client's frame cache. The base fills dst
+ * (logical w x h) with the blurred, dimmed scene; the prompt draws only the
+ * prompt card, hint/error line and chevron over an existing frame. */
+bool lock_draw_focus_base(cairo_surface_t *dst, int w, int h,
+	const struct lock_bg *bg, const struct lock_view *v);
+void lock_draw_focus_prompt(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+	const struct lock_view *v);
+
 #endif

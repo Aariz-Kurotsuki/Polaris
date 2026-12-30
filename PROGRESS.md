@@ -2864,3 +2864,52 @@
   `polaris-lock` on `PATH` at lock time, so no session restart is needed. Live
   session (PID 1438364) not restarted/locked/disturbed. Real-session visual and PAM
   login check still pending with the user.
+
+## Checkpoint — Lock screen frame-rate fix (live feedback: "fps seems really low")
+
+- **Symptoms and causes:** idle seal animation looked frozen/very choppy and stats
+  did not refresh, and the reveal/prompt frames were slow. Three independent causes:
+  1. `src/lock/main.c` main loop only called `render_output()` when `out->dirty` was
+     set. The 0.5 s stats tick and the ambient ticks only set `stats_due` /
+     `ambient_due`, so those frames were painted only if a `wl_buffer.release`
+     happened to arrive after the flag was set (normally never while idle).
+  2. `AMBIENT_PERIOD` was 1/10 s, visibly choppy even when frames did paint.
+  3. Every focused frame (`REVEAL`/`INPUT`) rebuilt the whole still layer: blurred
+     scene at 1/12 scale, upscale 1/12 -> 1/3 -> full, full-screen dim, prompt, then
+     still -> buffer copy. Measured at the live logical size 2428x1365 (1821x1024
+     output at scale 0.75, ui_scale 1.0, real wallpaper): 66-77 ms CPU per frame
+     (~13-15 fps), so the 0.45 s reveal ran at roughly half the 30 fps target.
+- **Fix:**
+  - Main loop renders when `dirty || stats_due || ambient_due`; a busy buffer still
+    defers through the release callback.
+  - `AMBIENT_PERIOD = 1/30`; ambient seal motion now paints at 30 fps. A stats tick
+    that lands on an ambient frame redraws both small regions in one commit (the
+    SYSTEM card is refreshed inside the still layer, then both regions are copied and
+    the seal motion drawn, each damaged separately), so no ambient frame is skipped.
+  - Focus mode split into `lock_draw_focus_base()` (blurred + dimmed scene, built once
+    into the per-output surface, keyed by clock/date and output size) and
+    `lock_draw_focus_prompt()` (prompt card, hint/error, chevron). The client blits the
+    cached base and draws the prompt on top; `still_valid` stays false while focused
+    so partial ticks produce a full focus frame, and the still surface is reused across
+    rebuilds instead of being reallocated on every dirty frame.
+  - `lock_prompt_focused()` is exported and now also covers `CHECKING`, so PAM
+    verification and the red error line stay on the blurred backdrop instead of
+    flashing the sharp scene twice per attempt.
+- **Measured (same machine, live logical size, real wallpaper, cairo CPU):** cached
+  focus frame 10.8-11.2 ms (was 66-77 ms), pixel-identical to the old
+  `lock_draw_static()` output for `REVEAL` and `INPUT` (0 differing bytes over the
+  whole 2428x1365 frame); focus base build 54-64 ms once; ambient partial frame
+  ~1.2-2.0 ms; `bg_build` 147 ms once (unchanged).
+- **Tests/docs:** `make -j1` clean; `make -j1 test` ALL TESTS PASSED;
+  `scripts/test-lock.sh` 87 checks passed on three consecutive runs (idle 7-10 CPU
+  ticks / 3 s at 1280x720, ~44 MB RSS). One earlier run had a power-menu confirm
+  timing flake (test harness sleeps 0.3 s between injected clicks) that did not
+  reproduce; the click handler is popup-state only. The idle threshold in
+  `scripts/test-lock.sh` was raised from 8 to 15 ticks / 3 s to match 30 fps ambient.
+  `docs/architecture.md`, `docs/user-guide.md`, `HANDOFF.md` updated.
+- **Installed:** `build/polaris-lock` (647896 bytes, sha256 `6afb79c2…`) installed to
+  `/usr/local/bin/polaris-lock`; previous binary retained at
+  `/usr/local/bin/polaris-lock.bak-pre-db561cc`. Compositor resolves `polaris-lock` on
+  `PATH` at lock time, so the next lock uses it with no session restart. Live session
+  not restarted/locked. Real-session smoothness and CPU still to be confirmed by the
+  user.
