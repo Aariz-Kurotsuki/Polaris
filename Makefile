@@ -171,8 +171,8 @@ XDG_CLIENT_OBJS := $(BUILD)/obj/generated/xdg-shell-protocol.o
 $(BUILD)/polaris-bar: $(BUILD)/obj/bar/main.o $(UI_OBJS) $(ICON_OBJ) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(ICON_LIBS)
 
-$(BUILD)/polaris-launcher: $(BUILD)/obj/launcher/main.o $(UI_OBJS) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS)
+$(BUILD)/polaris-launcher: $(BUILD)/obj/launcher/main.o $(UI_OBJS) $(ICON_OBJ) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(ICON_LIBS)
 
 $(BUILD)/polaris-settings: $(BUILD)/obj/settings/main.o $(UI_OBJS) $(ICON_OBJ) $(BUILD)/libpolaris-common.a $(XDG_CLIENT_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(ICON_LIBS)
@@ -221,7 +221,7 @@ PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 SESSIONDIR ?= $(PREFIX)/share/wayland-sessions
 APPDIR ?= $(PREFIX)/share/applications
-ICONDIR ?= $(PREFIX)/share/polaris/icons/fluent
+ICONDIR ?= $(PREFIX)/share/polaris/icons/iconoir
 PORTALCONFDIR ?= $(PREFIX)/share/xdg-desktop-portal
 DESTDIR ?=
 
@@ -233,7 +233,7 @@ install: all
 	@chmod 644 "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	install -Dm644 contrib/polaris-settings.desktop "$(DESTDIR)$(APPDIR)/polaris-settings.desktop"
 	install -Dm644 contrib/polaris-portals.conf "$(DESTDIR)$(PORTALCONFDIR)/polaris-portals.conf"
-	@for f in assets/icons/fluent/*.svg assets/icons/fluent/LICENSE assets/icons/README.md; do \
+	@for f in assets/icons/iconoir/*.svg assets/icons/iconoir/LICENSE assets/icons/README.md; do \
 		install -Dm644 "$$f" "$(DESTDIR)$(ICONDIR)/$${f##*/}" || exit 1; \
 	done
 	@echo "installed $(BINS) and polaris-session in $(DESTDIR)$(BINDIR)"

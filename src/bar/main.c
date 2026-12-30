@@ -1500,10 +1500,10 @@ static void collect_items(struct bar_state *st) {
 	}
 }
 
-/* Draws a bundled Fluent UI icon as a monochrome mask centred at cx,cy with an
+/* Draws a bundled Iconoir icon as a monochrome mask centred at cx,cy with an
  * edge length of s (logical px), tinted with color*alpha. Returns false when
  * the bundled icon is unavailable so callers can keep a minimal fallback. */
-static bool draw_fluent_glyph(struct bar_state *st, cairo_t *cr, const char *name,
+static bool draw_bundled_glyph(struct bar_state *st, cairo_t *cr, const char *name,
 		double cx, double cy, double s, uint32_t color, double alpha) {
 	if (!st || !st->icons || !name || s <= 0.0)
 		return false;
@@ -1617,7 +1617,7 @@ static void draw_gear_glyph(cairo_t *cr, double cx, double cy, double r,
 
 static void draw_settings_glyph(struct bar_state *st, cairo_t *cr, double cx,
 		double cy, double r, uint32_t color, double alpha) {
-	if (draw_fluent_glyph(st, cr, "settings", cx, cy, r * 2.15, color, alpha))
+	if (draw_bundled_glyph(st, cr, "settings", cx, cy, r * 2.15, color, alpha))
 		return;
 	draw_gear_glyph(cr, cx, cy, r, color, alpha);
 }
@@ -1652,21 +1652,23 @@ static void set_rgba_alpha(cairo_t *cr, uint32_t color, double alpha);
  * notifications (always shown, so the panel is one click away). */
 static void draw_bell_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy,
 		double size, uint32_t color, double alpha, bool unread, double sc) {
-	set_rgba_alpha(cr, color, alpha);
 	double rw = size * 0.92;
-	cairo_save(cr);
-	cairo_set_line_width(cr, fmax(1.1, size * 0.095));
-	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-	cairo_move_to(cr, cx - rw * 0.55, cy + rw * 0.34);
-	cairo_line_to(cr, cx - rw * 0.42, cy + rw * 0.16);
-	cairo_line_to(cr, cx - rw * 0.42, cy - rw * 0.14);
-	cairo_arc(cr, cx, cy - rw * 0.14, rw * 0.42, BAR_PI, 0);
-	cairo_line_to(cr, cx + rw * 0.42, cy + rw * 0.34);
-	cairo_close_path(cr);
-	cairo_stroke(cr);
-	cairo_arc(cr, cx, cy + rw * 0.58, rw * 0.13, 0, 2.0 * BAR_PI);
-	cairo_fill(cr);
-	cairo_restore(cr);
+	if (!draw_bundled_glyph(st, cr, "bell", cx, cy, size, color, alpha)) {
+		set_rgba_alpha(cr, color, alpha);
+		cairo_save(cr);
+		cairo_set_line_width(cr, fmax(1.1, size * 0.095));
+		cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+		cairo_move_to(cr, cx - rw * 0.55, cy + rw * 0.34);
+		cairo_line_to(cr, cx - rw * 0.42, cy + rw * 0.16);
+		cairo_line_to(cr, cx - rw * 0.42, cy - rw * 0.14);
+		cairo_arc(cr, cx, cy - rw * 0.14, rw * 0.42, BAR_PI, 0);
+		cairo_line_to(cr, cx + rw * 0.42, cy + rw * 0.34);
+		cairo_close_path(cr);
+		cairo_stroke(cr);
+		cairo_arc(cr, cx, cy + rw * 0.58, rw * 0.13, 0, 2.0 * BAR_PI);
+		cairo_fill(cr);
+		cairo_restore(cr);
+	}
 	if (unread) {
 		double r = fmax(size * 0.20, 2.2 * sc);
 		double ar, ag, ab, aa;
@@ -1686,6 +1688,8 @@ static void draw_bell_glyph(struct bar_state *st, cairo_t *cr, double cx, double
 /* Two horizontal sliders glyph for the Quick Settings taskbar button. */
 static void draw_quick_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy,
 		double size, uint32_t color, double alpha, double sc) {
+	if (draw_bundled_glyph(st, cr, "quick", cx, cy, size, color, alpha))
+		return;
 	set_rgba_alpha(cr, color, alpha);
 	double w = size * 0.92;
 	double lw = fmax(1.1, size * 0.10);
@@ -2290,7 +2294,7 @@ static void draw_volume_glyph(struct bar_state *st, cairo_t *cr, double cx, doub
 	const char *icon = muted ? "speaker-mute" :
 		(!known || pct <= 0 ? "speaker-0" :
 		(pct < 34 ? "speaker-1" : "speaker-2"));
-	if (draw_fluent_glyph(st, cr, icon, cx, cy, s * 1.08, color, alpha))
+	if (draw_bundled_glyph(st, cr, icon, cx, cy, s * 1.08, color, alpha))
 		return;
 	double u = s / 2.0;
 	cairo_save(cr);
@@ -2342,7 +2346,7 @@ static void draw_wifi_glyph(struct bar_state *st, cairo_t *cr, double cx, double
 	const char *icon = (down || !known) ? "wifi-off" :
 		(pct < 25 ? "wifi-1" : (pct < 50 ? "wifi-2" :
 		(pct < 75 ? "wifi-3" : "wifi-4")));
-	if (draw_fluent_glyph(st, cr, icon, cx, cy, s * 1.08, color, alpha))
+	if (draw_bundled_glyph(st, cr, icon, cx, cy, s * 1.08, color, alpha))
 		return;
 	double u = s / 2.0;
 	cairo_save(cr);
@@ -2379,7 +2383,7 @@ static void draw_wifi_glyph(struct bar_state *st, cairo_t *cr, double cx, double
 
 static void draw_eth_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy, double s,
 		uint32_t color, double alpha) {
-	if (draw_fluent_glyph(st, cr, "ethernet", cx, cy, s * 1.08, color, alpha))
+	if (draw_bundled_glyph(st, cr, "ethernet", cx, cy, s * 1.08, color, alpha))
 		return;
 	double u = s / 2.0;
 	cairo_save(cr);
@@ -2412,7 +2416,7 @@ static void draw_battery_glyph(struct bar_state *st, cairo_t *cr, double cx, dou
 	const char *icon = charging ? "battery-charge" :
 		(!known ? "battery-5" : (pct <= 15 ? "battery-2" :
 		(pct <= 50 ? "battery-5" : (pct <= 85 ? "battery-8" : "battery-10"))));
-	if (draw_fluent_glyph(st, cr, icon, cx, cy, s * 1.18, color, alpha))
+	if (draw_bundled_glyph(st, cr, icon, cx, cy, s * 1.18, color, alpha))
 		return;
 	double u = s / 2.0;
 	double bw = u * 1.62, bh = u * 0.92;

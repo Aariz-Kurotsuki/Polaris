@@ -6,6 +6,7 @@
 #include "theme.h"
 #include "desktop.h"
 #include "ipc.h"
+#include "icons.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -51,6 +52,7 @@ struct launcher_state {
 	struct pconfig config;
 	struct ptheme theme;
 	struct pui_glass glass;
+	struct pui_icon_cache *icons;
 	struct desktop_list desktops;
 	bool menu;
 	char query[L_QUERY_LEN];
@@ -595,6 +597,35 @@ static void badge_letter_of(const char *name, char out[8]) {
 		out[0] = (char)(c0 - 'a' + 'A');
 }
 
+/* Draws the desktop entry's real application icon centred at cx,cy with a
+ * logical edge of size. Returns false when the entry has no icon or the icon
+ * theme cannot supply one, so callers keep the letter badge fallback. */
+static bool launcher_draw_app_icon(struct launcher_state *st, cairo_t *cr,
+		const struct desktop_entry *e, double cx, double cy, double size) {
+	if (!st || !st->icons || !e || !e->icon || !e->icon[0] || size <= 0.0)
+		return false;
+	double asc = st->app ? pui_app_scale(st->app) : 1.0;
+	int px = (int)ceil(size * asc - 0.5);
+	if (px < 8)
+		px = 8;
+	cairo_surface_t *ic = pui_icon_cache_get(st->icons, e->icon, px);
+	if (!ic)
+		return false;
+	int iw = cairo_image_surface_get_width(ic);
+	int ih = cairo_image_surface_get_height(ic);
+	if (iw <= 0 || ih <= 0)
+		return false;
+	double k = size / (double)(iw > ih ? iw : ih);
+	double dw = iw * k, dh = ih * k;
+	cairo_save(cr);
+	cairo_translate(cr, cx - dw / 2.0, cy - dh / 2.0);
+	cairo_scale(cr, k, k);
+	cairo_set_source_surface(cr, ic, 0, 0);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	return true;
+}
+
 /* Nova left column: pinned applications in a compact grid. Returns the y after
  * the grid. */
 static double nova_draw_pins(struct launcher_state *st, cairo_t *cr, const char *font,
@@ -642,13 +673,16 @@ static double nova_draw_pins(struct launcher_state *st, cairo_t *cr, const char 
 		cairo_fill(cr);
 		double bx = px + (tw - badge) / 2.0;
 		double by = py + 6.0 * sc;
-		pui_rgba(cr, st->theme.accent);
-		pui_rrect(cr, bx, by, badge, badge, 5.0 * sc);
-		cairo_fill(cr);
-		char letter[8];
-		badge_letter_of(label, letter);
-		pui_draw_text(cr, font, sc * 0.85, letter, bx, by, badge, badge,
-			st->theme.bg, 1, false);
+		if (!launcher_draw_app_icon(st, cr, e, bx + badge / 2.0, by + badge / 2.0,
+				badge * 1.12)) {
+			pui_rgba(cr, st->theme.accent);
+			pui_rrect(cr, bx, by, badge, badge, 5.0 * sc);
+			cairo_fill(cr);
+			char letter[8];
+			badge_letter_of(label, letter);
+			pui_draw_text(cr, font, sc * 0.85, letter, bx, by, badge, badge,
+				st->theme.bg, 1, false);
+		}
 		pui_draw_text(cr, font, sc * 0.78, label, px + 4.0 * sc, py + 30.0 * sc,
 			tw - 8.0 * sc, 17.0 * sc, st->theme.fg, 1, true);
 		if (st->npin_hits < L_MAX_PINS) {
@@ -699,13 +733,16 @@ static double nova_draw_recent(struct launcher_state *st, cairo_t *cr, const cha
 		double badge = 19.0 * sc;
 		double bx = x + 6.0 * sc;
 		double by = y + (row_h - badge) / 2.0;
-		pui_rgba(cr, st->theme.accent);
-		pui_rrect(cr, bx, by, badge, badge, 4.0 * sc);
-		cairo_fill(cr);
-		char letter[8];
-		badge_letter_of(label, letter);
-		pui_draw_text(cr, font, sc * 0.74, letter, bx, by, badge, badge,
-			st->theme.bg, 1, false);
+		if (!launcher_draw_app_icon(st, cr, e, bx + badge / 2.0, by + badge / 2.0,
+				badge * 1.15)) {
+			pui_rgba(cr, st->theme.accent);
+			pui_rrect(cr, bx, by, badge, badge, 4.0 * sc);
+			cairo_fill(cr);
+			char letter[8];
+			badge_letter_of(label, letter);
+			pui_draw_text(cr, font, sc * 0.74, letter, bx, by, badge, badge,
+				st->theme.bg, 1, false);
+		}
 		pui_draw_text(cr, font, sc * 0.88, label, bx + badge + 8.0 * sc, y,
 			w - (bx - x) - badge - 16.0 * sc, row_h, st->theme.fg, 0, true);
 		if (st->nrecent_hits < L_MAX_RECENT) {
@@ -1002,22 +1039,16 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 					double badge = 22.0 * sc;
 					double bx = px + (tw - badge) / 2.0;
 					double by = py + 7.0 * sc;
-					pui_rgba(cr, st->theme.accent);
-					pui_rrect(cr, bx, by, badge, badge, 5.0 * sc);
-					cairo_fill(cr);
-					char letter[8] = "?";
-					if (label && *label) {
-						unsigned char c0 = (unsigned char)label[0];
-						size_t cl = c0 < 0x80 ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
-						if (cl <= strlen(label)) {
-							memcpy(letter, label, cl);
-							letter[cl] = 0;
-						}
-						if (c0 >= 'a' && c0 <= 'z')
-							letter[0] = (char)(c0 - 'a' + 'A');
+					if (!launcher_draw_app_icon(st, cr, e, bx + badge / 2.0,
+							by + badge / 2.0, badge * 1.12)) {
+						pui_rgba(cr, st->theme.accent);
+						pui_rrect(cr, bx, by, badge, badge, 5.0 * sc);
+						cairo_fill(cr);
+						char letter[8];
+						badge_letter_of(label, letter);
+						pui_draw_text(cr, font, sc * 0.85, letter, bx, by, badge, badge,
+							st->theme.bg, 1, false);
 					}
-					pui_draw_text(cr, font, sc * 0.85, letter, bx, by, badge, badge,
-						st->theme.bg, 1, false);
 					pui_draw_text(cr, font, sc * 0.78, label, px + 4.0 * sc, py + 31.0 * sc,
 						tw - 8.0 * sc, 17.0 * sc, st->theme.fg, 1, true);
 					if (st->npin_hits < L_MAX_PINS) {
@@ -1093,23 +1124,26 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 			}
 			double bx = st->list_x + 8.0 * sc;
 			double by = ry + (row_h - badge) / 2.0;
-			pui_rgba(cr, sel ? st->theme.accent : st->theme.bg_alt);
-			pui_rrect(cr, bx, by, badge, badge, 6.0 * sc);
-			cairo_fill(cr);
-			char letter[8] = "?";
 			const char *nm = entry_name(e);
-			if (nm && *nm) {
-				unsigned char c0 = (unsigned char)nm[0];
-				size_t cl = c0 < 0x80 ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
-				if (cl <= strlen(nm)) {
-					memcpy(letter, nm, cl);
-					letter[cl] = 0;
+			if (!launcher_draw_app_icon(st, cr, e, bx + badge / 2.0,
+					by + badge / 2.0, badge)) {
+				pui_rgba(cr, sel ? st->theme.accent : st->theme.bg_alt);
+				pui_rrect(cr, bx, by, badge, badge, 6.0 * sc);
+				cairo_fill(cr);
+				char letter[8] = "?";
+				if (nm && *nm) {
+					unsigned char c0 = (unsigned char)nm[0];
+					size_t cl = c0 < 0x80 ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
+					if (cl <= strlen(nm)) {
+						memcpy(letter, nm, cl);
+						letter[cl] = 0;
+					}
+					if (c0 >= 'a' && c0 <= 'z')
+						letter[0] = (char)(c0 - 'a' + 'A');
 				}
-				if (c0 >= 'a' && c0 <= 'z')
-					letter[0] = (char)(c0 - 'a' + 'A');
+				pui_draw_text(cr, font, sc * 0.95, letter, bx, by, badge, badge,
+					sel ? st->theme.bg : st->theme.accent, 1, false);
 			}
-			pui_draw_text(cr, font, sc * 0.95, letter, bx, by, badge, badge,
-				sel ? st->theme.bg : st->theme.accent, 1, false);
 
 			double text_x = bx + badge + 10.0 * sc;
 			double text_w = st->list_x + st->list_w - 12.0 * sc - text_x;
@@ -1565,6 +1599,7 @@ int main(int argc, char **argv) {
 	if (!st)
 		return 1;
 	st->menu = menu;
+	st->icons = pui_icon_cache_create();
 	st->selected = -1;
 	st->hover = -1;
 	st->hover_pin = -1;
@@ -1595,6 +1630,7 @@ int main(int argc, char **argv) {
 	if (!st->app) {
 		LOG_ERR("polaris-launcher: cannot create Wayland window");
 		desktop_list_free(&st->desktops);
+		pui_icon_cache_destroy(st->icons);
 		free(st->cfgpath);
 		free(st);
 		return 1;
@@ -1630,6 +1666,7 @@ int main(int argc, char **argv) {
 	}
 	pui_app_destroy(st->app);
 	pui_glass_free(&st->glass);
+	pui_icon_cache_destroy(st->icons);
 	desktop_list_free(&st->desktops);
 	free(st->cfgpath);
 	free(st);

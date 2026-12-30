@@ -241,7 +241,9 @@ Two start menu styles are available, chosen by `start_menu_style = auto|nova|orb
 - **Nova** — the compact Menu 11-style two-column menu (640×440 logical px) inspired by
   Plasma's "Menu 11 Enhanced" arrangement: search field and calculator strip at the top, a
   **Pinned (N)** tile grid on the left (4 columns, up to 12 visible), **Recent** (up to 4
-  recently launched apps) and a scrollable **All apps** list on the right, and a footer
+  recently launched apps) and a scrollable **All apps** list on the right; app rows and
+  tiles show real application icons from the installed icon theme (letter badge when no
+  icon exists), and a footer
   with a user chip (avatar initial + username; click opens Settings) plus Log out /
   Suspend / Reboot / Power off buttons. It opens attached to the bar edge near the start
   button (above the bar when the bar is at the bottom, below it at the top; left/right

@@ -2298,3 +2298,29 @@
     bell/panel/slider interaction after reinstall + fresh Polaris session (installed build
     only takes effect on next session start); earlier open items remain: ATEX portal
     re-login, real-session ATEX drag-select, real drag-lag root cause.
+
+- **Round 9 (2026-12-30) — Iconoir icon set + real application icons in the launcher:**
+  - Replaced the bundled Fluent glyph set with **Iconoir** (MIT, modern rounded 1.5px
+    stroke, 24x24) in `assets/icons/iconoir/` (33 SVGs + upstream LICENSE, exact downloads
+    from `https://iconoir.com/icons/<name>.svg`, verified in the user's browser). Old
+    `assets/icons/fluent/` removed; `src/ui/icons.c/h` semantic names remapped (new names
+    `bell`, `bell-off`, `quick`, `desktop`, `calendar`, `clock`, `logout`, `suspend`,
+    `reboot`, `poweroff`, `user`, `trash`, `close`, `check`; wifi levels share `wifi.svg`).
+    `assets/icons/README.md` documents provenance, license and lookup paths; `make install`
+    installs to `share/polaris/icons/iconoir`.
+  - Bar, panel, desktop and settings pick up the new glyphs through the existing
+    `pui_icon_cache_get_builtin` path; the bar's hand-drawn bell and Quick Settings slider
+    glyphs now try the bundled `bell`/`quick` icons first and keep their drawn fallback.
+  - `polaris-launcher` now links the icon cache (`ICON_OBJ`/`ICON_LIBS`) and draws real
+    freedesktop application icons for Nova pinned tiles, Nova Recent rows, Orbit pinned
+    tiles and result rows, falling back to the existing letter badge when an entry has no
+    resolvable icon.
+  - Refreshed `artifacts/` screenshots (`nova.png`, `orbit.png`, `notifications.png`,
+    `quicksettings.png`, `popup.png`) from the isolated headless UI suite.
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-ui.sh` ALL UI CHECKS PASSED (first run hit one
+    existing brightness-drag timing flake; immediate rerun passed all 24 checks).
+  - **UNVERIFIED:** real-laptop icon appearance (Iconoir stroke weight at user's 0.75
+    output scale, host icon theme picks for pinned Settings/user apps) after reinstall +
+    fresh Polaris session (live session PID 167863 was not disturbed); earlier open items
+    remain: ATEX portal re-login, real-session ATEX drag-select, real drag-lag root cause.

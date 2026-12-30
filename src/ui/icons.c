@@ -603,7 +603,7 @@ cairo_surface_t *pui_icon_load_file(const char *path, int px) {
 	return surface_fit_square(surf, px);
 }
 
-/* ---- bundled Fluent UI System Icons (assets/icons/fluent) ---- */
+/* ---- bundled Iconoir icons (assets/icons/iconoir) ---- */
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -613,28 +613,42 @@ static const struct builtin_icon {
 	const char *name;
 	const char *file;
 } builtin_icons[] = {
-	{ "settings", "ic_fluent_settings_24_regular.svg" },
-	{ "speaker-mute", "ic_fluent_speaker_mute_24_regular.svg" },
-	{ "speaker-0", "ic_fluent_speaker_0_24_regular.svg" },
-	{ "speaker-1", "ic_fluent_speaker_1_24_regular.svg" },
-	{ "speaker-2", "ic_fluent_speaker_2_24_regular.svg" },
-	{ "wifi-1", "ic_fluent_wifi_1_24_regular.svg" },
-	{ "wifi-2", "ic_fluent_wifi_2_24_regular.svg" },
-	{ "wifi-3", "ic_fluent_wifi_3_24_regular.svg" },
-	{ "wifi-4", "ic_fluent_wifi_4_24_regular.svg" },
-	{ "wifi-off", "ic_fluent_wifi_off_24_regular.svg" },
-	{ "ethernet", "ic_fluent_plug_connected_24_regular.svg" },
-	{ "battery-2", "ic_fluent_battery_2_24_regular.svg" },
-	{ "battery-5", "ic_fluent_battery_5_24_regular.svg" },
-	{ "battery-8", "ic_fluent_battery_8_24_regular.svg" },
-	{ "battery-10", "ic_fluent_battery_10_24_regular.svg" },
-	{ "battery-charge", "ic_fluent_battery_charge_24_regular.svg" },
-	{ "bluetooth", "ic_fluent_bluetooth_24_regular.svg" },
-	{ "gauge", "ic_fluent_gauge_24_regular.svg" },
-	{ "folder", "ic_fluent_folder_24_regular.svg" },
-	{ "document", "ic_fluent_document_24_regular.svg" },
-	{ "apps", "ic_fluent_apps_24_regular.svg" },
-	{ "search", "ic_fluent_search_24_regular.svg" },
+	{ "settings", "settings.svg" },
+	{ "search", "search.svg" },
+	{ "apps", "view-grid.svg" },
+	{ "folder", "folder.svg" },
+	{ "document", "page.svg" },
+	{ "speaker-mute", "sound-off.svg" },
+	{ "speaker-0", "sound-min.svg" },
+	{ "speaker-1", "sound-low.svg" },
+	{ "speaker-2", "sound-high.svg" },
+	{ "wifi-1", "wifi.svg" },
+	{ "wifi-2", "wifi.svg" },
+	{ "wifi-3", "wifi.svg" },
+	{ "wifi-4", "wifi.svg" },
+	{ "wifi-off", "wifi-off.svg" },
+	{ "ethernet", "network.svg" },
+	{ "battery-2", "battery-25.svg" },
+	{ "battery-5", "battery-50.svg" },
+	{ "battery-8", "battery-75.svg" },
+	{ "battery-10", "battery-full.svg" },
+	{ "battery-charge", "battery-charging.svg" },
+	{ "bluetooth", "bluetooth.svg" },
+	{ "gauge", "dashboard-speed.svg" },
+	{ "bell", "bell.svg" },
+	{ "bell-off", "bell-off.svg" },
+	{ "quick", "control-slider.svg" },
+	{ "desktop", "computer.svg" },
+	{ "calendar", "calendar.svg" },
+	{ "clock", "clock.svg" },
+	{ "logout", "log-out.svg" },
+	{ "suspend", "half-moon.svg" },
+	{ "reboot", "restart.svg" },
+	{ "poweroff", "switch-off.svg" },
+	{ "user", "user.svg" },
+	{ "trash", "trash.svg" },
+	{ "close", "xmark.svg" },
+	{ "check", "check.svg" },
 };
 
 static const char *builtin_icon_file(const char *name) {
@@ -670,8 +684,8 @@ bool pui_icon_builtin_find(const char *name, char *out, size_t cap) {
 		if (slash) {
 			*slash = 0;
 			static const char *const rel[] = {
-				"%s/../assets/icons/fluent/%s",
-				"%s/../share/polaris/icons/fluent/%s",
+				"%s/../assets/icons/iconoir/%s",
+				"%s/../share/polaris/icons/iconoir/%s",
 				"%s/../share/polaris/icons/%s",
 			};
 			for (size_t i = 0; i < sizeof(rel) / sizeof(rel[0]); i++) {

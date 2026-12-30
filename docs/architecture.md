@@ -308,6 +308,12 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
   button's device-pixel size by the per-process cache in `src/ui/icons.c`; a letter badge
   tile is the fallback when no icon exists, so the taskbar never depends on an icon theme.
   Minimised or other-workspace buttons are painted at 55% opacity. Tooltips still show names.
+- Shell glyphs (tray/status icons, notification bell, Quick Settings sliders, panel toggles,
+  desktop entries, Settings search and the launcher's fallback marks) come from the bundled
+  MIT-licensed **Iconoir** set in `assets/icons/iconoir/` (rounded 1.5px stroke, rendered
+  as monochrome alpha masks and tinted at paint time; see `assets/icons/README.md`). The
+  launcher's pinned tiles, Recent rows and result rows draw real application icons from the
+  installed icon theme through the same cache, keeping the letter badge fallback.
 - Hovering an item shows a pill tooltip in a transparent strip above/below the bar (window
   title, or `Name — Title` for an active pin). The extra strip has no pointer input.
 - Config/theme changes are picked up live (mtime poll every 2 s).
