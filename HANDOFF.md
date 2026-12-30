@@ -1,0 +1,133 @@
+# HANDOFF — polaris-lock: reference layout, animations, 0.5 s stats, focus blur
+
+Last updated: 2026-12-31. Repo: `/home/artix/Projects/atlas-wm`, branch `main`.
+Code commit: `db561cc` (feat(lock): reference layout, light animations, 0.5 s stats,
+scroll-to-open focus blur). Earlier lock commits: `4ab080b`, `6565746`.
+
+## What the lock screen is now
+
+One native client, `build/polaris-lock` (PAM auth in a worker thread, no password ever
+written to disk). Compositor keeps the `ext-session-lock-v1` server, locked-state IPC
+and input boundary, and the abandoned-lock backdrop.
+
+Layout (follows the Starlit reference for placement only; the reference artwork is
+not copied or bundled — the active wallpaper/theme is used):
+
+- Top-left: brand star + "Polaris".
+- Top-centre: big clock (130 px weight 300), date, fixed tagline
+  `LOCK_TAGLINE` = "Beyond the desktop" with thin side rules.
+- Low-centre: the seal at `V*0.73` with hint + `^` chevron under it.
+- Left column: `SYSTEM` card (CPU with 60x18 mini sparkline, Memory, Disk, Net
+  `↓ rx` / `↑ tx`) upper-middle; quote card (user `lock_quote` or built-in, with
+  decorative quote mark and "— Polaris") bottom-left.
+- Right column: `SESSION` card (user@host, Uptime, Power, "Polaris Shell · PAM")
+  bottom-right, with the power button in its corner.
+- Power menu opens above the power button; confirm dialog stays centred.
+- `--print-layout W H` prints `scale side seal prompt power menu-item-0..3
+  confirm-cancel confirm-ok monitor session quote-card clock hint` — use it in tests
+  instead of hardcoded coordinates.
+
+Interaction:
+
+- Seal phase: click the seal, **scroll anywhere** (vertical pointer axis — mouse
+  wheel or two-finger swipe, either direction), press Enter, or just start typing to
+  open the password prompt.
+- Prompt open (REVEAL/INPUT, no popup): the rest of the screen is **blurred and
+  dimmed** and only the prompt card + hint/error + chevron stay sharp
+  (`prompt_focused()` in `draw.c`). The seal animation and its partial frames pause
+  then. The 0.5 s stats tick does not paint the sharp SYSTEM card in focus mode.
+- `Enter` submits (also during the reveal animation if text was typed), `Esc`
+  clears text or closes the prompt when empty, `Ctrl+U` clears, `BackSpace` edits.
+- Power menu items require confirmation (`Enter`/`Esc` cancel; only clicking the
+  confirm button acts). Confirmed power actions are the only mutating IPC while locked.
+
+Animations and timers:
+
+- `STATS_INTERVAL 0.5` s. Ambient seal motion at 10 fps (orbit rings, drifting
+  markers, constellation sway/twinkle, star breath), paused while a popup is open or
+  the prompt is focused.
+- Prompt slide/fade and hint/chevron glide during reveal; power menu slides + fades
+  (0.18 s); confirm scrim fades and dialog scales/slides/fades (0.20 s), 30 fps only
+  during transitions. All driven by the existing poll timeout, no extra threads.
+- Idle CPU is kept low by caching a logical-size "still" per output and repainting
+  only small regions: the seal motion rect on ambient ticks, the SYSTEM card rect on
+  stats ticks (cairo clip + `damage_buffer` on compositor v4+; buffer-busy defers and
+  re-renders on release). Full still rebuild happens on dirty frames (input, reveal,
+  popups, resize, focus change; each focus frame re-renders the blurred scene at 1/12
+  scale and upscales 1/12 -> 1/3 -> full bilinearly).
+
+## Key files
+
+| File | Role |
+| --- | --- |
+| `src/lock/lockcore.h/.c` | Design-unit layout (`lock_layout_compute`), card constants, hit tests, formatting helpers. Shared with unit tests (no cairo). |
+| `src/lock/draw.h/.c` | `lock_view`, `lock_draw_static` (full still layer incl. focus blur), `lock_draw_seal_motion` (animated seal only), `lock_seal_ambient_rect`, `lock_draw_stats` / `lock_stats_region`, `lock_draw_screen`. **Keep this file ASCII**: special glyphs are C `\x` escapes. |
+| `src/lock/main.c` | Wayland client, input (pointer incl. axis scroll, keyboard, virtual keyboard), timers, still-layer cache and partial rendering, PAM worker handoff, `--print-layout`. |
+| `src/lock/stats.c` | CPU/memory/disk/network sampling, `LOCK_STATS_HIST 48` (24 s CPU history at 0.5 s). |
+| `tests/test_lock.c` | Config, layout (+ popup/power/hint geometry, scales, 1280x720, 1280x1600), hit tests, formats, PAM (temp conf dirs), wipe. |
+| `scripts/test-lock.sh` | End-to-end: disabled gating, native phase (idle sample, scroll reveal + focus frame + Esc, seal click, wrong/correct password, power menu, Enter cancel, typing unlock), locktest server phase, fallbacks. Coordinates come from `--print-layout 1280 720`. |
+| `scripts/vptr.c` | Test virtual pointer injector: `move`, `click X Y [btn]`, `drag X1 Y1 X2 Y2`, **`scroll X Y STEPS`** (axis). |
+| `docs/user-guide.md`, `docs/architecture.md`, `README.md`, `PROGRESS.md` | Updated for layout, animations, 0.5 s stats, focus blur and scroll. Latest details in the last PROGRESS checkpoint. |
+
+## Verification (all run in this workspace, headless, isolated temp dirs)
+
+- `make -j1` — clean (`-Wall -Wextra -Werror`; always build single-job).
+- `make -j1 test` — ALL TESTS PASSED.
+- `bash scripts/test-lock.sh` — all 87 checks passed (idle sample 0–1 CPU ticks / 3 s,
+  ~44 MB RSS). Derives click coordinates from `--print-layout`.
+- `bash scripts/test-launcher-position.sh` and
+  `bash scripts/test-quicksettings-clipboard.sh` — passed before the focus-blur
+  change; the last change only touches `src/lock/*`, `scripts/vptr.c`,
+  `scripts/test-lock.sh` and docs.
+- Manual headless harness (`/tmp/opencode/lock-manual/manual6.sh`, config
+  `lock_enabled = on`, `glass = off`, 1280x720, pixman): idle while locked
+  `cpu_ticks_5s=1, rss≈44 MB`; scroll reveals; focus-mode idle 1 tick / 4 s; wrong
+  password shows red "Incorrect password. Try again." under the prompt; correct
+  password unlocks; relock → scroll reveals → Esc hides (still locked) → seal click
+  reveals. Screenshots reviewed: `shots/f2-focus.png` (blurred backdrop, crisp
+  prompt) and `shots/f3-error.png`.
+
+### How to re-run quickly
+
+```sh
+cd /home/artix/Projects/atlas-wm
+make -j1 && make -j1 test
+bash scripts/test-lock.sh            # ~1-2 min, uses temp HOME/rt, never touches the live session
+HOME=/tmp/empty XDG_CONFIG_HOME=/tmp/empty/cfg build/polaris-lock --print-layout 1280 720
+```
+
+If a headless test leaves a process behind, kill by PID (`ps -eo pid,args | grep
+'build/polaris'`), never `pkill -f` and never touch the live `/usr/local/bin/polaris`
+session (PID 1283028 at the time of writing).
+
+## Not verified / next steps
+
+- **Real session (UNVERIFIED):** installing/restarting Polaris with the new binary and
+  checking appearance, blur quality and animation smoothness on the real outputs,
+  wallpaper, theme, `ui_scale` and real PAM `login`; live idle CPU/RSS with the user's
+  wallpaper; real touchpad two-finger scroll and mouse wheel behaviour (only a virtual
+  pointer axis event was tested); multi-output focus blur.
+- Push to the remote fails from this sandbox (SSH access denied); `db561cc` and this
+  handoff commit are local only. Push from the host: `git push`.
+- No packages were installed. Live Polaris session was not restarted or disturbed.
+- Possible follow-ups if asked: touch swipe-up gesture on the seal (currently scroll,
+  click or typing), per-monitor wallpapers, music/weather cards from the reference
+  (intentionally not implemented), easing curve tuning after seeing it on real 60 Hz
+  hardware.
+
+## Gotchas
+
+- `draw.c` must stay ASCII (write special glyphs as C hex escapes; edit via a Python
+  patch script written with the file tool, not inline JS template literals with
+  backticks/escapes).
+- `tests/test_lock` links only `lockcore.o`/`auth.o` (no cairo), so draw helpers
+  cannot be unit-tested there; layout math is tested via `lock_layout_compute`.
+- Partial-frame paths: stats-only requires `l.side && show_monitor && !prompt_focused`;
+  ambient-only requires the seal rect; both fall back to a full still rebuild if the
+  buffer is busy or the still is missing, and a failed still allocation falls back to
+  `lock_draw_screen`.
+- `lock_surface_listener` needs its forward declaration before `output_attach_lock`
+  (it is defined after the configure handler).
+- Config lives at `$XDG_CONFIG_HOME/polaris/config` (not `$XDG_CONFIG_HOME/config`).
+- `--print-layout` output is logical surface pixels for the given `W H` and the
+  configured `ui_scale`.
