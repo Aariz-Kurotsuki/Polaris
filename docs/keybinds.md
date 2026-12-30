@@ -27,7 +27,9 @@ key overrides this.
 | `Super+Shift+R` | reload configuration, theme and pins |
 | `Super+Shift+E` | exit Polaris |
 
-`Ctrl+Alt+F1..F12` are left alone for VT switching.
+`Ctrl+Alt+F1..F12` are left alone for VT switching. Holding a printable/editing key repeats
+it into the focused application at `keyboard_repeat_rate` after `keyboard_repeat_delay`;
+synthetic repeats never re-trigger compositor shortcuts.
 
 ## Media keys and OSD
 
@@ -135,7 +137,7 @@ scheduled outside the `polaris-clock` process.
 | `desktop_icon_size` | `48` | desktop icon tile size in logical pixels, clamped to 24–128 (scaled with `ui_scale`; cells grow from 96×104 at 48) |
 | `desktop_auto_arrange` | `on` | keep icons in sorted auto-arranged cells (`off` honours dragged positions saved in `desktop-icons.tsv`) |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` -> `system`) |
-| `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`, or a user theme file name in `~/.config/polaris/themes/` |
+| `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a user theme file name in `~/.config/polaris/themes/` |
 | `wallpaper` | (empty) | background image path, or `default` for the built-in image (empty = Mira active wallpaper, then built-in) |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
 | `glass` | `on` | blurred-wallpaper glass; `off` = flat opaque tint |

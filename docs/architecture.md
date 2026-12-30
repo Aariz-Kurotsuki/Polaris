@@ -82,7 +82,7 @@ clients using reserved app_ids:
   is not running); keybinding rows capture the next key press; power rows need two
   activations. Theme lookup is config-driven: `ptheme_load_config` resolves the base
   (`theme` = `system|white|black`) then the palette (`palette` = `default`, built-in
-  `cobalt`/`bloom`/`ember`/`moss`, or a file in `~/.config/polaris/themes/`). The
+  `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a file in `~/.config/polaris/themes/`). The
   Personalization page draws its first two rows as custom widgets instead of table rows
   (row_base 2): **theme cards** (White/Black/System miniature-window previews that follow
   the active palette, System split light/dark) and **palette pellets** (up to 10 tiles in
@@ -91,7 +91,8 @@ clients using reserved app_ids:
   pellet calls `apply_value("theme"|"palette", ...)`, which sends `set-config`, reloads
   `ptheme_load_config` and recolours Settings immediately. Draw caches the card/pellet
   rects for hit testing; keyboard Up/Down/Left/Right still reaches the Theme and Palette
-  rows in the table.
+  rows in the table. The mouse wheel in Settings moves the selected row/scrolls the list
+  like Up/Down instead of editing the selected value.
 
   Display keys (`output_scale`, `xwayland`, `modifier`) use a staged model instead of
   immediate `set-config`: `apply_value` writes into a local copy of the config and the
@@ -652,7 +653,7 @@ immediately.
   files larger than 256 KiB are read only up to the limit and lines longer than 1 KiB are ignored.
   `tiling` sets the startup mode of workspaces; runtime per-workspace toggles are not written back.
 - `~/.config/polaris/themes/<name>` — custom palette colours, `key = #rrggbb[aa]` lines;
-  White/Black bases and the `default`/`cobalt`/`bloom`/`ember`/`moss` palettes live in
+  White/Black bases and the `default`/`cobalt`/`bloom`/`ember`/`moss`/`deepblack` palettes live in
   `src/common/theme.c`. Built-in palette names win in the config path; low-level
   `ptheme_load` prefers a same-named user file, then the built-in dark variant.
   `ptheme_write_file` writes atomically (used by tests and helpers).
@@ -722,6 +723,15 @@ rejects malformed or truncated JSON without touching live state.
   removed cleanly before display teardown.
 - `POLARIS_TEST_POWER_BLOCK=1` on the headless backend only: `services_run_power()` logs
   the action and returns without running `systemctl`, for safe power-menu UI tests.
+- Key repeat is owned by the compositor (`input.c`, `struct polaris_keyboard.repeat_timer`):
+  wlroots 0.20 only stores repeat info and no longer injects repeat key events, so a
+  `wl_event_loop_add_timer` timer synthesizes repeated presses for repeatable keys using
+  `kb->repeat_info` delay/rate and a single tracked keycode. Synthetic repeats bypass all
+  compositor shortcut/menu/overlay handling and go only to `wlr_seat_keyboard_notify_key`;
+  release or keyboard destruction stops/removes the timer.
+- X11 maximize/fullscreen requests mirror the state the client asked for
+  (`xsurface->maximized_horz/vert`, `xsurface->fullscreen`) instead of forcing `true`, so
+  clients can leave fullscreen/maximized again.
 - Keybindings match both the produced keysym and the unshifted keysym of the same keycode,
   so `Shift` combos (`Super+Shift+1..9`, `Super+Shift+R/E/S`) and `Alt+Shift+Tab` work.
   Workspace digits use the unshifted sym.

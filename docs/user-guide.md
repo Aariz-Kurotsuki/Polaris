@@ -332,9 +332,10 @@ Search only matches rows visible in the current mode.
   and Custom each apply a bundle of bar/tiling keys in one click; the active card has
   an accent outline and "Custom" lights up when the current values match no preset. The
   options below fine-tune the same keys.
-- **Editing rows** — click a row to select it. `Left`/`Right` (or the scroll wheel, or
-  clicking the left/right half of the value cell) adjust numbers and enums; toggles
-  and action rows activate with `Enter`/`Space` or a click on the value; text rows open
+- **Editing rows** — click a row to select it. `Left`/`Right` (or clicking the left/right
+  half of the value cell) adjust numbers and enums; the mouse wheel scrolls the list
+  (`Up`/`Down` selection, never changing a value); toggles and action rows activate with
+  `Enter`/`Space` or a click on the value; text rows open
   an inline editor (`Enter` saves, `Esc` cancels, `Backspace` deletes); keybinding rows
   capture the next key press (`Esc` cancels).
 - **Display changes (Apply / Keep / Revert)** — editing `output_scale`, `xwayland`
@@ -364,8 +365,8 @@ Search only matches rows visible in the current mode.
   result, `Enter` jumps to the row on its page, `Esc`/`Backspace` clear the search.
 - **Theme cards and palette pellets** — three cards pick **White**, **Black** or
   **System (default)** and preview the active palette (System shows a split light/dark
-  preview). Below them, palette tiles ("pellets") — Default, Cobalt, Bloom, Ember, Moss
-  and any theme files you add — each show three overlapping dots (background alt, dim
+  preview). Below them, palette tiles ("pellets") — Default, Cobalt, Bloom, Ember, Moss,
+  Deep Black and any theme files you add — each show three overlapping dots (background alt, dim
   foreground, accent). Click a card or pellet to apply it; changes recolour Settings at
   once and the rest of Polaris on reload/next open. See [Themes](#themes).
 - **Night light** — the page shows the live state from the compositor
@@ -711,7 +712,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `gaps` | `6` | tiling gap in logical pixels |
 | `tiling` | `on` | start with tiling enabled |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` maps to `system`) (see [Themes](#themes)) |
-| `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
+| `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
 | `wallpaper` | empty | background image path, or `default` for the built-in image; empty = Mira active wallpaper, then built-in |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
 | `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
@@ -782,6 +783,7 @@ Polaris separates **appearance** (how light or dark surfaces are) from **palette
 | `bloom` | plum/pink surfaces with a magenta accent |
 | `ember` | warm sand/brown surfaces with an amber accent |
 | `moss` | soft green surfaces with a green accent |
+| `deepblack` | pure black surfaces with a neutral white accent (OLED/deep-dark look) |
 
 Every built-in palette has a light and a dark colour set, so it works with either base:
 `theme = white` + `palette = cobalt` gives light Cobalt, `theme = black` +
@@ -825,7 +827,7 @@ Your own colour files live in `$XDG_CONFIG_HOME/polaris/themes/<name>` (default
 `palette = ocean` in the config, or click its pellet in Settings. Settings lists the
 built-in palettes first, then user files sorted by name (files starting with `.` are
 ignored, at most 10 pellets are shown). Use a name that is not a built-in palette name
-(`default`, `cobalt`, `bloom`, `ember`, `moss`): built-in names always select the
+(`default`, `cobalt`, `bloom`, `ember`, `moss`, `deepblack`): built-in names always select the
 built-in palette in the config, and `white`/`black`/`system` are reserved for bases.
 
 **File format**

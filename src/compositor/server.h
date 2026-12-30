@@ -475,6 +475,12 @@ struct polaris_keyboard {
 	struct wl_listener modifiers;
 	struct wl_listener key;
 	struct wl_listener destroy;
+	/* wlroots 0.20 no longer synthesizes key repeats; the compositor owns the
+	 * repeat timer so held keys work in every client and in its own UI. */
+	struct wl_event_source *repeat_timer;
+	uint32_t repeat_keycode;
+	uint32_t repeat_interval_ms;
+	bool repeat_injected;
 };
 
 struct polaris_pointer {

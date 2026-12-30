@@ -59,6 +59,11 @@ static const struct ptheme_palette palettes[] = {
 	    0x16803cff, 0xd33a3aff, 0xd3e3d0ff, 0xcfe8d3ff },
 	  { "moss", 0x0d1510ff, 0x15221aff, 0xeef6efff, 0x90a894ff,
 	    0x4ade80ff, 0xf87171ff, 0x23382bff, 0x1f4230ff } },
+	{ "deepblack", "Deep Black",
+	  { "deepblack", 0xf2f2f2ff, 0xe4e4e4ff, 0x0a0a0aff, 0x555555ff,
+	    0x111111ff, 0xd92626ff, 0xc8c8c8ff, 0xd6d6d6ff },
+	  { "deepblack", 0x000000ff, 0x0b0b0bff, 0xf5f5f5ff, 0x9b9b9bff,
+	    0xf5f5f5ff, 0xff4d4dff, 0x1e1e1eff, 0x242424ff } },
 };
 #define THEME_NPALETTE ((int)(sizeof(palettes) / sizeof(palettes[0])))
 

@@ -3329,17 +3329,32 @@ static void handle_x11_request_resize(struct wl_listener *listener, void *data) 
 static void handle_x11_request_maximize(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_maximize);
-	if (t->override_redirect)
+	if (t->override_redirect || !t->xsurface)
 		return;
-	wm_toplevel_set_maximized(t, true);
+	/* Mirror the state the client asked for: the event also fires when an
+	 * X11 window clears _NET_WM_STATE_MAXIMIZED_* (for example on unmaximize),
+	 * so forcing true here made such windows impossible to restore. */
+	bool horz = t->xsurface->maximized_horz;
+	bool vert = t->xsurface->maximized_vert;
+	bool want = horz || vert;
+	if (want != t->maximized)
+		wm_toplevel_set_maximized(t, want);
+	else
+		/* Echo the exact requested atoms: a client clearing one half must not
+		 * have it re-added while Polaris still reports the window maximized. */
+		wlr_xwayland_surface_set_maximized(t->xsurface, horz, vert);
 }
 
 static void handle_x11_request_fullscreen(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_toplevel *t = wl_container_of(listener, t, x11_request_fullscreen);
-	if (t->override_redirect)
+	if (t->override_redirect || !t->xsurface)
 		return;
-	wm_toplevel_set_fullscreen(t, true);
+	bool want = t->xsurface->fullscreen;
+	if (want != t->fullscreen)
+		wm_toplevel_set_fullscreen(t, want);
+	else
+		wlr_xwayland_surface_set_fullscreen(t->xsurface, t->fullscreen);
 }
 
 static void handle_x11_request_minimize(struct wl_listener *listener, void *data) {

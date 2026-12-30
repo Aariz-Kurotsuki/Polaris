@@ -3424,8 +3424,20 @@ static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t ax
 	}
 	if (st->search[0] || st->editing_key[0] || st->capturing_action[0])
 		return;
+	/* Wheel scrolls the settings list: move the selected row (the list view
+	 * follows the selection), never change the selected row's value. */
 	int dir = value < 0 ? 1 : -1;
-	adjust_row(st, st->selected, dir, false);
+	if (st->n_vis_rows > 0) {
+		int pos = visible_pos(st, st->selected);
+		if (pos < 0)
+			pos = dir > 0 ? 0 : st->n_vis_rows - 1;
+		else
+			pos = dir > 0 ? (pos + 1) % st->n_vis_rows
+				: (pos + st->n_vis_rows - 1) % st->n_vis_rows;
+		st->selected = st->vis_map[pos];
+		st->message[0] = 0;
+		st->confirm_action[0] = 0;
+	}
 	pui_app_request_redraw(app);
 }
 

@@ -2170,3 +2170,24 @@
     live session reports came from stale code; reinstall/restart needed before judging.
   - **UNVERIFIED:** real laptop freeze/smoothness and real-session clipboard after
     reinstall + fresh session.
+
+- **Round 6 follow-up (2026-12-30) — held-key repeat, Settings wheel, Deep Black palette, X11 state fix:**
+  - Compositor keyboard repeat (`input.c`/`server.h`): wlroots 0.20 no longer synthesizes
+    repeat key events, so holding Up/Down/Backspace in apps did nothing or stopped after one
+    press. Added per-keyboard repeat timer using the configured delay/rate; synthetic
+    repeats go straight to the seat and never re-trigger compositor keybindings or menus;
+    release/destroy stops/removes the timer. Verified in isolated headless virtual-keyboard
+    test (`/tmp/opencode/blurexp/keytest.sh`): initial press then repeated presses every
+    ~38 ms at 25 Hz, clean release.
+  - Settings mouse wheel now scrolls the list (moves selection like Up/Down) instead of
+    calling `adjust_row()` on the selected value, so scrolling never changes settings.
+  - Added built-in `deepblack` / "Deep Black" palette (pure black background, neutral
+    white accent; light variant for `theme = white`/System light), shown as a Settings
+    pellet; `tests/test_theme.c` covers both variants and config lookup.
+  - X11 `request_maximize`/`request_fullscreen` handlers now honor the requested surface
+    state instead of always passing `true`, fixing windows that could not leave
+    fullscreen/maximized via client requests.
+  - Docs updated (`user-guide.md`, `keybinds.md`, `architecture.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, isolated virtual-keyboard
+    repeat test. **UNVERIFIED:** real-laptop held-key repeat in Settings/browser/terminal
+    and real desktop fullscreen behavior after reinstall + fresh session.

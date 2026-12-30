@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-names.h>
@@ -795,6 +796,42 @@ static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xk
 	return false;
 }
 
+static int64_t keyboard_mono_ms(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0;
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void keyboard_repeat_stop(struct polaris_keyboard *pk) {
+	if (!pk)
+		return;
+	if (pk->repeat_timer)
+		wl_event_source_timer_update(pk->repeat_timer, 0);
+	pk->repeat_keycode = 0;
+}
+
+static int keyboard_repeat_cb(void *data) {
+	struct polaris_keyboard *pk = data;
+	if (!pk || !pk->server || !pk->server->running || !pk->wlr_keyboard ||
+			!pk->repeat_keycode)
+		return 0;
+	struct wlr_keyboard_key_event ev = {
+		.time_msec = (uint32_t)keyboard_mono_ms(),
+		.keycode = pk->repeat_keycode - 8,
+		.update_state = false,
+		.state = WL_KEYBOARD_KEY_STATE_PRESSED,
+	};
+	if (pk->repeat_timer && pk->repeat_interval_ms > 0)
+		wl_event_source_timer_update(pk->repeat_timer,
+			(int)pk->repeat_interval_ms);
+	pk->repeat_injected = true;
+	if (pk->key.notify)
+		pk->key.notify(&pk->key, &ev);
+	pk->repeat_injected = false;
+	return 0;
+}
+
 static void keyboard_key(struct wl_listener *listener, void *data) {
 	struct polaris_keyboard *pk = wl_container_of(listener, pk, key);
 	struct polaris_server *s = pk->server;
@@ -804,6 +841,35 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 		return;
 	server_activity(s);
 	wlr_seat_set_keyboard(s->seat, kb);
+	/* Repeat bookkeeping. The synthetic press re-enters here with
+	 * repeat_injected set, so it must not reset the timer to the delay. */
+	if (ev->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		if (pk->repeat_keycode == ev->keycode + 8)
+			keyboard_repeat_stop(pk);
+	} else if (!pk->repeat_injected) {
+		xkb_keycode_t rkc = ev->keycode + 8;
+		int rate = kb->repeat_info.rate;
+		int delay = kb->repeat_info.delay;
+		bool repeats = kb->keymap &&
+			xkb_keymap_key_repeats(kb->keymap, rkc);
+		if (repeats && rate > 0) {
+			int interval = 1000 / rate;
+			if (interval < 1)
+				interval = 1;
+			pk->repeat_keycode = (uint32_t)rkc;
+			pk->repeat_interval_ms = (uint32_t)interval;
+			if (!pk->repeat_timer && s->loop)
+				pk->repeat_timer = wl_event_loop_add_timer(s->loop,
+					keyboard_repeat_cb, pk);
+			if (pk->repeat_timer) {
+				if (delay < 100)
+					delay = 100;
+				wl_event_source_timer_update(pk->repeat_timer, delay);
+			}
+		} else {
+			keyboard_repeat_stop(pk);
+		}
+	}
 	xkb_keycode_t kc = ev->keycode + 8;
 	const xkb_keysym_t *syms = NULL;
 	int nsyms = xkb_state_key_get_syms(kb->xkb_state, kc, &syms);
@@ -818,6 +884,13 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			base_sym = bsyms[0];
 	}
 	bool pressed = ev->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+
+	/* Auto-repeat belongs to the focused client only: never re-trigger
+	 * compositor shortcuts, menus or overlays from a synthetic repeat. */
+	if (pk->repeat_injected) {
+		wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
+		return;
+	}
 
 	if (!pressed) {
 		if (consumed_remove(s, ev->keycode))
@@ -922,6 +995,10 @@ static void keyboard_destroy(struct wl_listener *listener, void *data) {
 	struct polaris_keyboard *pk = wl_container_of(listener, pk, destroy);
 	struct polaris_server *s = pk->server;
 	bool was_active = s->seat && wlr_seat_get_keyboard(s->seat) == pk->wlr_keyboard;
+	if (pk->repeat_timer) {
+		wl_event_source_remove(pk->repeat_timer);
+		pk->repeat_timer = NULL;
+	}
 	wl_list_remove(&pk->modifiers.link);
 	wl_list_remove(&pk->key.link);
 	wl_list_remove(&pk->destroy.link);

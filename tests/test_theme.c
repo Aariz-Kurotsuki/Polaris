@@ -10,14 +10,14 @@
 
 int main(void) {
 	/* Built-in palettes ("pellets") in display order. */
-	CHECK(ptheme_palette_count() == 5);
+	CHECK(ptheme_palette_count() == 6);
 	CHECK(ptheme_palette_name(-1) == NULL);
 	CHECK(ptheme_palette_name(999) == NULL);
 	CHECK(ptheme_palette_label(-1) == NULL);
 	CHECK(ptheme_palette_label(999) == NULL);
-	static const char *const pnames[] = { "default", "cobalt", "bloom", "ember", "moss" };
-	static const char *const plabels[] = { "Default", "Cobalt", "Bloom", "Ember", "Moss" };
-	for (int i = 0; i < 5; i++) {
+	static const char *const pnames[] = { "default", "cobalt", "bloom", "ember", "moss", "deepblack" };
+	static const char *const plabels[] = { "Default", "Cobalt", "Bloom", "Ember", "Moss", "Deep Black" };
+	for (int i = 0; i < 6; i++) {
 		CHECK_STR(ptheme_palette_name(i), pnames[i]);
 		CHECK_STR(ptheme_palette_label(i), plabels[i]);
 	}
@@ -114,6 +114,12 @@ int main(void) {
 	CHECK(b.bg == 0xf6faf5ff && b.accent == 0x16803cff);
 	CHECK(ptheme_palette_apply(&b, "moss", true));
 	CHECK(b.bg == 0x0d1510ff && b.accent == 0x4ade80ff);
+	CHECK(ptheme_palette_apply(&b, "deepblack", true));
+	CHECK(b.bg == 0x000000ff && b.bg_alt == 0x0b0b0bff && b.fg == 0xf5f5f5ff &&
+	      b.fg_dim == 0x9b9b9bff && b.accent == 0xf5f5f5ff && b.urgent == 0xff4d4dff &&
+	      b.border == 0x1e1e1eff && b.selection == 0x242424ff);
+	CHECK(ptheme_palette_apply(&b, "deepblack", false));
+	CHECK(b.bg == 0xf2f2f2ff && b.fg == 0x0a0a0aff && b.accent == 0x111111ff);
 	CHECK(ptheme_palette_apply(&b, "Cobalt", true) && b.bg == 0x0a1424ff);
 	CHECK(ptheme_palette_apply(&b, "unknown", true) == false);
 	CHECK(ptheme_palette_apply(NULL, "cobalt", true) == false);
