@@ -409,7 +409,7 @@ clipped above the footer, so no row or card can draw over the footer strip.
 | Notifications | `notifications_dnd`, `notifications_timeout`, `notifications_position`, `notifications_style`, `notifications_urgency`, Clear notifications; Advanced `notifications_opacity`, `notifications_width`, `notifications_radius`, `notifications_shadow` |
 | Quick Settings & OSD | `quicksettings_clipboard`, clipboard history view/clear, screenshot, screenshot area; Advanced `osd`, `osd_opacity`, `osd_radius` |
 | Apps | `default_browser`, `default_file_manager`, `default_editor`, `terminal`, `autostart`, `launcher_calculator`, `pinned` |
-| Power & Session | `idle_timeout`, `lid_action`, `lock_enabled`, `session_restore`, Log out, Suspend, Reboot, Power off |
+| Power & Session | `idle_timeout`, `lid_action`, `lock_enabled`, `lock_quote`, `lock_show_monitor`, `lock_show_session`, `lock_show_power`, `session_restore`, Log out, Suspend, Reboot, Power off |
 | System | Advanced only: `xwayland`, `frame_log`, About |
 
 - **Editing rows** — click a row to select it. `Left`/`Right` (or clicking the left/right
@@ -487,9 +487,12 @@ clipped above the footer, so no row or card can draw over the footer strip.
   compositor (`Clear notifications`, `Show clipboard history`, `Clear clipboard history`,
   `Take screenshot`, `Screenshot area`); the footer reports the result.
 - **Lock screen** — Power & Session has a `Lock screen` switch (`lock_enabled`, off by
-  default) and Shortcuts has a `Lock screen` row (default `Shift+L`, i.e.
-  `Super+Shift+L`). Changing `lock_enabled` in the running session only logs that it
-  takes effect after Polaris is restarted; see [Idle, lid and power](#idle-lid-and-power).
+  default), a `Lock quote` text row and switches for the lock screen's system monitor
+  card, session card and power menu (`lock_quote`, `lock_show_monitor`,
+  `lock_show_session`, `lock_show_power`); Shortcuts has a `Lock screen` row (default
+  `Shift+L`, i.e. `Super+Shift+L`). Changing `lock_enabled` in the running session only
+  logs that it takes effect after Polaris is restarted; see
+  [Idle, lid and power](#idle-lid-and-power).
 - **System power rows** — Log out, Suspend, Reboot and Power off arm on the first
   `Enter`/click and run only on a second one; any other key or click disarms them. The
   footer shows "Press Enter again to confirm: ...".
@@ -717,18 +720,34 @@ line under 256 characters; invalid values are rejected and leave the old value i
   starts with `lock_enabled = on`; changing it in a running session (or with
   `polaris-ctl set-config lock_enabled on`) logs that it takes effect after Polaris is
   restarted. Once enabled, `Super+Shift+L` (action `lock`), `polaris-ctl lock` or
-  `lid_action = lock` starts `gtklock -d` and falls back to `swaylock` without `-d`
-  when `gtklock` is not on `PATH` (Polaris installs neither). While locked, an opaque
-  backdrop and the locker's per-output surfaces cover every layer; compositor
-  shortcuts, menus and OSD are bypassed, pointer and keyboard input go to the locker,
-  and `polaris-ctl` accepts only read-only queries plus bare `keyboard-layout`/
-  `night-light` (mutations, `lock` and screenshots return `err session is locked`). A
-  second locker is rejected with `finished`. If the locker exits or is killed, the
-  session stays locked on a dark red backdrop until another locker takes over and
-  unlocks. `polaris-ctl status` prints `lock locked|unlocked|disabled`; state JSON adds
-  `lock_enabled` and `locked`. If the requested locker is missing, `polaris-ctl lock`
-  returns `cannot start locker`; with locking disabled it returns `screen lock is
-  disabled`. Unlocking restores layer visibility, night light, focus and cursor.
+  `lid_action = lock` starts the native `polaris-lock` client (searched on `PATH`,
+  next to the other Polaris binaries). Only when `polaris-lock` is absent does Polaris
+  fall back to `gtklock -d` and then `swaylock` without `-d`.
+- **What the lock screen shows** — the active wallpaper/theme with Polaris Shell glass
+  cards, a clock, date and quote (or `lock_quote`), and a central seal. Click the seal
+  or start typing to reveal the password prompt; `Enter` authenticates, `Esc` clears
+  or hides the prompt, `Ctrl+U` clears the field, `BackSpace` edits. The password is
+  verified through PAM (default service `login`) and is never stored on disk or logged;
+  a wrong password shows a generic message and keeps the session locked. The left
+  `SYSTEM` card (CPU, memory, disk, network), right `SESSION` card (user, uptime,
+  power source, Polaris Shell) and their data sources are data-gated: unavailable
+  sources hide their rows. `lock_show_monitor`, `lock_show_session` and
+  `lock_show_power` hide the cards/power button. When shown, the power button opens a
+  menu with Suspend, Restart, Power off and Log out; each asks for confirmation first
+  (`Enter`/`Esc` cancel, only clicking the confirm button acts). Confirmed actions are
+  the only mutating IPC accepted while locked.
+- **Lock security boundary** — while locked, an opaque backdrop and the locker's
+  per-output surfaces cover every layer; compositor shortcuts, menus and OSD are
+  bypassed, pointer and keyboard input go to the locker, and `polaris-ctl` accepts only
+  read-only queries plus bare `keyboard-layout`/`night-light` and the exact confirmed
+  `power <suspend|reboot|poweroff|logout> --yes` form (other mutations, `lock` and
+  screenshots return `err session is locked`). A second locker is rejected with
+  `finished`. If the locker exits or is killed, the session stays locked on a dark red
+  backdrop until another locker takes over and unlocks. `polaris-ctl status` prints
+  `lock locked|unlocked|disabled`; state JSON adds `lock_enabled` and `locked`. If the
+  requested locker is missing, `polaris-ctl lock` returns `cannot start locker`; with
+  locking disabled it returns `screen lock is disabled`. Unlocking restores layer
+  visibility, night light, focus and cursor.
 - `idle_timeout = seconds` (0, the default, = off): after that many seconds with no input,
   Polaris sets `"idle": true` in `state.json`; input or disabling resets it to false. It
   does **not** blank, dim or lock the screen.
@@ -930,7 +949,11 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `night_light` | `off` | `off`, `on` or `auto` (scheduled warm tint) |
 | `night_light_temp` | `3500` | Kelvin 1500–6500 (lower is warmer; 6500 neutral) |
 | `night_light_from` / `night_light_to` | `19:00` / `07:00` | `HH:MM` `auto` window; may wrap midnight |
-| `lock_enabled` | `off` | enable the `ext-session-lock-v1` lock screen (`Super+Shift+L` / `polaris-ctl lock` start `gtklock -d` or `swaylock`); only applied at Polaris startup |
+| `lock_enabled` | `off` | enable the `ext-session-lock-v1` lock screen (`Super+Shift+L` / `polaris-ctl lock` start the native `polaris-lock`, falling back to `gtklock -d`/`swaylock` only when it is absent); only applied at Polaris startup |
+| `lock_quote` | (built-in) | quote shown above the lock seal; empty uses the built-in line |
+| `lock_show_monitor` | `on` | show the system monitor card on the lock screen (rows hide when a source is missing) |
+| `lock_show_session` | `on` | show the session card (user, uptime, power source) on the lock screen |
+| `lock_show_power` | `on` | show the lock screen power button and confirmed Suspend/Restart/Power off/Log out menu |
 | `idle_timeout` | `0` | seconds, 0 = off |
 | `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (needs `lock_enabled = on`; otherwise logged as disabled) |
 | `keybinds` | defaults | override actions: `action=key;...` |
@@ -1250,9 +1273,11 @@ absent.
 ## Known limitations (see `MORNING.md`)
 
 - Lock screen (`ext-session-lock-v1`) is opt-in (`lock_enabled = on`, applied at
-  startup); until a locker such as `gtklock` or `swaylock` is installed and running, a
-  lock request returns `cannot start locker`. Screen blanking is not implemented (only
-  the idle state flag is). Real lid events are hardware-dependent.
+  startup) and needs `polaris-lock` (built by `make` and installed with the other
+  Polaris binaries) or a fallback locker (`gtklock`/`swaylock`) on `PATH`;
+  otherwise a lock request returns `cannot start locker`. Fingerprint unlock is not
+  supported (password via PAM only). Screen blanking is not implemented (only the idle
+  state flag is). Real lid events are hardware-dependent.
 - While locked, only read-only IPC and bare `keyboard-layout`/`night-light` queries are
   accepted; `lid_action = lock` starts the same locker on lid close.
 - No multi-monitor configuration UI, cell-placement beyond one output layout, or tray

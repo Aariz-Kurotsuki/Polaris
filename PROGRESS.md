@@ -2726,3 +2726,57 @@
     Polaris — including GPU backdrop alignment in hybrid mode (live while still, cached
     during drags/resizes) on the fixed launcher, panels and overlays at the user's 0.75 UI
     scale, and the user's real config; earlier live-session open items remain.
+
+- **Native Polaris lock screen (2026-12-31):**
+  - Goal: replace the external `gtklock`/`swaylock` wrapper with one lightweight native
+    `polaris-lock` client tied to the active theme/palette/wallpaper and Polaris Shell
+    styling, authenticating through PAM without storing the password anywhere.
+  - Added `src/lock/`: `main.c` (Wayland loop, `ext-session-lock-v1` client, wl_seat v5
+    pointer/keyboard, xkb keymap, stats/clock/reveal timers, IPC power), `auth.c/.h`
+    (libpam verification in a worker thread with a pipe to the loop, `login` service by
+    default; test-only `--pam-service`/`--pam-conf-dir`, generic result messages, prompt
+    text never shown/logged, password buffers wiped), `lockcore.c/.h` (layout, hit tests,
+    clock/date/quote/uptime formatting), `stats.c/.h` (`/proc`/`/sys` samples, data-gated
+    rows), `draw.c/.h` (cairo/pango renderer: theme/wallpaper background, shared
+    `pshell_style_resolve/fill` cards with a w/8 x h/8 synthetic backdrop, seal and
+    constellation reveal, clock/date/quote, SYSTEM and SESSION cards, prompt, power menu
+    and confirmation dialog). One client renders every output; nothing renders while idle.
+  - Layout: seal anchored at `V*0.49`; clock/date/quote stacked above it with fixed
+    spacing (`-330/-218/-178` design units, quote clamped above the constellation) so the
+    block no longer collides with the seal at `ui_scale = 1.25`. Menu/confirm panels use
+    minimum flat/glass alpha so card text cannot bleed through on non-glass configs.
+  - Compositor: `lock.c` `session_lock_request()` prefers `polaris-lock` on `PATH`,
+    then `gtklock -d`, then `swaylock`. `ipc.c` allows the exact confirmed
+    `power <suspend|reboot|poweroff|logout> --yes` form while locked and denies all other
+    mutations. `input.c`: seat capabilities are no longer recomputed/shrunk when a
+    pointer attaches (that invalidated existing `wl_keyboard` resources and broke key
+    delivery); only the first key of a virtual keyboard makes it the seat keyboard so
+    the keymap is broadcast before keys. Lock surfaces are created only in
+    `lock_handle_locked()`.
+  - Config keys: `lock_quote`, `lock_show_monitor`, `lock_show_session`,
+    `lock_show_power` (defaults keep the built-in quote and show all widgets). Settings
+    Power & Session rows added for all four; README, `docs/user-guide.md` and
+    `docs/architecture.md` updated.
+  - Tests: `tests/test_lock.c` (config, layout incl. 1280x1600, hit tests, formats,
+    PAM permit/deny/missing using temp conf dirs, wipe) in `make test`;
+    `tests/pam_locktest.c` is a test-only PAM module compiled to a temp `.so` by
+    `scripts/test-lock.sh` (accepts only the throwaway test string). `scripts/test-lock.sh`
+    rewritten: disabled gating, native end-to-end (spawn, locked status, surface
+    configured, idle CPU/RSS sample, second-locker rejection, read-only IPC, denied
+    mutations and unconfirmed power, seal click reveal, wrong then correct password via
+    virtual keyboard, power menu Suspend confirm + Enter cancel, typing on seal unlocks,
+    secrets absent from logs), compositor lock-server phase with the test locker (native
+    absent: fallback selection, pointer routing, client-death dark red backdrop
+    `380808`, replacement, unlock restore), and fallback/no-locker phases.
+  - Verified headlessly in isolated temp `HOME`/`XDG_RUNTIME_DIR` sessions:
+    `make -j1` clean; `make -j1 test` ALL TESTS PASSED; `scripts/test-lock.sh` all 83
+    checks passed (idle sample e.g. 1–2 CPU ticks over 3 s, ~38 MB RSS);
+    `scripts/test-launcher-position.sh` and `scripts/test-quicksettings-clipboard.sh`
+    passed; lock screenshots reviewed (1280x720 locked, revealed, wrong-password error,
+    power menu and confirmation dialog; power menu no longer bleeds the session card).
+  - Live Polaris session (`/usr/local/bin/polaris`, PID 1283028) was not restarted or
+    disturbed; no packages installed.
+  - **UNVERIFIED:** real-session lock appearance and behaviour after reinstalling/restarting
+    Polaris with the user's wallpapers, theme/palette, `ui_scale` and real PAM `login`
+    password (including multi-output, real keyboard/pointer input and PAM conversation);
+    live idle CPU/RSS with the user's wallpaper; earlier live-session open items remain.

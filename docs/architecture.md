@@ -36,6 +36,13 @@ xdg-decoration, data-device and primary selection. `ext-session-lock-v1` (from
 wayland-protocols staging) is advertised **only** when Polaris starts with
 `lock_enabled = on`; the manager global is never created mid-session (a reload or
 `set-config lock_enabled on` only logs that it takes effect after Polaris is restarted).
+The compositor keeps the `ext-session-lock-v1` server, the locked-state IPC/keybind
+boundary and the abandoned-lock dark red backdrop; `polaris-lock` is one native
+`wl_shm`/`cairo`/`pango` client for all outputs that draws the lock UI (theme,
+wallpaper, Polaris Shell style, widgets) and authenticates through PAM in a worker
+thread. IPC power actions while locked are limited to the exact confirmed
+`power <action> --yes` form. `gtklock -d`/`swaylock` remain fallbacks only when
+`polaris-lock` is not on `PATH`.
 `xdg-decoration` answers an explicit
 CLIENT_SIDE request with CLIENT_SIDE and sets `toplevel->csd`, which hides Polaris's
 title bar buffer (title offset 0) so CSD browsers/header-bar apps show a single header;

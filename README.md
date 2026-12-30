@@ -40,10 +40,14 @@ picker (`Super+P`), bar workspace switcher dots, hot corners, touchpad gestures,
 restore and a launcher calculator — load only when used, are individually switchable in
 their Settings pages (Layout, Taskbar, Windows, Mouse & Keyboard, Shortcuts, Apps, Power & Session), and cost zero idle RAM/CPU while closed (measurements in
 `docs/benchmarks.md`).
-Session locking (`ext-session-lock-v1`, opt-in with `lock_enabled = on`) covers every
-layer with the locker's surfaces, blocks shortcuts and mutating IPC while locked, and
-stays locked even if the locker dies (`Super+Shift+L` or `polaris-ctl lock` starts
-`gtklock -d`, falling back to `swaylock`; `lock_enabled` defaults to `off`).
+Session locking (`ext-session-lock-v1`, opt-in with `lock_enabled = on`) is handled by
+one lightweight native client, `polaris-lock`: it covers every layer with the active
+wallpaper/theme, Polaris Shell glass cards, a clock/date/quote and seal, optional system
+monitor/session/power widgets, and verifies the password through PAM (`login` service)
+without storing it anywhere. It blocks shortcuts and mutating IPC while locked, allows only
+the confirmed power actions, and stays locked even if the client dies (`Super+Shift+L` or
+`polaris-ctl lock`; `gtklock -d`/`swaylock` are used only when `polaris-lock` is not
+installed; `lock_enabled` defaults to `off`).
 Process/D-Bus isolation and the user guide (`docs/user-guide.md`) are included; Phase
 H is tracked in `NEXT_PLAN.md` / `PLAN.md`. See `PROGRESS.md` for
 the verified feature list, `docs/benchmarks.md` for measurements and `MORNING.md` for open
