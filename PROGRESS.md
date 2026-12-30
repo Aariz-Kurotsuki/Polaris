@@ -2209,3 +2209,19 @@
   - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED.
   - **UNVERIFIED:** real-laptop cursor movement while opening an app on the failing HDD,
     and real-session clean shutdown after reinstall + fresh session.
+
+
+- **Round 6 follow-up (2026-12-30) — ATEX file picker for Polaris sessions:**
+  - Added `contrib/polaris-portals.conf`: `default=gtk` with
+    `org.freedesktop.impl.portal.FileChooser=atex;gtk`. `make install` installs it to
+    `$(PREFIX)/share/xdg-desktop-portal/polaris-portals.conf`; `make uninstall` removes
+    it. Polaris sessions now prefer ATEX's chooser for portal file dialogs and fall back
+    to gtk automatically when ATEX is not installed.
+  - Verified in an isolated Xvfb + private `dbus-run-session` test with the temp portal
+    data dir: xdg-desktop-portal selected and activated `atex-ui --portal` for
+    `OpenFile`, and the ATEX chooser's rubber-band drag selection returned all selected
+    file URIs through the portal Response signal. Existing ATEX chooser already provides
+    drag selection; re-login/restart xdg-desktop-portal is needed to pick up the new
+    config in a live session.
+  - **UNVERIFIED:** real Polaris session after reinstall + restart (portal process must
+    re-read `polaris-portals.conf`) and drag-selecting in the actual app file dialog.

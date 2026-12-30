@@ -222,6 +222,7 @@ BINDIR ?= $(PREFIX)/bin
 SESSIONDIR ?= $(PREFIX)/share/wayland-sessions
 APPDIR ?= $(PREFIX)/share/applications
 ICONDIR ?= $(PREFIX)/share/polaris/icons/fluent
+PORTALCONFDIR ?= $(PREFIX)/share/xdg-desktop-portal
 DESTDIR ?=
 
 install: all
@@ -231,18 +232,21 @@ install: all
 	@sed -e 's|^Exec=.*|Exec=$(BINDIR)/polaris-session|' 		-e 's|^TryExec=.*|TryExec=$(BINDIR)/polaris-session|' 		contrib/polaris.desktop > "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	@chmod 644 "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	install -Dm644 contrib/polaris-settings.desktop "$(DESTDIR)$(APPDIR)/polaris-settings.desktop"
+	install -Dm644 contrib/polaris-portals.conf "$(DESTDIR)$(PORTALCONFDIR)/polaris-portals.conf"
 	@for f in assets/icons/fluent/*.svg assets/icons/fluent/LICENSE assets/icons/README.md; do \
 		install -Dm644 "$$f" "$(DESTDIR)$(ICONDIR)/$${f##*/}" || exit 1; \
 	done
 	@echo "installed $(BINS) and polaris-session in $(DESTDIR)$(BINDIR)"
 	@echo "installed session entry $(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	@echo "installed app entry $(DESTDIR)$(APPDIR)/polaris-settings.desktop"
+	@echo "installed portal config $(DESTDIR)$(PORTALCONFDIR)/polaris-portals.conf"
 	@echo "installed bundled icons in $(DESTDIR)$(ICONDIR)"
 
 uninstall:
 	@for b in $(BINS) polaris-session; do rm -f "$(DESTDIR)$(BINDIR)/$$b"; done
 	rm -f "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	rm -f "$(DESTDIR)$(APPDIR)/polaris-settings.desktop"
+	rm -f "$(DESTDIR)$(PORTALCONFDIR)/polaris-portals.conf"
 	rm -f "$(DESTDIR)$(ICONDIR)"/*.svg "$(DESTDIR)$(ICONDIR)/LICENSE" "$(DESTDIR)$(ICONDIR)/README.md"
 	-rmdir "$(DESTDIR)$(ICONDIR)" 2>/dev/null || true
 

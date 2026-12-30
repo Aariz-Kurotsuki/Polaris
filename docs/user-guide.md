@@ -40,10 +40,14 @@ uses safe defaults.
 
 **Login session helper:** `contrib/polaris-session` is a small POSIX `sh` wrapper and
 `contrib/polaris.desktop` is the matching session entry. `make install` installs the
-binaries and `polaris-session` into `$(PREFIX)/bin` (default `/usr/local/bin`) and
+binaries and `polaris-session` into `$(PREFIX)/bin` (default `/usr/local/bin`),
 generates `polaris.desktop` in `$(PREFIX)/share/wayland-sessions` with absolute
-`Exec`/`TryExec` paths; `PREFIX`, `BINDIR`, `SESSIONDIR` and `DESTDIR` are
-overridable and `make uninstall` removes the installed files. If your display manager
+`Exec`/`TryExec` paths, and installs `contrib/polaris-portals.conf` as
+`$(PREFIX)/share/xdg-desktop-portal/polaris-portals.conf` (default gtk backend for
+portals, with `org.freedesktop.impl.portal.FileChooser=atex;gtk` so ATEX provides the
+file picker when its portal backend is installed and gtk is the automatic fallback);
+`PREFIX`, `BINDIR`, `SESSIONDIR`, `PORTALCONFDIR` and `DESTDIR` are overridable and
+`make uninstall` removes the installed files. If your display manager
 only scans `/usr/share/wayland-sessions`, install the entry there, e.g.
 `sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions`; for a
 user-local copy use `make install PREFIX=$HOME/.local`.

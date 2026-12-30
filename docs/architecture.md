@@ -868,7 +868,8 @@ Polaris should never surprise another desktop or leave anything running after it
   uses its own `/tmp/polaris-nested-<uid>` runtime directory.
 - **No installed services/daemons/timers**: the repository contains no systemd units,
   timers, D-Bus `.service` activation files or autostart installation. `contrib/` only
-  holds the login-session helpers (`polaris.desktop`, `polaris-session`): only the
+  holds the login-session helpers and portal backend preference
+  (`polaris.desktop`, `polaris-session`, `polaris-portals.conf`): only the
   explicit `make install` copies them (with generated absolute `Exec`/`TryExec`; the
   wrapper prepends its own directory to `PATH`), `make`/`make test` never install
   anything; the wrapper just exports the standard session environment and execs
