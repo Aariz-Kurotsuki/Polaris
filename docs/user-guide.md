@@ -340,7 +340,10 @@ context menu:
   cards — **Wi-Fi** (on/off, shows the connected SSID when on), **Bluetooth** (on/off) and
   **Power mode** (cycles the available power profiles) — Show Desktop, Calendar, Settings
   buttons, and Log out / Suspend / Reboot / Power off buttons. Power buttons arm for 5
-  seconds and require a second click to confirm.
+  seconds and require a second click to confirm. With `quicksettings_clipboard = on`
+  (off by default) a fourth **Clipboard** quick action appears and the quick-action row
+  becomes a 2×2 grid; clicking it closes the panel and opens (or focuses) the existing
+  `polaris-clip` history window.
 - **Notifications** (`--mode notifications`): cards grouped by app with a count header,
   per-notification dismiss (×) and **Clear all** (both remove the stored history entry),
   and a **Do not disturb** toggle; the list refreshes every 1.5 s while the panel is open.
@@ -852,6 +855,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `window_rules` | empty | one line of per-window rules (`;` separated, comma clauses); see Window rules above |
 | `animations` | `on` | short menu fade, notification slide, OSD fade and screenshot flash/shrink; `off` = instant (screenshot notification still appears) |
 | `font` | `Sans 10` | UI font family and size |
+| `quicksettings_clipboard` | `off` | show an opt-in Clipboard button in Quick Settings that opens clipboard history |
 | `notifications_dnd` | `off` | do not disturb |
 | `notifications_timeout` | `5` | popup seconds when the sender gives no timeout (0–60; 0 = stay until dismissed) |
 | `notifications_position` | `top-right` | `top-right`, `top-left`, `bottom-right` or `bottom-left` |
@@ -1028,6 +1032,7 @@ polaris-ctl volume up|down|mute|set <0-100>
 polaris-ctl brightness up|down|set <0-100>
 polaris-ctl notify "Title" ["Body"] | notifications [--json] | notifications-clear
 polaris-ctl clipboard [--json] | clipboard-view | clipboard-set <index> | clipboard-clear
+polaris-ctl clipboard-show                # open or focus the clipboard history window
 polaris-ctl keyboard-layout [next | set <index|name>]
 polaris-ctl extras [status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close]
 polaris-ctl night-light [on|off|auto | temp <1500-6500>]

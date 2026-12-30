@@ -229,6 +229,7 @@ static const struct srow rows_services[] = {
 	{ "OSD opacity", "osd_opacity", K_INT, 30, 100, 5, NULL, 0 },
 	{ "OSD corner radius", "osd_radius", K_INT, 0, 32, 2, NULL, 0 },
 	{ "Clear notifications", "notifications-clear", K_IPC, 0, 0, 0, NULL, 0 },
+	{ "Clipboard button in Quick Settings", "quicksettings_clipboard", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Show clipboard history", "clipboard-view", K_IPC, 0, 0, 0, NULL, 0 },
 	{ "Clear clipboard history", "clipboard-clear", K_IPC, 0, 0, 0, NULL, 0 },
 	{ "Take screenshot", "screenshot", K_IPC, 0, 0, 0, NULL, 0 },

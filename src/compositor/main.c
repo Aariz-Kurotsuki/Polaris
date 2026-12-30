@@ -179,6 +179,8 @@ static int sigchld_handler(int signal, void *data) {
 				s->panel_open = false;
 				server_notify_changed(s);
 			}
+		} else if (pid == s->clip_pid) {
+			s->clip_pid = 0;
 		} else if (pid == s->settings_pid) {
 			s->settings_pid = 0;
 		} else if (pid == s->wallpaper_picker_pid) {

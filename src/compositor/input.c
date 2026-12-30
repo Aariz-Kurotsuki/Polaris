@@ -6,6 +6,7 @@
 #include <wlr/backend/libinput.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -622,6 +623,39 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 }
 
 
+/* Opens (or focuses) the clipboard history window. Shared by the keybind and
+ * the `clipboard-show` IPC command used by the opt-in Quick Settings button. */
+bool server_clipboard_open(struct polaris_server *s) {
+	if (!s)
+		return false;
+	/* Reuse an open clipboard window on this workspace instead of stacking copies. */
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (t->mapped && t->workspace == s->current_workspace &&
+			strcmp(wm_toplevel_app_id(t), "polaris-clip") == 0) {
+			wm_focus(s, t);
+			return true;
+		}
+	}
+	/* A previous launch may still be starting up; do not stack copies. */
+	if (s->clip_pid > 0) {
+		if (kill(s->clip_pid, 0) == 0)
+			return true;
+		s->clip_pid = 0;
+	}
+	if (!s->clip_path || access(s->clip_path, X_OK) != 0) {
+		LOG_WARN("clipboard binary not available at %s",
+			s->clip_path ? s->clip_path : "?");
+		return false;
+	}
+	char *argv[] = { s->clip_path, NULL };
+	if (!server_spawn_argv(s, argv, &s->clip_pid)) {
+		LOG_WARN("clipboard: failed to start polaris-clip");
+		return false;
+	}
+	return true;
+}
+
 /* ---------------------------------------------------------- configurable keybinds */
 
 enum bind_action {
@@ -804,26 +838,9 @@ static bool run_binding(struct polaris_server *s, int act) {
 			LOG_WARN("screenshot-area: %s", err[0] ? err : "failed");
 		return true;
 	}
-	case BA_CLIPBOARD: {
-		/* Reuse an open clipboard window on this workspace instead of stacking copies. */
-		struct polaris_toplevel *t;
-		wl_list_for_each(t, &s->toplevels, link) {
-			if (t->mapped && t->workspace == s->current_workspace &&
-				strcmp(wm_toplevel_app_id(t), "polaris-clip") == 0) {
-				wm_focus(s, t);
-				return true;
-			}
-		}
-		if (!s->clip_path || access(s->clip_path, X_OK) != 0) {
-			LOG_WARN("clipboard binary not available at %s",
-				s->clip_path ? s->clip_path : "?");
-			return true;
-		}
-		char *argv[] = { s->clip_path, NULL };
-		if (!server_spawn_argv(s, argv, NULL))
-			LOG_WARN("clipboard: failed to start polaris-clip");
+	case BA_CLIPBOARD:
+		server_clipboard_open(s);
 		return true;
-	}
 	case BA_KEYBOARD_LAYOUT:
 		server_keyboard_layout_next(s);
 		return true;

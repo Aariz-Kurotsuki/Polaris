@@ -731,6 +731,7 @@ struct polaris_server {
 	pid_t wallpaper_picker_pid;
 	char *panel_path;
 	char *clip_path;
+	pid_t clip_pid;
 	pid_t panel_pid;
 	bool panel_open;
 	struct polaris_toplevel *panel_toplevel;
@@ -1016,6 +1017,7 @@ bool server_keyboard_layout_set(struct polaris_server *s, int index);
 bool server_keyboard_layout_next(struct polaris_server *s);
 void server_apply_pointer_config(struct polaris_server *s);
 void server_cursor_reload(struct polaris_server *s);
+bool server_clipboard_open(struct polaris_server *s);
 
 /* xdg.c */
 void server_xdg_init(struct polaris_server *s);

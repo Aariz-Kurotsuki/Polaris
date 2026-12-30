@@ -2553,3 +2553,30 @@
     `make -j1 asan` ALL TESTS PASSED, `scripts/test-workspace.sh` PASSED.
   - **UNVERIFIED:** real-session `Alt+1..9` tab switching in a browser after the next
     Polaris restart (no safe synthetic keyboard input is injected into the live session).
+
+- **Opt-in Clipboard button in Quick Settings (2026-12-30):**
+  - Added config key `quicksettings_clipboard` (default `off`), parsed/formatted in
+    `src/common/config.c`, exposed as a Settings → Services toggle, and covered by
+    `tests/test_config.c`.
+  - When enabled, Quick Settings shows a fourth **Clipboard** quick action in a 2×2
+    grid and grows by 50 logical px (490 → 540 at `ui_scale = 1.0`). Clicking it sends
+    the new `clipboard-show` IPC command, closes the panel and opens or focuses the
+    existing `polaris-clip` history window. Off by default the panel is unchanged; no
+    new daemon, polling or heavy dependency was added.
+  - Extracted `server_clipboard_open()` in `src/compositor/input.c` for the
+    `Super+V` binding and IPC; added `clip_pid` tracking (reset in the SIGCHLD
+    handler) so rapid repeated requests cannot stack duplicate history windows.
+  - Added `scripts/test-quicksettings-clipboard.sh`: isolated headless regression that
+    checks default height 490, `set-config` persistence, enabled height 540, clicking
+    Clipboard closes the panel and opens a real `polaris-clip` window, `clipboard-show`
+    reuses it, and disabling restores height 490.
+  - Docs updated (`README.md`, `docs/user-guide.md`, `docs/keybinds.md`,
+    `docs/architecture.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-quicksettings-clipboard.sh` PASSED on normal and
+    ASan builds, `scripts/test-ui.sh` ALL UI CHECKS PASSED. Live Polaris session was
+    not restarted or disturbed.
+  - **UNVERIFIED:** real-laptop Quick Settings Clipboard button appearance/click after
+    the next Polaris restart; earlier open items remain (live-session clipboard copy/paste
+    in apps, lockscreen PAM/appearance, Nova context menu/drag-pin feel, PrintScreen
+    animation, ATEX portal re-login/drag-select, real drag-lag root cause).

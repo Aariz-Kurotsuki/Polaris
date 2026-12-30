@@ -665,6 +665,8 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&pc, "touchpad_gestures", "off") == true && !pc.touchpad_gestures);
 	CHECK(pconfig_apply_kv(&pc, "session_restore", "off") == true && !pc.session_restore);
 	CHECK(pconfig_apply_kv(&pc, "launcher_calculator", "off") == true && !pc.launcher_calculator);
+	CHECK(!pc.quicksettings_clipboard);
+	CHECK(pconfig_apply_kv(&pc, "quicksettings_clipboard", "on") == true && pc.quicksettings_clipboard);
 	char fbuf[320];
 	CHECK(pconfig_format_value(&pc, "bar_position", fbuf, sizeof(fbuf)) && strcmp(fbuf, "right") == 0);
 	CHECK(pconfig_format_value(&pc, "bar_arrangement", fbuf, sizeof(fbuf)) && strcmp(fbuf, "left:start;center:apps;right:clock") == 0);
@@ -678,6 +680,8 @@ int main(void) {
 	CHECK(pconfig_format_value(&pc, "cursor_size", fbuf, sizeof(fbuf)) && strcmp(fbuf, "16") == 0);
 	CHECK(pconfig_format_value(&pc, "alt_tab_previews", fbuf, sizeof(fbuf)) && strcmp(fbuf, "off") == 0);
 	CHECK(pconfig_format_value(&pc, "launcher_calculator", fbuf, sizeof(fbuf)) && strcmp(fbuf, "off") == 0);
+	CHECK(pconfig_format_value(&pc, "quicksettings_clipboard", fbuf, sizeof(fbuf)) && strcmp(fbuf, "on") == 0);
+	CHECK(pconfig_apply_kv(&pc, "quicksettings_clipboard", "off") == true && !pc.quicksettings_clipboard);
 	CHECK(pc.lock_enabled == false);
 	CHECK_STR(pc.lid_action, "ignore");
 	CHECK(pconfig_apply_kv(&pc, "lock_enabled", "on") == true && pc.lock_enabled);

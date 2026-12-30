@@ -108,6 +108,7 @@ polaris-ctl clipboard [--json]      # oldest first, list or JSON array of string
 polaris-ctl clipboard-view          # newest first: <index>\t<length>\t<preview>
 polaris-ctl clipboard-set <index>   # make entry current selection + newest entry
 polaris-ctl clipboard-clear
+polaris-ctl clipboard-show          # open or focus the clipboard history window
 ```
 
 Choosing an entry makes it the current Wayland selection through a compositor-owned
@@ -209,6 +210,7 @@ scheduled outside the `polaris-clock` process.
 | `lock_enabled` | `off` | lock screen service (`ext-session-lock-v1`: `Super+Shift+L` / `polaris-ctl lock` spawn `gtklock -d` or `swaylock`); only applied at startup |
 | `idle_timeout` | `0` | idle seconds before `state.json` reports `"idle": true`; any input clears it (0 = off) |
 | `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (locks when `lock_enabled = on`, otherwise logs that the lock screen is disabled) when the lid closes |
+| `quicksettings_clipboard` | `off` | opt-in Clipboard button in Quick Settings that opens clipboard history |
 | `notifications_dnd` | `off` | do not disturb: new notifications stay in history but show no popup; turning it on also hides open popups |
 | `notifications_timeout` | `5` | popup seconds when the sender gives no timeout, clamped to 0–60 (`0` = stay open) |
 | `notifications_position` | `top-right` | `top-right`, `top-left`, `bottom-right`, `bottom-left` |

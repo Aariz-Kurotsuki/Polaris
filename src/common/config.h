@@ -108,6 +108,8 @@ struct pconfig {
 	int notifications_width;            /* logical px, 0 = automatic (336 card / 264 compact) */
 	int notifications_radius;           /* 0..32 logical corner radius */
 	bool notifications_shadow;          /* soft card drop shadow */
+	/* Opt-in Clipboard quick action in the Quick Settings panel. */
+	bool quicksettings_clipboard;
 	/* Volume/brightness on-screen display. */
 	bool osd;                           /* show the OSD on media-key changes */
 	int osd_opacity;                    /* 30..100, card tint opacity */

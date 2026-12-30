@@ -67,8 +67,10 @@ clients using reserved app_ids:
 - `polaris-launcher`: centred overlay, sized by the compositor in proportion to the output,
   focused while open; `Esc` closes it.
 - `polaris-clip`: ordinary floating window (`420x480` before `ui_scale`, centred) opened by
-  the `clipboard` binding (`Super+V`) or on demand; the binding focuses an existing mapped
-  window on the current workspace instead of opening a second one. `src/clip/main.c` polls
+  the `clipboard` binding (`Super+V`), the opt-in Quick Settings Clipboard button or
+  `clipboard-show`; all paths share `server_clipboard_open()`, which focuses an existing
+  mapped window on the current workspace (or a just-launched pending one) instead of
+  opening a second copy. `src/clip/main.c` polls
   the IPC socket while open (no polling when closed), draws the newest-first list from
   `clipboard-view` and copies a row through `clipboard-set` before exiting; **Clear all**
   sends `clipboard-clear` and refreshes in place.
@@ -284,7 +286,8 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `confirm-status`, `set-config <key> <value>`, `subscribe`,
 `notify <title>[<TAB>body]`, `notifications [--json]`, `notifications-clear`,
 `notifications-dismiss <id>`, `notifications-dnd` (replies `on`/`off`),
-`clipboard [--json]`, `clipboard-clear`, `keyboard-layout [next|set <index|name>]`,
+`clipboard [--json]`, `clipboard-clear`, `clipboard-show` (open/focus clipboard history),
+`keyboard-layout [next|set <index|name>]`,
 `power <action> --yes`.
 
 With `subscribe`, the server pushes a full snapshot whenever windows/workspaces/focus change:
@@ -367,14 +370,16 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 placed at the bottom-right (or top-right for a top bar) of the work area on the overlay
 layer:
 
-- Quick settings (380x420 * ui_scale): header with date/time, three live tiles (Volume
+- Quick settings (380x490 * ui_scale; 540 with `quicksettings_clipboard = on`): header with date/time, three live tiles (Volume
   from IPC status first then wpctl/pactl, Network from sysfs, Battery from sysfs —
   refreshed every 5 s), real **Volume** and **Brightness** slider tracks (click or drag;
   volume IPC set / brightness IPC set, or sysfs fallback; drag updates are throttled to
   50 ms with a pending flush so a drag does not flood IPC), three toggle cards (Wi-Fi via
   `nmcli radio wifi` / `nmcli -t -f ACTIVE,SSID dev wifi`, Bluetooth via
   `bluetoothctl show`, Power mode via `powerprofilesctl list` with a `get` fallback,
-  cycling the listed profiles), quick buttons Show desktop, Calendar, Settings, and four
+  cycling the listed profiles), quick buttons Show desktop, Calendar, Settings (plus an
+  opt-in Clipboard button when `quicksettings_clipboard = on`, which turns the quick actions
+  into a 2×2 grid and adds 50 logical px to the panel height), and four
   power buttons (Log out, Suspend, Reboot, Power off) that arm on first click and dispatch
   `power <action> --yes` only on a second consecutive click within 5 s (any other button
   or outside click disarms; `Esc` closes).

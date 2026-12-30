@@ -105,6 +105,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->notifications_width = 0;
 	c->notifications_radius = 12;
 	c->notifications_shadow = true;
+	c->quicksettings_clipboard = false;
 	c->osd = true;
 	c->osd_opacity = 85;
 	c->osd_radius = 14;
@@ -569,6 +570,8 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid lid_action '%s'", value);
 			return false;
 		}
+	} else if (strcmp(key, "quicksettings_clipboard") == 0) {
+		c->quicksettings_clipboard = parse_bool(value, c->quicksettings_clipboard);
 	} else if (strcmp(key, "notifications_dnd") == 0) {
 		c->notifications_dnd = parse_bool(value, c->notifications_dnd);
 	} else if (strcmp(key, "notifications_timeout") == 0) {
@@ -912,6 +915,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "lock_enabled") == 0) copy_str(out, cap, c->lock_enabled ? "on" : "off");
 	else if (strcmp(key, "idle_timeout") == 0) snprintf(out, cap, "%d", c->idle_timeout);
 	else if (strcmp(key, "lid_action") == 0) copy_str(out, cap, c->lid_action);
+	else if (strcmp(key, "quicksettings_clipboard") == 0) copy_str(out, cap, c->quicksettings_clipboard ? "on" : "off");
 	else if (strcmp(key, "notifications_dnd") == 0) copy_str(out, cap, c->notifications_dnd ? "on" : "off");
 	else if (strcmp(key, "notifications_timeout") == 0) snprintf(out, cap, "%d", c->notifications_timeout);
 	else if (strcmp(key, "notifications_position") == 0) copy_str(out, cap, c->notifications_position);

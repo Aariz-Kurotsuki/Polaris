@@ -44,6 +44,7 @@ enum {
 	PB_NOTIF_DISMISS,
 	PB_NOTIF_CLEAR,
 	PB_NOTIF_DND,
+	PB_CLIPBOARD,
 };
 
 #define P_MAX_NOTIF 8
@@ -1183,25 +1184,34 @@ static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, i
 	draw_slider(st, cr, font, sc, pad, sy + sh + 2.0 * sc, inner, sh, 1, "Brightness",
 		st->bright_known ? st->bright_pct : 0, st->bright_known);
 
-	/* Quick action buttons. */
+	/* Quick action buttons. The Clipboard button is opt-in and adds a second
+	 * row only when quicksettings_clipboard is enabled. */
+	bool clip_opt = st->config.quicksettings_clipboard;
 	double qy = sy + 2.0 * sh + 14.0 * sc;
 	double qh = 42.0 * sc;
 	double qgap = 8.0 * sc;
-	double qw = (inner - 2.0 * qgap) / 3.0;
-	struct { int kind; const char *label; } quick[3] = {
+	int qcols = clip_opt ? 2 : 3;
+	double qw = (inner - (qcols - 1) * qgap) / qcols;
+	struct { int kind; const char *label; } quick[4] = {
 		{ PB_SHOWDESK, "Show desktop" },
 		{ PB_SWITCH_CAL, "Calendar" },
+		{ clip_opt ? PB_CLIPBOARD : PB_SETTINGS, clip_opt ? "Clipboard" : "Settings" },
 		{ PB_SETTINGS, "Settings" },
 	};
-	for (int i = 0; i < 3; i++) {
+	int qn = clip_opt ? 4 : 3;
+	for (int i = 0; i < qn; i++) {
 		int idx = st->nbtns;
-		double bx = pad + i * (qw + qgap);
-		add_button(st, quick[i].kind, 0, bx, qy, qw, qh);
-		draw_button(cr, st, font, sc, idx, bx, qy, qw, qh, quick[i].label, false);
+		int col = clip_opt ? i % 2 : i;
+		int row = clip_opt ? i / 2 : 0;
+		double bx = pad + col * (qw + qgap);
+		double by = qy + row * (qh + qgap);
+		add_button(st, quick[i].kind, 0, bx, by, qw, qh);
+		draw_button(cr, st, font, sc, idx, bx, by, qw, qh, quick[i].label, false);
 	}
 
 	/* Power section. */
-	double py = qy + qh + 18.0 * sc;
+	double qh_total = clip_opt ? 2.0 * qh + qgap : qh;
+	double py = qy + qh_total + 18.0 * sc;
 	pui_draw_text(cr, font, sc * 0.85, "Power", pad, py, inner, 18.0 * sc,
 		st->theme.fg_dim, 0, false);
 	double ppy = py + 20.0 * sc;
@@ -1671,6 +1681,15 @@ static void activate_button(struct panel_state *st, int idx) {
 		panel_ipc("spawn polaris-settings");
 		pui_app_quit(st->app);
 		break;
+	case PB_CLIPBOARD:
+		clear_confirm(st);
+		if (panel_ipc("clipboard-show")) {
+			pui_app_quit(st->app);
+		} else {
+			set_msg(st, 1, "Clipboard unavailable");
+			pui_app_request_redraw(st->app);
+		}
+		break;
 	case PB_SHOWDESK:
 		clear_confirm(st);
 		if (panel_ipc("showdesktop"))
@@ -1931,6 +1950,8 @@ int main(int argc, char **argv) {
 			if (logical_h > 640.0)
 				logical_h = 640.0;
 		}
+	} else if (st->config.quicksettings_clipboard) {
+		logical_h += 50.0; /* second quick-action row for the opt-in Clipboard button */
 	}
 	st->pref_h = (int)lround(logical_h * sc);
 	const char *wtitle = st->calendar ? "Polaris Calendar" :
