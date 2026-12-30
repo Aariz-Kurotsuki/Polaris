@@ -231,7 +231,7 @@ install: all
 	@sed -e 's|^Exec=.*|Exec=$(BINDIR)/polaris-session|' 		-e 's|^TryExec=.*|TryExec=$(BINDIR)/polaris-session|' 		contrib/polaris.desktop > "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	@chmod 644 "$(DESTDIR)$(SESSIONDIR)/polaris.desktop"
 	install -Dm644 contrib/polaris-settings.desktop "$(DESTDIR)$(APPDIR)/polaris-settings.desktop"
-	@for f in assets/icons/fluent/*.svg assets/icons/fluent/LICENSE assets/icons/fluent/README.md; do \
+	@for f in assets/icons/fluent/*.svg assets/icons/fluent/LICENSE assets/icons/README.md; do \
 		install -Dm644 "$$f" "$(DESTDIR)$(ICONDIR)/$${f##*/}" || exit 1; \
 	done
 	@echo "installed $(BINS) and polaris-session in $(DESTDIR)$(BINDIR)"
