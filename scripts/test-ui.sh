@@ -261,6 +261,19 @@ else
 fi
 sleep 0.5
 [ -n "$VPTR" ] && shot menu-orbit
+if [ -n "$VPTR" ]; then
+	# Right-click is Nova-only: an Orbit row click must be ignored.
+	BEFORE=$(ctl pinned 2>/dev/null)
+	vptr click 640 284 273
+	sleep 0.3
+	shot menu-orbit-rclick
+	AFTER=$(ctl pinned 2>/dev/null)
+	if ctl status 2>/dev/null | grep -q '^launcher open' && [ "$BEFORE" = "$AFTER" ]; then
+		note "Orbit ignores application right-click"
+	else
+		fail "Orbit right-click changed state (before=$BEFORE after=$AFTER)"
+	fi
+fi
 ctl launcher close >/dev/null
 wait_launcher closed
 ctl set-config start_menu_style nova >/dev/null
@@ -272,8 +285,65 @@ else
 fi
 sleep 0.5
 [ -n "$VPTR" ] && shot menu-nova
-ctl launcher close >/dev/null
+if [ -n "$VPTR" ]; then
+	# Right-click the recent UI Test row (497,325) and pin via row 2.
+	vptr click 497 325 273
+	sleep 0.3
+	shot menu-nova-ctx
+	vptr click 546 379
+	sleep 0.4
+	PINNED=$(ctl pinned 2>/dev/null)
+	case "$PINNED" in
+		*ui-test.desktop*) note "Nova context menu pins app to taskbar" ;;
+		*) fail "Nova context pin failed: $PINNED" ;;
+	esac
+	shot menu-nova-pinned
+	# Unpin the same recent row through the context menu.
+	vptr click 497 325 273
+	sleep 0.3
+	vptr click 546 379
+	sleep 0.4
+	PINNED=$(ctl pinned 2>/dev/null)
+	case "$PINNED" in
+		*ui-test.desktop*) fail "Nova context unpin kept app: $PINNED" ;;
+		*) note "Nova context menu unpins app from taskbar" ;;
+	esac
+	# Drag the first all-apps row (497,383) onto the taskbar (600,695).
+	( vptr drag 497 383 600 695 ) &
+	VJ=$!
+	sleep 0.12
+	shot menu-nova-drag
+	wait "$VJ"
+	sleep 0.4
+	PINNED=$(ctl pinned 2>/dev/null)
+	case "$PINNED" in
+		*nm-connection-editor.desktop*) note "Nova drag to taskbar pins app" ;;
+		*) fail "Nova drag pin failed: $PINNED" ;;
+	esac
+	if wait_launcher closed; then
+		note "drag-to-pin closes start menu"
+	else
+		fail "start menu stayed open after drag-to-pin"
+	fi
+	shot taskbar-pinned
+fi
+ctl launcher close >/dev/null 2>&1
 wait_launcher closed
+if [ -n "$VPTR" ]; then
+	# A plain click on the Nova recent row still launches the app.
+	ctl launcher menu >/dev/null
+	wait_launcher open || fail "Nova menu did not reopen for click test"
+	sleep 0.5
+	vptr click 497 325
+	sleep 0.4
+	if wait_launcher closed; then
+		note "Nova plain click launches app"
+	else
+		fail "Nova plain click did not launch app"
+		ctl launcher close >/dev/null 2>&1
+		wait_launcher closed
+	fi
+fi
 
 # --- virtual pointer: bell click, DND click, dismiss/clear clicks ---------
 if [ -n "$VPTR" ]; then

@@ -1177,6 +1177,17 @@ static void handle_command(struct ipc_client *c, char *line) {
 			free(with_suffix);
 			desktop_list_free(&list);
 		}
+	} else if (strcmp(cmd, "drag-arm") == 0) {
+		if (argc != 2 || !argv[1][0] || strlen(argv[1]) > 200) {
+			client_err(c, "usage: drag-arm <desktop-id>");
+		} else if (!pin_drag_arm(s, argv[1])) {
+			client_err(c, "cannot start drag");
+		} else {
+			client_ok(c);
+		}
+	} else if (strcmp(cmd, "drag-cancel") == 0) {
+		pin_drag_cancel(s);
+		client_ok(c);
 	} else if (strcmp(cmd, "pinned") == 0) {
 		char *csv = pinned_join_csv(&s->pinned);
 		client_reply(c, "pins %s\n", csv ? csv : "");

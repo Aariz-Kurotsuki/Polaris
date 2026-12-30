@@ -252,6 +252,16 @@ Two start menu styles are available, chosen by `start_menu_style = auto|nova|orb
   compact apps launcher) with search, pinned tiles, all-apps list and power footer.
 - `auto` picks **Nova** when the bar is at the bottom and **Orbit** otherwise.
 
+In **Nova**, right-clicking an application item (a pinned tile, a Recent row, or an
+All apps/search result row) opens a small in-menu context menu anchored near the pointer
+with **Open** and **Pin to taskbar** (or **Unpin from taskbar** when already pinned).
+Pinning updates the taskbar immediately and shows a confirmation in the status strip.
+You can also press and drag a Nova application item; past a small threshold a pill with
+the app name follows the pointer and the taskbar highlights. Releasing over the taskbar
+pins the app and closes the menu; releasing elsewhere cancels. A plain click without
+dragging still launches the app. Orbit keeps its existing click behaviour and ignores
+right-clicks on application rows.
+
 Search, selection and launch work the same in both styles: an empty query shows the
 sections, typing filters apps and hides the headings, and clicking a tile/app or using
 the arrow keys + `Return` launches it. `BackSpace` edits the query, `Esc` clears/closes,

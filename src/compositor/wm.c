@@ -1126,6 +1126,8 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (!t)
 		return;
 	struct polaris_server *s = t->server;
+	if (t->is_launcher)
+		pin_drag_launcher_unmap(s, t);
 	wm_focus_rise_forget(s, t);
 	wm_toplevel_anim_cancel(t);
 	foreign_toplevel_unmap(t);
@@ -1230,6 +1232,8 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	if (!t || !t->mapped)
 		return;
 	struct polaris_server *s = t->server;
+	if (t->is_launcher)
+		pin_drag_launcher_unmap(s, t);
 	wm_focus_rise_forget(s, t);
 	wm_toplevel_anim_cancel(t);
 	t->mapped = false;

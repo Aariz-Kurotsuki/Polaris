@@ -489,6 +489,7 @@ int main(int argc, char **argv) {
 	}
 	services_init(s);
 	screenshot_fx_init(s);
+	pin_drag_init(s);
 	osd_init(s);
 	mesh_init(s);
 
@@ -555,6 +556,7 @@ int main(int argc, char **argv) {
 	wm_menu_fini(s);
 	screenshot_area_fini(s);
 	screenshot_fx_fini(s);
+	pin_drag_fini(s);
 	confirm_fini(s);
 	osd_fini(s);
 	mesh_fini(s);

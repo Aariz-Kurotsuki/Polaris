@@ -341,6 +341,23 @@ struct screenshot_fx {
 	struct wlr_box out_box;
 };
 
+/* Nova drag-to-pin: an armed application drag from the launcher, with a
+ * cursor-following ghost pill and a taskbar highlight while dragging. Overlay
+ * nodes are created lazily and disabled whenever no drag is active (pindrag.c). */
+struct pin_drag {
+	bool active;
+	bool dragging;
+	bool over_bar;
+	char app_id[256];
+	char app_name[160];
+	struct polaris_toplevel *launcher;
+	double press_x, press_y;
+	double ghost_w, ghost_h;
+	struct wlr_scene_buffer *ghost;
+	struct wlr_scene_rect *bar_hl;
+	struct wlr_scene_rect *bar_edge[4];
+};
+
 /* Optional desktop extras. The overlay buffer, screenshot pixels and pending
  * session list are allocated only while needed; see extras.c. */
 #define EXTRAS_MAX_CARDS 32
@@ -737,6 +754,9 @@ struct polaris_server {
 	/* Screenshot flash + shrink-to-notification animation. */
 	struct screenshot_fx shotfx;
 
+	/* Nova drag-to-pin state and overlay (pindrag.c). */
+	struct pin_drag pindrag;
+
 	/* Opt-in desktop extras (Alt+Tab previews, overview, snap picker, gestures). */
 	struct polaris_extras extras;
 
@@ -851,6 +871,16 @@ void screenshot_fx_show(struct polaris_server *s, struct _cairo_surface *shot,
 	const char *path, const char *title);
 void screenshot_fx_cancel(struct polaris_server *s);
 void screenshot_fx_raise(struct polaris_server *s);
+/* pindrag.c */
+void pin_drag_init(struct polaris_server *s);
+void pin_drag_fini(struct polaris_server *s);
+bool pin_drag_arm(struct polaris_server *s, const char *app_id);
+bool pin_drag_active(const struct polaris_server *s);
+bool pin_drag_dragging(const struct polaris_server *s);
+bool pin_drag_motion(struct polaris_server *s, double lx, double ly);
+bool pin_drag_release(struct polaris_server *s);
+void pin_drag_cancel(struct polaris_server *s);
+void pin_drag_launcher_unmap(struct polaris_server *s, struct polaris_toplevel *t);
 /* systemtheme.c */
 void system_theme_init(void);
 /* notifydbus.c */

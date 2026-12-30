@@ -158,7 +158,9 @@ void server_cursor_update(struct polaris_server *s) {
 	if (s->cursor_mode == CUR_NORMAL && s->client_cursor_active)
 		return; /* the focused client owns the cursor image */
 	const char *name = "left_ptr";
-	if (s->cursor_mode == CUR_MOVE) {
+	if (pin_drag_dragging(s)) {
+		name = "grabbing";
+	} else if (s->cursor_mode == CUR_MOVE) {
 		name = "grabbing";
 	} else if (s->cursor_mode == CUR_RESIZE) {
 		name = cursor_name_for_edges(s->grab_edges);
@@ -246,6 +248,11 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	}
 	double lx = s->cursor->x;
 	double ly = s->cursor->y;
+	if (pin_drag_motion(s, lx, ly)) {
+		wlr_seat_pointer_notify_clear_focus(s->seat);
+		server_cursor_update(s);
+		return;
+	}
 	if (extras_overlay_active(s)) {
 		extras_pointer_motion(s, lx, ly);
 		wlr_seat_pointer_notify_clear_focus(s->seat);
@@ -387,6 +394,18 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	server_activity(s);
 	double clx = s->cursor->x;
 	double cly = s->cursor->y;
+	if (pin_drag_active(s)) {
+		bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
+		if (ev->button == BTN_LEFT && !pressed) {
+			if (pin_drag_release(s)) {
+				server_cursor_update(s);
+				return;
+			}
+			/* Plain click: drag state cleared, forward release to launcher. */
+		} else if (pin_drag_dragging(s)) {
+			return; /* consume other buttons while dragging to pin */
+		}
+	}
 	if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED && !s->use_alt &&
 			s->super_pressed)
 		s->super_used = true; /* Super+click is not a Super tap */

@@ -141,7 +141,10 @@ Settings, Open Terminal), pinned app tiles (Open, Unpin from taskbar), running w
 Float/Tile, Close), tray items (Quick Settings, Calendar, Clear Notifications, Settings),
 the clock (Calendar, Quick Settings, Settings) and window title bars (the window actions).
 Menus are drawn by the compositor above panels and closed with Esc, an outside click,
-choosing an item, or Up/Down/Return keyboard navigation.
+choosing an item, or Up/Down/Return keyboard navigation. In the Nova start menu,
+right-clicking an application item (pinned tile, Recent row or All apps/search row) opens
+an in-menu context menu with Open and Pin to taskbar (or Unpin from taskbar), and dragging
+an application item onto the taskbar pins it and closes the menu.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
 `~/.config/polaris/config`. Personalization has three theme bases — **White**, **Black** and

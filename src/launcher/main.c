@@ -47,6 +47,11 @@ struct recent_hit {
 	int index;
 };
 
+struct ctx_hit {
+	double x, y, w, h;
+	int action;
+};
+
 struct launcher_state {
 	struct pui_app *app;
 	struct pconfig config;
@@ -78,6 +83,21 @@ struct launcher_state {
 	int nrecent_hits;
 	int hover_recent;
 
+	/* Nova right-click context menu for an application item. */
+	bool ctx_open;
+	char ctx_id[L_ID_LEN];
+	char ctx_name[96];
+	double ctx_ax, ctx_ay;
+	double ctx_x, ctx_y, ctx_w, ctx_h;
+	int ctx_hover;
+	struct ctx_hit ctx_hits[2];
+	int nctx_hits;
+
+	/* Nova left press waiting to become a click or a drag-to-taskbar pin. */
+	bool drag_pending;
+	char drag_id[L_ID_LEN];
+	double drag_press_x, drag_press_y;
+
 	/* Nova footer user chip bounds. */
 	double user_x, user_y, user_w, user_h;
 
@@ -90,6 +110,7 @@ struct launcher_state {
 	int vis_rows;
 
 	char message[160];
+	bool message_ok;
 
 	/* Inline calculator result for the current arithmetic query. */
 	char calc_result[64];
@@ -522,6 +543,109 @@ static void launch_desktop(struct launcher_state *st, const char *id) {
 	pui_app_request_redraw(st->app);
 }
 
+/* Whether the desktop id matches an entry in the pinned list, tolerating a
+ * missing or present ".desktop" suffix on either side. */
+static bool app_is_pinned(const struct launcher_state *st, const char *id) {
+	if (!st || !id || !*id)
+		return false;
+	size_t li = strlen(id);
+	for (int i = 0; i < st->npins; i++) {
+		const char *p = st->pins[i];
+		if (strcmp(p, id) == 0)
+			return true;
+		size_t lp = strlen(p);
+		if (li + 8 == lp && strncmp(p, id, li) == 0 &&
+				strcmp(p + li, ".desktop") == 0)
+			return true;
+		if (lp + 8 == li && strncmp(id, p, lp) == 0 &&
+				strcmp(id + lp, ".desktop") == 0)
+			return true;
+	}
+	return false;
+}
+
+static void app_display_name(struct launcher_state *st, const char *id,
+		char *out, size_t cap) {
+	if (!out || cap == 0)
+		return;
+	out[0] = 0;
+	struct desktop_entry *e = desktop_list_find(&st->desktops, id);
+	const char *label = entry_name(e);
+	if (e && label && *label) {
+		snprintf(out, cap, "%.*s", (int)cap - 1, label);
+		return;
+	}
+	char buf[L_ID_LEN];
+	id_display(id, buf, sizeof(buf));
+	snprintf(out, cap, "%.*s", (int)cap - 1, buf);
+}
+
+/* Sends "pin"/"unpin" to the compositor and waits briefly for the reply. */
+static bool ipc_pin_cmd(const char *id, bool pin, char *err, size_t errcap) {
+	int fd = ipc_connect();
+	if (fd < 0) {
+		snprintf(err, errcap, "Cannot reach Polaris");
+		return false;
+	}
+	bool ok = false;
+	if (ipc_send_line(fd, pin ? "pin %s" : "unpin %s", id)) {
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+		if (poll(&pfd, 1, 500) > 0) {
+			struct ipc_reader r;
+			ipc_reader_init(&r, fd);
+			char line[1024];
+			for (;;) {
+				int n = ipc_reader_line(&r, line, sizeof(line));
+				if (n <= 0)
+					break;
+				if (strcmp(line, "ok") == 0) {
+					ok = true;
+					break;
+				}
+				if (strncmp(line, "err", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
+					if (errcap > 0)
+						snprintf(err, errcap, "%.*s",
+							(int)errcap - 1, line[4] ? line + 4 : "pin failed");
+					break;
+				}
+			}
+		}
+	}
+	close(fd);
+	if (!ok && !err[0])
+		snprintf(err, errcap, pin ? "Could not pin" : "Could not unpin");
+	return ok;
+}
+
+/* Arms a compositor-side drag-to-pin for the pressed application item. */
+static bool ipc_drag_arm(const char *id) {
+	int fd = ipc_connect();
+	if (fd < 0)
+		return false;
+	bool ok = false;
+	if (ipc_send_line(fd, "drag-arm %s", id)) {
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+		if (poll(&pfd, 1, 300) > 0) {
+			struct ipc_reader r;
+			ipc_reader_init(&r, fd);
+			char line[512];
+			for (;;) {
+				int n = ipc_reader_line(&r, line, sizeof(line));
+				if (n <= 0)
+					break;
+				if (strcmp(line, "ok") == 0) {
+					ok = true;
+					break;
+				}
+				if (strncmp(line, "err", 3) == 0)
+					break;
+			}
+		}
+	}
+	close(fd);
+	return ok;
+}
+
 /* ------------------------------------------------------------------ power footer */
 
 static bool entry_is_settings(const struct desktop_entry *e);
@@ -756,6 +880,80 @@ static double nova_draw_recent(struct launcher_state *st, cairo_t *cr, const cha
 		y += row_h + gap;
 	}
 	return y + 4.0 * sc;
+}
+
+/* Nova right-click context menu anchored near the click, clamped inside the
+ * window. Two rows: Open and Pin to taskbar / Unpin from taskbar. */
+static void draw_ctx_menu(struct launcher_state *st, cairo_t *cr, const char *font,
+		double sc, int width, int height) {
+	st->nctx_hits = 0;
+	if (!st->ctx_open)
+		return;
+	bool pinned = app_is_pinned(st, st->ctx_id);
+	const char *labels[2] = { "Open", pinned ? "Unpin from taskbar" : "Pin to taskbar" };
+	double item_h = 30.0 * sc;
+	double menu_pad = 5.0 * sc;
+	double side_pad = 10.0 * sc;
+	double maxw = 0.0;
+	for (int i = 0; i < 2; i++) {
+		double tw = pui_text_width(cr, font, sc * 0.9, labels[i]);
+		if (tw > maxw)
+			maxw = tw;
+	}
+	double mw = maxw + side_pad * 2.0 + 10.0 * sc;
+	if (mw < 176.0 * sc)
+		mw = 176.0 * sc;
+	if (mw > width - 12.0 * sc)
+		mw = width - 12.0 * sc;
+	if (mw < 40.0 * sc)
+		return;
+	double mh = menu_pad * 2.0 + item_h * 2.0;
+	double margin = 6.0 * sc;
+	double mx = st->ctx_ax + 4.0 * sc;
+	double my = st->ctx_ay + 4.0 * sc;
+	if (mx + mw > width - margin)
+		mx = width - margin - mw;
+	if (mx < margin)
+		mx = margin;
+	if (my + mh > height - margin)
+		my = height - margin - mh;
+	if (my < margin)
+		my = margin;
+	st->ctx_x = mx;
+	st->ctx_y = my;
+	st->ctx_w = mw;
+	st->ctx_h = mh;
+
+	pui_rgba(cr, st->theme.bg_alt);
+	pui_rrect(cr, mx, my, mw, mh, 8.0 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, st->theme.border);
+	cairo_set_line_width(cr, 1.0 * sc);
+	pui_rrect(cr, mx + 0.5 * sc, my + 0.5 * sc, mw - sc, mh - sc, 8.0 * sc);
+	cairo_stroke(cr);
+
+	double iy = my + menu_pad;
+	for (int i = 0; i < 2; i++) {
+		double ix = mx + menu_pad;
+		double iw = mw - menu_pad * 2.0;
+		bool hov = st->ctx_hover == i;
+		if (hov) {
+			pui_rgba(cr, st->theme.selection);
+			pui_rrect(cr, ix, iy, iw, item_h, 6.0 * sc);
+			cairo_fill(cr);
+		}
+		pui_draw_text(cr, font, sc * 0.9, labels[i], ix + side_pad * 0.5, iy,
+			iw - side_pad, item_h, st->theme.fg, 0, true);
+		if (st->nctx_hits < 2) {
+			struct ctx_hit *h = &st->ctx_hits[st->nctx_hits++];
+			h->x = ix;
+			h->y = iy;
+			h->w = iw;
+			h->h = item_h;
+			h->action = i;
+		}
+		iy += item_h;
+	}
 }
 
 static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int height, void *user) {
@@ -1186,9 +1384,10 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 			pui_draw_text(cr, font, sc * 0.82, conf, pad, status_y, width - pad * 2.0,
 				status_h, st->theme.urgent, 0, true);
 		} else if (st->message[0]) {
-			pui_rgba(cr, st->theme.urgent);
+			uint32_t mc = st->message_ok ? st->theme.accent : st->theme.urgent;
+			pui_rgba(cr, mc);
 			pui_draw_text(cr, font, sc * 0.82, st->message, pad, status_y,
-				width - pad * 2.0, status_h, st->theme.urgent, 0, true);
+				width - pad * 2.0, status_h, mc, 0, true);
 		} else {
 			char count[48] = "";
 			if (st->nresults > 0)
@@ -1203,6 +1402,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 					"\xe2\x86\x91\xe2\x86\x93 move   Enter open   Esc close",
 					pad, status_y, hint_w, status_h, st->theme.fg_dim, 0, true);
 		}
+		draw_ctx_menu(st, cr, font, sc, width, height);
 		return;
 	}
 
@@ -1239,12 +1439,27 @@ static void trim_utf8(char *s) {
 	s[n] = 0;
 }
 
+static void ctx_close(struct launcher_state *st) {
+	st->ctx_open = false;
+	st->ctx_hover = -1;
+	st->nctx_hits = 0;
+	st->ctx_id[0] = 0;
+	st->ctx_name[0] = 0;
+}
+
 static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint32_t mods,
 		bool pressed, void *user) {
 	(void)mods;
 	struct launcher_state *st = user;
 	if (!pressed)
 		return;
+	if (st->ctx_open) {
+		bool esc = sym == XKB_KEY_Escape;
+		ctx_close(st);
+		pui_app_request_redraw(app);
+		if (esc)
+			return;
+	}
 	st->message[0] = 0;
 	if (st->armed_power >= 0) {
 		/* Any key cancels an armed power action; Esc just cancels it here. */
@@ -1386,8 +1601,83 @@ static int hit_row(struct launcher_state *st, double x, double y) {
 	return idx;
 }
 
+/* Returns the desktop id under (x, y) when the Nova start menu is showing an
+ * application item: a recent row, a pinned tile, or an all-apps/search row. */
+static bool nova_app_item_at(struct launcher_state *st, double x, double y,
+		char *id, size_t cap) {
+	if (!st->menu || !start_menu_nova(st) || !id || cap == 0)
+		return false;
+	int rec = hit_recent(st, x, y);
+	if (rec >= 0 && rec < st->nrecent) {
+		snprintf(id, cap, "%s", st->recent[rec]);
+		return true;
+	}
+	int pin = hit_pin(st, x, y);
+	if (pin >= 0 && pin < st->npins) {
+		snprintf(id, cap, "%s", st->pins[pin]);
+		return true;
+	}
+	int idx = hit_row(st, x, y);
+	if (idx >= 0 && idx < st->nresults) {
+		struct desktop_entry *e = &st->desktops.items[st->results[idx]];
+		if (e && e->id) {
+			snprintf(id, cap, "%s", e->id);
+			return true;
+		}
+	}
+	return false;
+}
+
+static int hit_ctx(struct launcher_state *st, double x, double y) {
+	if (!st->ctx_open)
+		return -1;
+	for (int i = 0; i < st->nctx_hits; i++) {
+		struct ctx_hit *h = &st->ctx_hits[i];
+		if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h)
+			return h->action;
+	}
+	return -1;
+}
+
+static void ctx_perform(struct pui_app *app, struct launcher_state *st, int action) {
+	char id[L_ID_LEN];
+	snprintf(id, sizeof(id), "%s", st->ctx_id);
+	char name[96];
+	snprintf(name, sizeof(name), "%.*s", (int)sizeof(name) - 1,
+		st->ctx_name[0] ? st->ctx_name : id);
+	bool pinned = app_is_pinned(st, id);
+	ctx_close(st);
+	if (action == 0) {
+		launch_desktop(st, id);
+		return;
+	}
+	bool want_pin = !pinned;
+	char err[128] = "";
+	if (ipc_pin_cmd(id, want_pin, err, sizeof(err))) {
+		fetch_pins(st);
+		if (want_pin)
+			snprintf(st->message, sizeof(st->message), "Pinned %.80s to taskbar", name);
+		else
+			snprintf(st->message, sizeof(st->message), "Unpinned %.80s", name);
+		st->message_ok = true;
+	} else {
+		snprintf(st->message, sizeof(st->message), "%.120s",
+			err[0] ? err : "Could not pin");
+		st->message_ok = false;
+	}
+	pui_app_request_redraw(app);
+}
+
 static void pointer_motion_cb(struct pui_app *app, double x, double y, void *user) {
 	struct launcher_state *st = user;
+	if (st->ctx_open) {
+		int ch = hit_ctx(st, x, y);
+		if (ch != st->ctx_hover) {
+			st->ctx_hover = ch;
+			pui_app_request_redraw(app);
+		}
+		return;
+	}
 	int idx = hit_row(st, x, y);
 	int pin = st->menu ? hit_pin(st, x, y) : -1;
 	int pw = st->menu ? hit_power(st, x, y) : -1;
@@ -1404,10 +1694,51 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 
 static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t button,
 		bool pressed, void *user) {
-	(void)app;
 	struct launcher_state *st = user;
-	if (!pressed || button != BTN_LEFT)
+	if (!pressed) {
+		if (button == BTN_LEFT && st->drag_pending) {
+			char id[L_ID_LEN];
+			snprintf(id, sizeof(id), "%s", st->drag_id);
+			st->drag_pending = false;
+			st->drag_id[0] = 0;
+			launch_desktop(st, id);
+		}
 		return;
+	}
+	if (button == BTN_RIGHT) {
+		if (st->menu && start_menu_nova(st)) {
+			if (st->armed_power >= 0)
+				st->armed_power = -1;
+			st->message[0] = 0;
+			char id[L_ID_LEN];
+			if (nova_app_item_at(st, x, y, id, sizeof(id))) {
+				ctx_close(st);
+				st->ctx_open = true;
+				snprintf(st->ctx_id, sizeof(st->ctx_id), "%s", id);
+				app_display_name(st, id, st->ctx_name, sizeof(st->ctx_name));
+				st->ctx_ax = x;
+				st->ctx_ay = y;
+				st->ctx_hover = -1;
+			} else if (st->ctx_open) {
+				ctx_close(st);
+			}
+			pui_app_request_redraw(app);
+		}
+		return;
+	}
+	if (button != BTN_LEFT)
+		return;
+	st->drag_pending = false;
+	if (st->ctx_open) {
+		int action = hit_ctx(st, x, y);
+		if (action >= 0)
+			ctx_perform(app, st, action);
+		else {
+			ctx_close(st);
+			pui_app_request_redraw(app);
+		}
+		return;
+	}
 	if (st->config.launcher_calculator && st->calc_valid && st->calc_x >= 0 &&
 			x >= st->calc_x && x < st->calc_x + st->calc_w &&
 			y >= st->calc_y && y < st->calc_y + st->calc_h) {
@@ -1443,6 +1774,25 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			}
 			launch_desktop(st, L_SETTINGS_ID);
 			return;
+		}
+		if (start_menu_nova(st)) {
+			char id[L_ID_LEN];
+			if (nova_app_item_at(st, x, y, id, sizeof(id))) {
+				st->message[0] = 0;
+				int ridx = hit_row(st, x, y);
+				if (ridx >= 0)
+					st->selected = ridx;
+				if (ipc_drag_arm(id)) {
+					st->drag_pending = true;
+					snprintf(st->drag_id, sizeof(st->drag_id), "%s", id);
+					st->drag_press_x = x;
+					st->drag_press_y = y;
+					pui_app_request_redraw(app);
+				} else {
+					launch_desktop(st, id);
+				}
+				return;
+			}
 		}
 		int rec = hit_recent(st, x, y);
 		if (rec >= 0 && rec < st->nrecent) {

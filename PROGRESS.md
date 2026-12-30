@@ -2361,3 +2361,37 @@
     342579 was not restarted or disturbed); earlier open items remain: ATEX portal
     re-login, real-session ATEX drag-select, real drag-lag root cause.
 
+- **Round 11 (2026-12-30) — Nova application right-click menu and drag-to-taskbar pin:**
+  - Nova start-menu application items (pinned tiles, Recent rows, All apps/search rows)
+    now accept right-click. The launcher draws its own in-window context menu (Open,
+    Pin to taskbar / Unpin from taskbar) anchored near the pointer and clamped to the
+    window; it is hit-tested before underlying items, Escape closes it first, and an
+    outside click closes and consumes the click. Pin/unpin uses the compositor's
+    `pin`/`unpin`/pinned IPC, refreshes the pinned grid, and shows a confirmation or
+    error in the status strip (accent for success, urgent for errors). Orbit ignores
+    right-clicks and keeps its immediate-launch clicks.
+  - New `src/compositor/pindrag.c`: left-pressing a Nova application item sends
+    `drag-arm <desktop-id>`; the compositor tracks pointer motion, forwards below an
+    8 px `ui_scale` threshold, then hides further motion and draws a cursor-following
+    ghost pill with app name and drop hint plus an accent taskbar border/tint on
+    `layer_overlay` (lazy nodes, disabled while idle; `grabbing` cursor while dragging).
+    Releasing over the taskbar validates the desktop entry, adds up to the 32-pin limit,
+    saves `pinned`, updates state/taskbar, and closes the launcher; releasing elsewhere
+    cancels and closes; releases below threshold are forwarded to the launcher as a
+    normal click (app launches on release). Unmap/destroy of the launcher cancels the
+    drag; pin failures show a `Taskbar` notification. Added `drag-arm`/`drag-cancel`
+    IPC commands and hooks in `input.c`, `wm.c`, `server.h`, `main.c`, `Makefile`.
+  - `scripts/test-ui.sh` covers: Orbit ignores application right-click; Nova right-click
+    context menu pins and unpins a Recent app; dragging an All apps row onto the taskbar
+    pins it and closes the menu; a plain Nova click still launches the app. Artifacts
+    `nova-context.png`, `nova-drag.png`, `taskbar-pinned.png` added and `nova.png`
+    refreshed; docs updated (`README.md`, `docs/user-guide.md`,
+    `docs/architecture.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-ui.sh` ALL UI CHECKS PASSED (35 checks); artifacts
+    visually inspected (context menu, drag ghost pill, pinned tile/status, taskbar icon).
+  - **UNVERIFIED:** real-laptop look/feel of the Nova context menu and drag-to-pin after
+    reinstall + fresh Polaris session (live session PID 342579 was not restarted or
+    disturbed); earlier open items remain: ATEX portal re-login, real-session ATEX
+    drag-select, real drag-lag root cause.
+

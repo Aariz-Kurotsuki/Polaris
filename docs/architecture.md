@@ -164,7 +164,19 @@ focus and screenshot functionality for its own clients.
   `recent_touch()` from the spawned child before exec into
   `$XDG_STATE_HOME/polaris/recent-apps` (most recent first, de-duplicated, max 12,
   atomic write); `tests/test_state.c` covers load/touch/order/cap. Typing filters the list and hides the
-  Pinned/All apps sections. A power button arms on the first click (red outline +
+  Pinned/All apps sections. In Nova, right-clicking a pinned tile, Recent row or result
+  row opens an in-window context menu (Open, Pin/Unpin from taskbar) drawn by the launcher
+  and clamped to its window; it is hit-tested before any underlying item, closed by Esc or
+  an outside click, and applies pin/unpin over IPC `pin`/`unpin` followed by
+  `fetch_pins()`. A left press on a Nova app item arms a compositor-mediated drag
+  (`drag-arm <desktop-id>`); `src/compositor/pindrag.c` tracks the pointer, and past an
+  8 px `ui_scale` threshold forwards no motion and draws a cursor-following ghost pill plus
+  an accent taskbar highlight on `layer_overlay` (lazy nodes, disabled while idle). A
+  release over the taskbar validates the entry, adds a pin (max 32), saves
+  `pinned`, notifies state and closes the launcher; a release elsewhere cancels and closes
+  it; a press released below the threshold is forwarded as a plain click that launches the
+  app. Launcher unmap/destroy cancels the armed drag; failures raise a `Taskbar`
+  notification. A power button arms on the first click (red outline +
   `Click "<action>" again to confirm`), any other click, key, wheel or a 5 s timeout
   cancels the arm, and a second consecutive click sends `power <action> --yes` over IPC
   and closes the menu on `ok`. While armed, Esc only cancels the arm; the next Esc closes
@@ -244,7 +256,8 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `move <id> <x> <y>`, `resize <id> <w> <h>`, `workspace <1-9>`,
 `movetoworkspace <id> <1-9>`, `tiling [on|off]`, `focusdir left|right|up|down`,
 `swapdir left|right|up|down`, `switch [prev]`, `launcher [open|close|menu|toggle]`,
-`pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `reload`, `quit`,
+`pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `drag-arm <desktop-id>`,
+`drag-cancel`, `reload`, `quit`,
 `screenshot [path]`, `screenshot-area [path]`,
 `confirm-display <timeout_ms> <key> <value> ...`, `confirm-keep`, `confirm-revert`,
 `confirm-status`, `set-config <key> <value>`, `subscribe`,
