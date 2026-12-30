@@ -18,6 +18,7 @@ key overrides this.
 | `Super+P` | toggle the snap layout picker for the focused window (action `snap-picker`) |
 | `Super+T` | toggle tiling on the current workspace |
 | `Super+1..9` | go to workspace 1..9 |
+| `Alt+1..9` | also go to workspace 1..9 (secondary shortcut when `Super` is primary; in nested/`modifier = alt` runs it is the primary shortcut; Ctrl/Shift combinations are left to apps) |
 | `Super+Shift+1..9` | move focused window to workspace 1..9 |
 | `Print` | take a screenshot (flash, then shrinks into a preview notification) |
 | `Shift+Print` | take an area screenshot (drag to select, Esc or right-click cancels) |

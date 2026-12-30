@@ -2481,3 +2481,16 @@
     and with a genuinely hung Electron app after restart; earlier open items remain
     (lockscreen PAM/appearance, Nova context menu/drag-pin, PrintScreen animation,
     ATEX portal re-login/drag-select, real drag-lag root cause).
+
+- **Workspace Alt-digit alias (2026-12-30):**
+  - Added a secondary workspace shortcut: in normal `modifier = super` sessions,
+    `Alt+1..9` (and keypad `Alt+KP_1..9`) switches to workspace 1..9 and, through
+    `wm_workspace_switch`, raises/focuses the top window there. Ctrl or Shift held
+    combinations stay with the focused app; nested or `modifier = alt` runs already use
+    Alt as the primary modifier for the existing digit switch, so the alias is not
+    duplicated. No configurable action key is changed or overwritten.
+  - Docs updated (`docs/keybinds.md`, `docs/architecture.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED,
+    `scripts/test-workspace.sh` PASSED. Real-session Alt+1..9 key feel is
+    **UNVERIFIED** until reinstalled and tested on the next Polaris restart (no
+    virtual-keyboard protocol XML is installed for a synthetic key test).

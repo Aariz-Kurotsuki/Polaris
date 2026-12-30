@@ -1092,6 +1092,16 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			if (server_mod_active(s, kb)) {
 				s->super_combo = true;
 				handled = handle_binding(s, kb, sym, base_sym);
+			} else if (alt_active(kb) && !server_shift_active(kb) &&
+					base_sym >= XKB_KEY_1 && base_sym <= XKB_KEY_9) {
+				/* Secondary workspace shortcut: Super stays primary, while
+				 * Alt+1..9 switches too when Alt is not the primary modifier. */
+				wm_workspace_switch(s, (int)(base_sym - XKB_KEY_1));
+				handled = true;
+			} else if (alt_active(kb) && !server_shift_active(kb) &&
+					sym >= XKB_KEY_KP_1 && sym <= XKB_KEY_KP_9) {
+				wm_workspace_switch(s, (int)(sym - XKB_KEY_KP_1));
+				handled = true;
 			} else if (sym == XKB_KEY_Tab && alt_active(kb)) {
 				wm_focus_next(s, server_shift_active(kb));
 				handled = true;
