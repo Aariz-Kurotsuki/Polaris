@@ -439,6 +439,71 @@ bool pui_icon_find(const char *name, char *out, size_t cap) {
 	return false;
 }
 
+static bool expand_tilde(const char *spec, char *out, size_t cap) {
+	if (!spec || !*spec || !out || cap == 0)
+		return false;
+	if (spec[0] != '~' || (spec[1] != '/' && spec[1] != 0))
+		return false;
+	const char *home = getenv("HOME");
+	if (!home || !*home)
+		return false;
+	int n = snprintf(out, cap, "%s%s", home, spec + 1);
+	return n > 0 && (size_t)n < cap;
+}
+
+static bool appearance_icon_find(char *out, size_t cap) {
+	char *dir = polaris_config_dir();
+	if (!dir)
+		return false;
+	char *app = path_join(dir, "appearance");
+	free(dir);
+	if (!app)
+		return false;
+	static const char *const names[] = {
+		"app-icon.svg", "app-icon.png", "app_icon.svg", "app_icon.png",
+	};
+	bool found = false;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && !found; i++) {
+		char *p = path_join(app, names[i]);
+		if (p && file_ok(p)) {
+			snprintf(out, cap, "%s", p);
+			found = true;
+		}
+		free(p);
+	}
+	free(app);
+	return found;
+}
+
+bool pui_app_icon_find(const char *spec, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return false;
+	out[0] = 0;
+	bool have_spec = spec && *spec;
+	if (have_spec) {
+		bool pathlike = strchr(spec, '/') != NULL || spec[0] == '~';
+		if (pathlike) {
+			char expanded[PATH_MAX];
+			if (spec[0] == '~') {
+				if (!expand_tilde(spec, expanded, sizeof(expanded)))
+					return false;
+			} else {
+				snprintf(expanded, sizeof(expanded), "%s", spec);
+			}
+			if (file_ok(expanded)) {
+				snprintf(out, cap, "%s", expanded);
+				return true;
+			}
+			return false;
+		}
+	}
+	if (appearance_icon_find(out, cap))
+		return true;
+	if (have_spec)
+		return pui_icon_find(spec, out, cap);
+	return false;
+}
+
 /* Scales/fits a decoded bitmap into a px×px ARGB surface once, so repeated
  * frames paint a 1:1 surface instead of resampling a large bitmap every time. */
 static cairo_surface_t *surface_fit_square(cairo_surface_t *src, int px) {
@@ -710,7 +775,7 @@ cairo_surface_t *pui_icon_cache_get(struct pui_icon_cache *cache, const char *na
 		px = 1;
 	if (px > ICON_MAX_PX)
 		px = ICON_MAX_PX;
-	char key[512];
+	char key[1400];
 	int kn = snprintf(key, sizeof(key), "%d\t%s", px, name);
 	if (kn < 0 || (size_t)kn >= sizeof(key))
 		return NULL;

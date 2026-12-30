@@ -107,7 +107,7 @@ int main(void) {
 	CHECK(pc.window_transparency == 0);
 	CHECK(pconfig_apply_kv(&pc, "window_transparency", "25") == true);
 	CHECK(pc.window_transparency == 25);
-	char npbuf[32];
+	char npbuf[128];
 	CHECK(pc.glass == true);
 	CHECK(pconfig_apply_kv(&pc, "glass", "off") == true);
 	CHECK(pc.glass == false);
@@ -119,6 +119,36 @@ int main(void) {
 	CHECK(pconfig_format_value(&pc, "pointer_accel", npbuf, sizeof(npbuf)) && strcmp(npbuf, "adaptive") == 0);
 	CHECK(pconfig_format_value(&pc, "scroll_factor", npbuf, sizeof(npbuf)) && strcmp(npbuf, "2.00") == 0);
 	CHECK(pconfig_format_value(&pc, "touchpad_tap_drag", npbuf, sizeof(npbuf)) && strcmp(npbuf, "off") == 0);
+	/* Blur tunables/mode, frame log, focus rise delay and Start app icon. */
+	CHECK(pc.blur_passes == 3 && pc.blur_radius == 8);
+	CHECK_STR(pc.blur_mode, "live");
+	CHECK(pc.frame_log == false);
+	CHECK(pc.focus_rise_delay_ms == 0);
+	CHECK_STR(pc.app_icon, "");
+	CHECK(pconfig_apply_kv(&pc, "blur_passes", "0") == true && pc.blur_passes == 1);
+	CHECK(pconfig_apply_kv(&pc, "blur_passes", "99") == true && pc.blur_passes == 6);
+	CHECK(pconfig_apply_kv(&pc, "blur_radius", "0") == true && pc.blur_radius == 1);
+	CHECK(pconfig_apply_kv(&pc, "blur_radius", "99") == true && pc.blur_radius == 32);
+	CHECK(pconfig_apply_kv(&pc, "blur_mode", "Cached") == true);
+	CHECK_STR(pc.blur_mode, "cached");
+	CHECK(pconfig_apply_kv(&pc, "blur_mode", "Hybrid") == true);
+	CHECK_STR(pc.blur_mode, "hybrid");
+	CHECK(pconfig_apply_kv(&pc, "blur_mode", "fast") == false);
+	CHECK_STR(pc.blur_mode, "hybrid");
+	CHECK(pconfig_apply_kv(&pc, "frame_log", "on") == true && pc.frame_log);
+	CHECK(pconfig_apply_kv(&pc, "focus_rise_delay_ms", "5000") == true && pc.focus_rise_delay_ms == 2000);
+	CHECK(pconfig_apply_kv(&pc, "focus_rise_delay_ms", "-5") == true && pc.focus_rise_delay_ms == 0);
+	CHECK(pconfig_apply_kv(&pc, "app_icon", "~/.config/polaris/appearance/app-icon.svg") == true);
+	CHECK_STR(pc.app_icon, "~/.config/polaris/appearance/app-icon.svg");
+	CHECK(pconfig_apply_kv(&pc, "app_icon", "bad\nicon") == false);
+	CHECK_STR(pc.app_icon, "~/.config/polaris/appearance/app-icon.svg");
+	CHECK(pconfig_format_value(&pc, "blur_mode", npbuf, sizeof(npbuf)) && strcmp(npbuf, "hybrid") == 0);
+	CHECK(pconfig_format_value(&pc, "focus_rise_delay_ms", npbuf, sizeof(npbuf)) && strcmp(npbuf, "0") == 0);
+	CHECK(pconfig_format_value(&pc, "frame_log", npbuf, sizeof(npbuf)) && strcmp(npbuf, "on") == 0);
+	CHECK(pconfig_format_value(&pc, "app_icon", npbuf, sizeof(npbuf)) &&
+		strcmp(npbuf, "~/.config/polaris/appearance/app-icon.svg") == 0);
+	CHECK(pconfig_apply_kv(&pc, "app_icon", "") == true);
+	CHECK_STR(pc.app_icon, "");
 	CHECK(pconfig_format_value(&pc, "touchpad_dwt", npbuf, sizeof(npbuf)) && strcmp(npbuf, "off") == 0);
 	CHECK(pconfig_format_value(&pc, "glass_strength", npbuf, sizeof(npbuf)) && strcmp(npbuf, "0") == 0);
 	CHECK(pconfig_format_value(&pc, "window_transparency", npbuf, sizeof(npbuf)) && strcmp(npbuf, "25") == 0);
@@ -477,6 +507,22 @@ int main(void) {
 		rules, PCONFIG_MAX_RULES) == 3);
 	CHECK(rules[0].focus == 1 && rules[1].focus == 0 && rules[2].focus == -1);
 	CHECK(pconfig_parse_window_rules("app_id=a, focus=maybe", rules, PCONFIG_MAX_RULES) == 0);
+
+	/* Blur and transparency action clauses, including clamping and defaults. */
+	CHECK(pconfig_parse_window_rules(
+		"app_id=a, blur=on, transparency=35; app_id=b, blur=OFF, transparency=0; app_id=c",
+		rules, PCONFIG_MAX_RULES) == 3);
+	CHECK(rules[0].blur == 1 && rules[0].transparency == 35);
+	CHECK(rules[0].opacity == -1);
+	CHECK(rules[1].blur == 0 && rules[1].transparency == 0);
+	CHECK(rules[2].blur == -1 && rules[2].transparency == -1);
+	CHECK(pconfig_parse_window_rules("app_id=a, transparency=200", rules, PCONFIG_MAX_RULES) == 1);
+	CHECK(rules[0].transparency == 80);
+	CHECK(pconfig_parse_window_rules("app_id=a, transparency=-10", rules, PCONFIG_MAX_RULES) == 1);
+	CHECK(rules[0].transparency == 0);
+	CHECK(pconfig_parse_window_rules("app_id=a, blur=maybe", rules, PCONFIG_MAX_RULES) == 0);
+	CHECK(pconfig_parse_window_rules("app_id=a, blur", rules, PCONFIG_MAX_RULES) == 0);
+	CHECK(pconfig_parse_window_rules("app_id=a, transparency=abc", rules, PCONFIG_MAX_RULES) == 0);
 
 	/* Invalid rules are skipped; lower/upper opacity clamps to 10. */
 	CHECK(pconfig_parse_window_rules(

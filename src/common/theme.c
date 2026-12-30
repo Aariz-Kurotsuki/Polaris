@@ -4,6 +4,7 @@
 #include "log.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -338,6 +339,28 @@ bool ptheme_load(struct ptheme *t, const char *name) {
 	return false;
 }
 
+/* Text over the blurred backdrop is slightly harder to read than over a flat
+ * tint, so built-in themes lift primary/secondary text toward the contrast
+ * extreme while glass is on. Custom theme files keep their exact colours. */
+static uint32_t theme_lift_channel(uint32_t c, bool dark, double amount) {
+	int v = (int)((c >> 24) & 0xff);
+	int delta = dark ? (int)lround((255 - v) * amount) : -(int)lround(v * amount);
+	v += delta;
+	if (v < 0)
+		v = 0;
+	if (v > 255)
+		v = 255;
+	return ((uint32_t)v << 24) | (c & 0x00ffffffu);
+}
+
+static void apply_glass_text_lift(struct ptheme *t, bool dark,
+		const struct pconfig *cfg) {
+	if (!t || !cfg || !cfg->glass)
+		return;
+	t->fg = theme_lift_channel(t->fg, dark, 0.22);
+	t->fg_dim = theme_lift_channel(t->fg_dim, dark, 0.22);
+}
+
 static void apply_accent_override(struct ptheme *t, const struct pconfig *cfg) {
 	if (!t || !cfg || !cfg->accent_color[0])
 		return;
@@ -370,12 +393,14 @@ void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
 	const char *pal = (cfg->palette[0]) ? cfg->palette : "default";
 	if (strcasecmp(pal, "default") == 0) {
 		builtin_copy(t, dark ? &base_black : &base_white);
+		apply_glass_text_lift(t, dark, cfg);
 		apply_accent_override(t, cfg);
 		return;
 	}
 	/* Built-in palettes win over same-named user files (the pellets list only
 	 * offers user files for non-built-in names). */
 	if (ptheme_palette_apply(t, pal, dark)) {
+		apply_glass_text_lift(t, dark, cfg);
 		apply_accent_override(t, cfg);
 		return;
 	}
@@ -395,6 +420,7 @@ void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
 	}
 	/* Unknown palette: fall back to the base theme. */
 	builtin_copy(t, dark ? &base_black : &base_white);
+	apply_glass_text_lift(t, dark, cfg);
 	apply_accent_override(t, cfg);
 }
 

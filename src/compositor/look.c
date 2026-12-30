@@ -99,6 +99,104 @@ static void look_layout_box(struct polaris_server *s, int *x, int *y, int *w, in
 	*h = lb.height;
 }
 
+static bool look_blur_cache_wanted(const struct polaris_server *s) {
+	if (!s)
+		return false;
+	if (strcmp(s->config.blur_mode, "cached") == 0)
+		return true;
+	return strcmp(s->config.blur_mode, "hybrid") == 0 &&
+		s->look.blur_interactive;
+}
+
+/* Keeps the optimized wallpaper blur node and the blur nodes' cached mode in
+ * sync with blur_mode. Only real content/geometry changes re-dirty the cache;
+ * the 2 s wallpaper poll leaves an unchanged cache untouched. */
+static void look_blur_update(struct polaris_server *s, bool content_dirty) {
+	if (!s || !s->scene)
+		return;
+	struct look_state *lk = &s->look;
+	bool want = look_blur_cache_wanted(s);
+	if (lk->optimized_blur) {
+		if (want) {
+			int rw = lk->rw > 0 ? lk->rw : 1;
+			int rh = lk->rh > 0 ? lk->rh : 1;
+			bool was_enabled = lk->optimized_blur->node.enabled;
+			wlr_scene_optimized_blur_set_size(lk->optimized_blur, rw, rh);
+			wlr_scene_node_set_position(&lk->optimized_blur->node, lk->rx, lk->ry);
+			if (!was_enabled)
+				wlr_scene_node_set_enabled(&lk->optimized_blur->node, true);
+			if (!was_enabled || !lk->blur_cached || content_dirty)
+				wlr_scene_optimized_blur_mark_dirty(lk->optimized_blur);
+			fx_set_blur_mode(s->scene, true);
+			lk->blur_cached = true;
+		} else {
+			if (lk->optimized_blur->node.enabled)
+				wlr_scene_node_set_enabled(&lk->optimized_blur->node, false);
+			if (lk->blur_cached) {
+				fx_set_blur_mode(s->scene, false);
+				lk->blur_cached = false;
+			}
+		}
+	} else if (lk->blur_cached) {
+		fx_set_blur_mode(s->scene, false);
+		lk->blur_cached = false;
+	}
+}
+
+void server_blur_config_apply(struct polaris_server *s) {
+	if (!s)
+		return;
+	fx_set_blur_data(s->scene, s->config.blur_passes, s->config.blur_radius);
+	if (s->look.have_geom)
+		look_blur_update(s, false);
+}
+
+void server_blur_set_interactive(struct polaris_server *s, bool active) {
+	if (!s || strcmp(s->config.blur_mode, "hybrid") != 0)
+		return;
+	if (s->look.blur_interactive == active)
+		return;
+	s->look.blur_interactive = active;
+	if (s->look.have_geom)
+		look_blur_update(s, false);
+}
+
+char *server_blur_status_text(struct polaris_server *s, bool json) {
+	if (!s)
+		return NULL;
+	struct fx_blur_stats st;
+	fx_blur_stats(s->scene, &st);
+	const char *active = s->look.blur_cached ? "cached" : "live";
+	struct strbuf sb;
+	strbuf_init(&sb);
+	if (json) {
+		strbuf_append(&sb, "{\"mode\":");
+		strbuf_append_json_string(&sb, s->config.blur_mode);
+		strbuf_appendf(&sb, ",\"cache\":%s,\"active\":\"%s\",\"passes\":%d,"
+			"\"radius\":%d,\"nodes\":%d,\"enabled\":%d,\"cached_nodes\":%d,"
+			"\"live_nodes\":%d,\"optimized\":%s,\"interactive\":%s,\"wallpaper\":",
+			s->look.blur_cached ? "true" : "false", active, s->config.blur_passes,
+			s->config.blur_radius, st.total, st.enabled, st.cached, st.live,
+			s->look.optimized_blur ? "true" : "false",
+			s->look.blur_interactive ? "true" : "false");
+		strbuf_append_json_string(&sb, s->look.wp_resolved);
+		strbuf_append(&sb, ",\"fit\":");
+		strbuf_append_json_string(&sb, pwall_fit_name(s->look.wp_fit));
+		strbuf_append(&sb, "}");
+	} else {
+		strbuf_appendf(&sb, "mode %s\ncache %s\nactive %s\npasses %d\nradius %d\n"
+			"nodes %d enabled %d cached %d live %d\noptimized %s\ninteractive %s\n"
+			"wallpaper %s fit %s\n",
+			s->config.blur_mode, s->look.blur_cached ? "on" : "off", active,
+			s->config.blur_passes, s->config.blur_radius, st.total, st.enabled,
+			st.cached, st.live, s->look.optimized_blur ? "yes" : "no",
+			s->look.blur_interactive ? "yes" : "no",
+			s->look.wp_resolved[0] ? s->look.wp_resolved : "none",
+			pwall_fit_name(s->look.wp_fit));
+	}
+	return sb.data;
+}
+
 static void look_expand(const char *in, char *out, size_t cap) {
 	if (!out || cap == 0)
 		return;
@@ -334,6 +432,8 @@ static void look_refresh(struct polaris_server *s) {
 	bool fit_changed = fit != lk->wp_fit;
 	bool bg_changed = bg_rgb != lk->bg_color;
 	bool glass_newly_on = glass_on && !lk->want_glass;
+	bool was_valid = lk->wp_valid;
+	bool reloaded = false;
 	bool shown = false;
 	for (int i = 0; i < ncand; i++) {
 		struct wp_cand *cand = &cands[i];
@@ -345,6 +445,7 @@ static void look_refresh(struct polaris_server *s) {
 		if (need_load) {
 			if (!look_load_candidate(s, cand, rx, ry, rw, rh, fit, bg_rgb, live))
 				continue; /* failed_id set; try the next candidate */
+			reloaded = true;
 		} else {
 			lk->live_hidden = live;
 			if (lk->wallpaper_node)
@@ -392,6 +493,11 @@ static void look_refresh(struct polaris_server *s) {
 		}
 	}
 
+	if (!shown && was_valid)
+		reloaded = true;
+	/* Keep the cached wallpaper blur in step with content/geometry/mode. */
+	look_blur_update(s, geom_changed || fit_changed || bg_changed || reloaded);
+
 	/* Notify listeners when the published wallpaper description changed. */
 	if (lk->notified_source != lk->wp_source || lk->notified_fit != lk->wp_fit ||
 			lk->notified_live != lk->live_hidden ||
@@ -421,7 +527,13 @@ void server_look_init(struct polaris_server *s) {
 		s->look.wallpaper_node = wlr_scene_buffer_create(s->layer_bg, NULL);
 		if (s->look.wallpaper_node)
 			wlr_scene_node_set_enabled(&s->look.wallpaper_node->node, false);
+		/* Sits above the wallpaper/bg rect and below every blur node; only
+		 * enabled by cached/hybrid mode. */
+		s->look.optimized_blur = wlr_scene_optimized_blur_create(s->layer_bg, 1, 1);
+		if (s->look.optimized_blur)
+			wlr_scene_node_set_enabled(&s->look.optimized_blur->node, false);
 	}
+	server_blur_config_apply(s);
 	if (s->loop) {
 		s->look.poll_timer = wl_event_loop_add_timer(s->loop, look_poll_cb, s);
 		if (s->look.poll_timer)
@@ -452,6 +564,12 @@ void server_look_fini(struct polaris_server *s) {
 		s->look.poll_timer = NULL;
 	}
 	pglass_free(&s->look.glass);
+	if (s->look.optimized_blur) {
+		wlr_scene_node_destroy(&s->look.optimized_blur->node);
+		s->look.optimized_blur = NULL;
+	}
+	s->look.blur_cached = false;
+	s->look.blur_interactive = false;
 	if (s->look.wallpaper_node) {
 		wlr_scene_node_destroy(&s->look.wallpaper_node->node);
 		s->look.wallpaper_node = NULL;

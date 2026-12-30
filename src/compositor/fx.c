@@ -3,6 +3,7 @@
 
 #include <dlfcn.h>
 #include <stddef.h>
+#include <string.h>
 #include <wlr/util/log.h>
 
 /* SceneFX 0.5 is used here for real GPU backdrop blur, rounded corners and
@@ -12,6 +13,7 @@
 
 #define FX_BLUR_PASSES 3
 #define FX_BLUR_RADIUS 8
+static bool fx_blur_cached;
 #define FX_BLUR_NOISE 0.02f
 #define FX_BLUR_BRIGHTNESS 0.9f
 #define FX_BLUR_CONTRAST 0.9f
@@ -59,10 +61,77 @@ bool fx_init_scene(struct wlr_scene *scene) {
 		return false;
 	if (!fx_scene_symbols_consistent())
 		return false;
+	fx_blur_cached = false;
 	wlr_scene_set_blur_data(scene, FX_BLUR_PASSES, FX_BLUR_RADIUS,
 		FX_BLUR_NOISE, FX_BLUR_BRIGHTNESS, FX_BLUR_CONTRAST,
 		FX_BLUR_SATURATION);
 	return true;
+}
+
+void fx_set_blur_data(struct wlr_scene *scene, int passes, int radius) {
+	if (!scene)
+		return;
+	if (passes < 1)
+		passes = 1;
+	if (passes > 6)
+		passes = 6;
+	if (radius < 1)
+		radius = 1;
+	if (radius > 32)
+		radius = 32;
+	wlr_scene_set_blur_data(scene, passes, radius,
+		FX_BLUR_NOISE, FX_BLUR_BRIGHTNESS, FX_BLUR_CONTRAST,
+		FX_BLUR_SATURATION);
+}
+
+static void fx_set_blur_mode_node(struct wlr_scene_node *node, bool cached) {
+	if (!node)
+		return;
+	if (node->type == WLR_SCENE_NODE_BLUR) {
+		wlr_scene_blur_set_should_only_blur_bottom_layer(
+			wlr_scene_blur_from_node(node), cached);
+	} else if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &tree->children, link)
+			fx_set_blur_mode_node(child, cached);
+	}
+}
+
+void fx_set_blur_mode(struct wlr_scene *scene, bool cached) {
+	fx_blur_cached = cached;
+	if (scene)
+		fx_set_blur_mode_node(&scene->tree.node, cached);
+}
+
+static void fx_blur_stats_node(struct wlr_scene_node *node,
+		struct fx_blur_stats *out) {
+	if (!node || !out)
+		return;
+	if (node->type == WLR_SCENE_NODE_BLUR) {
+		struct wlr_scene_blur *blur = wlr_scene_blur_from_node(node);
+		out->total++;
+		if (node->enabled) {
+			out->enabled++;
+			if (blur->should_only_blur_bottom_layer)
+				out->cached++;
+			else
+				out->live++;
+		}
+	} else if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &tree->children, link)
+			fx_blur_stats_node(child, out);
+	}
+}
+
+void fx_blur_stats(struct wlr_scene *scene, struct fx_blur_stats *out) {
+	if (!out)
+		return;
+	memset(out, 0, sizeof(*out));
+	if (scene)
+		fx_blur_stats_node(&scene->tree.node, out);
 }
 
 struct wlr_scene_shadow *fx_shadow_create(struct wlr_scene_tree *parent, float sigma) {
@@ -85,6 +154,7 @@ struct wlr_scene_blur *fx_blur_create(struct wlr_scene_tree *parent,
 		return NULL;
 	if (mask)
 		wlr_scene_blur_set_transparency_mask_source(blur, mask);
+	wlr_scene_blur_set_should_only_blur_bottom_layer(blur, fx_blur_cached);
 	wlr_scene_node_set_enabled(&blur->node, false);
 	return blur;
 }

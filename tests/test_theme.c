@@ -160,6 +160,33 @@ int main(void) {
 	ptheme_load_config(&b, NULL);
 	CHECK_STR(b.name, "black");
 
+	/* Glass text lift: built-in themes brighten text slightly while glass is
+	 * on (dark) or darken it slightly (light); background and accent stay
+	 * untouched, glass off restores the exact base colours. */
+	snprintf(cfg.theme, sizeof(cfg.theme), "black");
+	snprintf(cfg.palette, sizeof(cfg.palette), "default");
+	cfg.glass = false;
+	ptheme_load_config(&b, &cfg);
+	CHECK(b.fg == 0xeef0f4ff && b.fg_dim == 0x949badff);
+	CHECK(b.bg == 0x0e1014ff && b.accent == 0x7aa2f7ff);
+	cfg.glass = true;
+	ptheme_load_config(&b, &cfg);
+	CHECK(b.bg == 0x0e1014ff && b.accent == 0x7aa2f7ff);
+	CHECK(b.fg != 0xeef0f4ff && b.fg_dim != 0x949badff);
+	CHECK(((b.fg >> 24) & 0xff) > 0xee && ((b.fg >> 24) & 0xff) <= 0xf5);
+	CHECK(((b.fg_dim >> 24) & 0xff) > 0x94 && ((b.fg_dim >> 24) & 0xff) <= 0xb0);
+	snprintf(cfg.theme, sizeof(cfg.theme), "white");
+	cfg.glass = false;
+	ptheme_load_config(&b, &cfg);
+	CHECK(b.fg == 0x1d2129ff && b.fg_dim == 0x5c6472ff);
+	cfg.glass = true;
+	ptheme_load_config(&b, &cfg);
+	CHECK(b.bg == 0xf6f7f9ff && b.accent == 0x2f6fedff);
+	CHECK(((b.fg >> 24) & 0xff) < 0x1d);
+	CHECK(((b.fg_dim >> 24) & 0xff) < 0x5c);
+	/* Custom theme files keep their exact colours even with glass on. */
+	snprintf(cfg.palette, sizeof(cfg.palette), "default");
+
 	/* User theme files become extra pellets. */
 	char *pdir = polaris_config_dir();
 	CHECK(pdir != NULL);

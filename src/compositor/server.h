@@ -97,8 +97,13 @@ struct polaris_output {
 	struct wlr_scene_output *scene_output;
 	struct wlr_output_layout_output *layout_output;
 	struct wl_listener frame;
+	struct wl_listener present;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
+	uint32_t pending_seq;
+	int64_t pending_commit_ns;
+	int64_t last_commit_ns;
+	bool pending_valid;
 };
 
 struct polaris_toplevel {
@@ -123,7 +128,9 @@ struct polaris_toplevel {
 	bool csd;
 	/* Window-rule overrides applied when the window opened. */
 	bool hide_titlebar;
-	int rule_opacity;          /* -1 = use global window_transparency, else 10..100 */
+	int rule_opacity;          /* -1 unset, else 10..100 percent opaque */
+	int rule_transparency;     /* -1 unset, else 0..80 percent transparent */
+	int rule_blur;             /* -1 unset, 0 off, 1 on */
 	/* frame_tree holds the title bar buffer and the xdg scene tree (content). */
 	struct wlr_scene_tree *frame_tree;
 	struct wlr_scene_tree *scene_tree;
@@ -273,6 +280,9 @@ enum look_source {
 
 struct look_state {
 	struct wlr_scene_buffer *wallpaper_node;
+	struct wlr_scene_optimized_blur *optimized_blur;
+	bool blur_cached;           /* optimized cache active + blur nodes cached */
+	bool blur_interactive;      /* hybrid mode is dragging/resizing */
 	struct pglass glass;
 	char wp_resolved[600];      /* currently displayed image path ("builtin" in memory) */
 	char wp_loaded[800];        /* identity of the last image load attempt */
@@ -352,6 +362,31 @@ struct polaris_extras {
 	struct extras_session_entry pending[EXTRAS_MAX_PENDING];
 	int pending_count;
 	bool session_sealed;
+};
+
+/* Aggregate output commit/present timings (frames.c). */
+struct polaris_frame_stats {
+	struct wl_event_source *timer;
+	int64_t window_start_ns;
+	uint64_t frames;
+	uint64_t presented;
+	uint64_t intervals;
+	uint64_t present_samples;
+	double interval_sum_ms, interval_max_ms;
+	double cpu_sum_ms, cpu_max_ms;
+	double present_sum_ms, present_max_ms;
+	double last_interval_ms, last_cpu_ms, last_present_ms;
+	double last_fps;
+	bool have_last;
+	/* Last finalized 2 s window, for frame-times when the current one is empty. */
+	uint64_t total_frames, total_presented;
+	uint64_t snap_frames, snap_presented;
+	double snap_fps;
+	double snap_interval_avg_ms, snap_interval_max_ms;
+	double snap_cpu_avg_ms, snap_cpu_max_ms;
+	double snap_present_avg_ms, snap_present_max_ms;
+	double snap_window_ms;
+	bool have_snap;
 };
 
 /* Compositor-owned centred "Keep these display changes?" prompt. Display edits
@@ -653,6 +688,7 @@ struct polaris_server {
 	int inotify_fd;
 	int config_wd;
 	int config_dir_wd;
+	int appearance_wd;
 
 	/* IPC. */
 	int ipc_fd;
@@ -692,12 +728,35 @@ struct polaris_server {
 	/* Wallpaper and blurred glass backdrop. */
 	struct look_state look;
 
+	/* Focus-rise deferral (focus_rise_delay_ms). */
+	struct polaris_toplevel *focus_rise_pending;
+	struct wl_event_source *focus_rise_timer;
+
+	/* Output frame timing telemetry (frame_log, frame-times IPC). */
+	struct polaris_frame_stats frame;
+
 	/* Cached state.json content to avoid rewriting unchanged data. */
 	char *last_state_json;
 };
 
 /* main.c */
 void server_terminate(struct polaris_server *s);
+
+/* frames.c */
+void server_frame_init(struct polaris_server *s);
+void server_frame_fini(struct polaris_server *s);
+void server_frame_apply_config(struct polaris_server *s);
+void server_frame_note_commit(struct polaris_server *s, struct polaris_output *o,
+	double cpu_ms, double interval_ms);
+void server_frame_note_present(struct polaris_server *s, struct polaris_output *o,
+	double present_ms, bool presented);
+char *server_frame_times_text(struct polaris_server *s, bool json);
+/* look.c blur modes/status */
+void server_blur_set_interactive(struct polaris_server *s, bool active);
+char *server_blur_status_text(struct polaris_server *s, bool json);
+void server_blur_config_apply(struct polaris_server *s);
+/* wm.c focus-rise timer cleanup */
+void wm_focus_rise_fini(struct polaris_server *s);
 
 /* server.c */
 void server_init_config(struct polaris_server *s);

@@ -27,7 +27,9 @@ always-on wallpaper with a procedural built-in night sky, fit modes, a picker wi
 read-only Mira (`atlas-bg`) library/live-state support (F); rebuilt clock with alarms
 off by default, timer, stopwatch, saved state and desktop notifications (G). KDE-style
 per-window rules (`window_rules`) match `app_id`/`title`/`role` globs and set
-float/tile, maximize, no-titlebar, opacity, workspace and initial geometry.
+float/tile, maximize, no-titlebar, opacity/transparency, blur, workspace and initial geometry. Blur
+can run live, cached against the wallpaper, or cached while dragging and live when still, with
+optional frame-time logging (`blur_passes`, `blur_radius`, `blur_mode`, `frame_log`).
 Optional extras — Alt+Tab preview cards, 3×3 workspace overview (`Super+O`), snap layout
 picker (`Super+P`), bar workspace switcher dots, hot corners, touchpad gestures, session
 restore and a launcher calculator — load only when used, are individually switchable in
@@ -156,7 +158,9 @@ through the compositor's `set-config` IPC and written to the config file (with n
 compositor running the file is written directly). `polaris-settings --print` prints every
 setting and binding; `--section Keybinds` opens a section directly (`--section
 Notifications` is an alias for Services and `--section Appearance` for Personalization).
-Personalization also holds glass strength (0–100) and window transparency (0–80%);
+Personalization also holds glass strength (0–100), blur mode/passes/radius, frame-timing logging,
+the Start icon (`app_icon`, or `app-icon.svg`/`app-icon.png` in `$XDG_CONFIG_HOME/polaris/appearance/`)
+and window transparency (0–80%);
 Input covers pointer speed/acceleration, scroll factor and touchpad tap-and-drag and
 disable-while-typing.
 
@@ -289,6 +293,8 @@ Polaris publishes its state for the other ATLAS projects:
 
 - `~/.cache/polaris/clock.json` — `polaris-clock` version 2 state: time, alarms, ringing kind, timer and stopwatch. Optional.
 - `~/.local/state/polaris/clock.state` — saved clock tab, alarm list and timer duration (0600). Optional.
+- `~/.cache/polaris/frame-times.txt` — last two-second frame-timing snapshot (JSON, written when
+  `frame_log` is on); `polaris-ctl frame-times [--json]` reads the same counters live.
 - `~/.cache/polaris/status.json` — Polaris' node status for the constellation mesh
   (`node: "polaris"`, `contract: 1`, `version`, `present: true`, `pid`, `workspace`,
   `windows`, `active_app`, `active_title`, `theme`, `palette`, `wallpaper`, `bar`,

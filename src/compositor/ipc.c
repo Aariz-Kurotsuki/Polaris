@@ -607,6 +607,9 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_reply(c, "wallpaper %s fit %s%s\n",
 				look_source_name(s->look.wp_source), pwall_fit_name(s->look.wp_fit),
 				s->look.live_hidden ? " live" : "");
+			client_reply(c, "blur mode %s cache %s passes %d radius %d\n",
+				s->config.blur_mode, s->look.blur_cached ? "on" : "off",
+				s->config.blur_passes, s->config.blur_radius);
 			if (s->osd.volume_known)
 				client_reply(c, "volume %d%%%s\n", s->osd.volume_pct,
 					s->osd.volume_muted ? " muted" : "");
@@ -630,6 +633,26 @@ static void handle_command(struct ipc_client *c, char *line) {
 			free(j);
 			client_ok(c);
 		}
+	} else if (strcmp(cmd, "blur-status") == 0) {
+		bool json = (argc > 1 && strcmp(argv[1], "--json") == 0) || getenv("POLARIS_IPC_JSON");
+		char *t = server_blur_status_text(s, json);
+		if (t) {
+			client_write_raw(c, t, strlen(t));
+			if (json)
+				client_write_raw(c, "\n", 1);
+			free(t);
+		}
+		client_ok(c);
+	} else if (strcmp(cmd, "frame-times") == 0) {
+		bool json = (argc > 1 && strcmp(argv[1], "--json") == 0) || getenv("POLARIS_IPC_JSON");
+		char *t = server_frame_times_text(s, json);
+		if (t) {
+			client_write_raw(c, t, strlen(t));
+			if (json)
+				client_write_raw(c, "\n", 1);
+			free(t);
+		}
+		client_ok(c);
 	} else if (strcmp(cmd, "mesh") == 0) {
 		mesh_refresh(s);
 		bool json = (argc > 1 && strcmp(argv[1], "--json") == 0) || getenv("POLARIS_IPC_JSON");

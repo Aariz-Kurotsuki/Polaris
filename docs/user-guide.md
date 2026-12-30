@@ -295,9 +295,9 @@ Search only matches rows visible in the current mode.
 | --- | --- |
 | Desktop | layout cards (Nova, Orbit, Custom) + `tiling`, `gaps`, `desktop_icons`, `desktop_icon_size`, `desktop_auto_arrange` |
 | Bar (alias Taskbar) | `bar_floating`, `bar_position`, `bar_height`, `bar_length`, `bar_alignment`, `bar_margin`, `bar_radius`, `bar_opacity`, `bar_blur` (backdrop blur in both styles), `bar_autohide` (tucked away until the pointer touches the bar's screen edge; windows use the full screen), `bar_icon_size`, `bar_spacing`, `bar_labels`, `bar_grouping` (one taskbar tile per app with a count badge), `bar_per_screen` (one bar on every connected output), `taskbar_style`, `bar_arrangement` and every `bar_show_*` item toggle |
-| Windows | `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`, `window_borders`, `window_transparency`, `window_animation_ms`, `focus_policy` |
-| Window rules (alias Rules) | `window_rules` — per-window matching and placement/size/opacity rules |
-| Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations` |
+| Windows | `window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`, `window_borders`, `window_transparency`, `window_animation_ms`, `focus_policy`, `focus_stealing`, `focus_rise_delay_ms` |
+| Window rules (alias Rules) | `window_rules` — per-window matching and placement/size/opacity/transparency/blur rules |
+| Personalization (alias Appearance) | theme cards (White, Black, System default) + palette pellets, `ui_scale`, `font`, `wallpaper` (path), Choose wallpaper… picker, `wallpaper_fit`, `glass`, `glass_strength`, `window_transparency`, `animations`, `app_icon`; Advanced adds `blur_mode`, `blur_passes`, `blur_radius`, `frame_log` |
 | Display | `output_scale`, `xwayland`, `modifier` (staged; Apply then 15 s Keep/Revert) |
 | Input | `pointer_speed`, `pointer_accel`, mouse/touchpad natural scroll, `scroll_factor`, tap-to-click, `touchpad_tap_drag`, `touchpad_dwt`, `keyboard_layout`, key repeat rate/delay |
 | Keybinds | the eleven Polaris shortcuts (capture a new key with Enter) |
@@ -309,13 +309,16 @@ Search only matches rows visible in the current mode.
 - **Window rules** — the `window_rules` key holds one line of rules separated by `;`, each a
   comma list of clauses. Match clauses: `app_id=`, `title=` or `role=` with case-insensitive
   `*` and `?` globs (at least one is required). Action clauses: `float`, `tile`,
-  `maximize`, `no-titlebar`, `opacity=10..100`, `workspace=1..9`, and initial geometry
-  `x=`, `y=` (relative to the work-area origin), `w=`, `h=` (pixels; clamped to the work
-  area, minimum 50x40). Example:
+  `maximize`, `no-titlebar`, `opacity=10..100`, `transparency=0..80`, `blur=on|off`,
+  `workspace=1..9`, and initial geometry `x=`, `y=` (relative to the work-area origin),
+  `w=`, `h=` (pixels; clamped to the work area, minimum 50x40). Example:
   `window_rules = app_id=firefox, float, x=40, y=30, w=900, h=600; title=*Picture in Picture*, float, no-titlebar, opacity=90`.
   Later matching rules override earlier ones; geometry implies floating unless `tile` is
   given, `maximize` wins over floating, and `tile` only applies when the target workspace
-  has tiling on. Placement rules run when a window opens; `no-titlebar` and `opacity`
+  has tiling on. `transparency` lowers window opacity the same way as the global key
+  (later of `opacity`/`transparency` wins); `blur=on` forces the GPU backdrop blur on
+  even when global glass is off, and `blur=off` disables it for that window. Placement
+  rules run when a window opens; `no-titlebar`, `opacity`, `transparency` and `blur`
   also refresh on open windows when the config reloads. Invalid clauses are ignored with
   a warning in the log. Edit the line in Settings → Window rules or with
   `polaris-ctl set-config window_rules '...'`.
@@ -651,6 +654,27 @@ uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
   wallpaper picker and desktop layer stay fully opaque. The desktop and other windows
   show through, and with GPU glass on the area behind the translucent window is
   blurred and clipped to its rounded corners.
+- **Text over glass** — while `glass = on`, the built-in themes lift primary and secondary
+  text slightly toward higher contrast so labels stay crisp over the blurred backdrop; custom
+  theme files keep their exact colours.
+- **Blur tuning** — `blur_passes` (1–6, default 3) and `blur_radius` (1–32, default 8)
+  tune the SceneFX blur kernel for slower GPUs such as Intel HD 3000: fewer passes and a
+  smaller radius cost less per frame. `blur_mode` chooses when the backdrop is re-blurred:
+  `live` (default) blurs the current scene every frame; `cached` reuses a wallpaper-only
+  blur for every frame; `hybrid` uses the cached blur while a window is dragged/resized
+  and switches back to live blur when the pointer is released. Cached and hybrid modes
+  only cache the background wallpaper rectangle, so windows stacked behind a blurred
+  surface are not part of the cached backdrop. All three modes share the same blur
+  look, passes and radius.
+- **Frame timing** — the compositor always keeps in-memory counters for frame interval,
+  CPU time inside the scene commit and present latency (monotonic clock, 2 s windows).
+  `polaris-ctl frame-times [--json]` and `polaris-ctl blur-status [--json]` read them
+  from the running session; `frame_log = on` also logs a line per 2 s window and writes
+  the latest snapshot as JSON to `$XDG_CACHE_HOME/polaris/frame-times.txt`.
+- **Focus rise delay** — `focus_rise_delay_ms` (0–2000, default 0) delays only the
+  stacking raise when a window gains focus by that many milliseconds; activation,
+  keyboard focus and the rest of focus handling stay immediate, so a click or key press
+  never waits.
 - **Turning it off** — `glass = off` (Settings → Personalization → Glass effects or
   `polaris-ctl set-config glass off`) disables blur/shadow nodes, removes the shared
   cache if one was published, redraws open cards/menus as flat opaque theme colours and
@@ -685,6 +709,12 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque tint, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80); shell/desktop surfaces stay opaque |
+| `blur_mode` | `live` | `live`, `cached` (wallpaper-only blur reused) or `hybrid` (cached while dragging, live when still) |
+| `blur_passes` | `3` | blur kernel passes, clamped to 1–6 (lower is faster) |
+| `blur_radius` | `8` | blur kernel radius, clamped to 1–32 (lower is faster) |
+| `frame_log` | `off` | log each 2 s frame-timing window and write `frame-times.txt` |
+| `focus_rise_delay_ms` | `0` | milliseconds before a newly focused window is raised in the stack, clamped to 0–2000 |
+| `app_icon` | empty | Start button icon: path (`/` or `~`) or theme icon name; falls back to `$XDG_CONFIG_HOME/polaris/appearance/app-icon.{svg,png}` |
 | `window_rules` | empty | one line of per-window rules (`;` separated, comma clauses); see Window rules above |
 | `animations` | `on` | short menu fade, notification slide and OSD fade; `off` = instant |
 | `font` | `Sans 10` | UI font family and size |
@@ -866,6 +896,8 @@ polaris-ctl keyboard-layout [next | set <index|name>]
 polaris-ctl extras [status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close]
 polaris-ctl night-light [on|off|auto | temp <1500-6500>]
 polaris-ctl mesh [--json]                # detected ATLAS constellation peers
+polaris-ctl blur-status [--json]         # global blur mode, cache state, passes and radius
+polaris-ctl frame-times [--json]         # frame interval/CPU/present timings for the last 2 s window
 polaris-ctl screenshot [path] | screenshot-area [path]
 polaris-ctl set-config <key> <value> | reload   (empty value clears default_* keys)
 polaris-ctl confirm-display <ms> <key> <value> ... | confirm-keep | confirm-revert | confirm-status
@@ -883,6 +915,7 @@ polaris-ctl quit                     # same as power logout --yes
 | --- | --- |
 | `$XDG_CONFIG_HOME/polaris/config` | `key = value` config |
 | `$XDG_CONFIG_HOME/polaris/themes/` | custom palette colour files (built-in palettes are compiled in) |
+| `$XDG_CONFIG_HOME/polaris/appearance/` | appearance folder (created 0700); put `app-icon.svg` or `app-icon.png` here to replace the Start button icon |
 | `$XDG_STATE_HOME/polaris/system-appearance` | last light/dark hint sampled from the desktop portal (`light`/`dark`) |
 | `$XDG_STATE_HOME/polaris/pinned` | pinned desktop IDs (0600, atomic writes) |
 | `$XDG_STATE_HOME/polaris/desktop-icons.tsv` | desktop icon grid cells |
@@ -890,6 +923,7 @@ polaris-ctl quit                     # same as power logout --yes
 | `$XDG_STATE_HOME/polaris/clock.state` | saved `polaris-clock` tab, alarms and timer duration (0600, atomic writes) |
 | `$XDG_CACHE_HOME/polaris/state.json` | versioned live state; readable while stopped |
 | `$XDG_CACHE_HOME/polaris/clock.json` | clock/alarm state published by `polaris-clock` |
+| `$XDG_CACHE_HOME/polaris/frame-times.txt` | latest 2 s frame-timing JSON snapshot (written with `frame_log = on`) |
 | `$XDG_RUNTIME_DIR/polaris/ipc.sock` | control/event socket (dir 0700) |
 | `$XDG_RUNTIME_DIR/polaris/instance.lock` | single-instance flock (PID text, 0600) |
 | `$XDG_RUNTIME_DIR/polaris/glass.meta`, `glass.raw` | legacy shared blurred-wallpaper backdrop (not written while GPU glass is active) |

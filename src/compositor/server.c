@@ -55,6 +55,27 @@ static void server_parse_window_rules(struct polaris_server *s) {
 		PCONFIG_MAX_RULES);
 }
 
+static void watch_appearance_dir(struct polaris_server *s, int fd) {
+	if (!s || fd < 0)
+		return;
+	char *dir = polaris_config_dir();
+	if (!dir)
+		return;
+	char *app = path_join(dir, "appearance");
+	free(dir);
+	if (!app)
+		return;
+	if (!mkdir_p(app, 0700)) {
+		free(app);
+		return;
+	}
+	int wd = inotify_add_watch(fd, app, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE |
+		IN_DELETE | IN_MOVED_FROM);
+	if (wd >= 0)
+		s->appearance_wd = wd;
+	free(app);
+}
+
 static int config_inotify_cb(int fd, uint32_t mask, void *data) {
 	struct polaris_server *s = data;
 	(void)mask;
@@ -62,21 +83,37 @@ static int config_inotify_cb(int fd, uint32_t mask, void *data) {
 		return 0;
 	char buf[4096];
 	bool reload = false;
+	bool appearance = false;
+	bool appearance_dir_event = false;
 	for (;;) {
 		ssize_t n = read(fd, buf, sizeof(buf));
 		if (n <= 0)
 			break;
 		for (char *p = buf; p < buf + n; ) {
 			struct inotify_event *ev = (struct inotify_event *)p;
-			if (ev->len > 0 &&
-				(strcmp(ev->name, "config") == 0 || strcmp(ev->name, "theme") == 0 ||
-				 strcmp(ev->name, "themes") == 0))
-				reload = true;
+			if (s->appearance_wd >= 0 && ev->wd == s->appearance_wd) {
+				appearance = true;
+				if (ev->mask & IN_IGNORED)
+					s->appearance_wd = -1;
+			} else if (ev->len > 0) {
+				if (strcmp(ev->name, "config") == 0 ||
+						strcmp(ev->name, "theme") == 0 ||
+						strcmp(ev->name, "themes") == 0)
+					reload = true;
+				if (strcmp(ev->name, "appearance") == 0)
+					appearance_dir_event = true;
+			}
 			p += sizeof(struct inotify_event) + ev->len;
 		}
 	}
+	if (appearance_dir_event) {
+		watch_appearance_dir(s, fd);
+		appearance = true;
+	}
 	if (reload)
 		server_reload(s);
+	else if (appearance)
+		server_notify_changed(s);
 	return 0;
 }
 
@@ -102,6 +139,8 @@ static void setup_config_watch(struct polaris_server *s) {
 	}
 	s->inotify_fd = fd;
 	s->config_dir_wd = wd;
+	s->appearance_wd = -1;
+	watch_appearance_dir(s, fd);
 	char *themes = path_join(dir, "themes");
 	if (access(themes, F_OK) == 0)
 		s->config_wd = inotify_add_watch(fd, themes, IN_CLOSE_WRITE | IN_MOVED_TO |
@@ -115,6 +154,9 @@ static void setup_config_watch(struct polaris_server *s) {
 void server_init_config(struct polaris_server *s) {
 	if (!s)
 		return;
+	s->config_wd = -1;
+	s->config_dir_wd = -1;
+	s->appearance_wd = -1;
 	char *dir = polaris_config_dir();
 	if (!mkdir_p(dir, 0700)) {
 		/* Continue with defaults; the directory may be read-only. */
@@ -163,6 +205,8 @@ void server_reload(struct polaris_server *s) {
 	server_output_apply_scale(s);
 	server_update_bg(s);
 	server_look_reload(s);
+	server_blur_config_apply(s);
+	server_frame_apply_config(s);
 	nightlight_apply(s);
 	wm_apply_theme(s);
 	wm_window_rules_refresh(s);

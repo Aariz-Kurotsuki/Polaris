@@ -18,6 +18,7 @@
  *   title=*Picture in Picture*, float, no-titlebar, opacity=90
  * Match keys: app_id, title, role (case-insensitive glob with * and ?).
  * Action keys: float, tile, maximize, no-titlebar, opacity=10..100,
+ *   transparency=0..80 (percent transparent), blur=on|off,
  *   workspace=1..9, x, y (from work-area origin), w, h.
  * Later matching rules override earlier ones. */
 struct pwindow_rule {
@@ -30,6 +31,8 @@ struct pwindow_rule {
 	bool hide_titlebar;
 	int focus;          /* -1 unset, 0 do not focus on map, 1 force focus on map */
 	int opacity;       /* -1 unset, 10..100 percent opaque */
+	int transparency;  /* -1 unset, 0..80 percent transparent */
+	int blur;          /* -1 unset, 0 off, 1 on */
 	int workspace;     /* -1 unset, 1..9 */
 	bool has_x, has_y, has_w, has_h;
 	int x, y, w, h;
@@ -114,6 +117,10 @@ struct pconfig {
 	bool glass;
 	int glass_strength;
 	int window_transparency;     /* 0..80 percent transparent */
+	int blur_passes;             /* 1..6 SceneFX blur passes */
+	int blur_radius;             /* 1..32 SceneFX blur radius */
+	char blur_mode[8];           /* live | cached | hybrid */
+	bool frame_log;              /* periodically log aggregate frame timings */
 	bool animations;
 	/* Night light: warm colour overlay, optional and off by default. */
 	char night_light[8];         /* off | on | auto */
@@ -129,6 +136,7 @@ struct pconfig {
 	char focus_policy[16];       /* click | follow */
 	bool focus_new_windows;      /* focus newly mapped normal windows */
 	char focus_stealing[16];     /* off | low | high (prevent focus stealing) */
+	int focus_rise_delay_ms;     /* 0..2000 ms before a focused window rises */
 	bool desktop_icons;
 	int desktop_icon_size;
 	bool desktop_auto_arrange;
@@ -141,6 +149,7 @@ struct pconfig {
 	char new_window_placement[16]; /* smart | center */
 	/* Appearance: icon/cursor themes, accent override, menus. */
 	char icon_theme[64];         /* icon theme name, empty = auto */
+	char app_icon[256];          /* Start button icon: path, appearance file or theme name */
 	char cursor_theme[64];       /* Xcursor theme name, empty = system default */
 	int cursor_size;             /* 16..64 */
 	char accent_color[16];       /* "" = palette accent, else #rrggbb */

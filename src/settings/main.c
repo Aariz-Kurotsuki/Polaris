@@ -72,6 +72,7 @@ static const char *const enum_tiling_layout[] = { "master-stack", "columns", "gr
 static const char *const enum_placement[] = { "smart", "center" };
 static const char *const enum_focus_stealing[] = { "off", "low", "high" };
 static const char *const enum_fit[] = { "cover", "contain", "stretch", "center", "tile" };
+static const char *const enum_blur_mode[] = { "live", "cached", "hybrid" };
 static const char *const enum_notif_pos[] = { "top-right", "top-left", "bottom-right", "bottom-left" };
 static const char *const enum_notif_style[] = { "card", "compact" };
 static const char *const enum_notif_urgency[] = { "all", "normal", "critical" };
@@ -125,6 +126,7 @@ static const struct srow rows_windows[] = {
 	{ "Focus behaviour", "focus_policy", K_ENUM, 0, 0, 1, enum_focus, 2 },
 	{ "Focus new windows", "focus_new_windows", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Focus stealing prevention", "focus_stealing", K_ENUM, 0, 0, 1, enum_focus_stealing, 3 },
+	{ "Focus rise delay (ms)", "focus_rise_delay_ms", K_INT, 0, 2000, 50, NULL, 0 },
 };
 static const struct srow rows_tiling[] = {
 	{ "Tiling by default", "tiling", K_BOOL, 0, 0, 0, NULL, 0 },
@@ -149,7 +151,12 @@ static const struct srow rows_appearance[] = {
 	{ "Wallpaper fit", "wallpaper_fit", K_ENUM, 0, 0, 1, enum_fit, 5 },
 	{ "Glass effects", "glass", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Glass strength", "glass_strength", K_INT, 0, 100, 5, NULL, 0 },
+	{ "Blur mode", "blur_mode", K_ENUM, 0, 0, 1, enum_blur_mode, 3 },
+	{ "Blur passes", "blur_passes", K_INT, 1, 6, 1, NULL, 0 },
+	{ "Blur radius", "blur_radius", K_INT, 1, 32, 1, NULL, 0 },
+	{ "Log frame timings", "frame_log", K_BOOL, 0, 0, 0, NULL, 0 },
 	{ "Animations", "animations", K_BOOL, 0, 0, 0, NULL, 0 },
+	{ "Start icon (path or icon name)", "app_icon", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Icon theme (empty = auto)", "icon_theme", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Cursor theme (empty = system)", "cursor_theme", K_TEXT, 0, 0, 0, NULL, 0 },
 	{ "Cursor size", "cursor_size", K_INT, 16, 64, 2, NULL, 0 },
@@ -256,7 +263,7 @@ static const struct spage pages[PG_COUNT] = {
 		"Tiling layout, master size, gaps, borders and new-window placement",
 		rows_tiling, S_NROWS(rows_tiling) },
 	[PG_RULES] = { "Window rules", "Rules",
-		"Per-window rules: app_id/title/role matches, float, tile, maximize, focus, opacity, workspace and geometry",
+		"Per-window rules: app_id/title/role matches, float, tile, maximize, focus, opacity, transparency, blur, workspace and geometry",
 		rows_rules, S_NROWS(rows_rules) },
 	[PG_APPEARANCE] = { "Personalization", "Appearance",
 		"Theme, glass, transparency, scale, font and wallpaper",
@@ -433,6 +440,7 @@ static bool row_is_advanced(const char *key) {
 		"window_animation_ms", "focus_policy",
 		/* Appearance */
 		"font", "wallpaper", "glass_strength", "animations",
+		"blur_mode", "blur_passes", "blur_radius", "frame_log",
 		/* Notification and OSD appearance */
 		"notifications_opacity", "notifications_width", "notifications_radius",
 		"notifications_shadow", "osd", "osd_opacity", "osd_radius",
@@ -785,9 +793,9 @@ static bool apply_value_now(struct settings_state *st, const char *key, const ch
 		}
 	}
 	if (strcmp(key, "theme") == 0 || strcmp(key, "palette") == 0 ||
-	    strcmp(key, "accent_color") == 0)
+	    strcmp(key, "accent_color") == 0 || strcmp(key, "glass") == 0)
 		ptheme_load_config(&st->theme, &st->config);
-	if (strcmp(key, "icon_theme") == 0) {
+	if (strcmp(key, "icon_theme") == 0 || strcmp(key, "app_icon") == 0) {
 		pui_icon_reload_theme();
 		pui_icon_cache_clear(st->icons);
 	}

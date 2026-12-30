@@ -19,6 +19,10 @@ static int64_t mono_ms(void) {
 
 /* ------------------------------------------------------------------ helpers */
 
+static void wm_focus_rise_cancel(struct polaris_server *s);
+static void wm_focus_rise_forget(struct polaris_server *s, struct polaris_toplevel *t);
+static void wm_focus_raise_now(struct polaris_toplevel *t);
+
 /* ------------------------------------------------------------------ configure helpers
  * wlroots 0.20 requires the surface to be "initialized" (after the client's first,
  * buffer-less commit) before any configure is scheduled. All xdg setters go through
@@ -406,6 +410,8 @@ static float toplevel_opacity_value(const struct polaris_toplevel *t) {
 			!t->is_desktop && !t->is_settings && !t->is_picker && !t->is_clip) {
 		if (t->rule_opacity >= 0) {
 			opacity = (float)t->rule_opacity / 100.0f;
+		} else if (t->rule_transparency >= 0) {
+			opacity = (float)(1.0 - (double)t->rule_transparency / 100.0);
 		} else {
 			int pct = s->config.window_transparency;
 			if (pct < 0)
@@ -433,11 +439,20 @@ static int toplevel_fx_radius(const struct polaris_toplevel *t) {
 }
 
 static bool toplevel_blur_enabled(const struct polaris_toplevel *t) {
-	if (!t || !t->server || !t->server->config.glass)
-		return false;
-	if (t->is_bar && !t->server->config.bar_blur)
+	if (!t || !t->server)
 		return false;
 	if (t->is_desktop || t->override_redirect || t->fullscreen)
+		return false;
+	if (t->is_bar)
+		return t->server->config.glass && t->server->config.bar_blur;
+	/* Per-window rules win over the global glass switch; "blur=on" can give
+	 * an opaque window a blurred backdrop, "blur=off" disables an otherwise
+	 * blurred translucent one. */
+	if (t->rule_blur == 0)
+		return false;
+	if (t->rule_blur == 1)
+		return t->fx_blur != NULL;
+	if (!t->server->config.glass)
 		return false;
 	if (t->fx_glass)
 		return t->fx_mask != NULL;
@@ -944,6 +959,7 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (!t)
 		return;
 	struct polaris_server *s = t->server;
+	wm_focus_rise_forget(s, t);
 	wm_toplevel_anim_cancel(t);
 	foreign_toplevel_unmap(t);
 	if (s->grabbed == t) {
@@ -1041,6 +1057,7 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	if (!t || !t->mapped)
 		return;
 	struct polaris_server *s = t->server;
+	wm_focus_rise_forget(s, t);
 	wm_toplevel_anim_cancel(t);
 	t->mapped = false;
 	t->configure_sent = false;
@@ -1298,6 +1315,8 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 	t->geom = (struct wlr_box){0, 0, 800, 560};
 	t->title_dirty = true;
 	t->rule_opacity = -1;
+	t->rule_transparency = -1;
+	t->rule_blur = -1;
 	xdg->base->data = t;
 	if (xdg->app_id) {
 		if (strncmp(xdg->app_id, "polaris-bar", 11) == 0 &&
@@ -1392,6 +1411,8 @@ struct wm_rule_decision {
 	bool hide_titlebar;
 	int focus;          /* -1 unset, 0 no focus on map, 1 force focus on map */
 	int opacity;       /* -1 unset, 10..100 */
+	int transparency;  /* -1 unset, 0..80 */
+	int blur;          /* -1 unset, 0 off, 1 on */
 	int workspace;     /* -1 unset, 0-based */
 	bool has_x, has_y, has_w, has_h;
 	int x, y, w, h;
@@ -1408,7 +1429,7 @@ static struct wm_rule_decision wm_eval_rules(struct polaris_server *s,
 		struct polaris_toplevel *t) {
 	struct wm_rule_decision d = {
 		.floating = -1, .maximize = -1, .focus = -1, .opacity = -1,
-		.workspace = -1 };
+		.transparency = -1, .blur = -1, .workspace = -1 };
 	if (!s || !t || s->nrules <= 0 || !rule_eligible_toplevel(t))
 		return d;
 	const char *app_id = wm_toplevel_app_id(t);
@@ -1427,8 +1448,16 @@ static struct wm_rule_decision wm_eval_rules(struct polaris_server *s,
 			d.hide_titlebar = true;
 		if (r->focus >= 0)
 			d.focus = r->focus;
-		if (r->opacity >= 0)
+		if (r->opacity >= 0) {
 			d.opacity = r->opacity;
+			d.transparency = -1;
+		}
+		if (r->transparency >= 0) {
+			d.transparency = r->transparency;
+			d.opacity = -1;
+		}
+		if (r->blur >= 0)
+			d.blur = r->blur;
 		if (r->workspace >= 1)
 			d.workspace = r->workspace - 1;
 		if (r->has_x) { d.has_x = true; d.x = r->x; }
@@ -1608,6 +1637,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	}
 	t->hide_titlebar = rd.hide_titlebar;
 	t->rule_opacity = rd.opacity;
+	t->rule_transparency = rd.transparency;
+	t->rule_blur = rd.blur;
 	wl_list_insert(ws->windows.prev, &t->ws_link);
 	t->in_ws_list = true;
 	t->visible = true;
@@ -1806,11 +1837,16 @@ void wm_window_rules_refresh(struct polaris_server *s) {
 		struct wm_rule_decision rd = wm_eval_rules(s, t);
 		bool old_hide = t->hide_titlebar;
 		int old_op = t->rule_opacity;
+		int old_tr = t->rule_transparency;
+		int old_blur = t->rule_blur;
 		t->hide_titlebar = rd.hide_titlebar;
 		t->rule_opacity = rd.opacity;
+		t->rule_transparency = rd.transparency;
+		t->rule_blur = rd.blur;
 		if (old_hide != t->hide_titlebar)
 			wm_apply_geometry(t);
-		if (old_op != t->rule_opacity || old_hide != t->hide_titlebar)
+		if (old_op != t->rule_opacity || old_tr != t->rule_transparency ||
+				old_hide != t->hide_titlebar || old_blur != t->rule_blur)
 			wm_toplevel_apply_opacity(t);
 	}
 }
@@ -1921,6 +1957,76 @@ void wm_apply_activation(struct polaris_server *s) {
 	}
 }
 
+static void wm_focus_raise_now(struct polaris_toplevel *t) {
+	if (!t || !t->server || !t->in_ws_list)
+		return;
+	struct polaris_server *s = t->server;
+	wl_list_remove(&t->ws_link);
+	wl_list_insert(s->workspaces[t->workspace].windows.prev, &t->ws_link);
+	if (t->frame_tree)
+		wlr_scene_node_raise_to_top(&t->frame_tree->node);
+}
+
+static int wm_focus_rise_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s)
+		return 0;
+	struct polaris_toplevel *t = s->focus_rise_pending;
+	s->focus_rise_pending = NULL;
+	if (!s->running || s->terminating || !t)
+		return 0;
+	if (t->mapped && s->focused == t && t->in_ws_list) {
+		wm_focus_raise_now(t);
+		server_notify_changed(s);
+	}
+	return 0;
+}
+
+static void wm_focus_rise_cancel(struct polaris_server *s) {
+	if (!s)
+		return;
+	s->focus_rise_pending = NULL;
+	if (s->focus_rise_timer)
+		wl_event_source_timer_update(s->focus_rise_timer, 0);
+}
+
+static void wm_focus_rise_forget(struct polaris_server *s, struct polaris_toplevel *t) {
+	if (!s || !t)
+		return;
+	if (s->focus_rise_pending == t)
+		wm_focus_rise_cancel(s);
+}
+
+static void wm_focus_rise_schedule(struct polaris_server *s, struct polaris_toplevel *t) {
+	int delay = s ? s->config.focus_rise_delay_ms : 0;
+	if (delay < 0)
+		delay = 0;
+	if (delay > 2000)
+		delay = 2000;
+	if (delay == 0 || !s->loop) {
+		wm_focus_raise_now(t);
+		return;
+	}
+	if (!s->focus_rise_timer)
+		s->focus_rise_timer = wl_event_loop_add_timer(s->loop, wm_focus_rise_cb, s);
+	if (!s->focus_rise_timer) {
+		wm_focus_raise_now(t);
+		return;
+	}
+	s->focus_rise_pending = t;
+	wl_event_source_timer_update(s->focus_rise_timer, delay);
+}
+
+void wm_focus_rise_fini(struct polaris_server *s) {
+	if (!s)
+		return;
+	if (s->focus_rise_timer) {
+		wl_event_source_remove(s->focus_rise_timer);
+		s->focus_rise_timer = NULL;
+	}
+	s->focus_rise_pending = NULL;
+}
+
 void wm_focus(struct polaris_server *s, struct polaris_toplevel *t) {
 	if (!s)
 		return;
@@ -1931,11 +2037,9 @@ void wm_focus(struct polaris_server *s, struct polaris_toplevel *t) {
 	}
 	struct polaris_toplevel *old = s->focused;
 	s->focused = t;
+	wm_focus_rise_cancel(s);
 	if (t && t->in_ws_list) {
-		wl_list_remove(&t->ws_link);
-		wl_list_insert(s->workspaces[t->workspace].windows.prev, &t->ws_link);
-		if (t->frame_tree)
-			wlr_scene_node_raise_to_top(&t->frame_tree->node);
+		wm_focus_rise_schedule(s, t);
 	} else if (t && (t->is_launcher || t->is_panel || t->override_redirect) && t->frame_tree) {
 		wlr_scene_node_raise_to_top(&t->frame_tree->node);
 	}
@@ -2757,6 +2861,7 @@ void wm_begin_interactive(struct polaris_toplevel *t, enum cursor_mode mode, uin
 	if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop || t->override_redirect)
 		return;
 	struct polaris_server *s = t->server;
+	server_blur_set_interactive(s, true);
 
 	struct wlr_box before = wm_toplevel_box(t);
 	double cx = s->cursor ? s->cursor->x : before.x + before.width / 2.0;
@@ -2854,6 +2959,7 @@ void wm_end_interactive(struct polaris_server *s) {
 		return;
 	struct polaris_toplevel *t = s->grabbed;
 	enum cursor_mode mode = s->cursor_mode;
+	server_blur_set_interactive(s, false);
 	s->cursor_mode = CUR_NORMAL;
 	s->grabbed = NULL;
 	s->grab_edges = 0;
@@ -3093,6 +3199,8 @@ static void wm_x11_toplevel_create(struct polaris_server *s, struct wlr_xwayland
 	}
 	t->title_dirty = true;
 	t->rule_opacity = -1;
+	t->rule_transparency = -1;
+	t->rule_blur = -1;
 	xs->data = t;
 	t->frame_tree = wlr_scene_tree_create(t->override_redirect ? s->layer_overlay : s->layer_windows);
 	if (!t->frame_tree) {

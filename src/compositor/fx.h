@@ -11,6 +11,17 @@
 /* Returns false when the process bound common wlr_scene_* symbols to another
  * library than SceneFX (which would corrupt SceneFX blur/shadow state). */
 bool fx_init_scene(struct wlr_scene *scene);
+/* Applies SceneFX blur passes/radius with Polaris' fixed noise/tone constants. */
+void fx_set_blur_data(struct wlr_scene *scene, int passes, int radius);
+/* Cached mode makes every blur node reuse the optimized bottom-layer blur. */
+void fx_set_blur_mode(struct wlr_scene *scene, bool cached);
+struct fx_blur_stats {
+	int total;
+	int enabled;
+	int cached;
+	int live;
+};
+void fx_blur_stats(struct wlr_scene *scene, struct fx_blur_stats *out);
 
 struct wlr_scene_shadow *fx_shadow_create(struct wlr_scene_tree *parent, float sigma);
 struct wlr_scene_blur *fx_blur_create(struct wlr_scene_tree *parent,

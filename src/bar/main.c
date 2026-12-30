@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <poll.h>
@@ -245,6 +246,11 @@ struct bar_state {
 
 	time_t config_mtime;
 	int64_t next_config_check;
+
+	/* Start button icon resolved from app_icon / the appearance folder. */
+	char app_icon_path[1200];
+	bool app_icon_resolved;
+	uint64_t appearance_stamp;
 };
 
 static int64_t now_ms(void) {
@@ -586,6 +592,9 @@ static void reload_config(struct bar_state *st) {
 	ptheme_load_config(&st->theme, &st->config);
 	st->style = strcmp(st->config.taskbar_style, "classic") == 0 ? BAR_STYLE_CLASSIC : BAR_STYLE_MODERN;
 	arrangement_parse(st->config.bar_arrangement, &st->arrangement, st->bar_edit);
+	st->app_icon_resolved = false;
+	if (st->icons)
+		pui_icon_cache_clear(st->icons);
 	if (st->app)
 		pui_app_request_redraw(st->app);
 }
@@ -1517,6 +1526,54 @@ static bool draw_fluent_glyph(struct bar_state *st, cairo_t *cr, const char *nam
 	return true;
 }
 
+static cairo_surface_t *start_icon_surface(struct bar_state *st, double size) {
+	if (!st || !st->icons || size <= 0.0)
+		return NULL;
+	if (!st->app_icon_resolved) {
+		st->app_icon_resolved = true;
+		if (!pui_app_icon_find(st->config.app_icon, st->app_icon_path,
+				sizeof(st->app_icon_path)))
+			st->app_icon_path[0] = 0;
+	}
+	if (!st->app_icon_path[0])
+		return NULL;
+	double scale = st->app ? pui_app_scale(st->app) : 1.0;
+	int px = (int)ceil(size * scale - 0.5);
+	if (px < 8)
+		px = 8;
+	return pui_icon_cache_get(st->icons, st->app_icon_path, px);
+}
+
+/* Draws the configured Start icon (app_icon or appearance folder) centred at
+ * cx,cy. Returns false when no custom icon is available so callers keep the
+ * default four tiles / Polaris star. */
+static bool draw_start_icon(struct bar_state *st, cairo_t *cr, double cx, double cy,
+		double size, double alpha) {
+	cairo_surface_t *ic = start_icon_surface(st, size);
+	if (!ic)
+		return false;
+	int iw = cairo_image_surface_get_width(ic);
+	int ih = cairo_image_surface_get_height(ic);
+	if (iw <= 0 || ih <= 0)
+		return false;
+	double k = size / (double)(iw > ih ? iw : ih);
+	double dw = iw * k, dh = ih * k;
+	if (alpha < 0.0)
+		alpha = 0.0;
+	if (alpha > 1.0)
+		alpha = 1.0;
+	cairo_save(cr);
+	cairo_translate(cr, cx - dw / 2.0, cy - dh / 2.0);
+	cairo_scale(cr, k, k);
+	cairo_set_source_surface(cr, ic, 0, 0);
+	if (alpha < 0.999)
+		cairo_paint_with_alpha(cr, alpha);
+	else
+		cairo_paint(cr);
+	cairo_restore(cr);
+	return true;
+}
+
 /* Bundled settings icon for Settings entries; drawn gear remains only as a
  * last-resort fallback if the bundled assets are missing. */
 static void draw_settings_glyph(struct bar_state *st, cairo_t *cr, double cx,
@@ -1789,16 +1846,18 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 		pui_rrect(cr, sx + 0.5 * sc, btn_y + 0.5 * sc, start_w - sc, btn_h - sc, pill_r - 0.5 * sc);
 		cairo_stroke(cr);
 	}
-	double sq = btn_h * 0.35;
-	double ig = fmax(1.5 * sc, sq * 0.22);
-	double total = 2.0 * sq + ig;
-	double ox = sx + (start_w - total) / 2.0;
-	double oy = cy - total / 2.0;
-	pui_rgba(cr, st->theme.accent);
-	for (int r = 0; r < 2; r++) {
-		for (int c = 0; c < 2; c++) {
-			pui_rrect(cr, ox + c * (sq + ig), oy + r * (sq + ig), sq, sq, sq * 0.32);
-			cairo_fill(cr);
+	if (!draw_start_icon(st, cr, sx + start_w / 2.0, cy, btn_h * 0.72, 1.0)) {
+		double sq = btn_h * 0.35;
+		double ig = fmax(1.5 * sc, sq * 0.22);
+		double total = 2.0 * sq + ig;
+		double ox = sx + (start_w - total) / 2.0;
+		double oy = cy - total / 2.0;
+		pui_rgba(cr, st->theme.accent);
+		for (int r = 0; r < 2; r++) {
+			for (int c = 0; c < 2; c++) {
+				pui_rrect(cr, ox + c * (sq + ig), oy + r * (sq + ig), sq, sq, sq * 0.32);
+				cairo_fill(cr);
+			}
 		}
 	}
 	add_hit(st, sx, strip_top, start_w, bar_h, HIT_START, 0);
@@ -2831,9 +2890,11 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 			return 0;
 		double a = hover_alpha(st, HIT_START, 0, d->now);
 		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, a, sc);
-		set_rgba_alpha(cr, st->theme.accent, 1.0);
-		draw_polaris_star(cr, x + w / 2.0, cy, btn_h * 0.30);
-		cairo_fill(cr);
+		if (!draw_start_icon(st, cr, x + w / 2.0, cy, btn_h * 0.62, 1.0)) {
+			set_rgba_alpha(cr, st->theme.accent, 1.0);
+			draw_polaris_star(cr, x + w / 2.0, cy, btn_h * 0.30);
+			cairo_fill(cr);
+		}
 		add_hit(st, x, y, w, h, HIT_START, 0);
 		return w;
 	}
@@ -3623,9 +3684,11 @@ static void draw_edit_bar(struct bar_draw *d) {
 				double alpha = dragging ? 0.5 : 1.0;
 				switch (tok) {
 				case TOK_START:
-					set_rgba_alpha(cr, st->theme.accent, alpha);
-					draw_polaris_star(cr, mcx, mcy, cw2 * 0.28);
-					cairo_fill(cr);
+					if (!draw_start_icon(st, cr, mcx, mcy, cw2 * 0.62, alpha)) {
+						set_rgba_alpha(cr, st->theme.accent, alpha);
+						draw_polaris_star(cr, mcx, mcy, cw2 * 0.28);
+						cairo_fill(cr);
+					}
 					break;
 				case TOK_SHOWDESK: {
 					double pw2 = fmax(2.0 * sc, cw2 * 0.11);
@@ -4056,9 +4119,12 @@ static void draw_modern_vertical(struct bar_draw *d) {
 			if (ha > 0.001)
 				paint_hover_pill(cr, st->theme.fg, bx, y, bw, bw, bw * 0.5, ha, sc);
 			if (tok == TOK_START) {
-				set_rgba_alpha(cr, st->theme.accent, 1.0);
-				draw_polaris_star(cr, bx + bw / 2.0, y + bw / 2.0, bw * 0.30);
-				cairo_fill(cr);
+				if (!draw_start_icon(st, cr, bx + bw / 2.0, y + bw / 2.0,
+						bw * 0.62, 1.0)) {
+					set_rgba_alpha(cr, st->theme.accent, 1.0);
+					draw_polaris_star(cr, bx + bw / 2.0, y + bw / 2.0, bw * 0.30);
+					cairo_fill(cr);
+				}
 			} else if (tok == TOK_SHOWDESK) {
 				double hw = 2.2 * sc, hh = bw * 0.46;
 				set_rgba_alpha(cr, mix_color(st->theme.fg_dim, st->theme.accent, ha), 1.0);
@@ -4608,15 +4674,82 @@ static time_t config_mtime_of(const char *path) {
 	return sb.st_mtime;
 }
 
+static uint64_t stamp_mix(uint64_t h, int64_t v) {
+	h ^= (uint64_t)v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+	return h;
+}
+
+static uint64_t appearance_stamp(struct bar_state *st) {
+	uint64_t h = 1469598103934665603ULL;
+	char *dir = polaris_config_dir();
+	if (!dir)
+		return h;
+	char *app = path_join(dir, "appearance");
+	free(dir);
+	if (!app)
+		return h;
+	struct stat sb;
+	if (stat(app, &sb) == 0) {
+		h = stamp_mix(h, (int64_t)sb.st_mtim.tv_sec);
+		h = stamp_mix(h, (int64_t)sb.st_mtim.tv_nsec);
+	}
+	/* Directory mtimes miss in-place edits, so stamp every candidate too. */
+	static const char *const names[] = {
+		"app-icon.svg", "app-icon.png", "app_icon.svg", "app_icon.png",
+	};
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		char *p = path_join(app, names[i]);
+		if (p && stat(p, &sb) == 0) {
+			h = stamp_mix(h, (int64_t)sb.st_mtim.tv_sec);
+			h = stamp_mix(h, (int64_t)sb.st_mtim.tv_nsec);
+			h = stamp_mix(h, (int64_t)sb.st_size);
+		}
+		free(p);
+	}
+	free(app);
+	if (st && st->config.app_icon[0]) {
+		char path[PATH_MAX];
+		const char *spec = st->config.app_icon;
+		bool ok = false;
+		if (spec[0] == '~' && (spec[1] == '/' || spec[1] == 0)) {
+			const char *home = getenv("HOME");
+			if (home && *home &&
+					snprintf(path, sizeof(path), "%s%s", home, spec + 1) > 0)
+				ok = true;
+		} else if (spec[0] == '/') {
+			snprintf(path, sizeof(path), "%s", spec);
+			ok = true;
+		}
+		if (ok && stat(path, &sb) == 0) {
+			h = stamp_mix(h, (int64_t)sb.st_mtim.tv_sec);
+			h = stamp_mix(h, (int64_t)sb.st_mtim.tv_nsec);
+			h = stamp_mix(h, (int64_t)sb.st_size);
+		}
+	}
+	return h;
+}
+
 static void config_check(struct bar_state *st, int64_t now) {
 	if (now < st->next_config_check)
 		return;
 	st->next_config_check = now + 2000;
+	bool changed = false;
 	time_t mt = config_mtime_of(st->config_path);
-	if (mt == st->config_mtime)
+	if (mt != st->config_mtime) {
+		st->config_mtime = mt;
+		reload_config(st);
+		changed = true;
+	}
+	uint64_t stamp = appearance_stamp(st);
+	if (stamp != st->appearance_stamp) {
+		st->appearance_stamp = stamp;
+		st->app_icon_resolved = false;
+		if (st->icons)
+			pui_icon_cache_clear(st->icons);
+		changed = true;
+	}
+	if (!changed)
 		return;
-	st->config_mtime = mt;
-	reload_config(st);
 	if (st->app) {
 		bar_configure(st->app, pui_app_width(st->app), pui_app_height(st->app), st);
 		pui_app_request_redraw(st->app);
@@ -4644,6 +4777,7 @@ int main(int argc, char **argv) {
 	free(dir);
 	reload_config(st);
 	st->config_mtime = config_mtime_of(st->config_path);
+	st->appearance_stamp = appearance_stamp(st);
 	st->next_config_check = now_ms() + 2000;
 	clock_update(st);
 	status_refresh(st);

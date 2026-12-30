@@ -19,6 +19,7 @@ static void usage(FILE *f) {
 		"  maximize, fullscreen, minimize, restore, float, tile, move, resize,\n"
 		"  workspace, movetoworkspace, tiling, switch, launcher, panel, showdesktop,\n"
 		"  pin, unpin, pinned, pin-order, wallpaper-picker, reload, quit,\n"
+		"  blur-status [--json], frame-times [--json],\n"
 		"  screenshot, set-config, subscribe, notify, notifications, notifications-clear,\n"
 		"  clipboard, clipboard-view, clipboard-set <index>, clipboard-clear,\n"
 		"  keyboard-layout [next|set <index|name>],\n"
@@ -69,12 +70,15 @@ int main(int argc, char **argv) {
 		}
 	}
 	if (json) {
-		/* Insert --json after the command word for status. */
-		if (strcmp(cmdname, "status") == 0) {
+		/* Insert --json after the command word for JSON-capable queries. */
+		if (strcmp(cmdname, "status") == 0 ||
+		    strcmp(cmdname, "blur-status") == 0 ||
+		    strcmp(cmdname, "frame-times") == 0) {
 			struct strbuf j;
 			strbuf_init(&j);
-			strbuf_append(&j, "status --json");
+			strbuf_appendf(&j, "%s --json", cmdname);
 			for (int i = argi + 1; i < argc; i++) {
+				strbuf_append_ch(&j, ' ');
 				strbuf_append(&j, argv[i]);
 			}
 			strbuf_free(&sb);

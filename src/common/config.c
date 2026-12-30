@@ -111,6 +111,10 @@ void pconfig_defaults(struct pconfig *c) {
 	c->glass = true;
 	c->glass_strength = 50;
 	c->window_transparency = 0;
+	c->blur_passes = 3;
+	c->blur_radius = 8;
+	copy_str(c->blur_mode, sizeof(c->blur_mode), "live");
+	c->frame_log = false;
 	c->animations = true;
 	copy_str(c->night_light, sizeof(c->night_light), "off");
 	c->night_light_temp = 3500;
@@ -125,10 +129,12 @@ void pconfig_defaults(struct pconfig *c) {
 	copy_str(c->focus_policy, sizeof(c->focus_policy), "click");
 	c->focus_new_windows = true;
 	copy_str(c->focus_stealing, sizeof(c->focus_stealing), "low");
+	c->focus_rise_delay_ms = 0;
 	copy_str(c->tiling_layout, sizeof(c->tiling_layout), "master-stack");
 	c->tiling_master_size = 55;
 	copy_str(c->new_window_placement, sizeof(c->new_window_placement), "smart");
 	c->icon_theme[0] = 0;
+	c->app_icon[0] = 0;
 	c->cursor_theme[0] = 0;
 	c->cursor_size = 24;
 	c->accent_color[0] = 0;
@@ -611,6 +617,23 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->glass_strength = parse_int(value, c->glass_strength, 0, 100);
 	} else if (strcmp(key, "window_transparency") == 0) {
 		c->window_transparency = parse_int(value, c->window_transparency, 0, 80);
+	} else if (strcmp(key, "blur_passes") == 0) {
+		c->blur_passes = parse_int(value, c->blur_passes, 1, 6);
+	} else if (strcmp(key, "blur_radius") == 0) {
+		c->blur_radius = parse_int(value, c->blur_radius, 1, 32);
+	} else if (strcmp(key, "blur_mode") == 0) {
+		if (strcasecmp(value, "live") == 0)
+			copy_str(c->blur_mode, sizeof(c->blur_mode), "live");
+		else if (strcasecmp(value, "cached") == 0)
+			copy_str(c->blur_mode, sizeof(c->blur_mode), "cached");
+		else if (strcasecmp(value, "hybrid") == 0)
+			copy_str(c->blur_mode, sizeof(c->blur_mode), "hybrid");
+		else {
+			LOG_WARN("config: invalid blur_mode '%s' (live|cached|hybrid)", value);
+			return false;
+		}
+	} else if (strcmp(key, "frame_log") == 0) {
+		c->frame_log = parse_bool(value, c->frame_log);
 	} else if (strcmp(key, "animations") == 0) {
 		c->animations = parse_bool(value, c->animations);
 	} else if (strcmp(key, "night_light") == 0) {
@@ -687,6 +710,8 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid focus_stealing '%s' (off|low|high)", value);
 			return false;
 		}
+	} else if (strcmp(key, "focus_rise_delay_ms") == 0) {
+		c->focus_rise_delay_ms = parse_int(value, c->focus_rise_delay_ms, 0, 2000);
 	} else if (strcmp(key, "tiling_layout") == 0) {
 		if (strcmp(value, "master-stack") == 0 || strcmp(value, "columns") == 0 ||
 				strcmp(value, "grid") == 0)
@@ -710,6 +735,14 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			copy_str(c->icon_theme, sizeof(c->icon_theme), value);
 		else {
 			LOG_WARN("config: invalid icon_theme (name under 64 chars)");
+			return false;
+		}
+	} else if (strcmp(key, "app_icon") == 0) {
+		if (!*value) {
+			c->app_icon[0] = 0;
+		} else if (!single_line_command(value, c->app_icon, sizeof(c->app_icon))) {
+			LOG_WARN("config: invalid app_icon (single line under %zu chars)",
+				sizeof(c->app_icon));
 			return false;
 		}
 	} else if (strcmp(key, "cursor_theme") == 0) {
@@ -882,6 +915,10 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "glass") == 0) copy_str(out, cap, c->glass ? "on" : "off");
 	else if (strcmp(key, "glass_strength") == 0) snprintf(out, cap, "%d", c->glass_strength);
 	else if (strcmp(key, "window_transparency") == 0) snprintf(out, cap, "%d", c->window_transparency);
+	else if (strcmp(key, "blur_passes") == 0) snprintf(out, cap, "%d", c->blur_passes);
+	else if (strcmp(key, "blur_radius") == 0) snprintf(out, cap, "%d", c->blur_radius);
+	else if (strcmp(key, "blur_mode") == 0) copy_str(out, cap, c->blur_mode);
+	else if (strcmp(key, "frame_log") == 0) copy_str(out, cap, c->frame_log ? "on" : "off");
 	else if (strcmp(key, "animations") == 0) copy_str(out, cap, c->animations ? "on" : "off");
 	else if (strcmp(key, "night_light") == 0) copy_str(out, cap, c->night_light);
 	else if (strcmp(key, "night_light_temp") == 0) snprintf(out, cap, "%d", c->night_light_temp);
@@ -896,10 +933,12 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "focus_policy") == 0) copy_str(out, cap, c->focus_policy);
 	else if (strcmp(key, "focus_new_windows") == 0) copy_str(out, cap, c->focus_new_windows ? "on" : "off");
 	else if (strcmp(key, "focus_stealing") == 0) copy_str(out, cap, c->focus_stealing);
+	else if (strcmp(key, "focus_rise_delay_ms") == 0) snprintf(out, cap, "%d", c->focus_rise_delay_ms);
 	else if (strcmp(key, "tiling_layout") == 0) copy_str(out, cap, c->tiling_layout);
 	else if (strcmp(key, "tiling_master_size") == 0) snprintf(out, cap, "%d", c->tiling_master_size);
 	else if (strcmp(key, "new_window_placement") == 0) copy_str(out, cap, c->new_window_placement);
 	else if (strcmp(key, "icon_theme") == 0) copy_str(out, cap, c->icon_theme);
+	else if (strcmp(key, "app_icon") == 0) copy_str(out, cap, c->app_icon);
 	else if (strcmp(key, "cursor_theme") == 0) copy_str(out, cap, c->cursor_theme);
 	else if (strcmp(key, "cursor_size") == 0) snprintf(out, cap, "%d", c->cursor_size);
 	else if (strcmp(key, "accent_color") == 0) copy_str(out, cap, c->accent_color);
@@ -1081,6 +1120,8 @@ int pconfig_parse_window_rules(const char *spec, struct pwindow_rule *out, int m
 		r.maximize = -1;
 		r.focus = -1;
 		r.opacity = -1;
+		r.transparency = -1;
+		r.blur = -1;
 		r.workspace = -1;
 		bool ok = true;
 		char *csave = NULL;
@@ -1168,6 +1209,29 @@ int pconfig_parse_window_rules(const char *spec, struct pwindow_rule *out, int m
 					ok = false;
 				} else {
 					r.opacity = v;
+				}
+			} else if (strcasecmp(key, "transparency") == 0) {
+				if (!rule_parse_int(val, 0, 80, &v)) {
+					LOG_WARN("config: window_rules: transparency must be 0..80");
+					ok = false;
+				} else {
+					r.transparency = v;
+				}
+			} else if (strcasecmp(key, "blur") == 0) {
+				if (!val || !*val) {
+					LOG_WARN("config: window_rules: blur needs on or off");
+					ok = false;
+				} else if (strcasecmp(val, "on") == 0 ||
+						strcasecmp(val, "yes") == 0 || strcmp(val, "1") == 0 ||
+						strcasecmp(val, "true") == 0) {
+					r.blur = 1;
+				} else if (strcasecmp(val, "off") == 0 ||
+						strcasecmp(val, "no") == 0 || strcmp(val, "0") == 0 ||
+						strcasecmp(val, "false") == 0) {
+					r.blur = 0;
+				} else {
+					LOG_WARN("config: window_rules: blur needs on or off");
+					ok = false;
 				}
 			} else if (strcasecmp(key, "workspace") == 0) {
 				if (!rule_parse_int(val, 1, 9, &v)) {

@@ -141,7 +141,13 @@ scheduled outside the `polaris-clock` process.
 | `glass` | `on` | blurred-wallpaper glass; `off` = flat opaque tint |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80) |
-| `window_rules` | (empty) | per-window rules: `app_id`/`title`/`role` globs; `float`, `tile`, `maximize`, `no-titlebar`, `opacity=10..100`, `workspace=1..9`, `x`, `y`, `w`, `h`; rules separated by `;` |
+| `blur_mode` | `live` | `live`, `cached` (reuse a wallpaper-only blur) or `hybrid` (cached while dragging/resizing, live when still) |
+| `blur_passes` | `3` | blur kernel passes, clamped to 1–6 |
+| `blur_radius` | `8` | blur kernel radius, clamped to 1–32 |
+| `frame_log` | `off` | log each 2 s frame-timing window and write the JSON snapshot to `<cache>/frame-times.txt` |
+| `focus_rise_delay_ms` | `0` | delay before a newly focused window is raised in the stack, clamped to 0–2000 (focus itself stays immediate) |
+| `app_icon` | (empty) | Start button icon: path (`/` or `~`) or icon theme name; empty falls back to `$XDG_CONFIG_HOME/polaris/appearance/app-icon.svg|png` then the default star |
+| `window_rules` | (empty) | per-window rules: `app_id`/`title`/`role` globs; `float`, `tile`, `maximize`, `no-titlebar`, `opacity=10..100`, `transparency=0..80`, `blur=on|off`, `workspace=1..9`, `x`, `y`, `w`, `h`; rules separated by `;` |
 | `window_titlebar` | `on` | show compositor title bars on normal windows (`off` = none) |
 | `window_button_order` | `min,max,close` | title-bar buttons left to right: comma list of `min`, `max`, `close` |
 | `window_radius` | `10` | window corner radius, clamped to 0–32 logical pixels (scaled with `ui_scale`) |
@@ -273,9 +279,14 @@ Mouse and touchpad keys (`pointer_speed`, `pointer_accel`, `mouse_natural_scroll
 and via `set-config` to existing libinput devices, and stored for devices connected later.
 Glass strength and window transparency are also live: `glass_strength` scales the tint
 alpha of the shared glass helper (`pglass_tint_alpha`), and `window_transparency`
-updates scene opacity on every mapped toplevel. `window_rules` reloads immediately:
-`no-titlebar` and per-window `opacity` refresh on open windows, while workspace,
-geometry, float/tile and maximize actions apply when a window next opens. Window style
+updates scene opacity on every mapped toplevel. `blur_mode`, `blur_passes` and
+`blur_radius` re-apply to the blur nodes on reload; `polaris-ctl blur-status [--json]`
+prints the active mode, cache state, passes and radius. `focus_rise_delay_ms` applies
+to the next focus change. `window_rules` reloads immediately:
+`no-titlebar`, per-window `opacity`/`transparency` and `blur` refresh on open windows,
+while workspace, geometry, float/tile and maximize actions apply when a window next
+opens. `frame_log` turns on periodic frame-timing logging; `polaris-ctl frame-times
+[--json]` reads the live counters at any time. Window style
 keys (`window_titlebar`, `window_button_order`, `window_radius`, `window_shadows`,
 `window_borders`) re-apply to every open window on reload; `window_animation_ms` and
 `focus_policy` take effect on the next window event. Desktop keys (`desktop_icons`,

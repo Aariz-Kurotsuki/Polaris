@@ -26,6 +26,10 @@ cairo_surface_t *pui_icon_cache_get(struct pui_icon_cache *cache, const char *na
 
 /* Finds the file backing an icon name (absolute path, theme icon or pixmap). */
 bool pui_icon_find(const char *name, char *out, size_t cap);
+/* Resolves the Start button icon: an explicit path (~ expanded), otherwise
+ * <config>/polaris/appearance/{app-icon,app_icon}.{svg,png}, otherwise a theme
+ * icon name when spec is non-empty. Empty out when nothing is available. */
+bool pui_app_icon_find(const char *spec, char *out, size_t cap);
 /* Bundled Fluent UI System Icons (assets/icons/fluent, installed under
  * share/polaris/icons/fluent; MIT, see assets/icons/fluent/LICENSE). Looks up a
  * semantic name (settings, speaker-mute, speaker-0/1/2, wifi-1..4, wifi-off,

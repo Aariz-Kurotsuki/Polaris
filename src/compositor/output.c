@@ -6,6 +6,14 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+static int64_t output_mono_ns(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0;
+	return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
 
 struct polaris_output *server_output_of(struct polaris_server *s, struct wlr_output *out) {
 	if (!s || !out)
@@ -166,14 +174,41 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	struct polaris_output *o = wl_container_of(listener, o, frame);
 	if (!o->scene_output || !o->server->running)
 		return;
+	int64_t t0 = output_mono_ns();
 	uint64_t stall_t0 = STALL_BEGIN();
 	bool committed = wlr_scene_output_commit(o->scene_output, NULL);
 	STALL_END(stall_t0, "output frame commit");
 	if (!committed)
 		return;
+	int64_t t1 = output_mono_ns();
+	double cpu_ms = (t1 > t0) ? (double)(t1 - t0) / 1e6 : 0.0;
+	double interval_ms = o->last_commit_ns > 0 && t0 > o->last_commit_ns
+		? (double)(t0 - o->last_commit_ns) / 1e6 : 0.0;
+	o->last_commit_ns = t0;
+	if (o->wlr_output) {
+		o->pending_seq = o->wlr_output->commit_seq;
+		o->pending_commit_ns = t1;
+		o->pending_valid = true;
+	}
+	server_frame_note_commit(o->server, o, cpu_ms, interval_ms);
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(o->scene_output, &now);
+}
+
+static void output_present(struct wl_listener *listener, void *data) {
+	struct polaris_output *o = wl_container_of(listener, o, present);
+	struct wlr_output_event_present *ev = data;
+	if (!o || !o->server || !ev)
+		return;
+	if (!o->pending_valid || ev->commit_seq != o->pending_seq)
+		return;
+	o->pending_valid = false;
+	int64_t when_ns = (int64_t)ev->when.tv_sec * 1000000000LL + ev->when.tv_nsec;
+	double present_ms = (double)(when_ns - o->pending_commit_ns) / 1e6;
+	if (present_ms < 0.0)
+		present_ms = 0.0;
+	server_frame_note_present(o->server, o, present_ms, ev->presented);
 }
 
 static void output_request_state(struct wl_listener *listener, void *data) {
@@ -198,6 +233,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	struct polaris_output *o = wl_container_of(listener, o, destroy);
 	struct polaris_server *s = o->server;
 	wl_list_remove(&o->frame.link);
+	wl_list_remove(&o->present.link);
 	wl_list_remove(&o->request_state.link);
 	wl_list_remove(&o->destroy.link);
 	wl_list_remove(&o->link);
@@ -240,6 +276,8 @@ void server_handle_new_output(struct wl_listener *listener, void *data) {
 	wl_list_insert(s->outputs.prev, &o->link);
 	o->frame.notify = output_frame;
 	wl_signal_add(&wo->events.frame, &o->frame);
+	o->present.notify = output_present;
+	wl_signal_add(&wo->events.present, &o->present);
 	o->request_state.notify = output_request_state;
 	wl_signal_add(&wo->events.request_state, &o->request_state);
 	o->destroy.notify = output_destroy;
