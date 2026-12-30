@@ -1,9 +1,11 @@
 #!/bin/bash
 # Polaris screen-lock regression (ext-session-lock-v1): disabled/enabled
-# gating, locker spawn, full-screen coverage, second-locker rejection, locked
-# IPC restrictions, pointer routing, unlock restore, client-death abandonment
-# and replacement. Runs headless with isolated HOME/XDG and never touches a
-# live session.
+# gating, native polaris-lock (PAM auth, wrong/correct password, power menu,
+# locked IPC restrictions), compositor lock-server isolation via the test
+# locker (second-locker rejection, pointer routing, client-death abandonment,
+# replacement), gtklock/swaylock fallback when the native client is absent,
+# and the no-locker error. Runs headless with isolated HOME/XDG and never
+# touches a live session.
 #
 # Usage: scripts/test-lock.sh
 # Env:   POLARIS_BUILD_DIR (default: <repo>/build), KEEP=1 (keep temp dir)
@@ -30,7 +32,7 @@ TIMEOUT=$(command -v timeout || true)
 [ -n "$TIMEOUT" ] || die "missing timeout"
 
 T=$(mktemp -d /tmp/polaris-lock.XXXXXX) || die "mktemp failed"
-mkdir -p "$T"/{bin,bin-sway,bin-empty,artifacts}
+mkdir -p "$T"/{bin,bin-nonnative,bin-gtk,bin-sway,bin-empty,pam,artifacts}
 
 # --- build helpers ----------------------------------------------------------
 XML=/usr/share/wayland-protocols/staging/ext-session-lock/ext-session-lock-v1.xml
@@ -58,8 +60,43 @@ if [ -f "$VPXML" ] && command -v pkg-config >/dev/null 2>&1; then
 fi
 [ -n "$VPTR" ] || skip "virtual pointer helper unavailable; pointer checks skipped"
 
+VKEY=""
+VKXML="$ROOT/protocols/wlr-virtual-keyboard-unstable-v1.xml"
+if [ -f "$VKXML" ] && command -v pkg-config >/dev/null 2>&1; then
+	if wayland-scanner client-header "$VKXML" "$T/vk-client.h" 2>/dev/null &&
+	   wayland-scanner private-code "$VKXML" "$T/vk-protocol.c" 2>/dev/null; then
+		sed 's#wlr-virtual-keyboard-unstable-v1-client-protocol.h#vk-client.h#' \
+			"$ROOT/scripts/vkey.c" >"$T/vkey.c"
+		if cc -O2 -I"$T" $(pkg-config --cflags wayland-client xkbcommon) "$T/vkey.c" \
+			"$T/vk-protocol.c" -o "$T/vkey" \
+			$(pkg-config --libs wayland-client xkbcommon) 2>/dev/null; then
+			VKEY="$T/vkey"
+		fi
+	fi
+fi
+[ -n "$VKEY" ] || skip "virtual keyboard helper unavailable; password checks skipped"
+
+# Test-only PAM module: accepts only the throwaway test string, returns
+# PAM_AUTH_ERR otherwise. Never installed; only the temporary conf dir uses it.
+cc -shared -fPIC -O2 -Wall -Wextra "$ROOT/tests/pam_locktest.c" \
+	-o "$T/pam_locktest.so" -lpam || die "test PAM module build failed"
+cat >"$T/pam/polaris-lock-test" <<EOF
+auth required $T/pam_locktest.so starlight
+account required pam_permit.so
+session required pam_permit.so
+EOF
+
+# Native polaris-lock wrapper: records the spawn and points PAM at the temp
+# test service. The compositor finds it through PATH like any other locker.
+cat >"$T/bin/polaris-lock" <<EOF
+#!/bin/sh
+echo "polaris-lock \$*" >>"$T/native.log"
+exec "$BIN/polaris-lock" --pam-service polaris-lock-test --pam-conf-dir "$T/pam" "\$@"
+EOF
+chmod +x "$T/bin/polaris-lock"
+
 # Fake lockers that record their argv and exit without connecting.
-for d in "$T/bin" "$T/bin-sway"; do
+for d in "$T/bin" "$T/bin-nonnative" "$T/bin-sway"; do
 	cat >"$d/gtklock" <<EOF
 #!/bin/sh
 echo "gtklock \$*" >>"$T/gtklock.log"
@@ -72,7 +109,10 @@ exit 0
 EOF
 	chmod +x "$d/gtklock" "$d/swaylock"
 done
-rm -f "$T/bin-sway/gtklock"
+rm -f "$T/bin-nonnative/polaris-lock" "$T/bin-sway/gtklock"
+cp "$T/bin/swaylock" "$T/bin-gtk/" 2>/dev/null || true
+rm -f "$T/bin-gtk/swaylock"
+cp "$T/bin/gtklock" "$T/bin-gtk/gtklock"
 
 BASE_CONFIG='session_restore = off
 xwayland = off
@@ -106,7 +146,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-start_polaris() { # tag config_text compositor_path
+start_polaris() { # tag config_text path
 	local tag="$1" cfg="$2" spath="$3"
 	local d="$T/$tag"
 	mkdir -p "$d"/{home,rt,config/polaris,cache,state,data}
@@ -116,13 +156,16 @@ start_polaris() { # tag config_text compositor_path
 	ENVV="HOME=$d/home XDG_RUNTIME_DIR=$d/rt XDG_CONFIG_HOME=$d/config XDG_CACHE_HOME=$d/cache XDG_STATE_HOME=$d/state XDG_DATA_HOME=$d/data PATH=$spath LANG=C.UTF-8 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 POLARIS_VIRTUAL_INPUT=1 POLARIS_SYSFS=$d/sys POLARIS_TEST_POWER_BLOCK=1 POLARIS_TEST_BRIGHTNESS_BLOCK=1"
 	env -i $ENVV "$BIN/polaris" --headless >"$DIR/p.log" 2>&1 &
 	P=$!
-	for _ in $(seq 1 60); do
-		env -i $ENVV "$CTL" status >/dev/null 2>&1 && break
+	# polaris-ctl status exits 0 with a cached state when no compositor is
+	# running, so readiness must watch the live IPC socket instead.
+	local i
+	for i in $(seq 1 150); do
+		[ -S "$d/rt/polaris/ipc.sock" ] && break
+		kill -0 "$P" 2>/dev/null || break
 		sleep 0.1
 	done
-	if ! env -i $ENVV "$CTL" status >/dev/null 2>&1; then
-		die "compositor ($tag) did not start (see $DIR/p.log)"
-	fi
+	[ -S "$d/rt/polaris/ipc.sock" ] || die "compositor ($tag) did not start (see $DIR/p.log)"
+	sleep 0.3
 	WD=$(sed -n 's/.*socket \([^)]*\)).*/\1/p' "$DIR/p.log" | tail -1)
 	[ -n "$WD" ] || die "no Wayland socket in $DIR/p.log"
 }
@@ -132,16 +175,20 @@ stop_polaris() {
 		wait "$P" 2>/dev/null
 		P=""
 	fi
+	sleep 0.2
 }
 
-ctl() { env -i $ENVV WAYLAND_DISPLAY="$WD" "$TIMEOUT" 3 "$CTL" "$@"; }
-probe() { env -i $ENVV WAYLAND_DISPLAY="$WD" "$TIMEOUT" 5 "$T/locktest" probe; }
-vptr() { env -i $ENVV WAYLAND_DISPLAY="$WD" "$TIMEOUT" 5 "$VPTR" "$@"; }
-shot() { env -i $ENVV WAYLAND_DISPLAY="$WD" "$TIMEOUT" 10 grim "$1" 2>/dev/null; }
-status_json() { ctl --json status 2>/dev/null; }
+ctl() { env -i $ENVV WAYLAND_DISPLAY="$WD" "$TIMEOUT" 5 "$CTL" "$@"; }
+probe() { env -i $ENVV PATH=/usr/bin:/bin WAYLAND_DISPLAY="$WD" "$TIMEOUT" 5 "$T/locktest" probe; }
+# Helpers live outside the compositor's restricted PATH, so give them a
+# normal PATH while keeping the isolated HOME/XDG environment.
+vptr() { env -i $ENVV PATH=/usr/bin:/bin WAYLAND_DISPLAY="$WD" "$TIMEOUT" 5 "$VPTR" "$@"; }
+vkey() { env -i $ENVV PATH=/usr/bin:/bin WAYLAND_DISPLAY="$WD" "$TIMEOUT" 20 "$VKEY" "$@"; }
+shot() { env -i $ENVV PATH=/usr/bin:/bin WAYLAND_DISPLAY="$WD" "$TIMEOUT" 10 grim "$1" 2>/dev/null; }
+status_json() { ctl status --json 2>/dev/null; }
 wait_json() { # substring
 	local i
-	for i in $(seq 1 60); do
+	for i in $(seq 1 100); do
 		status_json | grep -q "$1" && return 0
 		sleep 0.1
 	done
@@ -149,12 +196,21 @@ wait_json() { # substring
 }
 wait_log() { # file substring
 	local i
-	for i in $(seq 1 60); do
+	for i in $(seq 1 100); do
 		[ -f "$1" ] && grep -q "$2" "$1" && return 0
 		sleep 0.1
 	done
 	return 1
 }
+wait_gone() { # file substring
+	local i
+	for i in $(seq 1 100); do
+		grep -q "$2" "$1" 2>/dev/null || return 0
+		sleep 0.1
+	done
+	return 1
+}
+count_log() { grep -c "$2" "$1" 2>/dev/null || true; }
 pixcheck() { # file RRGGBB [tol]
 	python3 - "$1" "$2" "${3:-3}" <<'PY'
 import sys
@@ -227,8 +283,10 @@ if [ "$RC" != "0" ] && printf '%s' "$OUT" | grep -q 'screen lock is disabled'; t
 else
 	fail "lock request should be refused while disabled (rc=$RC): $OUT"
 fi
-[ ! -e "$T/gtklock.log" ] && note "no locker spawned while disabled" ||
-	fail "fake gtklock was spawned while disabled"
+[ ! -e "$T/native.log" ] && note "no native locker spawned while disabled" ||
+	fail "polaris-lock was spawned while disabled"
+[ ! -e "$T/gtklock.log" ] && note "no fallback locker spawned while disabled" ||
+	fail "fallback locker was spawned while disabled"
 
 # Enabling via config write + reload must not create the manager mid-session.
 OUT=$(ctl set-config lock_enabled on 2>&1); RC=$?
@@ -249,32 +307,216 @@ fi
 stop_polaris
 
 # ==========================================================================
-# Phase 2: lock_enabled on — spawn, lock, coverage, isolation, unlock, abandon
+# Phase 2: native polaris-lock end to end (headless, temp PAM service)
 # ==========================================================================
-printf '== enabled ==\n'
-start_polaris enabled "$BASE_CONFIG
-lock_enabled = on" "$T/bin:/usr/local/bin:/usr/bin:/bin"
-PR=$(probe)
-case "$PR" in
-	*manager=1*) note "ext-session-lock manager advertised when enabled" ;;
-	*) fail "manager global missing while enabled: $PR" ;;
-esac
-SJ=$(status_json)
-case "$SJ" in
-	*'"lock_enabled":true'*'"locked":false'*) note "status JSON reports unlocked and enabled" ;;
-	*) fail "unexpected status JSON while enabled: $SJ" ;;
-esac
-ST=$(ctl status 2>/dev/null)
-printf '%s' "$ST" | grep -q '^lock unlocked' &&
-	note "status text reports lock unlocked" ||
-	fail "status text missing 'lock unlocked'"
+NATIVE=0
+[ -x "$BIN/polaris-lock" ] && NATIVE=1
+if [ "$NATIVE" = "1" ] && [ -n "$VKEY" ] && [ -n "$VPTR" ]; then
+	printf '== native polaris-lock ==\n'
+	rm -f "$T/native.log" "$T/gtklock.log" "$T/swaylock.log"
+	start_polaris native "$BASE_CONFIG
+lock_enabled = on
+lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
+	PR=$(probe)
+	case "$PR" in
+		*manager=1*) note "ext-session-lock manager advertised when enabled" ;;
+		*) fail "manager global missing while enabled: $PR" ;;
+	esac
+	SJ=$(status_json)
+	case "$SJ" in
+		*'"lock_enabled":true'*'"locked":false'*) note "status JSON reports unlocked and enabled" ;;
+		*) fail "unexpected status JSON while enabled: $SJ" ;;
+	esac
+	ST=$(ctl status 2>/dev/null)
+	printf '%s' "$ST" | grep -q '^lock unlocked' &&
+		note "status text reports lock unlocked" ||
+		fail "status text missing 'lock unlocked'"
 
-# IPC lock spawns gtklock -d when available.
-rm -f "$T/gtklock.log" "$T/swaylock.log"
+	OUT=$(ctl lock 2>&1); RC=$?
+	if [ "$RC" = "0" ] && wait_log "$T/native.log" 'polaris-lock' &&
+	   wait_json '"locked":true' && wait_log "$DIR/p.log" 'lock: engaged session lock'; then
+		note "ctl lock launches native polaris-lock and engages the lock"
+	else
+		fail "native lock did not engage (rc=$RC out=$OUT native=$(cat "$T/native.log" 2>/dev/null))"
+	fi
+	[ ! -e "$T/gtklock.log" ] && [ ! -e "$T/swaylock.log" ] &&
+		note "native locker preferred over gtklock/swaylock" ||
+		fail "fallback locker spawned although polaris-lock exists"
+	ST=$(ctl status 2>/dev/null)
+	printf '%s' "$ST" | grep -q '^lock locked' &&
+		note "status text reports lock locked" ||
+		fail "status text missing 'lock locked'"
+	wait_log "$DIR/p.log" 'lock surface configured' &&
+		note "native lock surface configured for the output" ||
+		fail "lock surface never configured: $(tail -n 5 "$DIR/p.log")"
+	wait_log "$DIR/p.log" 'session locked on 1 output' &&
+		note "native client locked the output" ||
+		fail "native client did not report locking"
+
+	# Idle behaviour: stop rendering when nothing changes.
+	if wait_log "$DIR/p.log" 'lock surface configured'; then
+		sleep 1.0
+		CP=$(pgrep -P "$P" -f 'polaris-lock' | head -1)
+		if [ -n "$CP" ]; then
+			T0=$(awk '{print $14 + $15}' "/proc/$CP/stat" 2>/dev/null)
+			sleep 3
+			T1=$(awk '{print $14 + $15}' "/proc/$CP/stat" 2>/dev/null)
+			RSS=$(awk '/VmRSS/{print $2}' "/proc/$CP/status" 2>/dev/null)
+			DT=$(( ${T1:-0} - ${T0:-0} ))
+			if [ "$DT" -le 8 ] && [ "${RSS:-999999}" -le 200000 ]; then
+				note "idle lock client is light (cpu_ticks_3s=$DT rss_kb=$RSS)"
+			else
+				fail "idle lock client too heavy (cpu_ticks_3s=$DT rss_kb=$RSS)"
+			fi
+		else
+			skip "native client pid not found for idle sample"
+		fi
+	fi
+
+	# Second locker rejected while the native lock is active.
+	OUT=$(env -i $ENVV WAYLAND_DISPLAY="$WD" "$TIMEOUT" 5 "$T/locktest" lock --color 000000 --expect-finished 2>&1); RC=$?
+	if [ "$RC" = "0" ] && printf '%s' "$OUT" | grep -q 'EVENT finished' &&
+	   ! printf '%s' "$OUT" | grep -q 'EVENT locked'; then
+		note "second locker rejected with finished"
+	else
+		fail "second locker not rejected cleanly (rc=$RC): $OUT"
+	fi
+	wait_json '"locked":true' && note "session remains locked after second attempt" ||
+		fail "session unlocked after rejected second locker"
+
+	# Read-only IPC still works; mutations stay blocked.
+	for c in "version" "windows" "pinned" "notifications"; do
+		OUT=$(ctl $c 2>&1); RC=$?
+		[ "$RC" = "0" ] && note "read-only IPC '$c' allowed while locked" ||
+			fail "read-only IPC '$c' failed while locked (rc=$RC): $OUT"
+	done
+	expect_locked_ipc_denied "tiling" tiling on
+	expect_locked_ipc_denied "reload" reload
+	expect_locked_ipc_denied "lock" lock
+	expect_locked_ipc_denied "focus" focus next
+	expect_locked_ipc_denied "workspace switch" workspace 2
+	expect_locked_ipc_denied "screenshot" screenshot "$DIR/should-not.png"
+	[ ! -e "$DIR/should-not.png" ] && note "no screenshot written while locked" ||
+		fail "screenshot file created while locked"
+	expect_locked_ipc_denied "unconfirmed power" power suspend
+
+	shot "$T/artifacts/native-locked.png"
+	PV=$(pixunlike "$T/artifacts/native-locked.png" 0d1510 24); PRC=$?
+	[ "$PRC" = "0" ] && note "native lock surface is rendered ($PV)" ||
+		fail "native lock screenshot looks blank/theme-only: $PV"
+
+	# Pointer: clicking the seal reveals the password prompt.
+	vptr click 640 353 >/dev/null 2>&1
+	wait_log "$DIR/p.log" 'password prompt revealed' &&
+		note "clicking the seal reveals the password prompt" ||
+		fail "seal click did not reveal prompt"
+
+	# Wrong password is denied and keeps the session locked.
+	vkey type wrongpass >/dev/null 2>&1
+	vkey key Return >/dev/null 2>&1
+	if wait_log "$DIR/p.log" 'authentication failed: Incorrect password. Try again.'; then
+		note "wrong password rejected with a generic message"
+	else
+		fail "wrong password did not report failure: $(grep 'polaris-lock' "$DIR/p.log" | tail -n 5)"
+	fi
+	wait_json '"locked":true' && note "session stays locked after wrong password" ||
+		fail "session unlocked after wrong password"
+	shot "$T/artifacts/native-wrong.png"
+	PV=$(pixunlike "$T/artifacts/native-wrong.png" 0d1510 24); PRC=$?
+	[ "$PRC" = "0" ] && note "lock screen still rendered after wrong password ($PV)" ||
+		fail "lock screen blank after wrong password: $PV"
+
+	# Correct password unlocks; desktop and mutations come back.
+	vkey type starlight >/dev/null 2>&1
+	vkey key Return >/dev/null 2>&1
+	if wait_log "$DIR/p.log" 'authentication succeeded; unlocking session'; then
+		note "correct password accepted"
+	else
+		fail "correct password not accepted: $(grep 'polaris-lock' "$DIR/p.log" | tail -n 5)"
+	fi
+	wait_json '"locked":false' && note "session unlocked after authentication" ||
+		fail "session did not unlock after authentication"
+	wait_log "$DIR/p.log" 'lock: session unlocked' &&
+		note "compositor reports session unlocked" ||
+		fail "compositor did not report unlock"
+	wait_log "$DIR/p.log" 'polaris-lock exiting' &&
+		note "native lock client exited cleanly" ||
+		fail "native lock client did not exit"
+	OUT=$(ctl tiling on 2>&1); RC=$?
+	[ "$RC" = "0" ] && note "IPC mutations allowed again after unlock" ||
+		fail "IPC still restricted after unlock (rc=$RC): $OUT"
+	ctl tiling off >/dev/null 2>&1
+
+	# Power menu while locked: pointer opens menu, Suspend, confirm executes.
+	ctl lock >/dev/null 2>&1
+	if wait_json '"locked":true' && wait_log "$DIR/p.log" 'lock surface configured'; then
+		note "native lock re-engaged for power-menu test"
+	else
+		fail "native lock did not re-engage"
+	fi
+	sleep 0.4
+	vptr click 1213 421 >/dev/null 2>&1
+	sleep 0.3
+	vptr click 1162 297 >/dev/null 2>&1
+	sleep 0.3
+	shot "$T/artifacts/native-power-confirm.png"
+	vptr click 752 399 >/dev/null 2>&1
+	if wait_log "$DIR/p.log" 'power (test block): suspend requested'; then
+		note "confirmed Suspend from the power menu reaches the blocked power action"
+	else
+		fail "power menu confirm did not request suspend"
+	fi
+	wait_log "$DIR/p.log" 'power action requested: suspend' &&
+		note "lock client reports the confirmed power action" ||
+		fail "lock client did not report the power action"
+	wait_json '"locked":true' && note "power menu leaves the session locked" ||
+		fail "session unlocked from power menu"
+
+	# Enter cancels a confirmation dialog without confirming.
+	CT0=$(count_log "$DIR/p.log" 'power (test block): suspend requested')
+	vptr click 1213 421 >/dev/null 2>&1
+	sleep 0.3
+	vptr click 1162 297 >/dev/null 2>&1
+	sleep 0.3
+	vkey key Return >/dev/null 2>&1
+	sleep 0.5
+	CT1=$(count_log "$DIR/p.log" 'power (test block): suspend requested')
+	if [ "$CT0" = "$CT1" ] && wait_json '"locked":true'; then
+		note "Enter cancels the confirmation dialog without acting"
+	else
+		fail "Enter on confirmation dialog acted or unlocked (before=$CT0 after=$CT1)"
+	fi
+
+	# Typing on the seal screen reveals the prompt and unlocks (no click).
+	vkey type starlight >/dev/null 2>&1
+	vkey key Return >/dev/null 2>&1
+	if wait_json '"locked":false' && wait_log "$DIR/p.log" 'lock: session unlocked'; then
+		note "typing on the seal screen unlocks after PAM authentication"
+	else
+		fail "typing on the seal screen did not unlock"
+	fi
+	wait_log "$DIR/p.log" 'polaris-lock exiting' && sleep 0.2
+
+	# No typed secret may appear in any log.
+	SEC=$(grep -c 'starlight\|wrongpass' "$DIR/p.log" "$T/native.log" 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')
+	[ "$SEC" = "0" ] && note "typed passwords never appear in logs" ||
+		fail "typed password leaked into logs ($SEC matches)"
+	stop_polaris
+else
+	skip "native polaris-lock or virtual input helper unavailable; native phase skipped"
+fi
+
+# ==========================================================================
+# Phase 3: compositor lock-server isolation via locktest (native absent)
+# ==========================================================================
+printf '== lock server (test locker, native absent) ==\n'
+rm -f "$T/gtklock.log" "$T/swaylock.log" "$T/native.log"
+start_polaris server "$BASE_CONFIG
+lock_enabled = on" "$T/bin-nonnative"
 OUT=$(ctl lock 2>&1); RC=$?
 if [ "$RC" = "0" ]; then
 	if wait_log "$T/gtklock.log" 'gtklock -d'; then
-		note "ctl lock spawns gtklock -d"
+		note "without polaris-lock, ctl lock falls back to gtklock -d"
 	else
 		fail "fake gtklock did not log '-d': $(cat "$T/gtklock.log" 2>/dev/null)"
 	fi
@@ -283,6 +525,8 @@ else
 fi
 [ ! -e "$T/swaylock.log" ] && note "gtklock preferred over swaylock" ||
 	fail "swaylock spawned despite gtklock being present"
+[ ! -e "$T/native.log" ] && note "native locker not used when absent from PATH" ||
+	fail "native locker invoked from a path without it"
 wait_json '"locked":false' || fail "fake locker unexpectedly changed lock state"
 
 LOCK1="$DIR/lock1.log"
@@ -312,7 +556,6 @@ fi
 wait_json '"locked":true' && note "session remains locked after second attempt" ||
 	fail "session unlocked after rejected second locker"
 
-# Read-only IPC still works.
 for c in "version" "windows" "pinned" "notifications"; do
 	OUT=$(ctl $c 2>&1); RC=$?
 	[ "$RC" = "0" ] && note "read-only IPC '$c' allowed while locked" ||
@@ -326,6 +569,7 @@ expect_locked_ipc_denied "workspace switch" workspace 2
 expect_locked_ipc_denied "screenshot" screenshot "$DIR/should-not.png"
 [ ! -e "$DIR/should-not.png" ] && note "no screenshot written while locked" ||
 	fail "screenshot file created while locked"
+expect_locked_ipc_denied "unconfirmed power" power suspend
 
 if [ -n "$VPTR" ]; then
 	vptr click 640 360 >/dev/null 2>&1
@@ -408,9 +652,9 @@ PV=$(pixunlike "$T/artifacts/after-replace.png" 30f060 3); PRC=$?
 stop_polaris
 
 # ==========================================================================
-# Phase 3: swaylock fallback and no-locker error
+# Phase 4: fallback order without native client, and no-locker error
 # ==========================================================================
-printf '== swaylock fallback ==\n'
+printf '== fallback lockers ==\n'
 MIN_CONFIG='session_restore = off
 xwayland = off
 theme = black
@@ -420,6 +664,7 @@ bar = off
 window_animation_ms = 0
 tiling = off
 lock_enabled = on'
+
 rm -f "$T/gtklock.log" "$T/swaylock.log"
 start_polaris sway "$MIN_CONFIG" "$T/bin-sway"
 OUT=$(ctl lock 2>&1); RC=$?
@@ -431,6 +676,17 @@ if [ "$RC" = "0" ] && wait_log "$T/swaylock.log" '^swaylock'; then
 	fi
 else
 	fail "swaylock fallback failed (rc=$RC): $OUT"
+fi
+stop_polaris
+
+rm -f "$T/gtklock.log" "$T/swaylock.log"
+start_polaris gtkonly "$MIN_CONFIG" "$T/bin-gtk"
+OUT=$(ctl lock 2>&1); RC=$?
+if [ "$RC" = "0" ] && wait_log "$T/gtklock.log" 'gtklock -d'; then
+	[ ! -e "$T/swaylock.log" ] && note "gtklock path alone spawns gtklock -d" ||
+		fail "swaylock spawned although gtklock exists"
+else
+	fail "gtklock fallback failed (rc=$RC): $OUT"
 fi
 stop_polaris
 

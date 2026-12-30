@@ -1395,8 +1395,6 @@ static void attach_keyboard(struct polaris_server *s, struct wlr_keyboard *kb, b
 	pk->destroy.notify = keyboard_destroy;
 	wl_signal_add(&kb->base.events.destroy, &pk->destroy);
 	wl_list_insert(&s->keyboards, &pk->link);
-	if (s->seat)
-		wlr_seat_set_keyboard(s->seat, kb);
 }
 
 static void attach_input_device(struct polaris_server *s, struct wlr_input_device *dev) {
@@ -1406,6 +1404,8 @@ static void attach_input_device(struct polaris_server *s, struct wlr_input_devic
 	case WLR_INPUT_DEVICE_KEYBOARD: {
 		struct wlr_keyboard *kb = wlr_keyboard_from_input_device(dev);
 		attach_keyboard(s, kb, true);
+		if (s->seat)
+			wlr_seat_set_keyboard(s->seat, kb);
 		break;
 	}
 	case WLR_INPUT_DEVICE_POINTER: {
@@ -1438,12 +1438,12 @@ static void attach_input_device(struct polaris_server *s, struct wlr_input_devic
 	default:
 		break;
 	}
-	if (s->seat && (dev->type == WLR_INPUT_DEVICE_KEYBOARD || dev->type == WLR_INPUT_DEVICE_POINTER)) {
-		uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
-		if (!wl_list_empty(&s->keyboards))
-			caps |= WL_SEAT_CAPABILITY_KEYBOARD;
-		wlr_seat_set_capabilities(s->seat, caps);
-	}
+	/* Advertised capabilities are sticky: shrinking them below KEYBOARD
+	 * invalidates existing wl_keyboard resources in wlroots, so e.g. a
+	 * pointer arriving before the first keyboard would permanently break
+	 * keyboard delivery for clients that already bound wl_keyboard (the
+	 * lock client binds at startup). Both capabilities are advertised at
+	 * init, so there is nothing to add here either. */
 }
 
 static void handle_new_input(struct wl_listener *listener, void *data) {
@@ -1457,15 +1457,13 @@ static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data
 	struct wlr_virtual_keyboard_v1 *vk = data;
 	if (!s || !vk)
 		return;
+	/* A virtual keyboard has no keymap yet when it is announced: its client
+	 * sends the keymap request next. Make it the seat keyboard on its first
+	 * key instead, so the seat broadcasts a usable keymap to focused clients
+	 * (keyboard_key() calls wlr_seat_set_keyboard before forwarding). */
 	attach_keyboard(s, &vk->keyboard, false);
-	if (s->seat) {
-		uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
-		if (!wl_list_empty(&s->keyboards))
-			caps |= WL_SEAT_CAPABILITY_KEYBOARD;
-		wlr_seat_set_capabilities(s->seat, caps);
-		if (s->focused)
-			wm_focus(s, s->focused);
-	}
+	if (s->seat && s->focused)
+		wm_focus(s, s->focused);
 }
 
 static void handle_new_virtual_pointer(struct wl_listener *listener, void *data) {

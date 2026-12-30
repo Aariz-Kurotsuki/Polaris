@@ -552,17 +552,24 @@ bool session_lock_request(struct polaris_server *s) {
 		return true;
 	}
 	char path[512];
-	bool gtklock = find_locker("gtklock", path, sizeof(path));
-	bool swaylock = false;
-	if (!gtklock)
-		swaylock = find_locker("swaylock", path, sizeof(path));
-	if (!gtklock && !swaylock) {
-		LOG_WARN("lock: no locker found (install gtklock or swaylock)");
+	/* Native Polaris lock first; gtklock/swaylock remain a fallback for
+	 * installations that have not built or installed polaris-lock yet. */
+	bool native = find_locker("polaris-lock", path, sizeof(path));
+	bool gtklock = false, swaylock = false;
+	if (!native) {
+		gtklock = find_locker("gtklock", path, sizeof(path));
+		if (!gtklock)
+			swaylock = find_locker("swaylock", path, sizeof(path));
+	}
+	if (!native && !gtklock && !swaylock) {
+		LOG_WARN("lock: no locker found (install polaris-lock)");
 		return false;
 	}
+	char *argv_native[] = { path, NULL };
 	char *argv_gtk[] = { path, "-d", NULL };
 	char *argv_sway[] = { path, NULL };
-	bool ok = gtklock ? server_spawn_argv(s, argv_gtk, NULL)
+	bool ok = native ? server_spawn_argv(s, argv_native, NULL)
+		: gtklock ? server_spawn_argv(s, argv_gtk, NULL)
 		: server_spawn_argv(s, argv_sway, NULL);
 	if (!ok) {
 		LOG_WARN("lock: failed to launch locker %s", path);

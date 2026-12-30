@@ -28,6 +28,8 @@ UI_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(UI_PKGS))
 UI_LIBS := $(shell $(PKG_CONFIG) --libs $(UI_PKGS)) -lm
 ICON_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(ICON_PKGS))
 ICON_LIBS := $(shell $(PKG_CONFIG) --libs $(ICON_PKGS))
+PAM_CFLAGS := $(shell $(PKG_CONFIG) --cflags pam 2>/dev/null)
+PAM_LIBS := $(shell $(PKG_CONFIG) --libs pam 2>/dev/null || echo -lpam) -lpthread
 # gdk-pixbuf decodes wallpaper images (PNG/JPG/WebP/...) in the compositor and the
 # wallpaper picker only; the rest of Polaris stays free of it.
 GDK_PIXBUF_CFLAGS := $(shell $(PKG_CONFIG) --cflags gdk-pixbuf-2.0)
@@ -68,6 +70,14 @@ $(BUILD)/generated/wlr-screencopy-unstable-v1-client-protocol.h: protocols/wlr-s
 	$(WAYLAND_SCANNER) client-header $< $@
 
 $(BUILD)/generated/wlr-screencopy-unstable-v1-protocol.c: protocols/wlr-screencopy-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) private-code $< $@
+
+$(BUILD)/generated/ext-session-lock-v1-client-protocol.h: protocols/ext-session-lock-v1.xml
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) client-header $< $@
+
+$(BUILD)/generated/ext-session-lock-v1-protocol.c: protocols/ext-session-lock-v1.xml
 	@mkdir -p $(dir $@)
 	$(WAYLAND_SCANNER) private-code $< $@
 
@@ -136,6 +146,10 @@ $(BUILD)/obj/ui/%.o: src/ui/%.c $(BUILD)/generated/xdg-shell-client-protocol.h
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD)/obj/lock/%.o: src/lock/%.c $(BUILD)/generated/ext-session-lock-v1-client-protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(UI_CFLAGS) $(GDK_PIXBUF_CFLAGS) $(PAM_CFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD)/obj/ctl/%.o: src/ctl/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) -MMD -MP -c $< -o $@
@@ -149,7 +163,7 @@ $(BUILD)/libpolaris-common.a: $(COMMON_OBJS)
 	$(AR) rcs $@ $^
 
 # ---------------------------------------------------------------- binaries
-BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-settings polaris-ctl polaris-clock polaris-desktop polaris-wallpaper
+BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-settings polaris-ctl polaris-clock polaris-desktop polaris-wallpaper polaris-lock
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
@@ -196,9 +210,25 @@ $(BUILD)/polaris-wallpaper: $(BUILD)/obj/wallpaper/main.o $(UI_OBJS) $(WALLPAPER
 $(BUILD)/polaris-ctl: $(BUILD)/obj/ctl/main.o $(BUILD)/libpolaris-common.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(COMMON_LIBS)
 
+# Native session-lock manager: one client for every output, PAM via libpam,
+# cairo/pango glass drawing derived from the current wallpaper and theme.
+LOCK_SRCS := main.c auth.c lockcore.c stats.c draw.c
+LOCK_OBJS := $(patsubst %.c,$(BUILD)/obj/lock/%.o,$(LOCK_SRCS))
+EXT_LOCK_OBJ := $(BUILD)/obj/generated/ext-session-lock-v1-protocol.o
+$(EXT_LOCK_OBJ): $(BUILD)/generated/ext-session-lock-v1-protocol.c $(BUILD)/generated/ext-session-lock-v1-client-protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) -c $< -o $@
+
+$(BUILD)/polaris-lock: $(LOCK_OBJS) $(WALLPAPER_PIX_OBJ) $(EXT_LOCK_OBJ) $(BUILD)/libpolaris-common.a
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(GDK_PIXBUF_LIBS) $(COMMON_LIBS) $(PAM_LIBS) $(MATH_LIBS)
+
 # ---------------------------------------------------------------- tests
-TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state test_wallpaper test_clock test_mesh test_shellstyle
+TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state test_wallpaper test_clock test_mesh test_shellstyle test_lock
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
+
+$(BUILD)/tests/test_lock: tests/test_lock.c $(BUILD)/obj/lock/auth.o $(BUILD)/obj/lock/lockcore.o $(BUILD)/libpolaris-common.a
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(PAM_CFLAGS) -Isrc/lock -Itests -o $@ tests/test_lock.c $(BUILD)/obj/lock/auth.o $(BUILD)/obj/lock/lockcore.o $(BUILD)/libpolaris-common.a $(COMMON_LIBS) $(PAM_LIBS) $(MATH_LIBS)
 
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libpolaris-common.a
 	@mkdir -p $(dir $@)

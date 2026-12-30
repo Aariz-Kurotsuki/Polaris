@@ -578,7 +578,7 @@ static bool parse_percent(const char *arg, int *out) {
 	return true;
 }
 
-static bool ipc_allowed_while_locked(const char *cmd, int argc) {
+static bool ipc_allowed_while_locked(const char *cmd, int argc, char **argv) {
 	static const char *const ro[] = {
 		"version", "status", "blur-status", "frame-times", "mesh", "rect",
 		"windows", "confirm-status", "pinned", "notifications", "clipboard",
@@ -595,6 +595,15 @@ static bool ipc_allowed_while_locked(const char *cmd, int argc) {
 		return true;
 	if (strcmp(cmd, "night-light") == 0 && argc == 1)
 		return true;
+	/* The lock screen's confirmed power menu uses the same IPC as polaris-ctl.
+	 * Only the exact confirmed form is accepted while locked. */
+	if (strcmp(cmd, "power") == 0 && argc == 3 && argv && argv[1] && argv[2] &&
+			strcmp(argv[2], "--yes") == 0) {
+		return strcmp(argv[1], "suspend") == 0 ||
+			strcmp(argv[1], "reboot") == 0 ||
+			strcmp(argv[1], "poweroff") == 0 ||
+			strcmp(argv[1], "logout") == 0;
+	}
 	return false;
 }
 
@@ -609,7 +618,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 		return;
 	}
 	const char *cmd = argv[0];
-	if (session_lock_active(s) && !ipc_allowed_while_locked(cmd, argc)) {
+	if (session_lock_active(s) && !ipc_allowed_while_locked(cmd, argc, argv)) {
 		client_err(c, "session is locked");
 		free(orig);
 		return;

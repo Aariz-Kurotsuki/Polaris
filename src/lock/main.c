@@ -1,0 +1,1667 @@
+#define _GNU_SOURCE
+/* polaris-lock: native ext-session-lock-v1 client for Polaris.
+ *
+ * One process renders every output, authenticates through PAM in a worker
+ * thread, and draws Polaris Shell glass cards from the active theme and
+ * wallpaper. It redraws only on input, authentication results, minute changes,
+ * a short reveal animation, or the two-second system sample timer.
+ * SPDX-License-Identifier: MIT */
+#include "auth.h"
+#include "draw.h"
+#include "lockcore.h"
+#include "stats.h"
+
+#include "config.h"
+#include "ipc.h"
+#include "log.h"
+#include "shellstyle.h"
+#include "theme.h"
+#include "util.h"
+#include "wallpaper.h"
+#include "wallpaper_pix.h"
+
+#include <cairo.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <locale.h>
+#include <math.h>
+#include <poll.h>
+#include <pthread.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/utsname.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "ext-session-lock-v1-client-protocol.h"
+
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#endif
+#ifndef SYS_memfd_create
+#error "memfd_create syscall is required"
+#endif
+
+#define REVEAL_SECONDS 0.45
+#define STATS_INTERVAL 2.0
+#define MAX_PASS 255
+
+struct lock_app;
+struct lock_output;
+
+struct lock_buf {
+	struct wl_buffer *buffer;
+	void *data;
+	size_t size;
+	bool busy;
+	struct lock_output *out;
+};
+
+struct lock_output {
+	struct wl_list link;
+	struct lock_app *app;
+	uint32_t global_name;
+	char name[48];
+	struct wl_output *wl_output;
+	struct wl_surface *surface;
+	struct ext_session_lock_surface_v1 *lock_surface;
+	int scale;
+	uint32_t w, h;
+	bool configured;
+	bool dirty;
+	struct lock_buf *buf;
+	struct lock_bg bg;
+	bool bg_valid;
+};
+
+struct auth_result {
+	int code;
+	char msg[128];
+};
+
+struct auth_job {
+	struct lock_auth_ctx ctx;
+	int write_fd;
+};
+
+struct lock_app {
+	struct wl_display *display;
+	struct wl_registry *registry;
+	struct wl_compositor *compositor;
+	uint32_t compositor_version;
+	struct wl_shm *shm;
+	struct wl_seat *seat;
+	uint32_t seat_version;
+	struct wl_pointer *pointer;
+	struct wl_keyboard *keyboard;
+	struct ext_session_lock_manager_v1 *manager;
+	struct ext_session_lock_v1 *lock;
+	struct wl_list outputs;
+	bool locked;
+	bool quit;
+	int exit_code;
+
+	/* input and presentation state */
+	enum lock_phase phase;
+	enum lock_popup popup;
+	int pending_action;
+	int hover_item;
+	int hover_confirm;
+	bool power_hover;
+	struct lock_output *ptr_out;
+	double ptr_x, ptr_y;
+	double reveal_start;
+	bool relayout;
+
+	/* keyboard */
+	struct xkb_context *xkb_ctx;
+	struct xkb_keymap *xkb_keymap;
+	struct xkb_state *xkb_state;
+	int repeat_rate;
+	int repeat_delay;
+	int32_t repeat_keycode; /* evdev keycode, not +8 */
+	double repeat_next;
+
+	/* password: transient memory only, wiped on submit/cancel/exit */
+	char pass[MAX_PASS + 1];
+	size_t pass_len;
+	int pass_chars;
+	char error[128];
+	char status[64];
+
+	/* configuration, theme and wallpaper */
+	struct pconfig cfg;
+	struct ptheme theme;
+	const char *quote;
+	char user[64];
+	char host[128];
+	char pam_service[64];
+	char pam_confdir[512];
+	cairo_surface_t *wall;
+	int wall_w, wall_h;
+
+	/* session/clock/stats */
+	char clock[16];
+	char date[64];
+	long long minute_key;
+	struct lock_stats stats;
+	double next_stats;
+
+	/* PAM worker */
+	bool checking;
+	int auth_rfd;
+	pthread_t auth_thread;
+};
+
+static void mark_all_dirty(struct lock_app *app);
+static void render_output(struct lock_output *out);
+static void submit_password(struct lock_app *app);
+static void handle_auth_result(struct lock_app *app);
+static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repeat);
+static void release_key(struct lock_app *app, xkb_keycode_t keycode);
+static void update_clock(struct lock_app *app, bool force);
+
+/* ---- small helpers ---------------------------------------------------- */
+
+static double mono_now(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0.0;
+	return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static void wipe_password(struct lock_app *app) {
+	lock_wipe(app->pass, sizeof(app->pass));
+	app->pass_len = 0;
+	app->pass_chars = 0;
+}
+
+static void mark_all_dirty(struct lock_app *app) {
+	if (!app)
+		return;
+	struct lock_output *out;
+	wl_list_for_each(out, &app->outputs, link)
+		out->dirty = true;
+}
+
+static struct lock_output *output_for_surface(struct lock_app *app,
+		struct wl_surface *surface) {
+	if (!app || !surface)
+		return NULL;
+	struct lock_output *out;
+	wl_list_for_each(out, &app->outputs, link)
+		if (out->surface == surface)
+			return out;
+	return NULL;
+}
+
+/* ---- buffers and rendering -------------------------------------------- */
+
+static void buffer_release(void *data, struct wl_buffer *buffer) {
+	(void)buffer;
+	struct lock_buf *b = data;
+	if (!b)
+		return;
+	b->busy = false;
+	if (b->out && b->out->dirty)
+		render_output(b->out);
+}
+
+static const struct wl_buffer_listener buffer_listener = {
+	.release = buffer_release,
+};
+
+static void buffer_free(struct lock_buf *b, bool send_destroy) {
+	if (!b)
+		return;
+	if (send_destroy && b->buffer)
+		wl_buffer_destroy(b->buffer);
+	if (b->data && b->size > 0)
+		munmap(b->data, b->size);
+	free(b);
+}
+
+static struct lock_buf *buffer_create(struct lock_output *out, int pw, int ph) {
+	if (pw < 1 || ph < 1)
+		return NULL;
+	size_t stride = (size_t)pw * 4;
+	size_t size = stride * (size_t)ph;
+	int fd = (int)syscall(SYS_memfd_create, "polaris-lock", (unsigned int)MFD_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	if (ftruncate(fd, (off_t)size) != 0) {
+		close(fd);
+		return NULL;
+	}
+	void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (data == MAP_FAILED) {
+		close(fd);
+		return NULL;
+	}
+	struct wl_shm_pool *pool = wl_shm_create_pool(out->app->shm, fd, (int32_t)size);
+	if (!pool) {
+		munmap(data, size);
+		close(fd);
+		return NULL;
+	}
+	struct lock_buf *b = calloc(1, sizeof(*b));
+	if (!b) {
+		wl_shm_pool_destroy(pool);
+		munmap(data, size);
+		close(fd);
+		return NULL;
+	}
+	b->buffer = wl_shm_pool_create_buffer(pool, 0, pw, ph, (int32_t)stride,
+		WL_SHM_FORMAT_ARGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	if (!b->buffer) {
+		munmap(data, size);
+		free(b);
+		return NULL;
+	}
+	b->data = data;
+	b->size = size;
+	b->out = out;
+	wl_buffer_add_listener(b->buffer, &buffer_listener, b);
+	return b;
+}
+
+static void fill_view(struct lock_app *app, struct lock_view *v) {
+	memset(v, 0, sizeof(*v));
+	v->cfg = &app->cfg;
+	v->theme = &app->theme;
+	v->quote = app->quote;
+	v->user = app->user;
+	v->host = app->host;
+	v->error = app->error;
+	v->status = app->status;
+	snprintf(v->clock, sizeof(v->clock), "%s", app->clock);
+	snprintf(v->date, sizeof(v->date), "%s", app->date);
+	v->phase = app->phase;
+	v->popup = app->popup;
+	v->pending_action = app->pending_action;
+	v->hover_item = app->hover_item;
+	v->hover_confirm = app->hover_confirm;
+	v->power_hover = app->power_hover;
+	v->reveal = 0.0;
+	if (app->phase == LOCK_PHASE_REVEAL) {
+		double t = (mono_now() - app->reveal_start) / REVEAL_SECONDS;
+		if (t < 0.0) t = 0.0;
+		if (t > 1.0) t = 1.0;
+		v->reveal = 1.0 - pow(1.0 - t, 3.0);
+	} else if (app->phase != LOCK_PHASE_SEAL) {
+		v->reveal = 1.0;
+	}
+	v->pass_chars = app->pass_chars;
+	v->stats = &app->stats;
+	v->show_monitor = app->cfg.lock_show_monitor;
+	v->show_session = app->cfg.lock_show_session;
+	v->show_power = app->cfg.lock_show_power;
+	/* Shared Polaris Shell styling (taskbar Look + global glass). Side cards
+	 * are quiet glass; menus and confirmation dialogs are denser so their
+	 * text always stays readable over any wallpaper. */
+	const struct pconfig *c = &app->cfg;
+	pshell_style_resolve(&v->card_style, c->bar_background, c->bar_opacity,
+		c->glass, c->bar_blur, c->glass_strength, 0.62);
+	pshell_style_resolve(&v->menu_style, c->bar_background, c->bar_opacity,
+		c->glass, c->bar_blur, c->glass_strength, 0.88);
+	pshell_style_resolve(&v->confirm_style, c->bar_background, c->bar_opacity,
+		c->glass, c->bar_blur, c->glass_strength, 0.94);
+	/* Menus and dialogs float above the side cards, and the lock client's
+	 * synthetic backdrop only holds the wallpaper, so the card text would
+	 * bleed through a taskbar-level opacity. Keep them dense either way. */
+	if (v->menu_style.glass)
+		v->menu_style.glass_alpha = fmax(v->menu_style.glass_alpha, 0.94);
+	else
+		v->menu_style.opacity = fmax(v->menu_style.opacity, 0.97);
+	if (v->confirm_style.glass)
+		v->confirm_style.glass_alpha = fmax(v->confirm_style.glass_alpha, 0.96);
+	else
+		v->confirm_style.opacity = fmax(v->confirm_style.opacity, 0.98);
+}
+
+static void render_output(struct lock_output *out) {
+	if (!out || !out->app)
+		return;
+	struct lock_app *app = out->app;
+	if (!out->configured || !out->surface || !out->lock_surface)
+		return;
+	if (out->w < 1 || out->h < 1 || out->w > 16384 || out->h > 16384)
+		return;
+	if (out->buf && out->buf->busy) {
+		out->dirty = true;
+		return;
+	}
+	if (!out->bg_valid || out->bg.w != (int)out->w || out->bg.h != (int)out->h) {
+		lock_bg_free(&out->bg);
+		if (!lock_bg_build(&out->bg, (int)out->w, (int)out->h, app->wall,
+				app->wall_w, app->wall_h, &app->cfg, &app->theme)) {
+			LOG_WARN("could not build lock background (%ux%u)",
+				out->w, out->h);
+			out->bg_valid = false;
+		} else {
+			out->bg_valid = true;
+		}
+	}
+	int scale = out->scale > 0 ? out->scale : 1;
+	int pw = (int)out->w * scale;
+	int ph = (int)out->h * scale;
+	if (!out->buf || out->buf->size != (size_t)pw * (size_t)ph * 4) {
+		/* The old buffer may still be busy; the compositor keeps its pool
+		 * mapping alive until it is done with the buffer. */
+		buffer_free(out->buf, true);
+		out->buf = buffer_create(out, pw, ph);
+		if (!out->buf) {
+			LOG_WARN("could not allocate lock buffer (%dx%d)", pw, ph);
+			out->dirty = false;
+			return;
+		}
+	}
+	cairo_surface_t *surf = cairo_image_surface_create_for_data(out->buf->data,
+		CAIRO_FORMAT_ARGB32, pw, ph, pw * 4);
+	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(surf);
+		return;
+	}
+	cairo_t *cr = cairo_create(surf);
+	if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
+		cairo_scale(cr, (double)scale, (double)scale);
+		struct lock_view v;
+		fill_view(app, &v);
+		lock_draw_screen(cr, (int)out->w, (int)out->h,
+			out->bg_valid ? &out->bg : NULL, &v);
+	}
+	cairo_destroy(cr);
+	cairo_surface_flush(surf);
+	cairo_surface_destroy(surf);
+
+	wl_surface_attach(out->surface, out->buf->buffer, 0, 0);
+	if (app->compositor_version >= 4)
+		wl_surface_damage_buffer(out->surface, 0, 0, pw, ph);
+	else
+		wl_surface_damage(out->surface, 0, 0, (int32_t)out->w, (int32_t)out->h);
+	wl_surface_commit(out->surface);
+	out->buf->busy = true;
+	out->dirty = false;
+}
+
+/* ---- lock surfaces and outputs ---------------------------------------- */
+
+static const struct ext_session_lock_surface_v1_listener lock_surface_listener;
+
+static void output_attach_lock(struct lock_output *out) {
+	struct lock_app *app = out ? out->app : NULL;
+	if (!out || !app || !app->lock || !app->compositor || out->lock_surface)
+		return;
+	out->surface = wl_compositor_create_surface(app->compositor);
+	if (!out->surface) {
+		LOG_ERR("could not create lock surface for %s", out->name);
+		return;
+	}
+	if (app->compositor_version >= 3)
+		wl_surface_set_buffer_scale(out->surface, out->scale > 0 ? out->scale : 1);
+	out->lock_surface = ext_session_lock_v1_get_lock_surface(app->lock,
+		out->surface, out->wl_output);
+	ext_session_lock_surface_v1_add_listener(out->lock_surface,
+		&lock_surface_listener, out);
+}
+
+static void lock_surface_handle_configure(void *data,
+		struct ext_session_lock_surface_v1 *ls, uint32_t serial,
+		uint32_t width, uint32_t height) {
+	struct lock_output *out = data;
+	if (!out || !out->app || !ls)
+		return;
+	ext_session_lock_surface_v1_ack_configure(ls, serial);
+	out->w = width;
+	out->h = height;
+	out->configured = true;
+	out->dirty = true;
+	LOG_INFO("lock surface configured: %s %ux%u", out->name, width, height);
+}
+
+static const struct ext_session_lock_surface_v1_listener lock_surface_listener = {
+	.configure = lock_surface_handle_configure,
+};
+
+static void lock_handle_locked(void *data, struct ext_session_lock_v1 *lock) {
+	(void)lock;
+	struct lock_app *app = data;
+	if (!app || app->quit)
+		return;
+	app->locked = true;
+	int count = 0;
+	struct lock_output *out;
+	wl_list_for_each(out, &app->outputs, link) {
+		if (!out->lock_surface)
+			output_attach_lock(out);
+		count++;
+	}
+	if (count == 0)
+		LOG_WARN("session locked with no outputs");
+	update_clock(app, true);
+	mark_all_dirty(app);
+	LOG_INFO("session locked on %d output%s; click the seal or start typing",
+		count, count == 1 ? "" : "s");
+}
+
+static void lock_handle_finished(void *data, struct ext_session_lock_v1 *lock) {
+	(void)lock;
+	struct lock_app *app = data;
+	if (!app || app->quit)
+		return;
+	if (app->locked) {
+		LOG_INFO("session lock finished by compositor; exiting");
+		app->exit_code = 0;
+	} else {
+		LOG_WARN("session lock request refused; another locker may be active");
+		app->exit_code = 1;
+	}
+	app->quit = true;
+}
+
+static const struct ext_session_lock_v1_listener lock_listener = {
+	.locked = lock_handle_locked,
+	.finished = lock_handle_finished,
+};
+
+static void output_free(struct lock_output *out, bool send_requests) {
+	if (!out)
+		return;
+	struct lock_app *app = out->app;
+	wl_list_remove(&out->link);
+	if (send_requests) {
+		if (out->lock_surface)
+			ext_session_lock_surface_v1_destroy(out->lock_surface);
+		if (out->surface)
+			wl_surface_destroy(out->surface);
+		if (out->wl_output)
+			wl_output_destroy(out->wl_output);
+		if (out->buf)
+			buffer_free(out->buf, true);
+	} else {
+		if (out->buf) {
+			if (out->buf->data && out->buf->size > 0)
+				munmap(out->buf->data, out->buf->size);
+			free(out->buf);
+		}
+	}
+	lock_bg_free(&out->bg);
+	if (app && app->ptr_out == out)
+		app->ptr_out = NULL;
+	free(out);
+}
+
+static void output_handle_geometry(void *data, struct wl_output *wl_output,
+		int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t subpixel,
+		const char *make, const char *model, int32_t transform) {
+	(void)data; (void)wl_output; (void)x; (void)y; (void)pw; (void)ph;
+	(void)subpixel; (void)make; (void)model; (void)transform;
+}
+
+static void output_handle_mode(void *data, struct wl_output *wl_output,
+		uint32_t flags, int32_t width, int32_t height, int32_t refresh) {
+	(void)data; (void)wl_output; (void)flags; (void)width; (void)height;
+	(void)refresh;
+}
+
+static void output_handle_done(void *data, struct wl_output *wl_output) {
+	(void)data; (void)wl_output;
+}
+
+static void output_handle_scale(void *data, struct wl_output *wl_output, int32_t factor) {
+	(void)wl_output;
+	struct lock_output *out = data;
+	if (!out || !out->app)
+		return;
+	if (factor < 1)
+		factor = 1;
+	if (factor == out->scale)
+		return;
+	out->scale = factor;
+	if (out->surface && out->app->compositor_version >= 3)
+		wl_surface_set_buffer_scale(out->surface, factor);
+	out->dirty = true;
+}
+
+static const struct wl_output_listener output_listener = {
+	.geometry = output_handle_geometry,
+	.mode = output_handle_mode,
+	.done = output_handle_done,
+	.scale = output_handle_scale,
+};
+
+/* ---- seat, pointer and keyboard --------------------------------------- */
+
+static void pointer_handle_enter(void *data, struct wl_pointer *pointer,
+		uint32_t serial, struct wl_surface *surface, wl_fixed_t sx, wl_fixed_t sy) {
+	(void)pointer; (void)serial;
+	struct lock_app *app = data;
+	app->ptr_out = output_for_surface(app, surface);
+	app->ptr_x = wl_fixed_to_double(sx);
+	app->ptr_y = wl_fixed_to_double(sy);
+}
+
+static void pointer_handle_leave(void *data, struct wl_pointer *pointer,
+		uint32_t serial, struct wl_surface *surface) {
+	(void)pointer; (void)serial;
+	struct lock_app *app = data;
+	if (app->ptr_out && app->ptr_out->surface == surface)
+		app->ptr_out = NULL;
+}
+
+static void update_pointer_hover(struct lock_app *app, struct lock_output *out) {
+	if (!app || !out)
+		return;
+	struct lock_layout l;
+	lock_layout_compute((double)out->w, (double)out->h, app->cfg.ui_scale, &l);
+	int old_item = app->hover_item, old_confirm = app->hover_confirm;
+	bool old_power = app->power_hover;
+	app->hover_item = -1;
+	app->hover_confirm = 0;
+	app->power_hover = false;
+	if (app->popup == LOCK_POPUP_CONFIRM) {
+		app->hover_confirm = lock_hit_confirm(&l, app->ptr_x, app->ptr_y);
+	} else if (app->popup == LOCK_POPUP_MENU) {
+		app->hover_item = lock_hit_menu_item(&l, app->ptr_x, app->ptr_y);
+		app->power_hover = app->cfg.lock_show_power &&
+			lock_hit_power(&l, app->ptr_x, app->ptr_y);
+	} else {
+		app->power_hover = app->cfg.lock_show_power &&
+			lock_hit_power(&l, app->ptr_x, app->ptr_y);
+	}
+	if (old_item != app->hover_item || old_confirm != app->hover_confirm ||
+			old_power != app->power_hover)
+		mark_all_dirty(app);
+}
+
+static void pointer_handle_motion(void *data, struct wl_pointer *pointer,
+		uint32_t time, wl_fixed_t sx, wl_fixed_t sy) {
+	(void)pointer; (void)time;
+	struct lock_app *app = data;
+	app->ptr_x = wl_fixed_to_double(sx);
+	app->ptr_y = wl_fixed_to_double(sy);
+	update_pointer_hover(app, app->ptr_out);
+}
+
+static void begin_reveal(struct lock_app *app) {
+	if (!app || app->phase != LOCK_PHASE_SEAL)
+		return;
+	app->phase = LOCK_PHASE_REVEAL;
+	app->reveal_start = mono_now();
+	app->error[0] = 0;
+	LOG_INFO("password prompt revealed");
+	mark_all_dirty(app);
+}
+
+static void start_power_action(struct lock_app *app);
+
+static void pointer_handle_button(void *data, struct wl_pointer *pointer,
+		uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
+	(void)pointer; (void)serial; (void)time; (void)button;
+	struct lock_app *app = data;
+	if (!app || !app->locked || state != WL_POINTER_BUTTON_STATE_PRESSED)
+		return;
+	struct lock_output *out = app->ptr_out;
+	if (!out || !out->configured)
+		return;
+	if (app->phase == LOCK_PHASE_CHECKING)
+		return;
+	struct lock_layout l;
+	lock_layout_compute((double)out->w, (double)out->h, app->cfg.ui_scale, &l);
+	double x = app->ptr_x, y = app->ptr_y;
+
+	if (app->popup == LOCK_POPUP_CONFIRM) {
+		int hit = lock_hit_confirm(&l, x, y);
+		if (hit == 2) {
+			start_power_action(app);
+		} else if (hit == 1) {
+			app->popup = LOCK_POPUP_NONE;
+			app->hover_confirm = 0;
+			mark_all_dirty(app);
+		}
+		return;
+	}
+	if (app->popup == LOCK_POPUP_MENU) {
+		if (app->cfg.lock_show_power && lock_hit_power(&l, x, y)) {
+			app->popup = LOCK_POPUP_NONE;
+			app->hover_item = -1;
+			update_pointer_hover(app, out);
+			return;
+		}
+		int item = lock_hit_menu_item(&l, x, y);
+		if (item >= 0) {
+			app->pending_action = item;
+			app->popup = LOCK_POPUP_CONFIRM;
+			app->hover_item = -1;
+			app->hover_confirm = 0;
+			update_pointer_hover(app, out);
+			mark_all_dirty(app);
+		} else {
+			app->popup = LOCK_POPUP_NONE;
+			app->hover_item = -1;
+			update_pointer_hover(app, out);
+		}
+		return;
+	}
+	if (app->cfg.lock_show_power && lock_hit_power(&l, x, y)) {
+		app->popup = LOCK_POPUP_MENU;
+		app->hover_item = -1;
+		update_pointer_hover(app, out);
+		mark_all_dirty(app);
+		return;
+	}
+	if (lock_hit_seal(&l, x, y) && app->phase == LOCK_PHASE_SEAL)
+		begin_reveal(app);
+}
+
+static void pointer_handle_axis(void *data, struct wl_pointer *pointer,
+		uint32_t time, uint32_t axis, wl_fixed_t value) {
+	(void)data; (void)pointer; (void)time; (void)axis; (void)value;
+}
+
+static void pointer_handle_frame(void *data, struct wl_pointer *pointer) {
+	(void)data; (void)pointer;
+}
+
+static void pointer_handle_axis_source(void *data, struct wl_pointer *pointer,
+		uint32_t source) {
+	(void)data; (void)pointer; (void)source;
+}
+
+static void pointer_handle_axis_stop(void *data, struct wl_pointer *pointer,
+		uint32_t time, uint32_t axis) {
+	(void)data; (void)pointer; (void)time; (void)axis;
+}
+
+static void pointer_handle_axis_discrete(void *data, struct wl_pointer *pointer,
+		uint32_t axis, int32_t discrete) {
+	(void)data; (void)pointer; (void)axis; (void)discrete;
+}
+
+static void pointer_handle_axis_value120(void *data, struct wl_pointer *pointer,
+		uint32_t axis, int32_t value120) {
+	(void)data; (void)pointer; (void)axis; (void)value120;
+}
+
+/* wl_seat is bound at version 5, so wl_pointer sends the v5 frame/axis
+ * events; a NULL listener slot makes libwayland drop the connection. */
+static const struct wl_pointer_listener pointer_listener = {
+	.enter = pointer_handle_enter,
+	.leave = pointer_handle_leave,
+	.motion = pointer_handle_motion,
+	.button = pointer_handle_button,
+	.axis = pointer_handle_axis,
+	.frame = pointer_handle_frame,
+	.axis_source = pointer_handle_axis_source,
+	.axis_stop = pointer_handle_axis_stop,
+	.axis_discrete = pointer_handle_axis_discrete,
+	.axis_value120 = pointer_handle_axis_value120,
+};
+
+static void keyboard_handle_keymap(void *data, struct wl_keyboard *keyboard,
+		uint32_t format, int32_t fd, uint32_t size) {
+	(void)keyboard;
+	struct lock_app *app = data;
+	if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
+		close(fd);
+		return;
+	}
+	void *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (map == MAP_FAILED) {
+		close(fd);
+		return;
+	}
+	struct xkb_keymap *km = xkb_keymap_new_from_string(app->xkb_ctx, map,
+		XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	munmap(map, size);
+	close(fd);
+	if (!km) {
+		LOG_WARN("could not compile keyboard keymap");
+		return;
+	}
+	struct xkb_state *st = xkb_state_new(km);
+	if (!st) {
+		xkb_keymap_unref(km);
+		return;
+	}
+	if (app->xkb_state)
+		xkb_state_unref(app->xkb_state);
+	if (app->xkb_keymap)
+		xkb_keymap_unref(app->xkb_keymap);
+	app->xkb_keymap = km;
+	app->xkb_state = st;
+}
+
+static void keyboard_handle_enter(void *data, struct wl_keyboard *keyboard,
+		uint32_t serial, struct wl_surface *surface, struct wl_array *keys) {
+	(void)data; (void)keyboard; (void)serial; (void)surface; (void)keys;
+}
+
+static void keyboard_handle_leave(void *data, struct wl_keyboard *keyboard,
+		uint32_t serial, struct wl_surface *surface) {
+	(void)data; (void)keyboard; (void)serial; (void)surface;
+}
+
+static void keyboard_handle_key(void *data, struct wl_keyboard *keyboard,
+		uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
+	(void)keyboard; (void)serial; (void)time;
+	struct lock_app *app = data;
+	if (!app || !app->locked || !app->xkb_state)
+		return;
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED)
+		press_key(app, (xkb_keycode_t)(key + 8), false);
+	else if (state == WL_KEYBOARD_KEY_STATE_RELEASED)
+		release_key(app, (xkb_keycode_t)(key + 8));
+}
+
+static void keyboard_handle_modifiers(void *data, struct wl_keyboard *keyboard,
+		uint32_t serial, uint32_t depressed, uint32_t latched,
+		uint32_t locked, uint32_t group) {
+	(void)keyboard; (void)serial;
+	struct lock_app *app = data;
+	if (app->xkb_state)
+		xkb_state_update_mask(app->xkb_state, depressed, latched, locked, 0, 0, group);
+}
+
+static void keyboard_handle_repeat_info(void *data, struct wl_keyboard *keyboard,
+		int32_t rate, int32_t delay) {
+	(void)keyboard;
+	struct lock_app *app = data;
+	app->repeat_rate = rate > 0 ? rate : 0;
+	app->repeat_delay = delay > 0 ? delay : 400;
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+	.keymap = keyboard_handle_keymap,
+	.enter = keyboard_handle_enter,
+	.leave = keyboard_handle_leave,
+	.key = keyboard_handle_key,
+	.modifiers = keyboard_handle_modifiers,
+	.repeat_info = keyboard_handle_repeat_info,
+};
+
+static void seat_handle_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
+	struct lock_app *app = data;
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !app->pointer) {
+		app->pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(app->pointer, &pointer_listener, app);
+	}
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !app->keyboard) {
+		app->keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(app->keyboard, &keyboard_listener, app);
+	}
+}
+
+static void seat_handle_name(void *data, struct wl_seat *seat, const char *name) {
+	(void)data; (void)seat; (void)name;
+}
+
+static const struct wl_seat_listener seat_listener = {
+	.capabilities = seat_handle_capabilities,
+	.name = seat_handle_name,
+};
+
+/* ---- registry --------------------------------------------------------- */
+
+static void registry_global(void *data, struct wl_registry *registry,
+		uint32_t name, const char *iface, uint32_t version) {
+	struct lock_app *app = data;
+	if (strcmp(iface, wl_compositor_interface.name) == 0) {
+		app->compositor_version = version < 4 ? version : 4;
+		app->compositor = wl_registry_bind(registry, name,
+			&wl_compositor_interface, app->compositor_version);
+	} else if (strcmp(iface, wl_shm_interface.name) == 0) {
+		app->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
+	} else if (strcmp(iface, wl_seat_interface.name) == 0) {
+		if (app->seat)
+			return;
+		app->seat_version = version < 5 ? version : 5;
+		app->seat = wl_registry_bind(registry, name, &wl_seat_interface,
+			app->seat_version);
+		wl_seat_add_listener(app->seat, &seat_listener, app);
+	} else if (strcmp(iface, wl_output_interface.name) == 0) {
+		struct lock_output *out = calloc(1, sizeof(*out));
+		if (!out)
+			return;
+		out->app = app;
+		out->global_name = name;
+		out->scale = 1;
+		snprintf(out->name, sizeof(out->name), "output-%u", name);
+		uint32_t v = version < 2 ? version : 2;
+		out->wl_output = wl_registry_bind(registry, name, &wl_output_interface, v);
+		wl_list_insert(app->outputs.prev, &out->link);
+		wl_output_add_listener(out->wl_output, &output_listener, out);
+		if (app->lock)
+			output_attach_lock(out);
+	} else if (strcmp(iface, ext_session_lock_manager_v1_interface.name) == 0) {
+		if (!app->manager)
+			app->manager = wl_registry_bind(registry, name,
+				&ext_session_lock_manager_v1_interface, 1);
+	}
+}
+
+static void output_remove_by_name(struct lock_app *app, uint32_t name) {
+	struct lock_output *out, *tmp;
+	wl_list_for_each_safe(out, tmp, &app->outputs, link) {
+		if (out->global_name == name) {
+			output_free(out, true);
+			return;
+		}
+	}
+}
+
+static void registry_global_remove(void *data, struct wl_registry *registry,
+		uint32_t name) {
+	(void)registry;
+	struct lock_app *app = data;
+	output_remove_by_name(app, name);
+}
+
+static const struct wl_registry_listener registry_listener = {
+	.global = registry_global,
+	.global_remove = registry_global_remove,
+};
+
+/* ---- password input --------------------------------------------------- */
+
+static bool mod_active(struct lock_app *app, const char *name) {
+	if (!app->xkb_state)
+		return false;
+	return xkb_state_mod_name_is_active(app->xkb_state, name,
+		XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+static void remove_last_char(struct lock_app *app) {
+	if (app->pass_len == 0)
+		return;
+	size_t i = app->pass_len - 1;
+	while (i > 0 && ((unsigned char)app->pass[i] & 0xC0) == 0x80)
+		i--;
+	memset(app->pass + i, 0, app->pass_len - i);
+	app->pass_len = i;
+	if (app->pass_chars > 0)
+		app->pass_chars--;
+}
+
+static void append_text(struct lock_app *app, const char *text) {
+	if (!text || !*text || app->phase == LOCK_PHASE_CHECKING)
+		return;
+	if (app->phase == LOCK_PHASE_SEAL)
+		begin_reveal(app);
+	if (app->phase != LOCK_PHASE_REVEAL && app->phase != LOCK_PHASE_INPUT)
+		return;
+	size_t n = strlen(text);
+	if (n == 0 || app->pass_len + n > MAX_PASS)
+		return;
+	memcpy(app->pass + app->pass_len, text, n);
+	app->pass_len += n;
+	app->pass[app->pass_len] = 0;
+	app->pass_chars++;
+	app->error[0] = 0;
+	mark_all_dirty(app);
+}
+
+static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repeat) {
+	if (!app || !app->xkb_state || app->quit)
+		return;
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(app->xkb_state, keycode);
+	bool ctrl = mod_active(app, XKB_MOD_NAME_CTRL);
+	bool alt = mod_active(app, XKB_MOD_NAME_ALT);
+	bool super = mod_active(app, XKB_MOD_NAME_LOGO);
+
+	if (!is_repeat) {
+		/* Arm key repeat for keys that can edit the password. */
+		app->repeat_keycode = -1;
+		if (app->repeat_rate > 0 && app->locked &&
+				(app->popup == LOCK_POPUP_NONE) &&
+				(sym == XKB_KEY_BackSpace || sym >= 0x20)) {
+			app->repeat_keycode = (int32_t)(keycode - 8);
+			app->repeat_next = mono_now() + (double)app->repeat_delay / 1000.0;
+		}
+	}
+
+	/* Modal dialogs: Enter and Escape cancel, never confirm. */
+	if (app->popup == LOCK_POPUP_CONFIRM) {
+		if (sym == XKB_KEY_Escape || sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			app->popup = LOCK_POPUP_NONE;
+			app->hover_confirm = 0;
+			mark_all_dirty(app);
+		}
+		return;
+	}
+	if (app->popup == LOCK_POPUP_MENU) {
+		if (sym == XKB_KEY_Escape || sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			app->popup = LOCK_POPUP_NONE;
+			app->hover_item = -1;
+			app->power_hover = false;
+			mark_all_dirty(app);
+		}
+		return;
+	}
+	if (app->phase == LOCK_PHASE_CHECKING)
+		return;
+
+	if (ctrl || alt || super) {
+		if (ctrl && !alt && !super && (sym == XKB_KEY_u || sym == XKB_KEY_U)) {
+			if (app->pass_len > 0) {
+				wipe_password(app);
+				app->error[0] = 0;
+				mark_all_dirty(app);
+			}
+		} else if (ctrl && !alt && !super && sym == XKB_KEY_BackSpace) {
+			if (app->pass_len > 0) {
+				wipe_password(app);
+				app->error[0] = 0;
+				mark_all_dirty(app);
+			}
+		}
+		return;
+	}
+
+	if (sym == XKB_KEY_Escape) {
+		if (app->phase == LOCK_PHASE_REVEAL) {
+			app->phase = LOCK_PHASE_SEAL;
+			mark_all_dirty(app);
+		} else if (app->phase == LOCK_PHASE_INPUT) {
+			if (app->pass_len > 0)
+				wipe_password(app);
+			else
+				app->phase = LOCK_PHASE_SEAL;
+			app->error[0] = 0;
+			mark_all_dirty(app);
+		}
+		return;
+	}
+	if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+		if (app->phase == LOCK_PHASE_SEAL) {
+			begin_reveal(app);
+		} else if ((app->phase == LOCK_PHASE_INPUT ||
+				app->phase == LOCK_PHASE_REVEAL) && app->pass_len > 0) {
+			/* Enter pressed before the reveal animation finishes still
+			 * submits what was typed instead of being dropped. */
+			submit_password(app);
+		}
+		return;
+	}
+	if (sym == XKB_KEY_BackSpace) {
+		if (app->phase == LOCK_PHASE_INPUT && app->pass_len > 0) {
+			remove_last_char(app);
+			app->error[0] = 0;
+			mark_all_dirty(app);
+		}
+		return;
+	}
+
+	char buf[32];
+	int n = xkb_state_key_get_utf8(app->xkb_state, keycode, buf, sizeof(buf));
+	if (n <= 0)
+		return;
+	/* Control characters are shortcuts, not password text. */
+	if ((unsigned char)buf[0] < 0x20 || (unsigned char)buf[0] == 0x7f)
+		return;
+	append_text(app, buf);
+}
+
+static void release_key(struct lock_app *app, xkb_keycode_t keycode) {
+	if (!app)
+		return;
+	if (app->repeat_keycode == (int32_t)(keycode - 8)) {
+		app->repeat_keycode = -1;
+		app->repeat_next = 0.0;
+	}
+}
+
+/* ---- PAM worker ------------------------------------------------------- */
+
+static void *auth_worker(void *arg) {
+	struct auth_job *job = arg;
+	struct auth_result res;
+	memset(&res, 0, sizeof(res));
+	res.code = (int)lock_auth_verify(&job->ctx, res.msg, sizeof(res.msg));
+	lock_wipe(job->ctx.password, sizeof(job->ctx.password));
+	const char *p = (const char *)&res;
+	size_t left = sizeof(res);
+	while (left > 0) {
+		ssize_t n = write(job->write_fd, p, left);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		p += n;
+		left -= (size_t)n;
+	}
+	close(job->write_fd);
+	lock_wipe(&res, sizeof(res));
+	free(job);
+	return NULL;
+}
+
+static void submit_password(struct lock_app *app) {
+	if (!app || app->checking || app->phase == LOCK_PHASE_CHECKING)
+		return;
+	if (app->pass_len == 0)
+		return;
+	int fds[2];
+	if (pipe(fds) != 0) {
+		snprintf(app->error, sizeof(app->error), "Authentication unavailable");
+		return;
+	}
+	fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+	fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+	struct auth_job *job = calloc(1, sizeof(*job));
+	if (!job) {
+		close(fds[0]);
+		close(fds[1]);
+		snprintf(app->error, sizeof(app->error), "Authentication unavailable");
+		return;
+	}
+	snprintf(job->ctx.user, sizeof(job->ctx.user), "%s", app->user);
+	snprintf(job->ctx.service, sizeof(job->ctx.service), "%s", app->pam_service);
+	snprintf(job->ctx.confdir, sizeof(job->ctx.confdir), "%s", app->pam_confdir);
+	memcpy(job->ctx.password, app->pass, app->pass_len);
+	job->ctx.password[app->pass_len] = 0;
+	job->write_fd = fds[1];
+	/* The UI copy is wiped before PAM starts; only the worker holds it. */
+	wipe_password(app);
+	app->error[0] = 0;
+	snprintf(app->status, sizeof(app->status), "Checking\xE2\x80\xA6");
+	app->phase = LOCK_PHASE_CHECKING;
+	mark_all_dirty(app);
+	if (pthread_create(&app->auth_thread, NULL, auth_worker, job) != 0) {
+		lock_wipe(job->ctx.password, sizeof(job->ctx.password));
+		free(job);
+		close(fds[0]);
+		close(fds[1]);
+		app->phase = LOCK_PHASE_INPUT;
+		snprintf(app->error, sizeof(app->error), "Authentication unavailable");
+		mark_all_dirty(app);
+		return;
+	}
+	app->checking = true;
+	app->auth_rfd = fds[0];
+}
+
+static bool read_full(int fd, void *buf, size_t len) {
+	char *p = buf;
+	while (len > 0) {
+		ssize_t n = read(fd, p, len);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return false;
+		}
+		if (n == 0)
+			return false;
+		p += n;
+		len -= (size_t)n;
+	}
+	return true;
+}
+
+static void unlock_session(struct lock_app *app) {
+	if (!app || !app->lock)
+		return;
+	LOG_INFO("authentication succeeded; unlocking session");
+	ext_session_lock_v1_unlock_and_destroy(app->lock);
+	app->lock = NULL;
+	app->locked = false;
+	app->popup = LOCK_POPUP_NONE;
+	app->quit = true;
+	app->exit_code = 0;
+}
+
+static void handle_auth_result(struct lock_app *app) {
+	if (!app || !app->checking)
+		return;
+	struct auth_result res;
+	memset(&res, 0, sizeof(res));
+	bool ok = read_full(app->auth_rfd, &res, sizeof(res));
+	close(app->auth_rfd);
+	app->auth_rfd = -1;
+	pthread_join(app->auth_thread, NULL);
+	app->checking = false;
+	/* PAM messages are not echoed; only our own generic result messages. */
+	if (ok && res.code == LOCK_AUTH_OK && res.msg[0] == 0) {
+		lock_wipe(&res, sizeof(res));
+		unlock_session(app);
+		return;
+	}
+	if (app->phase == LOCK_PHASE_CHECKING)
+		app->phase = LOCK_PHASE_INPUT;
+	if (ok && res.msg[0]) {
+		snprintf(app->error, sizeof(app->error), "%s", res.msg);
+	} else if (!ok) {
+		snprintf(app->error, sizeof(app->error), "Authentication unavailable");
+	} else {
+		snprintf(app->error, sizeof(app->error), "Incorrect password. Try again.");
+	}
+	lock_wipe(&res, sizeof(res));
+	LOG_WARN("authentication failed: %s", app->error);
+	mark_all_dirty(app);
+}
+
+/* ---- power actions through Polaris IPC -------------------------------- */
+
+static int run_power_ipc(const char *action, char *err, size_t errcap) {
+	if (err && errcap)
+		err[0] = 0;
+	int fd = ipc_connect();
+	if (fd < 0) {
+		snprintf(err, errcap, "Power control is unavailable");
+		return -1;
+	}
+	if (!ipc_send_line(fd, "power %s --yes", action)) {
+		close(fd);
+		snprintf(err, errcap, "Could not contact the compositor");
+		return -1;
+	}
+	struct ipc_reader r;
+	ipc_reader_init(&r, fd);
+	char line[512];
+	double deadline = mono_now() + 3.0;
+	int result = -1;
+	for (;;) {
+		double left = deadline - mono_now();
+		if (left <= 0.0) {
+			snprintf(err, errcap, "Power request timed out");
+			break;
+		}
+		struct pollfd p = { .fd = fd, .events = POLLIN, .revents = 0 };
+		int pr = poll(&p, 1, (int)(left * 1000.0) + 1);
+		if (pr < 0) {
+			if (errno == EINTR)
+				continue;
+			snprintf(err, errcap, "Power request failed");
+			break;
+		}
+		if (pr == 0)
+			continue;
+		for (;;) {
+			int n = ipc_reader_line(&r, line, sizeof(line));
+			if (n == -1) {
+				if (result != 0 && !(err && err[0]))
+					snprintf(err, errcap, "Power request failed");
+				goto done;
+			}
+			if (n == -2) {
+				snprintf(err, errcap, "Power reply was malformed");
+				goto done;
+			}
+			if (n == 0)
+				continue;
+			if (strcmp(line, "ok") == 0) {
+				result = 0;
+				goto done;
+			}
+			if (strncmp(line, "err", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
+				const char *src = line[3] ? line + 4 : "Power action failed";
+				if (err && errcap > 0) {
+					size_t el = strlen(src);
+					if (el >= errcap)
+						el = errcap - 1;
+					memcpy(err, src, el);
+					err[el] = 0;
+				}
+				result = -1;
+				goto done;
+			}
+		}
+	}
+done:
+	close(fd);
+	return result;
+}
+
+static void start_power_action(struct lock_app *app) {
+	if (!app || app->popup != LOCK_POPUP_CONFIRM)
+		return;
+	int act = app->pending_action;
+	if (act < 0 || act >= LOCK_MENU_ITEMS)
+		act = 0;
+	char err[160] = {0};
+	int rc = run_power_ipc(lock_power_actions[act], err, sizeof(err));
+	app->popup = LOCK_POPUP_NONE;
+	app->hover_confirm = 0;
+	if (rc == 0) {
+		app->error[0] = 0;
+		LOG_INFO("power action requested: %s", lock_power_actions[act]);
+	} else {
+		LOG_WARN("power action %s failed: %s", lock_power_actions[act],
+			err[0] ? err : "unknown error");
+		if (app->phase == LOCK_PHASE_SEAL) {
+			app->phase = LOCK_PHASE_INPUT;
+			app->reveal_start = mono_now() - REVEAL_SECONDS;
+		}
+		snprintf(app->error, sizeof(app->error), "%s",
+			err[0] ? err : "Power action failed");
+	}
+	mark_all_dirty(app);
+}
+
+/* ---- timers ----------------------------------------------------------- */
+
+static void update_clock(struct lock_app *app, bool force) {
+	time_t now = time(NULL);
+	long long key = (long long)now / 60;
+	if (!force && key == app->minute_key)
+		return;
+	app->minute_key = key;
+	struct tm tm;
+	localtime_r(&now, &tm);
+	char cbuf[16] = "00:00", dbuf[64] = "";
+	strftime(cbuf, sizeof(cbuf), "%H:%M", &tm);
+	strftime(dbuf, sizeof(dbuf), "%A, %B %-d", &tm);
+	bool changed = force || strcmp(cbuf, app->clock) != 0 || strcmp(dbuf, app->date) != 0;
+	snprintf(app->clock, sizeof(app->clock), "%s", cbuf);
+	snprintf(app->date, sizeof(app->date), "%s", dbuf);
+	if (changed)
+		mark_all_dirty(app);
+}
+
+static int compute_timeout_ms(struct lock_app *app) {
+	if (!app || !app->locked)
+		return 1000;
+	double now = mono_now();
+	double deadline = app->next_stats;
+	time_t wall = time(NULL);
+	int minute_ms = (int)((60 - (wall % 60)) * 1000);
+	if (minute_ms < 50)
+		minute_ms = 50;
+	if ((double)minute_ms / 1000.0 < deadline - now)
+		deadline = now + (double)minute_ms / 1000.0;
+	if (app->phase == LOCK_PHASE_REVEAL) {
+		double rem = app->reveal_start + REVEAL_SECONDS - now;
+		if (rem < 0.0)
+			rem = 0.0;
+		/* 30 fps is plenty for this short one-shot reveal. */
+		double frame = rem < 0.033 ? rem : 0.033;
+		if (frame < deadline - now)
+			deadline = now + frame;
+	}
+	if (app->repeat_keycode >= 0 && app->repeat_next < deadline)
+		deadline = app->repeat_next;
+	double ms = (deadline - now) * 1000.0;
+	if (ms < 0.0)
+		ms = 0.0;
+	if (ms > 60000.0)
+		ms = 60000.0;
+	return (int)ms + 1;
+}
+
+static void tick_timers(struct lock_app *app) {
+	if (!app || !app->locked)
+		return;
+	double now = mono_now();
+	if (app->phase == LOCK_PHASE_REVEAL) {
+		double elapsed = now - app->reveal_start;
+		if (elapsed >= REVEAL_SECONDS) {
+			app->phase = LOCK_PHASE_INPUT;
+			mark_all_dirty(app);
+		} else {
+			mark_all_dirty(app);
+		}
+	}
+	if (app->repeat_keycode >= 0 && now >= app->repeat_next) {
+		press_key(app, (xkb_keycode_t)(app->repeat_keycode + 8), true);
+		if (app->repeat_rate > 0)
+			app->repeat_next = now + 1.0 / (double)app->repeat_rate;
+		else
+			app->repeat_keycode = -1;
+	}
+	if (now >= app->next_stats) {
+		lock_stats_sample(&app->stats);
+		app->next_stats = now + STATS_INTERVAL;
+		mark_all_dirty(app);
+	}
+	update_clock(app, false);
+}
+
+/* ---- startup and main loop -------------------------------------------- */
+
+static void load_wallpaper(struct lock_app *app) {
+	char path[1024] = {0};
+	const char *w = app->cfg.wallpaper;
+	bool force_default = !w || !*w || strcmp(w, "default") == 0;
+	if (!force_default) {
+		if (w[0] == '~' && w[1] == '/') {
+			const char *home = getenv("HOME");
+			if (home && *home)
+				snprintf(path, sizeof(path), "%s/%s", home, w + 2);
+			else
+				snprintf(path, sizeof(path), "%s", w);
+		} else {
+			snprintf(path, sizeof(path), "%s", w);
+		}
+		struct stat st;
+		if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+			path[0] = 0;
+	}
+	if (!path[0]) {
+		char *mira = pwall_mira_active();
+		if (mira) {
+			snprintf(path, sizeof(path), "%s", mira);
+			free(mira);
+		}
+	}
+	if (path[0]) {
+		app->wall = pwall_load_image(path, 2560);
+		if (app->wall) {
+			app->wall_w = cairo_image_surface_get_width(app->wall);
+			app->wall_h = cairo_image_surface_get_height(app->wall);
+		} else {
+			LOG_WARN("could not load wallpaper %s; using built-in sky", path);
+		}
+	}
+	if (!app->wall) {
+		app->wall = pwall_builtin_surface(1920, 1080);
+		if (app->wall) {
+			app->wall_w = cairo_image_surface_get_width(app->wall);
+			app->wall_h = cairo_image_surface_get_height(app->wall);
+		}
+	}
+}
+
+static void load_identity(struct lock_app *app) {
+	struct passwd *pw = getpwuid(getuid());
+	if (pw && pw->pw_name && *pw->pw_name)
+		snprintf(app->user, sizeof(app->user), "%s", pw->pw_name);
+	else {
+		const char *u = getenv("USER");
+		snprintf(app->user, sizeof(app->user), "%s", u && *u ? u : "user");
+	}
+	struct utsname un;
+	if (uname(&un) == 0 && un.nodename[0]) {
+		char *dot = strchr(un.nodename, '.');
+		if (dot)
+			*dot = 0;
+		snprintf(app->host, sizeof(app->host), "%s", un.nodename);
+	} else {
+		snprintf(app->host, sizeof(app->host), "polaris");
+	}
+}
+
+static void load_settings(struct lock_app *app) {
+	pconfig_defaults(&app->cfg);
+	char *dir = polaris_config_dir();
+	if (dir) {
+		char *path = path_join(dir, "config");
+		if (path) {
+			pconfig_load(&app->cfg, path);
+			free(path);
+		}
+		free(dir);
+	}
+	ptheme_load_config(&app->theme, &app->cfg);
+	app->quote = app->cfg.lock_quote[0] ? app->cfg.lock_quote : LOCK_QUOTE_DEFAULT;
+}
+
+static int print_layout(double w, double h) {
+	struct pconfig cfg;
+	pconfig_defaults(&cfg);
+	char *dir = polaris_config_dir();
+	if (dir) {
+		char *path = path_join(dir, "config");
+		if (path) {
+			pconfig_load(&cfg, path);
+			free(path);
+		}
+		free(dir);
+	}
+	struct lock_layout l;
+	lock_layout_compute(w, h, cfg.ui_scale, &l);
+	printf("scale=%.6f\n", l.s);
+	printf("side=%d\n", l.side ? 1 : 0);
+	printf("seal=%.2f,%.2f\n", l.seal_x, l.seal_y);
+	printf("prompt=%.2f,%.2f\n", l.prompt.x + l.prompt.w / 2.0, l.prompt.y + l.prompt.h / 2.0);
+	printf("power=%.2f,%.2f\n", l.power_btn.x + l.power_btn.w / 2.0,
+		l.power_btn.y + l.power_btn.h / 2.0);
+	for (int i = 0; i < LOCK_MENU_ITEMS; i++)
+		printf("menu-item-%d=%.2f,%.2f\n", i, l.menu_items[i].x + l.menu_items[i].w / 2.0,
+			l.menu_items[i].y + l.menu_items[i].h / 2.0);
+	printf("confirm-cancel=%.2f,%.2f\n", l.confirm_cancel.x + l.confirm_cancel.w / 2.0,
+		l.confirm_cancel.y + l.confirm_cancel.h / 2.0);
+	printf("confirm-ok=%.2f,%.2f\n", l.confirm_ok.x + l.confirm_ok.w / 2.0,
+		l.confirm_ok.y + l.confirm_ok.h / 2.0);
+	printf("monitor=%.2f,%.2f,%.2f,%.2f\n", l.monitor.x, l.monitor.y, l.monitor.w, l.monitor.h);
+	printf("session=%.2f,%.2f,%.2f,%.2f\n", l.session.x, l.session.y, l.session.w, l.session.h);
+	return 0;
+}
+
+static void print_help(void) {
+	printf("Usage: polaris-lock [OPTIONS]\n"
+		"Native Polaris screen lock (ext-session-lock-v1).\n\n"
+		"  --pam-service NAME     PAM service name (default: login)\n"
+		"  --pam-conf-dir DIR     test-only alternate PAM configuration directory\n"
+		"  --print-layout W H     print layout hit points for a surface size and exit\n"
+		"  --help                 show this help\n");
+}
+
+static void usage_error(const char *msg) {
+	fprintf(stderr, "polaris-lock: %s\n", msg);
+}
+
+static void app_cleanup(struct lock_app *app, bool send_requests) {
+	struct lock_output *out, *tmp;
+	wl_list_for_each_safe(out, tmp, &app->outputs, link)
+		output_free(out, send_requests);
+}
+
+int main(int argc, char **argv) {
+	setlocale(LC_TIME, "");
+	setlocale(LC_CTYPE, "");
+	signal(SIGPIPE, SIG_IGN);
+	plog_set_prog("polaris-lock");
+	plog_set_level_from_env();
+
+	struct lock_app app;
+	memset(&app, 0, sizeof(app));
+	wl_list_init(&app.outputs);
+	app.phase = LOCK_PHASE_SEAL;
+	app.popup = LOCK_POPUP_NONE;
+	app.hover_item = -1;
+	app.repeat_keycode = -1;
+	app.auth_rfd = -1;
+	app.minute_key = -1;
+	snprintf(app.pam_service, sizeof(app.pam_service), "login");
+
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+			print_help();
+			return 0;
+		} else if (strcmp(argv[i], "--print-layout") == 0) {
+			if (i + 2 >= argc) {
+				usage_error("--print-layout needs WIDTH HEIGHT");
+				return 2;
+			}
+			char *end = NULL;
+			double w = strtod(argv[i + 1], &end);
+			if (!end || *end || w <= 0) {
+				usage_error("invalid layout width");
+				return 2;
+			}
+			double h = strtod(argv[i + 2], &end);
+			if (!end || *end || h <= 0) {
+				usage_error("invalid layout height");
+				return 2;
+			}
+			return print_layout(w, h);
+		} else if (strcmp(argv[i], "--pam-service") == 0) {
+			if (i + 1 >= argc) {
+				usage_error("--pam-service needs a value");
+				return 2;
+			}
+			snprintf(app.pam_service, sizeof(app.pam_service), "%s", argv[++i]);
+		} else if (strcmp(argv[i], "--pam-conf-dir") == 0) {
+			if (i + 1 >= argc) {
+				usage_error("--pam-conf-dir needs a value");
+				return 2;
+			}
+			if (argv[i + 1][0] != '/') {
+				usage_error("--pam-conf-dir must be an absolute path");
+				return 2;
+			}
+			snprintf(app.pam_confdir, sizeof(app.pam_confdir), "%s", argv[++i]);
+		} else {
+			usage_error("unknown option (try --help)");
+			return 2;
+		}
+	}
+
+	/* The lock client composites its own synthetic blurred backdrop. Make
+	 * sure an inherited compositor-only glass hint does not skip it. */
+	unsetenv("POLARIS_GPU_GLASS");
+
+	load_identity(&app);
+	load_settings(&app);
+	load_wallpaper(&app);
+	lock_stats_init(&app.stats);
+	app.next_stats = mono_now() + STATS_INTERVAL;
+	update_clock(&app, true);
+
+	app.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	if (!app.xkb_ctx)
+		LOG_WARN("xkbcommon context unavailable; keyboard input disabled");
+
+	app.display = wl_display_connect(NULL);
+	if (!app.display) {
+		LOG_ERR("cannot connect to Wayland display (%s)",
+			getenv("WAYLAND_DISPLAY") ? getenv("WAYLAND_DISPLAY") : "unset");
+		return 1;
+	}
+	app.registry = wl_display_get_registry(app.display);
+	wl_registry_add_listener(app.registry, &registry_listener, &app);
+	if (wl_display_roundtrip(app.display) < 0) {
+		LOG_ERR("Wayland registry roundtrip failed");
+		return 1;
+	}
+	if (!app.compositor || !app.shm) {
+		LOG_ERR("compositor is missing wl_compositor or wl_shm");
+		return 1;
+	}
+	if (!app.manager) {
+		LOG_ERR("ext-session-lock-v1 manager is unavailable (lock_enabled = off?)");
+		return 2;
+	}
+
+	app.lock = ext_session_lock_manager_v1_lock(app.manager);
+	if (!app.lock) {
+		LOG_ERR("could not create session lock object");
+		return 1;
+	}
+	ext_session_lock_v1_add_listener(app.lock, &lock_listener, &app);
+	/* Lock surfaces are created when the compositor confirms the lock with
+	 * the locked event; rendering waits for the following configure. */
+	if (wl_display_roundtrip(app.display) < 0) {
+		LOG_ERR("session lock request failed");
+		return 1;
+	}
+	if (app.quit)
+		return app.exit_code;
+
+	wl_display_flush(app.display);
+	while (!app.quit) {
+		/* Standard non-blocking Wayland loop: prepare a read, flush, poll the
+		 * display fd plus the PAM result pipe, then dispatch pending events. */
+		while (wl_display_prepare_read(app.display) != 0) {
+			if (wl_display_dispatch_pending(app.display) < 0) {
+				app.quit = true;
+				app.exit_code = 1;
+				break;
+			}
+		}
+		if (app.quit) {
+			wl_display_cancel_read(app.display);
+			break;
+		}
+		if (wl_display_flush(app.display) < 0 && errno != EAGAIN) {
+			wl_display_cancel_read(app.display);
+			LOG_WARN("Wayland connection lost");
+			app.quit = true;
+			app.exit_code = 1;
+			break;
+		}
+		struct pollfd pfds[2];
+		nfds_t nfds = 1;
+		pfds[0].fd = wl_display_get_fd(app.display);
+		pfds[0].events = POLLIN;
+		pfds[0].revents = 0;
+		if (app.checking && app.auth_rfd >= 0) {
+			pfds[1].fd = app.auth_rfd;
+			pfds[1].events = POLLIN;
+			pfds[1].revents = 0;
+			nfds = 2;
+		}
+		int timeout = compute_timeout_ms(&app);
+		int pr = poll(pfds, nfds, timeout);
+		if (pr < 0) {
+			wl_display_cancel_read(app.display);
+			if (errno == EINTR)
+				continue;
+			LOG_WARN("poll failed: %s", strerror(errno));
+			break;
+		}
+		if (pfds[0].revents & POLLIN) {
+			if (wl_display_read_events(app.display) < 0) {
+				LOG_WARN("Wayland read failed");
+				app.quit = true;
+				app.exit_code = 1;
+				break;
+			}
+			if (wl_display_dispatch_pending(app.display) < 0) {
+				app.quit = true;
+				app.exit_code = 1;
+				break;
+			}
+		} else {
+			wl_display_cancel_read(app.display);
+		}
+		if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+			app.quit = true;
+			app.exit_code = 1;
+			break;
+		}
+		if (nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+			if (app.checking)
+				handle_auth_result(&app);
+		}
+		if (app.quit)
+			break;
+		tick_timers(&app);
+		struct lock_output *o;
+		wl_list_for_each(o, &app.outputs, link) {
+			if (o->dirty)
+				render_output(o);
+		}
+	}
+
+	wl_display_flush(app.display);
+	if (app.exit_code == 0 && !app.lock)
+		wl_display_roundtrip(app.display);
+	wl_display_disconnect(app.display);
+	app_cleanup(&app, false);
+	if (app.wall)
+		cairo_surface_destroy(app.wall);
+	if (app.xkb_state)
+		xkb_state_unref(app.xkb_state);
+	if (app.xkb_keymap)
+		xkb_keymap_unref(app.xkb_keymap);
+	if (app.xkb_ctx)
+		xkb_context_unref(app.xkb_ctx);
+	wipe_password(&app);
+	LOG_INFO("polaris-lock exiting");
+	return app.exit_code;
+}

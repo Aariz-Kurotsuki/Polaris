@@ -1,0 +1,73 @@
+#ifndef POLARIS_LOCK_DRAW_H
+#define POLARIS_LOCK_DRAW_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <cairo.h>
+
+#include "config.h"
+#include "shellstyle.h"
+#include "theme.h"
+#include "stats.h"
+#include "lockcore.h"
+
+enum lock_phase {
+	LOCK_PHASE_SEAL = 0,   /* emblem only; click or start typing */
+	LOCK_PHASE_REVEAL,     /* constellation reveal animation */
+	LOCK_PHASE_INPUT,      /* password prompt active */
+	LOCK_PHASE_CHECKING,   /* PAM worker running */
+};
+
+enum lock_popup {
+	LOCK_POPUP_NONE = 0,
+	LOCK_POPUP_MENU,
+	LOCK_POPUP_CONFIRM,
+};
+
+/* Per-output cached background. The full image is kept at logical surface
+ * resolution; the small copy is sampled under glass cards as their backdrop. */
+struct lock_bg {
+	int w, h;
+	int bw, bh;
+	cairo_surface_t *bg;
+	cairo_surface_t *blur;
+};
+
+struct lock_view {
+	const struct pconfig *cfg;
+	const struct ptheme *theme;
+	struct pshell_style card_style;
+	struct pshell_style menu_style;
+	struct pshell_style confirm_style;
+	const char *quote;
+	const char *user;
+	const char *host;
+	const char *error;
+	const char *status;
+	char clock[16];
+	char date[64];
+	enum lock_phase phase;
+	enum lock_popup popup;
+	int pending_action;
+	int hover_item;       /* menu item hover, -1 none */
+	int hover_confirm;    /* 0 none, 1 cancel, 2 confirm */
+	bool power_hover;
+	double reveal;        /* eased 0..1 for the constellation reveal */
+	int pass_chars;       /* number of password characters (never the text) */
+	const struct lock_stats *stats;
+	bool show_monitor;
+	bool show_session;
+	bool show_power;
+};
+
+/* Builds bg and blur from the wallpaper (or the built-in sky when wall is
+ * NULL) and the active theme. Returns false when allocation fails. */
+bool lock_bg_build(struct lock_bg *b, int w, int h, cairo_surface_t *wall,
+	int wall_w, int wall_h, const struct pconfig *cfg, const struct ptheme *th);
+void lock_bg_free(struct lock_bg *b);
+
+/* Draws the complete lock screen in logical surface coordinates. */
+void lock_draw_screen(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+	const struct lock_view *v);
+
+#endif

@@ -103,6 +103,11 @@ struct pconfig {
 	int keyboard_repeat_delay;
 	char xwayland[16];
 	bool lock_enabled;
+	/* Native lock screen: quote under the clock and optional cards. */
+	char lock_quote[240];        /* empty = built-in default quote */
+	bool lock_show_monitor;      /* system monitor card on the left */
+	bool lock_show_session;      /* session card on the right */
+	bool lock_show_power;        /* power button and confirmed power menu */
 	int idle_timeout;
 	char lid_action[16];
 	bool notifications_dnd;

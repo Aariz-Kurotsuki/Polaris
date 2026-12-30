@@ -1,4 +1,5 @@
 #include "config.h"
+#include "../lock/lockcore.h"
 #include "util.h"
 #include "log.h"
 #include "wallpaper.h"
@@ -99,6 +100,10 @@ void pconfig_defaults(struct pconfig *c) {
 	c->keyboard_repeat_delay = 600;
 	copy_str(c->xwayland, sizeof(c->xwayland), "auto");
 	c->lock_enabled = false;
+	copy_str(c->lock_quote, sizeof(c->lock_quote), LOCK_QUOTE_DEFAULT);
+	c->lock_show_monitor = true;
+	c->lock_show_session = true;
+	c->lock_show_power = true;
 	c->idle_timeout = 0;
 	copy_str(c->lid_action, sizeof(c->lid_action), "ignore");
 	c->notifications_dnd = false;
@@ -595,6 +600,17 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		}
 	} else if (strcmp(key, "lock_enabled") == 0) {
 		c->lock_enabled = parse_bool(value, c->lock_enabled);
+	} else if (strcmp(key, "lock_quote") == 0) {
+		char clean[LOCK_QUOTE_MAX];
+		sanitize_line_field(clean, sizeof(clean), value);
+		char *tr = trim_inplace(clean);
+		copy_str(c->lock_quote, sizeof(c->lock_quote), tr);
+	} else if (strcmp(key, "lock_show_monitor") == 0) {
+		c->lock_show_monitor = parse_bool(value, c->lock_show_monitor);
+	} else if (strcmp(key, "lock_show_session") == 0) {
+		c->lock_show_session = parse_bool(value, c->lock_show_session);
+	} else if (strcmp(key, "lock_show_power") == 0) {
+		c->lock_show_power = parse_bool(value, c->lock_show_power);
 	} else if (strcmp(key, "idle_timeout") == 0) {
 		c->idle_timeout = parse_int(value, c->idle_timeout, 0, 86400);
 	} else if (strcmp(key, "lid_action") == 0) {
@@ -953,6 +969,10 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "keyboard_repeat_delay") == 0) snprintf(out, cap, "%d", c->keyboard_repeat_delay);
 	else if (strcmp(key, "xwayland") == 0) copy_str(out, cap, c->xwayland);
 	else if (strcmp(key, "lock_enabled") == 0) copy_str(out, cap, c->lock_enabled ? "on" : "off");
+	else if (strcmp(key, "lock_quote") == 0) copy_str(out, cap, c->lock_quote);
+	else if (strcmp(key, "lock_show_monitor") == 0) copy_str(out, cap, c->lock_show_monitor ? "on" : "off");
+	else if (strcmp(key, "lock_show_session") == 0) copy_str(out, cap, c->lock_show_session ? "on" : "off");
+	else if (strcmp(key, "lock_show_power") == 0) copy_str(out, cap, c->lock_show_power ? "on" : "off");
 	else if (strcmp(key, "idle_timeout") == 0) snprintf(out, cap, "%d", c->idle_timeout);
 	else if (strcmp(key, "lid_action") == 0) copy_str(out, cap, c->lid_action);
 	else if (strcmp(key, "quicksettings_clipboard") == 0) copy_str(out, cap, c->quicksettings_clipboard ? "on" : "off");

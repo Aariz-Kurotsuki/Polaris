@@ -1,0 +1,60 @@
+#ifndef POLARIS_LOCK_CORE_H
+#define POLARIS_LOCK_CORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+/* Pure layout and small helpers shared by the lock client, its unit tests and
+ * the --print-layout test hook. All rectangles are in surface-local pixels;
+ * constants are expressed in 1920x1080 design units and multiplied by scale. */
+
+#define LOCK_QUOTE_DEFAULT "Look up. The night is full of quiet light."
+#define LOCK_QUOTE_MAX 240
+#define LOCK_CARD_W 330.0
+#define LOCK_CARD_H 280.0
+#define LOCK_CARD_MARGIN 52.0
+#define LOCK_MENU_W 250.0
+#define LOCK_MENU_ITEM_H 46.0
+#define LOCK_MENU_ITEMS 4
+
+extern const char *const lock_power_actions[LOCK_MENU_ITEMS];
+extern const char *const lock_power_labels[LOCK_MENU_ITEMS];
+
+struct lock_rect {
+	double x, y, w, h;
+};
+
+struct lock_layout {
+	double s;          /* design unit -> surface pixel */
+	double U, V;       /* surface size in design units */
+	bool side;         /* side cards fit beside the centre column */
+	struct lock_rect monitor;
+	struct lock_rect session;
+	struct lock_rect prompt;
+	struct lock_rect power_btn;
+	struct lock_rect menu;
+	struct lock_rect menu_items[LOCK_MENU_ITEMS];
+	struct lock_rect confirm;
+	struct lock_rect confirm_cancel;
+	struct lock_rect confirm_ok;
+	double clock_x, clock_y, clock_h;
+	double date_y;
+	double quote_x, quote_y, quote_w;
+	double seal_x, seal_y, seal_r;
+	double hint_y;
+};
+
+/* ui_scale is the configured UI scale, clamped to 0.75..1.25 for the lock
+ * layout so the clock, seal and prompt never collide on unusual sizes. */
+void lock_layout_compute(double w, double h, double ui_scale,
+	struct lock_layout *out);
+bool lock_hit_seal(const struct lock_layout *l, double x, double y);
+bool lock_hit_power(const struct lock_layout *l, double x, double y);
+int lock_hit_menu_item(const struct lock_layout *l, double x, double y); /* 0..3 or -1 */
+int lock_hit_confirm(const struct lock_layout *l, double x, double y); /* 1 cancel, 2 ok, 0 none */
+
+/* Formats into out; always NUL-terminates. */
+void lock_format_uptime(unsigned long long seconds, char *out, size_t cap);
+void lock_format_rate(double bytes_per_sec, char *out, size_t cap);
+
+#endif
