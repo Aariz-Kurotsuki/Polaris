@@ -104,4 +104,8 @@ bool lock_draw_focus_base(cairo_surface_t *dst, int w, int h,
 void lock_draw_focus_prompt(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 	const struct lock_view *v);
 
+/* Bounding rectangle of everything the prompt (card, hint/error line and
+ * chevron) can touch for any reveal progress, used for partial focus frames. */
+bool lock_prompt_region(int w, int h, double ui_scale, struct lock_rect *out);
+
 #endif

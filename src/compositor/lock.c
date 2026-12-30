@@ -70,6 +70,11 @@ static struct polaris_lock_surface *lock_surface_for_wl_surface(
 	return NULL;
 }
 
+/* True when @surface is a lock surface owned by the active lock client. */
+bool lock_owns_surface(struct polaris_server *s, struct wlr_surface *surface) {
+	return lock_surface_for_wl_surface(s, surface) != NULL;
+}
+
 static struct polaris_lock_surface *lock_first_mapped(
 		struct polaris_server *s, struct polaris_lock_surface *except) {
 	if (!s)
@@ -81,6 +86,17 @@ static struct polaris_lock_surface *lock_first_mapped(
 		return ls;
 	}
 	return NULL;
+}
+
+/* The scene subsurface tree destroys itself when its wl_surface goes away;
+ * clear our pointer so detach() never touches freed scene memory. */
+static void lock_surface_handle_tree_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_lock_surface *ls = wl_container_of(listener, ls, tree_destroy);
+	if (!ls)
+		return;
+	wl_list_remove(&ls->tree_destroy.link);
+	ls->tree = NULL;
 }
 
 static void lock_surface_detach(struct polaris_lock_surface *ls) {
@@ -95,6 +111,7 @@ static void lock_surface_detach(struct polaris_lock_surface *ls) {
 		wl_list_remove(&ls->unmap.link);
 	}
 	if (ls->tree) {
+		wl_list_remove(&ls->tree_destroy.link);
 		wlr_scene_node_destroy(&ls->tree->node);
 		ls->tree = NULL;
 	}
@@ -208,6 +225,10 @@ static void lock_handle_new_surface(struct wl_listener *listener, void *data) {
 	wl_list_insert(&s->lock.surfaces, &ls->link);
 	if (s->layer_lock)
 		ls->tree = wlr_scene_subsurface_tree_create(s->layer_lock, ls->surface);
+	if (ls->tree) {
+		ls->tree_destroy.notify = lock_surface_handle_tree_destroy;
+		wl_signal_add(&ls->tree->node.events.destroy, &ls->tree_destroy);
+	}
 	lock_surface_place(s, ls);
 	LOG_DEBUG("lock: new lock surface on output %s",
 		ls->output->name ? ls->output->name : "?");
@@ -263,6 +284,16 @@ static void lock_engage(struct polaris_server *s) {
 	lock_set_bg(s, 0.0f, 0.0f, 0.0f);
 	lock_update_geometry(s);
 	if (s->seat) {
+		/* Drop any pointer/keyboard/touch grab started by clients before the
+		 * lock so a grab (dnd, menu, region select, ...) cannot keep
+		 * receiving input behind the lock surface. */
+		wlr_seat_pointer_end_grab(s->seat);
+		wlr_seat_keyboard_end_grab(s->seat);
+		wlr_seat_touch_end_grab(s->seat);
+		/* A held key from before the lock must not repeat into the password
+		 * prompt; the lock client arms its own repeats only for keys pressed
+		 * while locked. */
+		server_keyboards_repeat_stop(s);
 		wlr_seat_keyboard_notify_clear_focus(s->seat);
 		wlr_seat_pointer_notify_clear_focus(s->seat);
 	}
@@ -273,7 +304,9 @@ static void lock_unlock_session(struct polaris_server *s) {
 	if (!s || !s->lock.active)
 		return;
 	s->lock.active = false;
+	s->lock.locker_pid = 0;
 	if (s->seat) {
+		server_keyboards_repeat_stop(s);
 		wlr_seat_keyboard_notify_clear_focus(s->seat);
 		wlr_seat_pointer_notify_clear_focus(s->seat);
 	}
@@ -299,6 +332,7 @@ static void lock_handle_unlock(struct wl_listener *listener, void *data) {
 		wl_list_remove(&s->lock.destroy.link);
 		s->lock.lock = NULL;
 	}
+	s->lock.locker_pid = 0;
 	if (s->lock.active) {
 		lock_unlock_session(s);
 		LOG_INFO("lock: session unlocked");
@@ -315,6 +349,7 @@ static void lock_handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&s->lock.unlock.link);
 	wl_list_remove(&s->lock.destroy.link);
 	s->lock.lock = NULL;
+	s->lock.locker_pid = 0;
 	if (s->lock.active) {
 		lock_set_bg(s, 0.22f, 0.03f, 0.03f);
 		LOG_WARN("lock: locker disconnected; session remains locked");
@@ -334,6 +369,17 @@ static void lock_handle_new_lock(struct wl_listener *listener, void *data) {
 	}
 	bool replacing = s->lock.active;
 	s->lock.lock = lock;
+	/* Remember which process owns the lock. Confirmed power actions over IPC
+	 * are only accepted from that client while the session is locked. */
+	pid_t locker_pid = 0;
+	if (lock->resource) {
+		struct wl_client *client = wl_resource_get_client(lock->resource);
+		uid_t uid = 0;
+		gid_t gid = 0;
+		if (client)
+			wl_client_get_credentials(client, &locker_pid, &uid, &gid);
+	}
+	s->lock.locker_pid = locker_pid;
 	s->lock.new_surface.notify = lock_handle_new_surface;
 	wl_signal_add(&lock->events.new_surface, &s->lock.new_surface);
 	s->lock.unlock.notify = lock_handle_unlock;
@@ -406,13 +452,6 @@ void lock_output_removed(struct polaris_server *s, struct wlr_output *output) {
 	}
 }
 
-void lock_input_focus_lost(struct polaris_server *s) {
-	if (!s || !s->seat)
-		return;
-	wlr_seat_keyboard_notify_clear_focus(s->seat);
-	wlr_seat_pointer_notify_clear_focus(s->seat);
-}
-
 void lock_pointer_motion(struct polaris_server *s, double lx, double ly, uint32_t time_msec) {
 	if (!s || !s->seat || !session_lock_active(s))
 		return;
@@ -459,6 +498,30 @@ void lock_pointer_axis(struct polaris_server *s, double lx, double ly,
 		delta_discrete, source, relative_direction);
 }
 
+/* A client (drag icon, popup menu, region select, ...) may request a seat
+ * grab at any time. While locked the lock surface must stay the only input
+ * consumer, so cancel the grab the moment it starts. */
+static void lock_handle_pointer_grab_begin(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_server *s = wl_container_of(listener, s, lock.pointer_grab_begin);
+	if (s && s->seat && session_lock_active(s))
+		wlr_seat_pointer_end_grab(s->seat);
+}
+
+static void lock_handle_keyboard_grab_begin(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_server *s = wl_container_of(listener, s, lock.keyboard_grab_begin);
+	if (s && s->seat && session_lock_active(s))
+		wlr_seat_keyboard_end_grab(s->seat);
+}
+
+static void lock_handle_touch_grab_begin(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_server *s = wl_container_of(listener, s, lock.touch_grab_begin);
+	if (s && s->seat && session_lock_active(s))
+		wlr_seat_touch_end_grab(s->seat);
+}
+
 void lock_init(struct polaris_server *s) {
 	if (!s)
 		return;
@@ -481,12 +544,30 @@ void lock_init(struct polaris_server *s) {
 	}
 	s->lock.new_lock.notify = lock_handle_new_lock;
 	wl_signal_add(&s->lock.manager->events.new_lock, &s->lock.new_lock);
+	if (s->seat) {
+		s->lock.pointer_grab_begin.notify = lock_handle_pointer_grab_begin;
+		wl_signal_add(&s->seat->events.pointer_grab_begin,
+			&s->lock.pointer_grab_begin);
+		s->lock.keyboard_grab_begin.notify = lock_handle_keyboard_grab_begin;
+		wl_signal_add(&s->seat->events.keyboard_grab_begin,
+			&s->lock.keyboard_grab_begin);
+		s->lock.touch_grab_begin.notify = lock_handle_touch_grab_begin;
+		wl_signal_add(&s->seat->events.touch_grab_begin,
+			&s->lock.touch_grab_begin);
+		s->lock.grab_hooks = true;
+	}
 	LOG_INFO("lock: screen lock enabled (ext-session-lock-v1)");
 }
 
 void lock_fini(struct polaris_server *s) {
 	if (!s)
 		return;
+	if (s->lock.grab_hooks && s->seat) {
+		wl_list_remove(&s->lock.pointer_grab_begin.link);
+		wl_list_remove(&s->lock.keyboard_grab_begin.link);
+		wl_list_remove(&s->lock.touch_grab_begin.link);
+		s->lock.grab_hooks = false;
+	}
 	if (s->lock.manager) {
 		wl_list_remove(&s->lock.new_lock.link);
 		s->lock.manager = NULL;

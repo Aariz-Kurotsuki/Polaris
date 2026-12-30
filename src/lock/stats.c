@@ -248,8 +248,7 @@ static void sample_uptime(struct lock_stats *st) {
 	struct timespec ts;
 	if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0)
 		st->uptime = (unsigned long long)ts.tv_sec;
-	else
-		st->uptime += 2;
+	/* On failure keep the last known value rather than guessing a delta. */
 }
 
 void lock_stats_init(struct lock_stats *st) {

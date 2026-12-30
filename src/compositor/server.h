@@ -105,6 +105,7 @@ struct polaris_lock_surface {
 	struct wl_listener destroy; /* lock_surface destroy */
 	struct wl_listener map;      /* surface map */
 	struct wl_listener unmap;    /* surface unmap */
+	struct wl_listener tree_destroy; /* scene tree destroyed by surface */
 	bool mapped;
 	uint32_t last_w, last_h;
 };
@@ -118,6 +119,12 @@ struct polaris_lock {
 	struct wl_listener new_surface;
 	struct wl_listener unlock;
 	struct wl_listener destroy;
+	/* End grabs started by clients while the session is locked. */
+	struct wl_listener pointer_grab_begin;
+	struct wl_listener keyboard_grab_begin;
+	struct wl_listener touch_grab_begin;
+	bool grab_hooks;
+	pid_t locker_pid; /* client that owns the active lock, 0 = unknown */
 	struct wlr_scene_rect *bg;
 	bool saved_layers[7];
 	bool saved_layers_valid;
@@ -986,7 +993,6 @@ bool session_lock_active(const struct polaris_server *s);
 bool session_lock_request(struct polaris_server *s);
 void lock_update_geometry(struct polaris_server *s);
 void lock_output_removed(struct polaris_server *s, struct wlr_output *output);
-void lock_input_focus_lost(struct polaris_server *s);
 void lock_pointer_motion(struct polaris_server *s, double lx, double ly, uint32_t time_msec);
 void lock_pointer_button(struct polaris_server *s, double lx, double ly,
 	uint32_t time_msec, uint32_t button, bool pressed);
@@ -994,6 +1000,12 @@ void lock_pointer_axis(struct polaris_server *s, double lx, double ly,
 	uint32_t time_msec, enum wl_pointer_axis orientation, double delta,
 	int32_t delta_discrete, enum wl_pointer_axis_source source,
 	enum wl_pointer_axis_relative_direction relative_direction);
+
+/* lock.c: true if @surface belongs to a lock surface. */
+bool lock_owns_surface(struct polaris_server *s, struct wlr_surface *surface);
+
+/* input.c: stop compositor-injected key repeat on every keyboard. */
+void server_keyboards_repeat_stop(struct polaris_server *s);
 
 /* nightlight.c */
 void nightlight_init(struct polaris_server *s);

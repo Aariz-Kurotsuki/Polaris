@@ -40,22 +40,32 @@ The compositor keeps the `ext-session-lock-v1` server, the locked-state IPC/keyb
 boundary and the abandoned-lock dark red backdrop; `polaris-lock` is one native
 `wl_shm`/`cairo`/`pango` client for all outputs that draws the lock UI (theme,
 wallpaper, Polaris Shell style, widgets) and authenticates through PAM in a worker
-thread. IPC power actions while locked are limited to the exact confirmed
-`power <action> --yes` form. `gtklock -d`/`swaylock` remain fallbacks only when
-`polaris-lock` is not on `PATH`. The lock client keeps a cached still layer per
-output (background, clock stack, cards, prompt, popups); idle ticks repaint only the
-seal's ambient region (24 fps, skipped while a popup is open) or the `SYSTEM` card
-region when the 0.5 s stats sample changes, with damage limited to those regions (a
-stats tick that lands on an ambient frame repaints both in one commit). The main loop
-renders whenever a full-dirty or partial flag is set; a busy buffer defers the frame
-to the release callback.
-Popups, typing, reveal and resize rebuild the full still layer and repaint the frame.
+thread. While locked, IPC is limited to harmless probes (`version`, `status`,
+`blur-status`, `frame-times`, `confirm-status`, bare `keyboard-layout`/`night-light`,
+`launcher-anchor`); clipboard, notifications, window lists, subscriptions and mesh/rect
+dumps are denied. The confirmed `power <action> --yes` form is accepted only from the
+locker process itself (matched against the lock client's `SO_PEERCRED` PID, captured
+from the `ext-session-lock-v1` client). Seat grabs (pointer/keyboard/touch) are ended
+on lock engage and any grab started while locked is cancelled immediately; compositor
+key repeat is stopped on engage/unlock and synthetic repeats are only forwarded to the
+lock surface. `gtklock -d`/`swaylock` remain fallbacks only when `polaris-lock` is not
+on `PATH`. The lock client keeps a cached still layer per output (background, clock
+stack, cards, prompt, popups); idle ticks repaint only the seal's ambient region
+(vblank-aligned 30 fps, only while sealed with no popup; the `wl_surface.frame`
+callback resyncs the next deadline and the timer skips missed periods) or the
+`SYSTEM` card region when the 0.5 s stats sample changes, with damage limited to those
+regions (a stats tick that lands on an ambient frame repaints both in one commit).
+The main loop renders whenever a full-dirty or partial flag is set; a busy buffer
+defers the frame to the release callback.
+Popups, leaving focus and resize rebuild the full still layer and repaint the frame.
 While the password prompt is open (no popup) the scene is blurred and dimmed (rendered
 at 1/12 scale and upscaled bilinearly) and only the prompt and hint stay sharp. That
-blurred backdrop is built once per focus session into the per-output cache (keyed by
-clock/date and size) and reused frame to frame, so reveal, typing and retry frames
-only blit it and redraw the prompt card, hint and chevron; the seal animation and
-partial ticks pause while focused, and the prompt stays focused through the PAM
+blurred backdrop is built once per focus session into the per-output cache (keyed only
+by output size; the blur source is the already-downscaled backdrop) and reused frame
+to frame, so reveal, typing, checking and retry frames repaint only the prompt region
+and redraw the prompt card, hint and chevron (full-buffer blit only when the base is
+first built or the output resizes); the seal animation, clock/date redraw, hover and
+stats ticks pause while focused, and the prompt stays focused through the PAM
 `Checking` phase. A vertical pointer-axis event in the seal phase opens the prompt
 like a seal click.
 `lock --print-layout W H` prints the computed geometry for tests and layout checks.

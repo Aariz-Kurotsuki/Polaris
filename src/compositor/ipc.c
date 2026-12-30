@@ -578,11 +578,13 @@ static bool parse_percent(const char *arg, int *out) {
 	return true;
 }
 
-static bool ipc_allowed_while_locked(const char *cmd, int argc, char **argv) {
+static bool ipc_allowed_while_locked(const struct polaris_server *s,
+		const struct ipc_client *c, const char *cmd, int argc, char **argv) {
+	/* While locked, IPC is limited to harmless probes. Clipboard contents,
+	 * notifications, window lists, event subscriptions and mesh/rect dumps
+	 * could leak private data, so they are denied until unlock. */
 	static const char *const ro[] = {
-		"version", "status", "blur-status", "frame-times", "mesh", "rect",
-		"windows", "confirm-status", "pinned", "notifications", "clipboard",
-		"clipboard-view", "subscribe", "notifications-dnd",
+		"version", "status", "blur-status", "frame-times", "confirm-status",
 	};
 	if (!cmd)
 		return false;
@@ -595,10 +597,15 @@ static bool ipc_allowed_while_locked(const char *cmd, int argc, char **argv) {
 		return true;
 	if (strcmp(cmd, "night-light") == 0 && argc == 1)
 		return true;
-	/* The lock screen's confirmed power menu uses the same IPC as polaris-ctl.
-	 * Only the exact confirmed form is accepted while locked. */
+	/* The lock screen's confirmed power menu uses the same IPC as polaris-ctl,
+	 * but only the locker process itself may invoke it while locked. Other
+	 * processes running as the same user cannot reboot/power off the session
+	 * without first unlocking. */
 	if (strcmp(cmd, "power") == 0 && argc == 3 && argv && argv[1] && argv[2] &&
 			strcmp(argv[2], "--yes") == 0) {
+		if (!s || !c || c->pid <= 0 || s->lock.locker_pid <= 0 ||
+				c->pid != s->lock.locker_pid)
+			return false;
 		return strcmp(argv[1], "suspend") == 0 ||
 			strcmp(argv[1], "reboot") == 0 ||
 			strcmp(argv[1], "poweroff") == 0 ||
@@ -618,7 +625,8 @@ static void handle_command(struct ipc_client *c, char *line) {
 		return;
 	}
 	const char *cmd = argv[0];
-	if (session_lock_active(s) && !ipc_allowed_while_locked(cmd, argc, argv)) {
+	if (session_lock_active(s) &&
+			!ipc_allowed_while_locked(s, c, cmd, argc, argv)) {
 		client_err(c, "session is locked");
 		free(orig);
 		return;

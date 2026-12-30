@@ -367,7 +367,7 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 		fail "polaris-lock --print-layout did not report click coordinates (seal='$SEAL_XY' power='$POWER_XY' menu='$MENU0_XY' ok='$OK_XY')"
 	fi
 
-	# Idle behaviour: the 24 fps ambient seal animation plus the 0.5 s stats
+	# Idle behaviour: the vblank-aligned (30 fps) ambient seal animation plus the 0.5 s stats
 	# refresh must stay cheap (only small regions are repainted, so the CPU
 	# cost is a few percent of one core at most).
 	if wait_log "$DIR/p.log" 'lock surface configured'; then
@@ -380,7 +380,7 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 			RSS=$(awk '/VmRSS/{print $2}' "/proc/$CP/status" 2>/dev/null)
 			DT=$(( ${T1:-0} - ${T0:-0} ))
 			if [ "$DT" -le 15 ] && [ "${RSS:-999999}" -le 200000 ]; then
-				note "idle lock client is light with 24 fps ambient animation and 0.5 s stats (cpu_ticks_3s=$DT rss_kb=$RSS)"
+				note "idle lock client is light with vblank-paced ambient animation and 0.5 s stats (cpu_ticks_3s=$DT rss_kb=$RSS)"
 			else
 				fail "idle lock client too heavy (cpu_ticks_3s=$DT rss_kb=$RSS)"
 			fi
@@ -401,10 +401,13 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 		fail "session unlocked after rejected second locker"
 
 	# Read-only IPC still works; mutations stay blocked.
-	for c in "version" "windows" "pinned" "notifications"; do
+	for c in "version" "status" "frame-times"; do
 		OUT=$(ctl $c 2>&1); RC=$?
 		[ "$RC" = "0" ] && note "read-only IPC '$c' allowed while locked" ||
 			fail "read-only IPC '$c' failed while locked (rc=$RC): $OUT"
+	done
+	for c in "windows" "notifications" "clipboard" "subscribe"; do
+		expect_locked_ipc_denied "sensitive IPC '$c'" $c
 	done
 	expect_locked_ipc_denied "tiling" tiling on
 	expect_locked_ipc_denied "reload" reload
@@ -597,10 +600,13 @@ fi
 wait_json '"locked":true' && note "session remains locked after second attempt" ||
 	fail "session unlocked after rejected second locker"
 
-for c in "version" "windows" "pinned" "notifications"; do
+for c in "version" "status" "frame-times"; do
 	OUT=$(ctl $c 2>&1); RC=$?
 	[ "$RC" = "0" ] && note "read-only IPC '$c' allowed while locked" ||
 		fail "read-only IPC '$c' failed while locked (rc=$RC): $OUT"
+done
+for c in "windows" "notifications" "clipboard" "subscribe"; do
+	expect_locked_ipc_denied "sensitive IPC '$c'" $c
 done
 expect_locked_ipc_denied "tiling" tiling on
 expect_locked_ipc_denied "reload" reload

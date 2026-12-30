@@ -2943,3 +2943,74 @@
   confirmed, stats probe shows plausible CPU/history and independent rx/tx.
   Installed `build/polaris-lock` to `/usr/local/bin/polaris-lock`; live session not
   locked/restarted. Real-session check pending with the user.
+
+## Checkpoint — Deep bug audit + stutter/CPU optimization (2026-12-31, continuation)
+
+Two read-only audits (lock draw/layout + compositor lock/input/IPC) were run and every
+finding was reviewed; the confirmed bugs and optimizations were implemented.
+
+**Micro-stutter diagnosis (root causes):**
+- Ambient seal motion used a fixed 1/24 s timer on a 60 Hz output (not a divisor of the
+  refresh) and the client never used `wl_surface.frame` callbacks, so frames slipped
+  against vblank and timer/commit jitter read as periodic micro-stutter.
+- Late frames were replayed on buffer release instead of staying phase-locked, and
+  fade/hover/clock/stats ticks invalidated the focus cache and forced full-screen
+  blur rebuilds mid-typing.
+
+**Lock client fixes/optimizations (`src/lock/*`):**
+- Ambient pacing now derives the frame period from the output refresh (whole vblanks
+  at a 30 fps target: 2 vblanks at 60 Hz, 4 at 120 Hz; `ambient_period_for_hz`, mode
+  refresh parsed from `wl_output.mode`). The timer advances by whole periods, skips
+  missed ones, runs ambient only on the sealed screen (`popup == NONE && phase == SEAL`),
+  and resyncs the next deadline from `wl_surface.frame` callbacks (`AMBIENT_LEAD`).
+- Focus base is cached for the entire focus session (only invalidated by output size
+  change); reveal/typing/checking/error/hover now repaint only the prompt region
+  (`prompt_due` + `lock_prompt_region`) with the cached base, and the blur source is the
+  already-downscaled `bg->blur` instead of re-scaling `bg->bg`. Clock/date, hover and
+  stats invalidation are skipped while focused and picked up on the full redraw when
+  focus ends.
+- Draw/layout audit fixes: seal motion no longer draws over the confirmation dialog;
+  stats partial repaint includes the accent glow and confirm dim and respects
+  `lock_show_monitor`; quote card no longer disappears with the monitor; prompt/menu/
+  confirm clips avoid a full-surface group at full reveal; blur path checks cairo
+  status/pattern NULL with fallbacks; `lock_format_rate` rounds before unit promotion
+  and supports GB/s; `lock_stats_sample` no longer invents +2 s uptime on failure.
+- Safety: buffer size/dimension/INT32_MAX guards and dimension-matched buffer reuse;
+  seat capability removal releases pointer/keyboard and clears keys/hover; pointer
+  leave clears hover; PAM result pipe closed and worker detached on exit while checking;
+  failure paths mark the prompt dirty; compositor-injected key repeat is detected via
+  a 1024-bit key-down bitmap (client repeat timer removed) and only editing keys repeat.
+
+**Compositor fixes (`src/compositor/*`):**
+- Input boundary: `lock_engage()` ends pointer/keyboard/touch grabs, stops all
+  keyboard repeat timers and clears focus; grab-begin listeners cancel any pointer/
+  keyboard/touch grab requested while locked; `lock_unlock_session()` stops repeats;
+  synthetic repeats are only forwarded to the lock surface, so a key held from before
+  locking can never type into the password prompt.
+- Locked IPC hardened: allow-list reduced to harmless probes (`version`, `status`,
+  `blur-status`, `frame-times`, `confirm-status`, bare `keyboard-layout`, bare
+  `night-light`, `launcher-anchor`); clipboard, notifications, window/pin lists,
+  subscriptions and mesh/rect dumps are denied while locked. Confirmed
+  `power <action> --yes` is accepted only when the IPC peer's `SO_PEERCRED` PID matches
+  the active locker's PID (captured from the `ext-session-lock-v1` client), so other
+  same-user processes cannot power off/reboot the locked session.
+- Scene-tree lifetime: lock surfaces listen for their scene tree being destroyed by
+  the wl_surface and null the pointer so detach never double-destroys; unused
+  `lock_input_focus_lost()` removed.
+
+**Verified:** `make -j1` clean (`-Wall -Wextra -Werror`); `make -j1 test` ALL TESTS
+PASSED; `scripts/test-lock.sh` all checks passed (updated for sensitive-IPC denial and
+vblank-paced idle wording); `draw.c` non-ASCII count 0. Headless 2428x1365 benchmark:
+focus base build ~19 ms once, cached focus frame ~3.7-4.4 ms (was 66-77 ms before the
+earlier focus cache), pixel-identical to full redraw (0 differing bytes for REVEAL and
+INPUT); partial-stats frame pixel-identical to full redraw (0 differing bytes).
+Manual headless harness: idle locked ~11 CPU ticks / 5 s, focus idle 1 tick / 4 s,
+wrong/correct password, relock, Esc and seal click all pass.
+
+**Installed:** `build/polaris-lock` (sha256 `c3763cbc5821e9bcf6c024ce6a9838a9885ca2d01d9f00befd0f660944819fd6`)
+to `/usr/local/bin/polaris-lock` (backup `polaris-lock.bak-pre-db2178b`), so the next
+lock uses it with no session restart. `build/polaris` (sha256
+`0622152d26ad81be89ec3280a750d25ecd4779b77bac72c4044ec11170d61402`) installed to
+`/usr/local/bin/polaris` (backup `polaris.bak-pre-db2178b`); compositor fixes take
+effect on the next Polaris launch/session. The running session was not restarted or
+locked. Real-session smoothness check still pending with the user.

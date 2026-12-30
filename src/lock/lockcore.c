@@ -162,19 +162,29 @@ void lock_format_uptime(unsigned long long seconds, char *out, size_t cap) {
 void lock_format_rate(double bytes_per_sec, char *out, size_t cap) {
 	if (!out || cap == 0)
 		return;
-	const char *unit = "B/s";
+	static const char *const units[] = { "B/s", "KB/s", "MB/s", "GB/s" };
 	double v = bytes_per_sec;
 	if (v < 0 || !isfinite(v))
 		v = 0;
-	if (v >= 1024.0 * 1024.0) {
-		v /= 1024.0 * 1024.0;
-		unit = "MB/s";
-	} else if (v >= 1024.0) {
+	int u = 0;
+	while (u < 3 && v >= 1024.0) {
 		v /= 1024.0;
-		unit = "KB/s";
+		u++;
 	}
-	if (v >= 100.0 || strcmp(unit, "B/s") == 0)
-		snprintf(out, cap, "%.0f %s", v, unit);
-	else
-		snprintf(out, cap, "%.1f %s", v, unit);
+	/* Round with the printed precision first; if that reaches 1024, step
+	 * up a unit so "1024 KB/s" never appears in place of "1.0 MB/s". */
+	for (;;) {
+		bool whole = (u == 0 || v >= 100.0);
+		double r = whole ? floor(v + 0.5) : floor(v * 10.0 + 0.5) / 10.0;
+		if (r >= 1024.0 && u < 3) {
+			v /= 1024.0;
+			u++;
+			continue;
+		}
+		if (whole)
+			snprintf(out, cap, "%.0f %s", v, units[u]);
+		else
+			snprintf(out, cap, "%.1f %s", v, units[u]);
+		break;
+	}
 }

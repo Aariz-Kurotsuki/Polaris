@@ -43,11 +43,13 @@ Interaction:
 
 Animations and timers:
 
-- `STATS_INTERVAL 0.5` s. Ambient seal motion at 24 fps (orbit rings, drifting
-  markers, constellation sway/twinkle, star breath), paused while a popup is open or
-  the prompt is focused. 24 fps stays below the software compositor's repaint ceiling
-  (~27 fps); a frame whose buffer is still busy is dropped rather than replayed late.
-  The lock wallpaper uses the shared `pwall_draw_fit()` with the config's
+- `STATS_INTERVAL 0.5` s. Ambient seal motion (orbit rings, drifting markers,
+  constellation sway/twinkle, star breath) is paced to whole output vblanks at a 30 fps
+  target (2 vblanks at 60 Hz, 4 at 120 Hz; `ambient_period_for_hz`), runs only while
+  sealed with no popup, advances its deadline by whole periods and skips missed ones,
+  and resyncs from `wl_surface.frame` callbacks so timer drift cannot push frames
+  across refreshes. A frame whose buffer is still busy is dropped rather than replayed
+  late. The lock wallpaper uses the shared `pwall_draw_fit()` with the config's
   `wallpaper_fit` (same framing as the desktop).
 - Prompt slide/fade and hint/chevron glide during reveal; power menu slides + fades
   (0.18 s); confirm scrim fades and dialog scales/slides/fades (0.20 s), 30 fps only
@@ -56,14 +58,33 @@ Animations and timers:
   only small regions: the seal motion rect on ambient ticks, the SYSTEM card rect on
   stats ticks (both in one commit when they coincide), via cairo clip +
   `damage_buffer` on compositor v4+; buffer-busy defers and re-renders on release.
-  The main loop renders whenever `dirty`, `stats_due` or `ambient_due` is set. Full
-  still rebuild happens on non-focus dirty frames (input, popups, resize, clock
-  minute); the still surface is reused across rebuilds.
-- Focus mode is cached: while the prompt is open (`REVEAL`/`INPUT`/`CHECKING`, no
-  popup) the blurred + dimmed scene is built once into the per-output surface
-  (`lock_draw_focus_base`, keyed by clock/date and size) and every frame only blits it
-  and draws the prompt, hint and chevron (`lock_draw_focus_prompt`). `still_valid` stays
-  false during focus so partial ticks produce a full focus frame.
+  The main loop renders whenever `dirty`, `stats_due`, `ambient_due` or `prompt_due` is
+  set. Full still rebuild happens on non-focus dirty frames (input, popups, resize,
+  clock minute); the still surface is reused across rebuilds.
+- Focus mode is cached for the whole focus session: while the prompt is open
+  (`REVEAL`/`INPUT`/`CHECKING`, no popup) the blurred + dimmed scene is built once into
+  the per-output surface (`lock_draw_focus_base`, keyed only by output size; the blur
+  source is the already-downscaled `bg->blur`, which cut base build to ~19 ms) and
+  kept until focus ends or the output resizes. Reveal, typing, checking, errors and
+  hover use partial prompt-region repaints (`prompt_due`+`lock_prompt_region`,
+  ~3.7-4.2 ms for the full prompt frame at 2428x1365, pixel-identical to the full
+  static render); only a full focus frame blits the whole base. Clock/date, stats and
+  hover updates are skipped while focused and picked up by the full redraw on leaving
+  focus. `still_valid` stays false during focus.
+
+Security/input boundary (verified in `scripts/test-lock.sh`):
+- Compositor `lock_engage()` ends pointer/keyboard/touch seat grabs, stops all
+  keyboard repeat timers and clears focus; grab-begin listeners cancel any grab a
+  client requests while locked. Synthetic repeats are only forwarded to the lock
+  surface. `lock_unlock_session()` stops repeats again.
+- Locked IPC allow-list: `version`, `status`, `blur-status`, `frame-times`,
+  `confirm-status`, bare `keyboard-layout`, `launcher-anchor`, bare `night-light`;
+  clipboard/notifications/windows/pinned/rect/mesh/subscribe are denied. Confirmed
+  `power <action> --yes` is accepted only when the IPC peer PID equals the locker's
+  PID captured from the `ext-session-lock-v1` client credentials.
+- Lock surfaces guard against the scene tree being destroyed by its surface (tree
+  destroy listener nulls `ls->tree`) so detach never double-destroys; the unused
+  `lock_input_focus_lost()` helper was removed.
 
 ## Key files
 

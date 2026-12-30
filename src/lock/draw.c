@@ -336,7 +336,8 @@ static void draw_seal_glow(cairo_t *cr, const struct lock_layout *l,
  * lock_seal_ambient_rect() so idle frames only repaint that small area. */
 void lock_draw_seal_motion(cairo_t *cr, int w, int h, const struct lock_view *v) {
 	(void)w; (void)h;
-	if (!cr || !v || !v->cfg || !v->theme || lock_prompt_focused(v))
+	if (!cr || !v || !v->cfg || !v->theme || lock_prompt_focused(v) ||
+			v->popup != LOCK_POPUP_NONE)
 		return;
 	struct lock_layout l;
 	lock_layout_compute((double)(w > 0 ? w : 1920), (double)(h > 0 ? h : 1080),
@@ -686,6 +687,63 @@ static void draw_hint(cairo_t *cr, const struct lock_layout *l,
 	draw_chevron(cr, l->seal_x, chev_y, s, th->fg_dim, alpha * 0.8);
 }
 
+/* Logical rectangle touched by draw_prompt(): the password card (at both ends
+ * of its slide-up animation) and the hint/chevron line at both its seal and
+ * prompt positions. Used to clip the alpha group and to repaint only the
+ * prompt on focused frames. */
+static bool prompt_bounds(const struct lock_layout *l, struct lock_rect *out) {
+	if (!l || !out || l->s <= 0.0)
+		return false;
+	double s = l->s;
+	struct lock_rect p = l->prompt;
+	double tw = fmin(560.0, l->U - 48.0) * s;
+	if (tw < 0.0)
+		tw = 0.0;
+	double x0 = fmin(p.x, l->seal_x - tw / 2.0) - 4.0 * s;
+	double x1 = fmax(p.x + p.w, l->seal_x + tw / 2.0) + 4.0 * s;
+	double y0 = fmin(p.y, fmin(l->hint_seal_y, l->hint_y)) - 6.0 * s;
+	double y1 = p.y + p.h + 12.0 * s + 2.0 * s;
+	double hint_bottom = fmax(l->hint_y, l->hint_seal_y) + 24.0 * s;
+	double chev_bottom = fmax(l->chevron_y, l->chevron_seal_y) + 14.0 * s;
+	if (hint_bottom > y1)
+		y1 = hint_bottom;
+	if (chev_bottom > y1)
+		y1 = chev_bottom;
+	y1 += 6.0 * s;
+	if (x1 <= x0 || y1 <= y0)
+		return false;
+	out->x = x0;
+	out->y = y0;
+	out->w = x1 - x0;
+	out->h = y1 - y0;
+	return true;
+}
+
+bool lock_prompt_region(int w, int h, double ui_scale, struct lock_rect *out) {
+	if (!out || w < 1 || h < 1)
+		return false;
+	struct lock_layout l;
+	lock_layout_compute((double)w, (double)h, ui_scale, &l);
+	struct lock_rect r;
+	if (!prompt_bounds(&l, &r))
+		return false;
+	if (r.x < 0.0)
+		r.x = 0.0;
+	if (r.y < 0.0)
+		r.y = 0.0;
+	double x1 = r.x + r.w, y1 = r.y + r.h;
+	if (x1 > (double)w)
+		x1 = (double)w;
+	if (y1 > (double)h)
+		y1 = (double)h;
+	if (x1 <= r.x || y1 <= r.y)
+		return false;
+	r.w = x1 - r.x;
+	r.h = y1 - r.y;
+	*out = r;
+	return true;
+}
+
 static void draw_prompt(cairo_t *cr, const struct lock_layout *l,
 		const struct lock_view *v, const struct lock_bg *bg) {
 	double s = l->s;
@@ -705,7 +763,19 @@ static void draw_prompt(cairo_t *cr, const struct lock_layout *l,
 	double dy = (1.0 - e) * 12.0 * s;
 	struct lock_rect p = l->prompt;
 	p.y += dy;
-	cairo_push_group(cr);
+	/* At full reveal the group alpha is 1.0, so drawing straight onto the
+	 * target skips a full intermediate surface; while fading, clip the
+	 * group to the prompt's own bounds so it stays small. */
+	bool direct = e >= 0.999;
+	struct lock_rect clip;
+	bool have_clip = prompt_bounds(l, &clip);
+	cairo_save(cr);
+	if (have_clip) {
+		cairo_rectangle(cr, clip.x, clip.y, clip.w, clip.h);
+		cairo_clip(cr);
+	}
+	if (!direct)
+		cairo_push_group(cr);
 	draw_card(cr, bg, &v->card_style, th, p.x, p.y, p.w, p.h, 24.0 * s);
 	double cy = p.y + p.h / 2.0;
 	draw_lock_icon(cr, p.x + 34.0 * s, cy, s, th->accent);
@@ -739,14 +809,17 @@ static void draw_prompt(cairo_t *cr, const struct lock_layout *l,
 			draw_text(cr, "+", fam, 18.0 * s, 600, false, th->fg_dim, 0.9,
 				dx + gap * shown, cy - 13.0 * s, 24.0 * s, 26.0 * s, TA_LEFT, false, false);
 	}
-	cairo_pop_group_to_source(cr);
-	cairo_paint_with_alpha(cr, 0.10 + 0.90 * e);
+	if (!direct) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.10 + 0.90 * e);
+	}
 
 	/* Hint and error line: slides from just under the seal to under the
 	 * prompt card as it opens. */
 	double hint_y = l->hint_seal_y + (l->hint_y - l->hint_seal_y) * e;
 	double chev_y = hint_y + (l->chevron_y - l->hint_y);
 	draw_hint(cr, l, v, hint_y, chev_y, 0.25 + 0.75 * e);
+	cairo_restore(cr);
 }
 
 /* ---- power menu and confirmation -------------------------------------- */
@@ -767,7 +840,13 @@ static void draw_power_menu(cairo_t *cr, const struct lock_layout *l,
 		return;
 	double off = (1.0 - e) * 10.0 * s;
 	struct lock_rect m = l->menu;
-	cairo_push_group(cr);
+	bool direct = e >= 0.999;
+	cairo_save(cr);
+	cairo_rectangle(cr, m.x - 2.0 * s, m.y - 2.0 * s, m.w + 4.0 * s,
+		m.h + 14.0 * s);
+	cairo_clip(cr);
+	if (!direct)
+		cairo_push_group(cr);
 	draw_card(cr, bg, &v->menu_style, th, m.x, m.y + off, m.w, m.h, 16.0 * s);
 	for (int i = 0; i < LOCK_MENU_ITEMS; i++) {
 		struct lock_rect it = l->menu_items[i];
@@ -787,8 +866,11 @@ static void draw_power_menu(cairo_t *cr, const struct lock_layout *l,
 			th->fg, hot ? 1.0 : 0.92, it.x + 40.0 * s, it.y + (it.h - 20.0 * s) / 2.0,
 			it.w - 52.0 * s, 20.0 * s, TA_LEFT, true, false);
 	}
-	cairo_pop_group_to_source(cr);
-	cairo_paint_with_alpha(cr, 0.12 + 0.88 * e);
+	if (!direct) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.12 + 0.88 * e);
+	}
+	cairo_restore(cr);
 }
 
 static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
@@ -822,7 +904,13 @@ static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
 		"Log out of this session? Open applications will close.",
 	};
 	struct lock_rect c = l->confirm;
-	cairo_push_group(cr);
+	bool direct = e >= 0.999;
+	cairo_save(cr);
+	cairo_rectangle(cr, c.x - 3.0 * s, c.y - 3.0 * s, c.w + 6.0 * s,
+		c.h + 14.0 * s);
+	cairo_clip(cr);
+	if (!direct)
+		cairo_push_group(cr);
 	/* The dialog scales up slightly from its centre while it fades in. */
 	double cxm = c.x + c.w / 2.0, cym = c.y + c.h / 2.0;
 	double k = 0.96 + 0.04 * e;
@@ -860,8 +948,11 @@ static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
 	draw_text(cr, lock_power_labels[act], fam, 14.0 * s, 700, false, th->bg, 1.0,
 		ok.x, ok.y + (ok.h - 19.0 * s) / 2.0, ok.w, 19.0 * s, TA_CENTER, true, false);
 	cairo_restore(cr);
-	cairo_pop_group_to_source(cr);
-	cairo_paint_with_alpha(cr, 0.15 + 0.85 * e);
+	if (!direct) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.15 + 0.85 * e);
+	}
+	cairo_restore(cr);
 }
 
 /* ---- top-level -------------------------------------------------------- */
@@ -950,6 +1041,9 @@ void lock_draw_stats(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 		set_source(v->theme->bg, 1.0, cr);
 		cairo_paint(cr);
 	}
+	/* Replay the accent glow under the card so the partial repaint matches
+	 * what a full scene draws there. */
+	draw_seal_glow(cr, &l, v);
 	draw_monitor_card(cr, &l, v, bg);
 	cairo_restore(cr);
 }
@@ -957,13 +1051,36 @@ void lock_draw_stats(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 /* Background, brand, clock stack, seal halo, side cards and power button:
  * everything that sits behind the password prompt. */
 static void draw_scene(cairo_t *cr, int w, int h, const struct lock_bg *bg,
-		const struct lock_view *v, const struct lock_layout *l) {
+		const struct lock_view *v, const struct lock_layout *l,
+		bool small_bg) {
 	double s = l->s;
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
 
-	/* Cached background, or a live theme fallback if it is missing. */
-	if (bg && bg->bg && bg->w == w && bg->h == h) {
+	/* Cached background, or a live theme fallback if it is missing. When
+	 * rendering the 1/12-scale blur source, sample the 1/8-scale blurred
+	 * backdrop instead of downscaling the full-resolution image (which is
+	 * the most expensive part of building a focus frame). */
+	if (small_bg && bg && bg->blur && bg->w == w && bg->h == h &&
+			bg->bw > 0 && bg->bh > 0) {
+		cairo_pattern_t *pat = cairo_pattern_create_for_surface(bg->blur);
+		cairo_save(cr);
+		if (pat) {
+			cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
+			cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
+			cairo_matrix_t m;
+			cairo_matrix_init_scale(&m, (double)bg->bw / (double)w,
+				(double)bg->bh / (double)h);
+			cairo_pattern_set_matrix(pat, &m);
+			cairo_set_source(cr, pat);
+			cairo_paint(cr);
+			cairo_pattern_destroy(pat);
+		} else {
+			set_source(th->bg, 1.0, cr);
+			cairo_paint(cr);
+		}
+		cairo_restore(cr);
+	} else if (bg && bg->bg && bg->w == w && bg->h == h) {
 		cairo_save(cr);
 		cairo_set_source_surface(cr, bg->bg, 0, 0);
 		cairo_paint(cr);
@@ -991,10 +1108,10 @@ static void draw_scene(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 
 	/* Side columns: system monitor and quote on the left, session card
 	 * (with the power button in its corner) bottom-right. */
-	if (l->side && v->show_monitor) {
+	if (l->side && v->show_monitor)
 		draw_monitor_card(cr, l, v, bg);
+	if (l->side)
 		draw_quote_card(cr, l, v, bg);
-	}
 	if (l->side && v->show_session)
 		draw_session_card(cr, l, v, bg);
 	draw_power_button(cr, l, v, bg);
@@ -1031,19 +1148,21 @@ static void draw_scene_blurred(cairo_t *cr, int w, int h,
 		mh = bh;
 	cairo_surface_t *small = new_surface(bw, bh);
 	cairo_surface_t *mid = new_surface(mw, mh);
-	if (!small || !mid) {
+	if (!small || !mid ||
+			cairo_surface_status(small) != CAIRO_STATUS_SUCCESS ||
+			cairo_surface_status(mid) != CAIRO_STATUS_SUCCESS) {
 		if (small)
 			cairo_surface_destroy(small);
 		if (mid)
 			cairo_surface_destroy(mid);
-		draw_scene(cr, w, h, bg, v, l);
+		draw_scene(cr, w, h, bg, v, l, false);
 		return;
 	}
 
 	cairo_t *sc = cairo_create(small);
 	if (cairo_status(sc) == CAIRO_STATUS_SUCCESS) {
 		cairo_scale(sc, (double)bw / (double)w, (double)bh / (double)h);
-		draw_scene(sc, w, h, bg, v, l);
+		draw_scene(sc, w, h, bg, v, l, true);
 	}
 	cairo_destroy(sc);
 	cairo_surface_flush(small);
@@ -1052,14 +1171,20 @@ static void draw_scene_blurred(cairo_t *cr, int w, int h,
 	cairo_t *mc = cairo_create(mid);
 	if (cairo_status(mc) == CAIRO_STATUS_SUCCESS) {
 		cairo_pattern_t *pat = cairo_pattern_create_for_surface(small);
-		cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
-		cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
-		cairo_matrix_t m;
-		cairo_matrix_init_scale(&m, (double)bw / (double)mw, (double)bh / (double)mh);
-		cairo_pattern_set_matrix(pat, &m);
-		cairo_set_source(mc, pat);
-		cairo_paint(mc);
-		cairo_pattern_destroy(pat);
+		if (pat) {
+			cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
+			cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
+			cairo_matrix_t m;
+			cairo_matrix_init_scale(&m, (double)bw / (double)mw,
+				(double)bh / (double)mh);
+			cairo_pattern_set_matrix(pat, &m);
+			cairo_set_source(mc, pat);
+			cairo_paint(mc);
+			cairo_pattern_destroy(pat);
+		} else {
+			set_source(v->theme->bg, 1.0, mc);
+			cairo_paint(mc);
+		}
 	}
 	cairo_destroy(mc);
 	cairo_surface_flush(mid);
@@ -1067,14 +1192,19 @@ static void draw_scene_blurred(cairo_t *cr, int w, int h,
 	/* mid -> full, in the caller's logical coordinates. */
 	cairo_save(cr);
 	cairo_pattern_t *pat = cairo_pattern_create_for_surface(mid);
-	cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
-	cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
-	cairo_matrix_t m;
-	cairo_matrix_init_scale(&m, (double)mw / (double)w, (double)mh / (double)h);
-	cairo_pattern_set_matrix(pat, &m);
-	cairo_set_source(cr, pat);
-	cairo_paint(cr);
-	cairo_pattern_destroy(pat);
+	if (pat) {
+		cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
+		cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
+		cairo_matrix_t m;
+		cairo_matrix_init_scale(&m, (double)mw / (double)w, (double)mh / (double)h);
+		cairo_pattern_set_matrix(pat, &m);
+		cairo_set_source(cr, pat);
+		cairo_paint(cr);
+		cairo_pattern_destroy(pat);
+	} else {
+		set_source(v->theme->bg, 1.0, cr);
+		cairo_paint(cr);
+	}
 	cairo_restore(cr);
 	cairo_surface_destroy(mid);
 	cairo_surface_destroy(small);
@@ -1096,7 +1226,7 @@ void lock_draw_static(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 		return;
 	}
 
-	draw_scene(cr, w, h, bg, v, &l);
+	draw_scene(cr, w, h, bg, v, &l, false);
 	draw_prompt(cr, &l, v, bg);
 	draw_power_menu(cr, &l, v, bg);
 	draw_confirm(cr, w, h, &l, v, bg);

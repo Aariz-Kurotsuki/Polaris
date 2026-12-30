@@ -60,11 +60,15 @@
 #define MENU_SECONDS 0.18
 #define CONFIRM_SECONDS 0.20
 #define FRAME_PERIOD (1.0 / 30.0)     /* transitions run at 30 fps */
-/* Idle seal motion: 24 fps sits below the software compositor's repaint
- * ceiling (~27 fps on the reference machine), so the cadence stays even.
- * 30 fps requests overran a frame and then double-committed on release,
- * which read as periodic micro-stutter. */
-#define AMBIENT_PERIOD (1.0 / 24.0)
+/* Idle seal motion runs on an integer number of output vblanks per frame
+ * (two at 60 Hz = 30 fps) so every tick lands on the same phase of the
+ * display refresh instead of slipping against it. The timer deadline is
+ * advanced by whole periods and resynced from wl_surface.frame callbacks. */
+#define AMBIENT_TARGET_FPS 30.0
+#define AMBIENT_LEAD 0.004
+#define DEFAULT_REFRESH_HZ 60
+#define MIN_REFRESH_HZ 24
+#define MAX_REFRESH_HZ 360
 #define MAX_PASS 255
 
 struct lock_app;
@@ -74,6 +78,7 @@ struct lock_buf {
 	struct wl_buffer *buffer;
 	void *data;
 	size_t size;
+	int w, h;
 	bool busy;
 	struct lock_output *out;
 };
@@ -92,6 +97,9 @@ struct lock_output {
 	bool dirty;          /* full redraw needed */
 	bool stats_due;      /* repaint only the SYSTEM card region */
 	bool ambient_due;    /* ambient-only repaint of the seal region */
+	bool prompt_due;     /* focused prompt-only repaint */
+	int refresh_hz;      /* current mode refresh rate, 0 = unknown */
+	struct wl_callback *frame_cb; /* pending wl_surface.frame callback */
 	struct lock_buf *buf;
 	struct lock_bg bg;
 	bool bg_valid;
@@ -99,11 +107,9 @@ struct lock_output {
 	bool still_valid;
 	/* While the prompt is focused out->still holds the cached blurred and
 	 * dimmed backdrop ("focus base") instead of the still layer, and
-	 * still_valid stays false so partial ticks redraw a full focus frame.
-	 * The base is reused as long as the minute and output size match. */
+	 * still_valid stays false. The base is kept for the whole focus
+	 * session and only rebuilt when the output size changes. */
 	bool focus_valid;
-	char focus_clock[16];
-	char focus_date[64];
 };
 
 struct auth_result {
@@ -146,19 +152,18 @@ struct lock_app {
 	bool relayout;
 	double anim_start;      /* monotonic reference for the ambient seal clock */
 	double next_anim;       /* deadline of the next ambient frame */
+	double ambient_period;  /* vblank-aligned ambient frame period */
+	int refresh_hz;         /* best known output refresh rate */
 	double menu_start;      /* power menu open animation start */
 	double confirm_start;   /* confirmation dialog open animation start */
 	bool menu_done;         /* final menu frame drawn */
 	bool confirm_done;      /* final confirmation frame drawn */
 
-	/* keyboard */
+	/* keyboard: key-down bitmap detects compositor-injected repeats */
 	struct xkb_context *xkb_ctx;
 	struct xkb_keymap *xkb_keymap;
 	struct xkb_state *xkb_state;
-	int repeat_rate;
-	int repeat_delay;
-	int32_t repeat_keycode; /* evdev keycode, not +8 */
-	double repeat_next;
+	uint32_t key_down[32]; /* bit per evdev keycode (0..1023) */
 
 	/* password: transient memory only, wiped on submit/cancel/exit */
 	char pass[MAX_PASS + 1];
@@ -196,7 +201,6 @@ static void render_output(struct lock_output *out);
 static void submit_password(struct lock_app *app);
 static void handle_auth_result(struct lock_app *app);
 static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repeat);
-static void release_key(struct lock_app *app, xkb_keycode_t keycode);
 static void update_clock(struct lock_app *app, bool force);
 
 /* ---- small helpers ---------------------------------------------------- */
@@ -222,6 +226,30 @@ static void mark_all_dirty(struct lock_app *app) {
 		out->dirty = true;
 }
 
+/* True while the blurred prompt is on screen (REVEAL, INPUT or CHECKING). */
+static bool app_prompt_focused(const struct lock_app *app) {
+	if (!app || app->popup != LOCK_POPUP_NONE)
+		return false;
+	return app->phase == LOCK_PHASE_REVEAL || app->phase == LOCK_PHASE_INPUT ||
+		app->phase == LOCK_PHASE_CHECKING;
+}
+
+/* Marks a state change that only touches the focused prompt: when the
+ * blurred base is already cached this becomes a small partial repaint. */
+static void mark_prompt_dirty(struct lock_app *app) {
+	if (!app)
+		return;
+	struct lock_output *out;
+	wl_list_for_each(out, &app->outputs, link) {
+		if (out->dirty)
+			continue;
+		if (app_prompt_focused(app))
+			out->prompt_due = true;
+		else
+			out->dirty = true;
+	}
+}
+
 /* Requests a cheap partial frame (seal region only) on every output that is
  * not already scheduled for a full redraw. */
 static void mark_ambient(struct lock_app *app) {
@@ -241,6 +269,19 @@ static void mark_stats(struct lock_app *app) {
 	wl_list_for_each(out, &app->outputs, link)
 		if (!out->dirty)
 			out->stats_due = true;
+}
+
+/* Ambient frame period: the smallest whole number of output vblanks that
+ * does not exceed the 30 fps target (2 vblanks at 60 Hz, 4 at 120 Hz). */
+static double ambient_period_for_hz(int hz) {
+	if (hz < MIN_REFRESH_HZ)
+		hz = MIN_REFRESH_HZ;
+	if (hz > MAX_REFRESH_HZ)
+		hz = MAX_REFRESH_HZ;
+	int step = (int)((double)hz / AMBIENT_TARGET_FPS + 0.5);
+	if (step < 1)
+		step = 1;
+	return (double)step / (double)hz;
 }
 
 static struct lock_output *output_for_surface(struct lock_app *app,
@@ -267,9 +308,9 @@ static void buffer_release(void *data, struct wl_buffer *buffer) {
 	/* A late release must not replay a missed ambient frame on top of the
 	 * next scheduled tick: drop it and let the regular timer paint the
 	 * next one. Full redraws and stats updates are still never lost. */
-	if (!b->out->dirty && !b->out->stats_due)
+	if (!b->out->dirty && !b->out->stats_due && !b->out->prompt_due)
 		b->out->ambient_due = false;
-	if (b->out->dirty || b->out->stats_due)
+	if (b->out->dirty || b->out->stats_due || b->out->prompt_due)
 		render_output(b->out);
 }
 
@@ -288,10 +329,16 @@ static void buffer_free(struct lock_buf *b, bool send_destroy) {
 }
 
 static struct lock_buf *buffer_create(struct lock_output *out, int pw, int ph) {
-	if (pw < 1 || ph < 1)
+	if (!out || !out->app || !out->app->shm)
+		return NULL;
+	if (pw < 1 || ph < 1 || pw > 16384 || ph > 16384)
 		return NULL;
 	size_t stride = (size_t)pw * 4;
+	if ((size_t)ph > (size_t)INT32_MAX / stride)
+		return NULL;
 	size_t size = stride * (size_t)ph;
+	if (size > (size_t)INT32_MAX)
+		return NULL;
 	int fd = (int)syscall(SYS_memfd_create, "polaris-lock", (unsigned int)MFD_CLOEXEC);
 	if (fd < 0)
 		return NULL;
@@ -328,6 +375,8 @@ static struct lock_buf *buffer_create(struct lock_output *out, int pw, int ph) {
 	}
 	b->data = data;
 	b->size = size;
+	b->w = pw;
+	b->h = ph;
 	b->out = out;
 	wl_buffer_add_listener(b->buffer, &buffer_listener, b);
 	return b;
@@ -430,6 +479,45 @@ static bool damage_rect(struct lock_output *out, const struct lock_rect *r,
 	return true;
 }
 
+static const struct wl_callback_listener frame_callback_listener;
+
+static void output_request_frame(struct lock_output *out) {
+	if (!out || !out->surface)
+		return;
+	if (out->frame_cb) {
+		wl_callback_destroy(out->frame_cb);
+		out->frame_cb = NULL;
+	}
+	out->frame_cb = wl_surface_frame(out->surface);
+	if (out->frame_cb)
+		wl_callback_add_listener(out->frame_cb, &frame_callback_listener, out);
+}
+
+static void frame_handle_done(void *data, struct wl_callback *callback, uint32_t time) {
+	(void)time;
+	struct lock_output *out = data;
+	if (out && out->frame_cb == callback)
+		out->frame_cb = NULL;
+	if (callback)
+		wl_callback_destroy(callback);
+	if (!out || !out->app)
+		return;
+	struct lock_app *app = out->app;
+	if (!app->locked || app->popup != LOCK_POPUP_NONE ||
+			app->phase != LOCK_PHASE_SEAL)
+		return;
+	/* Resync the next ambient frame to the compositor's refresh phase so
+	 * timer drift and late releases cannot push frames across vblanks. */
+	double now = mono_now();
+	double target = now + app->ambient_period - AMBIENT_LEAD;
+	if (target > now)
+		app->next_anim = target;
+}
+
+static const struct wl_callback_listener frame_callback_listener = {
+	.done = frame_handle_done,
+};
+
 static void render_output(struct lock_output *out) {
 	if (!out || !out->app)
 		return;
@@ -438,21 +526,27 @@ static void render_output(struct lock_output *out) {
 		return;
 	if (out->w < 1 || out->h < 1 || out->w > 16384 || out->h > 16384)
 		return;
-	/* A buffer still held by the compositor: keep the full/stats flags for
-	 * the release callback, but skip this ambient frame. The next 24 fps
-	 * tick paints on schedule instead of bursting after a late release. */
+	/* A buffer still held by the compositor: keep the scheduled flags for
+	 * the release callback, but skip this ambient frame. The next tick
+	 * paints on schedule instead of bursting after a late release. */
 	if (out->buf && out->buf->busy) {
-		if (!out->dirty && !out->stats_due)
+		if (!out->dirty && !out->stats_due && !out->prompt_due)
 			out->ambient_due = false;
 		return;
 	}
 	int iw = (int)out->w, ih = (int)out->h;
-	bool still_ok = out->still_valid && out->still &&
+	struct lock_view v;
+	fill_view(app, &v);
+	bool focused = lock_prompt_focused(&v);
+	bool size_match = out->still &&
 		cairo_image_surface_get_width(out->still) == iw &&
 		cairo_image_surface_get_height(out->still) == ih;
-	bool do_full = out->dirty || !still_ok;
-	bool do_stats = !do_full && out->stats_due && still_ok;
-	if (!do_full && !do_stats && !out->ambient_due)
+	bool focus_ok = out->focus_valid && size_match;
+	bool still_ok = out->still_valid && size_match;
+	bool do_full = out->dirty || (focused ? !focus_ok : !still_ok);
+	bool do_stats = !focused && !do_full && out->stats_due && still_ok;
+	if (!do_full && !do_stats && !out->ambient_due &&
+			!(focused && out->prompt_due))
 		return;
 	if (!out->bg_valid || out->bg.w != iw || out->bg.h != ih) {
 		lock_bg_free(&out->bg);
@@ -465,9 +559,14 @@ static void render_output(struct lock_output *out) {
 		}
 	}
 	int scale = out->scale > 0 ? out->scale : 1;
+	if (scale > 8)
+		scale = 8;
+	if (iw > 16384 / scale || ih > 16384 / scale)
+		return;
 	int pw = iw * scale;
 	int ph = ih * scale;
-	if (!out->buf || out->buf->size != (size_t)pw * (size_t)ph * 4) {
+	if (!out->buf || out->buf->w != pw || out->buf->h != ph ||
+			out->buf->size != (size_t)pw * (size_t)ph * 4) {
 		/* The old buffer may still be busy; the compositor keeps its pool
 		 * mapping alive until it is done with the buffer. */
 		buffer_free(out->buf, true);
@@ -477,41 +576,37 @@ static void render_output(struct lock_output *out) {
 			return;
 		}
 	}
-	struct lock_view v;
-	fill_view(app, &v);
 	const struct lock_bg *bgp = out->bg_valid ? &out->bg : NULL;
-	bool focused = lock_prompt_focused(&v);
 
 	/* Focus mode (prompt open, no popup): the blurred, dimmed backdrop is
 	 * the expensive part of a frame (tens of ms on CPU) but it is identical
 	 * for the whole focus session. It is built once into out->still
-	 * (guarded by focus_valid) and every frame only blits that base and
-	 * draws the prompt card, hint and chevron on top. The base is rebuilt
-	 * when the minute (clock/date text) or the output size changes. */
-	if (do_full && focused) {
-		bool base_ok = out->focus_valid && out->still &&
-			cairo_image_surface_get_width(out->still) == iw &&
-			cairo_image_surface_get_height(out->still) == ih &&
-			strcmp(out->focus_clock, v.clock) == 0 &&
-			strcmp(out->focus_date, v.date) == 0;
-		if (!base_ok) {
-			if (out->still &&
-					(cairo_image_surface_get_width(out->still) != iw ||
-					 cairo_image_surface_get_height(out->still) != ih)) {
+	 * (guarded by focus_valid) and kept until focus ends or the output
+	 * size changes. Later frames either blit the whole base (dirty) or
+	 * repaint only the prompt region and draw the prompt over it. */
+	if (focused) {
+		bool base_was_ok = focus_ok;
+		if (!base_was_ok) {
+			if (out->still && !size_match) {
 				cairo_surface_destroy(out->still);
 				out->still = NULL;
 			}
 			if (!out->still)
 				out->still = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
 			out->focus_valid = false;
-			if (out->still && lock_draw_focus_base(out->still, iw, ih, bgp, &v)) {
+			if (out->still && lock_draw_focus_base(out->still, iw, ih, bgp, &v))
 				out->focus_valid = true;
-				snprintf(out->focus_clock, sizeof(out->focus_clock), "%s", v.clock);
-				snprintf(out->focus_date, sizeof(out->focus_date), "%s", v.date);
-			}
-			base_ok = out->focus_valid;
 		}
-		if (base_ok) {
+		if (out->focus_valid && out->still) {
+			bool full = do_full || !base_was_ok;
+			if (!full && !out->prompt_due) {
+				out->stats_due = false;
+				out->ambient_due = false;
+				out->prompt_due = false;
+				return;
+			}
+			struct lock_rect pr;
+			bool have_pr = lock_prompt_region(iw, ih, app->cfg.ui_scale, &pr);
 			cairo_surface_t *surf = cairo_image_surface_create_for_data(out->buf->data,
 				CAIRO_FORMAT_ARGB32, pw, ph, pw * 4);
 			if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
@@ -520,27 +615,41 @@ static void render_output(struct lock_output *out) {
 			}
 			cairo_t *cr = cairo_create(surf);
 			if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
-				cairo_save(cr);
 				cairo_scale(cr, (double)scale, (double)scale);
-				cairo_set_source_surface(cr, out->still, 0, 0);
-				cairo_paint(cr);
-				lock_draw_focus_prompt(cr, iw, ih, bgp, &v);
-				cairo_restore(cr);
+				if (full || !have_pr) {
+					cairo_set_source_surface(cr, out->still, 0, 0);
+					cairo_paint(cr);
+					lock_draw_focus_prompt(cr, iw, ih, bgp, &v);
+				} else {
+					cairo_save(cr);
+					cairo_rectangle(cr, pr.x, pr.y, pr.w, pr.h);
+					cairo_clip(cr);
+					cairo_set_source_surface(cr, out->still, 0, 0);
+					cairo_paint(cr);
+					lock_draw_focus_prompt(cr, iw, ih, bgp, &v);
+					cairo_restore(cr);
+				}
 			}
 			cairo_destroy(cr);
 			cairo_surface_flush(surf);
 			cairo_surface_destroy(surf);
-			if (app->compositor_version >= 4)
-				wl_surface_damage_buffer(out->surface, 0, 0, pw, ph);
-			else
-				wl_surface_damage(out->surface, 0, 0, iw, ih);
+			bool damaged_partial = !full && have_pr &&
+				damage_rect(out, &pr, scale, pw, ph, app->compositor_version);
+			output_request_frame(out);
 			wl_surface_attach(out->surface, out->buf->buffer, 0, 0);
+			if (!damaged_partial) {
+				if (app->compositor_version >= 4)
+					wl_surface_damage_buffer(out->surface, 0, 0, pw, ph);
+				else
+					wl_surface_damage(out->surface, 0, 0, iw, ih);
+			}
 			wl_surface_commit(out->surface);
 			out->buf->busy = true;
 			out->still_valid = false; /* holds the focus base, not the still layer */
 			out->dirty = false;
 			out->stats_due = false;
 			out->ambient_due = false;
+			out->prompt_due = false;
 			return;
 		}
 		/* Base could not be built: fall through to the generic path, whose
@@ -579,12 +688,19 @@ static void render_output(struct lock_output *out) {
 		cairo_image_surface_get_height(out->still) == ih;
 	struct lock_rect amb, stats_reg;
 	bool have_amb = lock_seal_ambient_rect(iw, ih, app->cfg.ui_scale, &amb);
-	bool have_stats = use_still && do_stats &&
+	bool have_stats = use_still && do_stats && app->cfg.lock_show_monitor &&
+		app->popup != LOCK_POPUP_CONFIRM &&
 		lock_stats_region(iw, ih, app->cfg.ui_scale, &stats_reg);
 	/* Partial frames: stats-only, ambient-only, or both together when the
 	 * 0.5 s stats tick lands on an ambient frame. */
 	bool partial_stats = !do_full && use_still && have_stats;
 	bool partial_amb = !do_full && use_still && have_amb && out->ambient_due;
+	if (!do_full && !partial_stats && !partial_amb) {
+		out->stats_due = false;
+		out->ambient_due = false;
+		out->prompt_due = false;
+		return;
+	}
 	/* Stats tick: refresh the SYSTEM card region inside the still layer
 	 * first so later copies from the still pick up the new values. */
 	if (have_stats) {
@@ -663,11 +779,13 @@ static void render_output(struct lock_output *out) {
 		else
 			wl_surface_damage(out->surface, 0, 0, iw, ih);
 	}
+	output_request_frame(out);
 	wl_surface_commit(out->surface);
 	out->buf->busy = true;
 	out->dirty = false;
 	out->stats_due = false;
 	out->ambient_due = false;
+	out->prompt_due = false;
 }
 
 static const struct ext_session_lock_surface_v1_listener lock_surface_listener;
@@ -723,7 +841,7 @@ static void lock_handle_locked(void *data, struct ext_session_lock_v1 *lock) {
 	if (count == 0)
 		LOG_WARN("session locked with no outputs");
 	app->anim_start = mono_now();
-	app->next_anim = app->anim_start + AMBIENT_PERIOD;
+	app->next_anim = app->anim_start + app->ambient_period;
 	update_clock(app, true);
 	mark_all_dirty(app);
 	LOG_INFO("session locked on %d output%s; click the seal or start typing",
@@ -755,6 +873,11 @@ static void output_free(struct lock_output *out, bool send_requests) {
 		return;
 	struct lock_app *app = out->app;
 	wl_list_remove(&out->link);
+	if (out->frame_cb) {
+		if (send_requests)
+			wl_callback_destroy(out->frame_cb);
+		out->frame_cb = NULL;
+	}
 	if (send_requests) {
 		if (out->lock_surface)
 			ext_session_lock_surface_v1_destroy(out->lock_surface);
@@ -788,8 +911,25 @@ static void output_handle_geometry(void *data, struct wl_output *wl_output,
 
 static void output_handle_mode(void *data, struct wl_output *wl_output,
 		uint32_t flags, int32_t width, int32_t height, int32_t refresh) {
-	(void)data; (void)wl_output; (void)flags; (void)width; (void)height;
-	(void)refresh;
+	(void)wl_output;
+	struct lock_output *out = data;
+	if (!out || !out->app)
+		return;
+	if ((flags & WL_OUTPUT_MODE_CURRENT) && refresh > 0) {
+		int hz = (refresh + 500) / 1000;
+		if (hz < MIN_REFRESH_HZ)
+			hz = MIN_REFRESH_HZ;
+		if (hz > MAX_REFRESH_HZ)
+			hz = MAX_REFRESH_HZ;
+		out->refresh_hz = hz;
+		struct lock_app *app = out->app;
+		if (hz > app->refresh_hz)
+			app->refresh_hz = hz;
+		if (app->refresh_hz > 0)
+			app->ambient_period = ambient_period_for_hz(app->refresh_hz);
+	}
+	(void)width;
+	(void)height;
 }
 
 static void output_handle_done(void *data, struct wl_output *wl_output) {
@@ -833,8 +973,17 @@ static void pointer_handle_leave(void *data, struct wl_pointer *pointer,
 		uint32_t serial, struct wl_surface *surface) {
 	(void)pointer; (void)serial;
 	struct lock_app *app = data;
+	if (!app)
+		return;
 	if (app->ptr_out && app->ptr_out->surface == surface)
 		app->ptr_out = NULL;
+	if (app->hover_item != -1 || app->hover_confirm != 0 || app->power_hover) {
+		app->hover_item = -1;
+		app->hover_confirm = 0;
+		app->power_hover = false;
+		if (!app_prompt_focused(app))
+			mark_all_dirty(app);
+	}
 }
 
 static void update_pointer_hover(struct lock_app *app, struct lock_output *out) {
@@ -857,8 +1006,8 @@ static void update_pointer_hover(struct lock_app *app, struct lock_output *out) 
 		app->power_hover = app->cfg.lock_show_power &&
 			lock_hit_power(&l, app->ptr_x, app->ptr_y);
 	}
-	if (old_item != app->hover_item || old_confirm != app->hover_confirm ||
-			old_power != app->power_hover)
+	if ((old_item != app->hover_item || old_confirm != app->hover_confirm ||
+			old_power != app->power_hover) && !app_prompt_focused(app))
 		mark_all_dirty(app);
 }
 
@@ -1033,26 +1182,63 @@ static void keyboard_handle_keymap(void *data, struct wl_keyboard *keyboard,
 	app->xkb_state = st;
 }
 
+static bool key_is_down(const struct lock_app *app, uint32_t key) {
+	if (!app || key >= 1024)
+		return false;
+	return (app->key_down[key / 32] & (1u << (key % 32))) != 0;
+}
+
+static void key_set_down(struct lock_app *app, uint32_t key, bool down) {
+	if (!app || key >= 1024)
+		return;
+	uint32_t mask = 1u << (key % 32);
+	if (down)
+		app->key_down[key / 32] |= mask;
+	else
+		app->key_down[key / 32] &= ~mask;
+}
+
 static void keyboard_handle_enter(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, struct wl_surface *surface, struct wl_array *keys) {
-	(void)data; (void)keyboard; (void)serial; (void)surface; (void)keys;
+	(void)keyboard; (void)serial; (void)surface;
+	struct lock_app *app = data;
+	if (!app)
+		return;
+	memset(app->key_down, 0, sizeof(app->key_down));
+	if (!keys)
+		return;
+	uint32_t *k;
+	int n = 0;
+	for (k = keys->data; (char *)k < (char *)keys->data + keys->size; k++) {
+		key_set_down(app, *k, true);
+		n++;
+	}
+	(void)n;
 }
 
 static void keyboard_handle_leave(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, struct wl_surface *surface) {
-	(void)data; (void)keyboard; (void)serial; (void)surface;
+	(void)keyboard; (void)serial; (void)surface;
+	struct lock_app *app = data;
+	if (app)
+		memset(app->key_down, 0, sizeof(app->key_down));
 }
 
 static void keyboard_handle_key(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
 	(void)keyboard; (void)serial; (void)time;
 	struct lock_app *app = data;
-	if (!app || !app->locked || !app->xkb_state)
+	if (!app || !app->locked || !app->xkb_state || key >= 1024)
 		return;
-	if (state == WL_KEYBOARD_KEY_STATE_PRESSED)
-		press_key(app, (xkb_keycode_t)(key + 8), false);
-	else if (state == WL_KEYBOARD_KEY_STATE_RELEASED)
-		release_key(app, (xkb_keycode_t)(key + 8));
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		/* The compositor injects key repeats as extra press events with
+		 * no release in between; a press of a key already down is one. */
+		bool repeat = key_is_down(app, key);
+		key_set_down(app, key, true);
+		press_key(app, (xkb_keycode_t)(key + 8), repeat);
+	} else if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		key_set_down(app, key, false);
+	}
 }
 
 static void keyboard_handle_modifiers(void *data, struct wl_keyboard *keyboard,
@@ -1066,10 +1252,9 @@ static void keyboard_handle_modifiers(void *data, struct wl_keyboard *keyboard,
 
 static void keyboard_handle_repeat_info(void *data, struct wl_keyboard *keyboard,
 		int32_t rate, int32_t delay) {
-	(void)keyboard;
-	struct lock_app *app = data;
-	app->repeat_rate = rate > 0 ? rate : 0;
-	app->repeat_delay = delay > 0 ? delay : 400;
+	/* Repeat events are generated by the compositor and arrive as ordinary
+	 * press events, so the client only needs to detect them, not time them. */
+	(void)data; (void)keyboard; (void)rate; (void)delay;
 }
 
 static const struct wl_keyboard_listener keyboard_listener = {
@@ -1082,14 +1267,43 @@ static const struct wl_keyboard_listener keyboard_listener = {
 };
 
 static void seat_handle_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
+	(void)seat;
 	struct lock_app *app = data;
+	if (!app)
+		return;
+	if (!(caps & WL_SEAT_CAPABILITY_POINTER) && app->pointer) {
+		if (app->seat_version >= 3)
+			wl_pointer_release(app->pointer);
+		else
+			wl_pointer_destroy(app->pointer);
+		app->pointer = NULL;
+		app->ptr_out = NULL;
+		if (app->hover_item != -1 || app->hover_confirm != 0 ||
+				app->power_hover) {
+			app->hover_item = -1;
+			app->hover_confirm = 0;
+			app->power_hover = false;
+			if (!app_prompt_focused(app))
+				mark_all_dirty(app);
+		}
+	}
+	if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && app->keyboard) {
+		if (app->seat_version >= 3)
+			wl_keyboard_release(app->keyboard);
+		else
+			wl_keyboard_destroy(app->keyboard);
+		app->keyboard = NULL;
+		memset(app->key_down, 0, sizeof(app->key_down));
+	}
 	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !app->pointer) {
 		app->pointer = wl_seat_get_pointer(seat);
-		wl_pointer_add_listener(app->pointer, &pointer_listener, app);
+		if (app->pointer)
+			wl_pointer_add_listener(app->pointer, &pointer_listener, app);
 	}
 	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !app->keyboard) {
 		app->keyboard = wl_seat_get_keyboard(seat);
-		wl_keyboard_add_listener(app->keyboard, &keyboard_listener, app);
+		if (app->keyboard)
+			wl_keyboard_add_listener(app->keyboard, &keyboard_listener, app);
 	}
 }
 
@@ -1199,7 +1413,7 @@ static void append_text(struct lock_app *app, const char *text) {
 	app->pass[app->pass_len] = 0;
 	app->pass_chars++;
 	app->error[0] = 0;
-	mark_all_dirty(app);
+	mark_prompt_dirty(app);
 }
 
 static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repeat) {
@@ -1210,15 +1424,15 @@ static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repea
 	bool alt = mod_active(app, XKB_MOD_NAME_ALT);
 	bool super = mod_active(app, XKB_MOD_NAME_LOGO);
 
-	if (!is_repeat) {
-		/* Arm key repeat for keys that can edit the password. */
-		app->repeat_keycode = -1;
-		if (app->repeat_rate > 0 && app->locked &&
-				(app->popup == LOCK_POPUP_NONE) &&
-				(sym == XKB_KEY_BackSpace || sym >= 0x20)) {
-			app->repeat_keycode = (int32_t)(keycode - 8);
-			app->repeat_next = mono_now() + (double)app->repeat_delay / 1000.0;
-		}
+	if (is_repeat) {
+		/* Repeat events come from the compositor's keyboard repeat. Only
+		 * keys that edit the password may repeat; Enter/Escape, shortcuts
+		 * and anything while a modal or PAM check is active fire once. */
+		if (app->popup != LOCK_POPUP_NONE || app->phase == LOCK_PHASE_SEAL ||
+				app->phase == LOCK_PHASE_CHECKING || ctrl || alt || super ||
+				sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
+				sym == XKB_KEY_Escape)
+			return;
 	}
 
 	/* Modal dialogs: Enter and Escape cancel, never confirm. */
@@ -1247,13 +1461,13 @@ static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repea
 			if (app->pass_len > 0) {
 				wipe_password(app);
 				app->error[0] = 0;
-				mark_all_dirty(app);
+				mark_prompt_dirty(app);
 			}
 		} else if (ctrl && !alt && !super && sym == XKB_KEY_BackSpace) {
 			if (app->pass_len > 0) {
 				wipe_password(app);
 				app->error[0] = 0;
-				mark_all_dirty(app);
+				mark_prompt_dirty(app);
 			}
 		}
 		return;
@@ -1264,12 +1478,15 @@ static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repea
 			app->phase = LOCK_PHASE_SEAL;
 			mark_all_dirty(app);
 		} else if (app->phase == LOCK_PHASE_INPUT) {
-			if (app->pass_len > 0)
+			if (app->pass_len > 0) {
 				wipe_password(app);
-			else
+				app->error[0] = 0;
+				mark_prompt_dirty(app);
+			} else {
 				app->phase = LOCK_PHASE_SEAL;
-			app->error[0] = 0;
-			mark_all_dirty(app);
+				app->error[0] = 0;
+				mark_all_dirty(app);
+			}
 		}
 		return;
 	}
@@ -1288,7 +1505,7 @@ static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repea
 		if (app->phase == LOCK_PHASE_INPUT && app->pass_len > 0) {
 			remove_last_char(app);
 			app->error[0] = 0;
-			mark_all_dirty(app);
+			mark_prompt_dirty(app);
 		}
 		return;
 	}
@@ -1301,15 +1518,6 @@ static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repea
 	if ((unsigned char)buf[0] < 0x20 || (unsigned char)buf[0] == 0x7f)
 		return;
 	append_text(app, buf);
-}
-
-static void release_key(struct lock_app *app, xkb_keycode_t keycode) {
-	if (!app)
-		return;
-	if (app->repeat_keycode == (int32_t)(keycode - 8)) {
-		app->repeat_keycode = -1;
-		app->repeat_next = 0.0;
-	}
 }
 
 /* ---- PAM worker ------------------------------------------------------- */
@@ -1346,6 +1554,7 @@ static void submit_password(struct lock_app *app) {
 	int fds[2];
 	if (pipe(fds) != 0) {
 		snprintf(app->error, sizeof(app->error), "Authentication unavailable");
+		mark_prompt_dirty(app);
 		return;
 	}
 	fcntl(fds[0], F_SETFD, FD_CLOEXEC);
@@ -1355,6 +1564,7 @@ static void submit_password(struct lock_app *app) {
 		close(fds[0]);
 		close(fds[1]);
 		snprintf(app->error, sizeof(app->error), "Authentication unavailable");
+		mark_prompt_dirty(app);
 		return;
 	}
 	snprintf(job->ctx.user, sizeof(job->ctx.user), "%s", app->user);
@@ -1368,7 +1578,7 @@ static void submit_password(struct lock_app *app) {
 	app->error[0] = 0;
 	snprintf(app->status, sizeof(app->status), "Checking\xE2\x80\xA6");
 	app->phase = LOCK_PHASE_CHECKING;
-	mark_all_dirty(app);
+	mark_prompt_dirty(app);
 	if (pthread_create(&app->auth_thread, NULL, auth_worker, job) != 0) {
 		lock_wipe(job->ctx.password, sizeof(job->ctx.password));
 		free(job);
@@ -1376,7 +1586,7 @@ static void submit_password(struct lock_app *app) {
 		close(fds[1]);
 		app->phase = LOCK_PHASE_INPUT;
 		snprintf(app->error, sizeof(app->error), "Authentication unavailable");
-		mark_all_dirty(app);
+		mark_prompt_dirty(app);
 		return;
 	}
 	app->checking = true;
@@ -1439,7 +1649,7 @@ static void handle_auth_result(struct lock_app *app) {
 	}
 	lock_wipe(&res, sizeof(res));
 	LOG_WARN("authentication failed: %s", app->error);
-	mark_all_dirty(app);
+	mark_prompt_dirty(app);
 }
 
 /* ---- power actions through Polaris IPC -------------------------------- */
@@ -1556,7 +1766,9 @@ static void update_clock(struct lock_app *app, bool force) {
 	bool changed = force || strcmp(cbuf, app->clock) != 0 || strcmp(dbuf, app->date) != 0;
 	snprintf(app->clock, sizeof(app->clock), "%s", cbuf);
 	snprintf(app->date, sizeof(app->date), "%s", dbuf);
-	if (changed)
+	/* While the blurred prompt base is cached the clock is not legible;
+	 * the full redraw on leaving focus picks up the new time. */
+	if (changed && !app_prompt_focused(app))
 		mark_all_dirty(app);
 }
 
@@ -1597,13 +1809,12 @@ static int compute_timeout_ms(struct lock_app *app) {
 		if (frame < deadline - now)
 			deadline = now + frame;
 	}
-	/* Ambient seal motion while locked: one small frame at a time, paused
-	 * while the prompt (which hides the seal) is open. */
-	if (app->popup == LOCK_POPUP_NONE && app->phase != LOCK_PHASE_REVEAL &&
-			app->phase != LOCK_PHASE_INPUT && app->next_anim < deadline)
+	/* Ambient seal motion while locked: one small frame at a time, only
+	 * on the sealed screen (the prompt hides the seal; PAM checking does
+	 * not need animation frames either). */
+	if (app->popup == LOCK_POPUP_NONE && app->phase == LOCK_PHASE_SEAL &&
+			app->next_anim < deadline)
 		deadline = app->next_anim;
-	if (app->repeat_keycode >= 0 && app->repeat_next < deadline)
-		deadline = app->repeat_next;
 	double ms = (deadline - now) * 1000.0;
 	if (ms < 0.0)
 		ms = 0.0;
@@ -1619,7 +1830,7 @@ static void tick_timers(struct lock_app *app) {
 	if (app->phase == LOCK_PHASE_REVEAL) {
 		if (now - app->reveal_start >= REVEAL_SECONDS)
 			app->phase = LOCK_PHASE_INPUT;
-		mark_all_dirty(app);
+		mark_prompt_dirty(app);
 	}
 	if (app->popup == LOCK_POPUP_MENU && !app->menu_done) {
 		if (now - app->menu_start >= MENU_SECONDS)
@@ -1631,28 +1842,32 @@ static void tick_timers(struct lock_app *app) {
 			app->confirm_done = true;
 		mark_all_dirty(app);
 	}
-	/* Ambient seal motion: keep the clock advancing even while a popup is
-	 * open, but only request frames when the seal is actually visible.
-	 * The seal is hidden behind the blurred prompt while it is open. */
+	/* Ambient seal motion: advance the deadline by whole periods and skip
+	 * missed ones so a late frame never triggers a burst. Frames are only
+	 * requested while the sealed emblem is visible; the frame callback
+	 * resyncs the deadline to the display refresh. */
 	if (now >= app->next_anim) {
-		app->next_anim = now + AMBIENT_PERIOD;
-		if (app->popup == LOCK_POPUP_NONE && app->phase != LOCK_PHASE_REVEAL &&
-				app->phase != LOCK_PHASE_INPUT)
+		app->next_anim += app->ambient_period;
+		if (app->next_anim <= now) {
+			double missed = floor((now - app->next_anim) /
+				app->ambient_period) + 1.0;
+			app->next_anim += missed * app->ambient_period;
+		}
+		if (app->popup == LOCK_POPUP_NONE && app->phase == LOCK_PHASE_SEAL)
 			mark_ambient(app);
-	}
-	if (app->repeat_keycode >= 0 && now >= app->repeat_next) {
-		press_key(app, (xkb_keycode_t)(app->repeat_keycode + 8), true);
-		if (app->repeat_rate > 0)
-			app->repeat_next = now + 1.0 / (double)app->repeat_rate;
-		else
-			app->repeat_keycode = -1;
 	}
 	if (now >= app->next_stats) {
 		lock_stats_sample(&app->stats);
 		app->next_stats = now + STATS_INTERVAL;
 		/* Only the SYSTEM card shows sampled values, so repaint just that
-		 * small region instead of the whole screen twice a second. */
-		mark_stats(app);
+		 * small region instead of the whole screen twice a second. Skip it
+		 * while the monitor card is hidden, blurred behind the prompt or
+		 * dimmed under the confirmation dialog; leaving focus or closing
+		 * the dialog does a full redraw with the latest sample. */
+		if (!app_prompt_focused(app) &&
+				app->popup != LOCK_POPUP_CONFIRM &&
+				app->cfg.lock_show_monitor)
+			mark_stats(app);
 	}
 	update_clock(app, false);
 }
@@ -1786,6 +2001,18 @@ static void usage_error(const char *msg) {
 }
 
 static void app_cleanup(struct lock_app *app, bool send_requests) {
+	if (!app)
+		return;
+	/* If the loop exits while PAM is still running, close the result pipe
+	 * and detach the worker; its write fails with EPIPE and it exits. */
+	if (app->auth_rfd >= 0) {
+		close(app->auth_rfd);
+		app->auth_rfd = -1;
+	}
+	if (app->checking) {
+		pthread_detach(app->auth_thread);
+		app->checking = false;
+	}
 	struct lock_output *out, *tmp;
 	wl_list_for_each_safe(out, tmp, &app->outputs, link)
 		output_free(out, send_requests);
@@ -1804,9 +2031,10 @@ int main(int argc, char **argv) {
 	app.phase = LOCK_PHASE_SEAL;
 	app.popup = LOCK_POPUP_NONE;
 	app.hover_item = -1;
-	app.repeat_keycode = -1;
 	app.auth_rfd = -1;
 	app.minute_key = -1;
+	app.refresh_hz = DEFAULT_REFRESH_HZ;
+	app.ambient_period = ambient_period_for_hz(DEFAULT_REFRESH_HZ);
 	snprintf(app.pam_service, sizeof(app.pam_service), "login");
 
 	for (int i = 1; i < argc; i++) {
@@ -1861,7 +2089,7 @@ int main(int argc, char **argv) {
 	load_wallpaper(&app);
 	lock_stats_init(&app.stats);
 	app.anim_start = mono_now();
-	app.next_anim = app.anim_start + AMBIENT_PERIOD;
+	app.next_anim = app.anim_start + app.ambient_period;
 	app.next_stats = app.anim_start + STATS_INTERVAL;
 	update_clock(&app, true);
 
@@ -1979,7 +2207,7 @@ int main(int argc, char **argv) {
 			/* Ambient and stats ticks only set their partial-frame flags;
 			 * without this check those frames would wait for some other
 			 * event (a buffer release or dirty input) before painting. */
-			if (o->dirty || o->stats_due || o->ambient_due)
+			if (o->dirty || o->stats_due || o->ambient_due || o->prompt_due)
 				render_output(o);
 		}
 	}

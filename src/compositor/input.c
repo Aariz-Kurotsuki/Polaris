@@ -946,6 +946,14 @@ static void keyboard_repeat_stop(struct polaris_keyboard *pk) {
 	pk->repeat_keycode = 0;
 }
 
+void server_keyboards_repeat_stop(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_keyboard *pk;
+	wl_list_for_each(pk, &s->keyboards, link)
+		keyboard_repeat_stop(pk);
+}
+
 static int keyboard_repeat_cb(void *data) {
 	struct polaris_keyboard *pk = data;
 	if (!pk || !pk->server || !pk->server->running || !pk->wlr_keyboard ||
@@ -1037,9 +1045,15 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	bool pressed = ev->state == WL_KEYBOARD_KEY_STATE_PRESSED;
 
 	/* Auto-repeat belongs to the focused client only: never re-trigger
-	 * compositor shortcuts, menus or overlays from a synthetic repeat. */
+	 * compositor shortcuts, menus or overlays from a synthetic repeat. While
+	 * locked the only client that can hold focus is the lock surface, and the
+	 * repeat timer is stopped on engage/unlock so a key held from before the
+	 * lock can never start typing into the password prompt. */
 	if (pk->repeat_injected) {
-		wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
+		if (!session_lock_active(s) ||
+				(s->seat->keyboard_state.focused_surface &&
+				 lock_owns_surface(s, s->seat->keyboard_state.focused_surface)))
+			wlr_seat_keyboard_notify_key(s->seat, ev->time_msec, ev->keycode, ev->state);
 		return;
 	}
 

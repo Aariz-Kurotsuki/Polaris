@@ -738,19 +738,24 @@ line under 256 characters; invalid values are rejected and leave the old value i
   service `login`) and is never stored on disk or logged; a wrong password shows a
   generic message and keeps the session locked. System stats refresh every 0.5 s. The
   seal has a slow ambient animation (orbiting rings, drifting markers, twinkling
-  constellation) at 24 fps; the prompt slide/fade, power-menu and
-  confirmation-dialog transitions run for 0.2 s. Only the seal region (or the `SYSTEM`
-  card when stats change) is repainted on those ticks and the blurred prompt backdrop
-  is cached, so the animation stays smooth while idle cost stays low. Unavailable data sources hide their rows; `lock_show_monitor`,
+  constellation) paced to whole display vblanks (30 fps at 60 Hz); the prompt
+  slide/fade, power-menu and confirmation-dialog transitions run for 0.2 s. Only the
+  seal region (or the `SYSTEM` card when stats change) is repainted on those ticks,
+  the animation pauses whenever the prompt is open, and the blurred prompt backdrop
+  is cached for the whole focus session with only the prompt region repainted for
+  typing/retry, so the animation stays smooth while idle cost stays low. Unavailable data sources hide their rows; `lock_show_monitor`,
   `lock_show_session` and `lock_show_power` hide the cards/power button. When shown,
   the power button opens a menu with Suspend, Restart, Power off and Log out; each asks
   for confirmation first (`Enter`/`Esc` cancel, only clicking the confirm button
   acts). Confirmed actions are the only mutating IPC accepted while locked.
 - **Lock security boundary** — while locked, an opaque backdrop and the locker's
   per-output surfaces cover every layer; compositor shortcuts, menus and OSD are
-  bypassed, pointer and keyboard input go to the locker, and `polaris-ctl` accepts only
-  read-only queries plus bare `keyboard-layout`/`night-light` and the exact confirmed
-  `power <suspend|reboot|poweroff|logout> --yes` form (other mutations, `lock` and
+  bypassed, client seat grabs are cancelled, stale key repeat is stopped, pointer and
+  keyboard input go to the locker, and `polaris-ctl` accepts only harmless probes
+  (`version`, `status`, `blur-status`, `frame-times`, `confirm-status`, bare
+  `keyboard-layout`/`night-light`) plus the exact confirmed
+  `power <suspend|reboot|poweroff|logout> --yes` form from the locker process itself
+  (clipboard, notifications, window lists, subscriptions, other mutations, `lock` and
   screenshots return `err session is locked`). A second locker is rejected with
   `finished`. If the locker exits or is killed, the session stays locked on a dark red
   backdrop until another locker takes over and unlocks. `polaris-ctl status` prints
