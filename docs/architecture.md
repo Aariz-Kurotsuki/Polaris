@@ -145,9 +145,19 @@ focus and screenshot functionality for its own clients.
   `ui_scale` clamped to 0.75..2.0, clamped to the primary output minus 20 px, minimum
   200x120 and centred on the primary output. The **Nova** start-menu style
   (`start_menu_style = auto|nova|orbit`, default `nova`; `auto` = Nova when the bar is
-  at the bottom, else Orbit) is `round(640 * ui_scale) x round(440 * ui_scale)` and anchored near the
-  bar edge by `bar_position` (above the bar at the bottom, below at the top, aligned to
-  the left/right output edge) inside the work area instead of centred. `start_menu_is_nova()`
+  at the bottom, else Orbit) is `round(640 * ui_scale) x round(440 * ui_scale)` and is
+  anchored to the bar's actual start button: after each draw the bar sends its
+  `HIT_START` rectangle (surface-local logical px) over IPC `launcher-anchor x y w h`
+  (or `clear` when hidden); the compositor stores it per bar slot (matched by the
+  socket peer pid), maps it to output coordinates with `wm_toplevel_box()`, and
+  `wm_bar_start_rect()` exposes it to `launcher_geometry()`. For top/bottom bars Nova is
+  horizontally centred over that button and sits above a bottom bar / below a top bar;
+  for left/right bars it is vertically centred on the button and placed between the bar
+  and the opposite screen edge. The final x/y are clamped inside the work area so the
+  menu never spills past a screen edge. When no anchor has been reported (start button
+  hidden or bar not yet drawn) it falls back to the bar-edge corner. Anchor changes
+  while open call `wm_update_launcher()`; text `status` reports
+  `bar-start x y w h` or `bar-start none`. `start_menu_is_nova()`
   in `wm.c` and `start_menu_nova()` in the launcher implement the same rule. Launcher
   geometry follows output, bar and `ui_scale` changes, including while open; on configure
   the client reloads config/theme so its padding and fonts scale with the window. The
@@ -268,7 +278,7 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `movetoworkspace <id> <1-9>`, `tiling [on|off]`, `focusdir left|right|up|down`,
 `swapdir left|right|up|down`, `switch [prev]`, `launcher [open|close|menu|toggle]`,
 `pin <desktop-id>`, `unpin <desktop-id>`, `pinned`, `drag-arm <desktop-id>`,
-`drag-cancel`, `lock`, `reload`, `quit`,
+`drag-cancel`, `launcher-anchor <x> <y> <w> <h>|clear` (bar only), `lock`, `reload`, `quit`,
 `screenshot [path]`, `screenshot-area [path]`,
 `confirm-display <timeout_ms> <key> <value> ...`, `confirm-keep`, `confirm-revert`,
 `confirm-status`, `set-config <key> <value>`, `subscribe`,
@@ -294,7 +304,8 @@ end
 While a session lock is active, the dispatcher allows only read-only queries (`status`,
 `--json status`, `version`, `windows`, `pinned`, `notifications`, `clipboard`,
 `keyboard-layout` without arguments, `night-light` without arguments, `mesh`,
-`blur-status`, `frame-times`, `subscribe`) and rejects everything else — including
+`blur-status`, `frame-times`, `subscribe`, and the bar's `launcher-anchor` report) and
+rejects everything else — including
 `lock`, `set-config`, `reload`, `focus`, workspace/window mutations and
 `screenshot`/`screenshot-area` — with `err session is locked`. JSON status adds
 `lock_enabled` and `locked`; text `status` adds `lock locked|unlocked|disabled`.
@@ -334,6 +345,8 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
   then unpinned windows of the current workspace (active pill, dim running dash; left or
   right click focuses, or minimizes when already focused; middle click closes). Pins can be
   dragged with the pointer to reorder (`pin-order`); an accent insertion bar previews the drop.
+  After drawing, the bar reports the live `HIT_START` rectangle via `launcher-anchor` so the
+  Nova menu opens centred over the real start button and clamps to the screen border.
 - App buttons draw the app's real icon from the installed freedesktop icon theme (looked up
   by the desktop entry's `Icon=`, then the `.desktop` basename, then the client `app_id`;
   `POLARIS_ICON_THEME` overrides the theme). PNGs are loaded and SVGs rasterised at the

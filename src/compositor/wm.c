@@ -450,6 +450,28 @@ static bool start_menu_is_nova(const struct polaris_server *s) {
 	return strcmp(s->config.bar_position, "bottom") == 0;
 }
 
+bool wm_bar_start_rect(struct polaris_server *s, struct wlr_box *out) {
+	if (!s || !out)
+		return false;
+	struct polaris_bar *slot = server_bar_primary_slot(s);
+	if (!slot || !slot->has_start_anchor || !slot->toplevel ||
+			!slot->toplevel->mapped || slot->start_w <= 0 || slot->start_h <= 0)
+		return false;
+	struct wlr_box bb = wm_toplevel_box(slot->toplevel);
+	if (bb.width <= 0 || bb.height <= 0)
+		return false;
+	struct wlr_box r = {
+		.x = bb.x + slot->start_x,
+		.y = bb.y + slot->start_y,
+		.width = slot->start_w,
+		.height = slot->start_h,
+	};
+	if (r.width <= 0 || r.height <= 0)
+		return false;
+	*out = r;
+	return true;
+}
+
 static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box from_client) {
 	(void)from_client;
 	double sc = s->config.ui_scale;
@@ -483,16 +505,30 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 	if (h < 120)
 		h = 120;
 	if (nova) {
-		/* Attach near the start button along the bar edge: bottom bar -> above
-		 * at the left; top bar -> below at the left; side bars -> flush to the
-		 * work-area corner nearest the bar. */
+		/* Attach to the start button along the bar edge: horizontally centred
+		 * over the real button for top/bottom bars, and vertically centred on it
+		 * for side bars. Clamp to the work area so the card stops at the screen
+		 * border when the start button/icon sits near an edge and never overlaps
+		 * the taskbar. Without a reported button rect, fall back to the bar-edge
+		 * corner. */
 		int margin = (int)lround(8.0 * sc);
+		const char *pos = s->config.bar_position;
+		bool vertical = strcmp(pos, "left") == 0 || strcmp(pos, "right") == 0;
+		struct wlr_box start = {0};
+		bool have_start = wm_bar_start_rect(s, &start);
 		int x = wa.x + margin;
 		int y = wa.y + wa.height - h - margin;
-		if (strcmp(s->config.bar_position, "top") == 0)
-			y = wa.y + margin;
-		else if (strcmp(s->config.bar_position, "right") == 0)
-			x = wa.x + wa.width - w - margin;
+		if (vertical) {
+			if (strcmp(pos, "right") == 0)
+				x = wa.x + wa.width - w - margin;
+			if (have_start)
+				y = start.y + start.height / 2 - h / 2;
+		} else {
+			if (strcmp(pos, "top") == 0)
+				y = wa.y + margin;
+			if (have_start)
+				x = start.x + start.width / 2 - w / 2;
+		}
 		if (x < wa.x)
 			x = wa.x;
 		if (y < wa.y)

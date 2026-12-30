@@ -245,9 +245,10 @@ Two start menu styles are available, chosen by `start_menu_style = auto|nova|orb
   tiles show real application icons from the installed icon theme (letter badge when no
   icon exists), and a footer
   with a user chip (avatar initial + username; click opens Settings) plus Log out /
-  Suspend / Reboot / Power off buttons. It opens attached to the bar edge near the start
-  button (above the bar when the bar is at the bottom, below it at the top; left/right
-  aligned for side edges).
+  Suspend / Reboot / Power off buttons. It opens centred over the start button (above the
+  bar when the bar is at the bottom, below it at the top; beside the bar and vertically
+  centred on the button for left/right bars) and clamps to the screen/work-area border so
+  it never overflows when the start button sits near an edge.
 - **Orbit** — the floating, centred launcher card (620×480 for the menu, 620×400 for the
   compact apps launcher) with search, pinned tiles, all-apps list and power footer.
 - `auto` picks **Nova** when the bar is at the bottom and **Orbit** otherwise.

@@ -578,11 +578,17 @@ struct polaris_bar {
 	bool hidden;
 	int restarts;
 	time_t restart_window;
+	/* Start-button rectangle in bar-surface logical coords, reported by the bar
+	 * so the Nova menu can anchor above/below the real icon and clamp to the
+	 * output/work area. Cleared when the bar hides the button or detaches. */
+	bool has_start_anchor;
+	int start_x, start_y, start_w, start_h;
 };
 
 struct ipc_client {
 	struct wl_list link;
 	struct polaris_server *server;
+	pid_t pid;
 	int fd;
 	struct wl_event_source *source;
 	struct ipc_reader reader;
@@ -1103,6 +1109,7 @@ int server_bar_tip_px(struct polaris_server *s);
 void wm_begin_interactive(struct polaris_toplevel *t, enum cursor_mode mode, uint32_t edges);
 void wm_end_interactive(struct polaris_server *s);
 struct wlr_box wm_toplevel_box(struct polaris_toplevel *t);
+bool wm_bar_start_rect(struct polaris_server *s, struct wlr_box *out);
 uint32_t wm_toplevel_edges_at(struct polaris_toplevel *t, double lx, double ly);
 struct polaris_toplevel *wm_toplevel_frame_at(struct polaris_server *s, double lx, double ly,
 	uint32_t *edges_out);

@@ -576,6 +576,8 @@ static bool ipc_allowed_while_locked(const char *cmd, int argc) {
 			return true;
 	if (strcmp(cmd, "keyboard-layout") == 0 && argc == 1)
 		return true;
+	if (strcmp(cmd, "launcher-anchor") == 0)
+		return true;
 	if (strcmp(cmd, "night-light") == 0 && argc == 1)
 		return true;
 	return false;
@@ -633,6 +635,13 @@ static void handle_command(struct ipc_client *c, char *line) {
 					bs->output[0] ? bs->output : "primary",
 					bm ? "mapped" : "down", (int)bs->pid, bs->hidden ? 1 : 0,
 					bb.width, bb.height, bb.x, bb.y);
+			}
+			{
+				struct wlr_box sr;
+				if (wm_bar_start_rect(s, &sr))
+					client_reply(c, "bar-start %d %d %d %d\n", sr.x, sr.y, sr.width, sr.height);
+				else
+					client_reply(c, "bar-start none\n");
 			}
 			client_reply(c, "launcher %s\n", s->launcher_open ? "open" : "closed");
 			if (s->panel_open && s->panel_mode[0])
@@ -978,6 +987,51 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_ok(c);
 		} else {
 			client_err(c, "no tile to swap with");
+		}
+	} else if (strcmp(cmd, "launcher-anchor") == 0) {
+		/* Bars report their live start-button rect (surface-local logical px) so
+		 * the Nova start menu anchors to the real icon and clamps to the screen. */
+		struct polaris_bar *slot = server_bar_slot_by_pid(s, c->pid);
+		if (!slot) {
+			client_err(c, "not a bar process");
+		} else if (argc == 2 && strcmp(argv[1], "clear") == 0) {
+			if (slot->has_start_anchor) {
+				slot->has_start_anchor = false;
+				slot->start_x = slot->start_y = slot->start_w = slot->start_h = 0;
+				wm_update_launcher(s);
+			}
+			client_ok(c);
+		} else if (argc == 5) {
+			int v[4];
+			bool ok = true;
+			for (int i = 0; i < 4; i++) {
+				char *end = NULL;
+				errno = 0;
+				long n = strtol(argv[i + 1], &end, 10);
+				if (errno || !end || *end || n < -100000 || n > 100000) {
+					ok = false;
+					break;
+				}
+				v[i] = (int)n;
+			}
+			if (!ok || v[2] <= 0 || v[3] <= 0) {
+				client_err(c, "invalid launcher anchor");
+			} else {
+				bool changed = !slot->has_start_anchor || slot->start_x != v[0] ||
+					slot->start_y != v[1] || slot->start_w != v[2] ||
+					slot->start_h != v[3];
+				if (changed) {
+					slot->has_start_anchor = true;
+					slot->start_x = v[0];
+					slot->start_y = v[1];
+					slot->start_w = v[2];
+					slot->start_h = v[3];
+					wm_update_launcher(s);
+				}
+				client_ok(c);
+			}
+		} else {
+			client_err(c, "usage: launcher-anchor <x> <y> <w> <h>|clear");
 		}
 	} else if (strcmp(cmd, "launcher") == 0) {
 		const char *mode = argc > 1 ? argv[1] : "toggle";
@@ -1528,13 +1582,16 @@ static int ipc_accept_cb(int fd, uint32_t mask, void *data) {
 		}
 		set_nonblock(cfd);
 		set_cloexec(cfd);
+		pid_t peer_pid = 0;
 #ifdef SO_PEERCRED
 		struct ucred cred;
 		socklen_t credlen = sizeof(cred);
-		if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &credlen) == 0 &&
-				cred.uid != getuid()) {
-			close(cfd);
-			continue;
+		if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &credlen) == 0) {
+			if (cred.uid != getuid()) {
+				close(cfd);
+				continue;
+			}
+			peer_pid = cred.pid;
 		}
 #endif
 		int nclients = 0;
@@ -1547,6 +1604,7 @@ static int ipc_accept_cb(int fd, uint32_t mask, void *data) {
 		}
 		struct ipc_client *c = xcalloc(1, sizeof(*c));
 		c->server = s;
+		c->pid = peer_pid;
 		c->fd = cfd;
 		ipc_reader_init(&c->reader, cfd);
 		c->source = wl_event_loop_add_fd(s->loop, cfd, WL_EVENT_READABLE,

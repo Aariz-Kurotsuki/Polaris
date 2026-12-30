@@ -806,6 +806,8 @@ static void bar_free_slot(struct polaris_server *s, struct polaris_bar *slot) {
 	slot->restarts = 0;
 	slot->restart_window = 0;
 	slot->output[0] = 0;
+	slot->has_start_anchor = false;
+	slot->start_x = slot->start_y = slot->start_w = slot->start_h = 0;
 }
 
 static bool bar_output_exists(struct polaris_server *s, const char *output) {
@@ -912,8 +914,10 @@ void server_bar_detach_toplevel(struct polaris_server *s, struct polaris_topleve
 	if (!s || !t)
 		return;
 	for (int i = 0; i < s->nbars; i++) {
-		if (s->bars[i].toplevel == t)
+		if (s->bars[i].toplevel == t) {
 			s->bars[i].toplevel = NULL;
+			s->bars[i].has_start_anchor = false;
+		}
 	}
 	server_bar_sync_mirrors(s);
 }

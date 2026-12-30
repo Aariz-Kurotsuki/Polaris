@@ -2508,3 +2508,35 @@
     ALL TESTS PASSED, `make -j1 asan` ALL TESTS PASSED. Real-session Super+Q /
     Super+1..9 repeat check is **UNVERIFIED** until the next Polaris restart (no safe
     synthetic input was injected into the live session).
+
+- **Nova start-menu positioning (2026-12-30):**
+  - Root cause: `launcher_geometry()` placed the Nova menu at a hardcoded work-area
+    corner keyed only on `bar_position`; with the live
+    `left:workspaces;center:start,apps;right:...` arrangement the start icon is centred
+    while the menu opened at the left edge, and edge placements could misalign/overflow.
+  - The bar now reports its live `HIT_START` rect after each draw via IPC
+    `launcher-anchor x y w h` (or `clear` when hidden), cached only after a successful
+    send and matched to its bar slot by the socket `SO_PEERCRED` pid. The compositor
+    maps it to output coordinates with `wm_toplevel_box()` via `wm_bar_start_rect()`;
+    `launcher_geometry()` centres Nova horizontally over the button for top/bottom bars,
+    vertically for left/right bars, keeps it above a bottom bar / below a top bar, and
+    clamps x/y inside the work area so it never crosses the screen border. Anchor changes
+    while open call `wm_update_launcher()`; anchors clear when the bar detaches or frees
+    them; the old bar-edge corner remains the fallback when no anchor is reported. Text
+    `status` adds `bar-start x y w h` or `bar-start none`; `launcher-anchor` is accepted
+    while locked (bar-only).
+  - Added `scripts/test-launcher-position.sh`: isolated headless regression covering
+    centred/left/right bottom-bar starts, a top bar, and left/right vertical bars with
+    exact 640x440 menu geometry, icon alignment and screen-border clamping (waiting for
+    the bar's polled config changes rather than assuming immediate updates).
+  - Docs updated (`docs/architecture.md`, `docs/user-guide.md`).
+  - Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `make -j1 asan`
+    ALL TESTS PASSED, `scripts/test-launcher-position.sh` PASSED on normal and ASan
+    builds, `scripts/test-ui.sh` ALL UI CHECKS PASSED, `scripts/test-workspace.sh`
+    PASSED, `scripts/test-lock.sh` all tests passed. Live Polaris session was not
+    restarted or disturbed; the change takes effect after the next Polaris restart.
+  - **UNVERIFIED:** real-laptop Nova placement/feel with the live bottom-bar arrangement,
+    multi-output/mixed-scale outputs and start button near screen edges after restart;
+    earlier open items remain (lockscreen PAM/appearance, Nova context menu/drag-pin
+    feel, PrintScreen animation, ATEX portal re-login/drag-select, real drag-lag root
+    cause).

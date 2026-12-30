@@ -227,6 +227,11 @@ struct bar_state {
 	double pin_slot_w[BAR_MAX_PINS];
 	int npin_slots;
 
+	/* Last start-button rect reported to the compositor for Nova placement. */
+	bool anchor_known;
+	bool anchor_clear_sent;
+	int anchor_x, anchor_y, anchor_w, anchor_h;
+
 	/* Hover tooltip and drag-to-reorder state. */
 	int hover_type;
 	int hover_index;
@@ -1240,6 +1245,43 @@ static const struct bar_hit *find_hit(const struct bar_state *st, int type, int 
 			return h;
 	}
 	return NULL;
+}
+
+/* Tell the compositor where the start button ended up on this frame so the
+ * Nova menu can open directly over the icon and clamp to the screen border.
+ * Sent only when the local surface rect changes (or visibility toggles). */
+static void report_launcher_anchor(struct bar_state *st) {
+	if (!st)
+		return;
+	const struct bar_hit *h = find_hit(st, HIT_START, 0);
+	if (h && h->w > 0.5 && h->h > 0.5) {
+		int x = (int)lround(h->x);
+		int y = (int)lround(h->y);
+		int w = (int)lround(h->w);
+		int ht = (int)lround(h->h);
+		if (w < 1)
+			w = 1;
+		if (ht < 1)
+			ht = 1;
+		if (st->anchor_known && x == st->anchor_x && y == st->anchor_y &&
+				w == st->anchor_w && ht == st->anchor_h)
+			return;
+		if (bar_ipc_cmd_fmt("launcher-anchor %d %d %d %d", x, y, w, ht)) {
+			st->anchor_known = true;
+			st->anchor_clear_sent = false;
+			st->anchor_x = x;
+			st->anchor_y = y;
+			st->anchor_w = w;
+			st->anchor_h = ht;
+		}
+	} else {
+		if (st->anchor_clear_sent && !st->anchor_known)
+			return;
+		if (bar_ipc_cmd("launcher-anchor clear")) {
+			st->anchor_known = false;
+			st->anchor_clear_sent = true;
+		}
+	}
 }
 
 static void first_badge_char(const char *s, char *out, size_t cap) {
@@ -4481,6 +4523,7 @@ static void draw_bar(struct pui_app *app, cairo_t *cr, int width, int height, vo
 		draw_classic(app, cr, width, height, user);
 	else
 		draw_modern(app, cr, width, height, user);
+	report_launcher_anchor(st);
 }
 
 /* ------------------------------------------------------------------ input */
