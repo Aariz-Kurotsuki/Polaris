@@ -370,11 +370,14 @@ block the event loop.
   `notifications-clear`, and summarised in the subscribe snapshot as `notif <count>
   <latest title>`. The bar draws `N  Title` in the accent colour before the status items.
   See the notification popups/D-Bus section below for the service and overlay.
-- **Clipboard history**: `request_set_selection` checks the seat's accepted
-  `selection_source` (wlroots validates the client's serial, so only a genuinely focused
-  client can set it). The accepted text source is read asynchronously through a pipe with a
-  1 s deadline, bounded to 4096 bytes, and stored in a ring of the last 8 strings (memory
-  only, consecutive duplicates skipped). The ring is cleared on exit and never written to
+- **Clipboard history**: the seat's `set_selection` signal is observed after the accepted
+  `selection_source` is installed; this catches Wayland copies (validated through
+  `request_set_selection`, so only a focused client can set it) and Xwayland copies, which
+  call `wlr_seat_set_selection()` directly from XWM. The accepted text source is read
+  asynchronously through a pipe with a 1 s deadline, bounded to 4096 bytes, and stored in a
+  ring of the last 8 strings (memory only, consecutive duplicates skipped). The source owns
+  the write end of the pipe (Xwayland may write asynchronously), so the compositor does not
+  close it after `wlr_data_source_send()`. The ring is cleared on exit and never written to
   disk; `state.json` carries only `clipboard_count`. If the source exits, its already-read
   entry stays. `clipboard-view` prints newest-first `<index>\t<length>\t<preview>` lines
   (preview: whitespace collapsed, control bytes dropped, UTF-8-safe 160-byte cap).

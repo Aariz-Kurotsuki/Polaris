@@ -111,8 +111,8 @@ void pconfig_defaults(struct pconfig *c) {
 	c->glass = true;
 	c->glass_strength = 50;
 	c->window_transparency = 0;
-	c->blur_passes = 3;
-	c->blur_radius = 8;
+	c->blur_passes = 2;
+	c->blur_radius = 16;
 	copy_str(c->blur_mode, sizeof(c->blur_mode), "hybrid");
 	c->frame_log = false;
 	c->animations = true;

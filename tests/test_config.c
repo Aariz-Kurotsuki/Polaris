@@ -120,7 +120,7 @@ int main(void) {
 	CHECK(pconfig_format_value(&pc, "scroll_factor", npbuf, sizeof(npbuf)) && strcmp(npbuf, "2.00") == 0);
 	CHECK(pconfig_format_value(&pc, "touchpad_tap_drag", npbuf, sizeof(npbuf)) && strcmp(npbuf, "off") == 0);
 	/* Blur tunables/mode, frame log, focus rise delay and Start app icon. */
-	CHECK(pc.blur_passes == 3 && pc.blur_radius == 8);
+	CHECK(pc.blur_passes == 2 && pc.blur_radius == 16);
 	CHECK_STR(pc.blur_mode, "hybrid");
 	CHECK(pc.frame_log == false);
 	CHECK(pc.focus_rise_delay_ms == 0);

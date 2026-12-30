@@ -477,8 +477,9 @@ Over IPC: `polaris-ctl notify "Title" ["Body"]`, `polaris-ctl notify $'Title\tBo
 ### Clipboard history
 
 The last 8 copied text selections are kept in memory only (never on disk; state.json
-stores only `clipboard_count`). A selection is captured when a focused Wayland client sets
-it; the entry survives the source client exiting; consecutive duplicates are ignored.
+stores only `clipboard_count`). Selections are captured from both Wayland clients and
+Xwayland X11 applications (whichever client owns the seat selection); the entry survives
+the source client exiting; consecutive duplicates are ignored.
 Clipboard history is cleared when Polaris exits; Polaris does not install a clipboard
 manager daemon.
 
@@ -663,7 +664,7 @@ uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
 - **Text over glass** — while `glass = on`, the built-in themes lift primary and secondary
   text slightly toward higher contrast so labels stay crisp over the blurred backdrop; custom
   theme files keep their exact colours.
-- **Blur tuning** — `blur_passes` (1–6, default 3) and `blur_radius` (1–32, default 8)
+- **Blur tuning** — `blur_passes` (1–6, default 2) and `blur_radius` (1–32, default 16)
   tune the SceneFX blur kernel for slower GPUs such as Intel HD 3000: fewer passes and a
   smaller radius cost less per frame. `blur_mode` chooses when the backdrop is re-blurred:
   `hybrid` (default) uses the cached blur while a window is dragged/resized and switches
@@ -717,8 +718,8 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque tint, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80); shell/desktop surfaces stay opaque |
 | `blur_mode` | `hybrid` | `live`, `cached` (wallpaper-only blur reused) or `hybrid` (cached while dragging, live when still) |
-| `blur_passes` | `3` | blur kernel passes, clamped to 1–6 (lower is faster) |
-| `blur_radius` | `8` | blur kernel radius, clamped to 1–32 (lower is faster) |
+| `blur_passes` | `2` | blur kernel passes, clamped to 1–6 (lower is faster; 2 with radius 16 matches the old 3/8 look at about half the cost) |
+| `blur_radius` | `16` | blur kernel radius, clamped to 1–32 (radius barely changes cost; lower is sharper) |
 | `frame_log` | `off` | log each 2 s frame-timing window and write `frame-times.txt` |
 | `focus_rise_delay_ms` | `0` | milliseconds before a newly focused window is raised in the stack, clamped to 0–2000 |
 | `app_icon` | empty | Start button icon: path (`/` or `~`) or theme icon name; falls back to `$XDG_CONFIG_HOME/polaris/appearance/app-icon.{svg,png}` |

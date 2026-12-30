@@ -2148,3 +2148,25 @@
     dynamic decoration restore, X11 size hints in isolated headless sessions.
   - **UNVERIFIED:** real DRM session feel of freecode/Electron resize and X11 auto-hide,
     and real-GPU fullscreen blur/transparency on the HD 3000.
+
+- **Round 6 follow-up (2026-12-30) — clipboard + smoothness fixes (uncommitted at time of writing, to be committed):**
+  - Clipboard history now listens to `wlr_seat.events.set_selection` instead of only
+    `request_set_selection`, so Xwayland copies (which call `wlr_seat_set_selection()`
+    directly from XWM) are captured alongside Wayland copies. The duplicate capture in
+    the request handler was removed.
+  - Fixed Xwayland clipboard capture: `wlr_data_source_send()` transfers ownership of the
+    write fd to the source, and XWM writes asynchronously; the compositor was closing
+    its copy immediately, causing `write error ... Bad file descriptor` and an empty
+    capture. The write end is no longer closed by the compositor.
+  - Verified isolated headless XWayland + Wayland clipboard round trips: X11->Wayland,
+    Wayland->X11, X11 history capture, Wayland history capture, consecutive dedup,
+    `clipboard-set` reorder/install and both `wl-paste`/`xsel -ob`; ASan/UBSan run clean.
+  - Blur defaults changed to 2 passes / radius 16 (quality-equivalent to old 3/8 at ~half
+    the cost); `blur_mode` default remains `hybrid`. Live user config radius updated to 16
+    with backup `~/.config/polaris/config.bak-pre-blur`.
+  - `make -j1 test` and `make -j1 asan` ALL TESTS PASSED; ASan stress (8 app launches,
+    pointer moves, drags, double-clicks, closes) clean, only startup wallpaper stall.
+  - Note: the installed `/usr/local/bin/polaris` was still the pre-`db46d9d` build, so
+    live session reports came from stale code; reinstall/restart needed before judging.
+  - **UNVERIFIED:** real laptop freeze/smoothness and real-session clipboard after
+    reinstall + fresh session.

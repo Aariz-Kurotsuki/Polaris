@@ -536,11 +536,17 @@ static void seat_request_set_cursor(struct wl_listener *listener, void *data) {
 static void seat_request_set_selection(struct wl_listener *listener, void *data) {
 	struct polaris_server *s = wl_container_of(listener, s, seat_request_set_selection);
 	struct wlr_seat_request_set_selection_event *ev = data;
-	if (ev && s->seat) {
+	if (ev && s->seat)
 		wlr_seat_set_selection(s->seat, ev->source, ev->serial);
-		if (s->seat->selection_source == ev->source)
-			services_clipboard_selection(s, ev->source);
-	}
+}
+
+/* Fires after any selection change, including Xwayland's direct
+ * wlr_seat_set_selection() calls that bypass request_set_selection. */
+static void seat_set_selection(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_server *s = wl_container_of(listener, s, seat_set_selection);
+	if (s->seat)
+		services_clipboard_selection(s, s->seat->selection_source);
 }
 
 static void seat_request_set_primary_selection(struct wl_listener *listener, void *data) {
@@ -1270,6 +1276,8 @@ void server_input_init(struct polaris_server *s) {
 	wl_signal_add(&s->seat->events.request_set_cursor, &s->seat_request_set_cursor);
 	s->seat_request_set_selection.notify = seat_request_set_selection;
 	wl_signal_add(&s->seat->events.request_set_selection, &s->seat_request_set_selection);
+	s->seat_set_selection.notify = seat_set_selection;
+	wl_signal_add(&s->seat->events.set_selection, &s->seat_set_selection);
 	s->seat_request_set_primary_selection.notify = seat_request_set_primary_selection;
 	wl_signal_add(&s->seat->events.request_set_primary_selection, &s->seat_request_set_primary_selection);
 

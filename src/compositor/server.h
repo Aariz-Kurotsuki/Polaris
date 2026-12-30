@@ -575,6 +575,7 @@ struct polaris_server {
 	bool client_cursor_active;
 	char cursor_name[32];
 	struct wl_listener seat_request_set_selection;
+	struct wl_listener seat_set_selection;
 	struct wl_listener seat_request_set_primary_selection;
 	struct wl_list keyboards;
 	struct wl_list pointers;

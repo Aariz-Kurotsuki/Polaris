@@ -11,8 +11,8 @@
  * scene blur nodes, so SceneFX only blurs the current damage region and does
  * no rendering at all while the compositor is idle. */
 
-#define FX_BLUR_PASSES 3
-#define FX_BLUR_RADIUS 8
+#define FX_BLUR_PASSES 2
+#define FX_BLUR_RADIUS 16
 static bool fx_blur_cached;
 #define FX_BLUR_NOISE 0.02f
 #define FX_BLUR_BRIGHTNESS 0.9f

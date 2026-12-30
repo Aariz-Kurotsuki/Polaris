@@ -84,3 +84,16 @@ default.
 
 Next: implement candidate 1/2 or test a patched SceneFX blur locally, then full tests,
 real-laptop verification (UNVERIFIED until user checks), docs, commit/push.
+
+### 2026-12-30 — implementation
+
+- Implemented candidate 1: defaults are now `blur_passes = 2`, `blur_radius = 16`
+  (`fx.c` initial setup and `config.c` defaults / tests / docs updated). This is the
+  closest match to the old 3/8 look (MAD 0.88) at roughly half the max frame CPU.
+- `blur_mode` still defaults to `hybrid` (cached wallpaper blur while dragging/resizing,
+  live when still); user config had only `blur_passes`/`blur_radius` explicitly set, so
+  the radius was updated from 1 to 16 with a backup at
+  `~/.config/polaris/config.bak-pre-blur`.
+- Clipboard capture was also fixed in the same pass (seat `set_selection` listener plus
+  pipe ownership fix for Xwayland); see `PROGRESS.md`.
+- **UNVERIFIED:** real HD 3000 feel after reinstalling/restarting the session.

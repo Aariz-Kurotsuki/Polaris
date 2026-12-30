@@ -585,6 +585,7 @@ int main(int argc, char **argv) {
 	if (s->seat) {
 		wl_list_remove(&s->seat_request_set_cursor.link);
 		wl_list_remove(&s->seat_request_set_selection.link);
+		wl_list_remove(&s->seat_set_selection.link);
 		wl_list_remove(&s->seat_request_set_primary_selection.link);
 	}
 	while (!wl_list_empty(&s->pointers)) {

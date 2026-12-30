@@ -142,8 +142,8 @@ scheduled outside the `polaris-clock` process.
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80) |
 | `blur_mode` | `hybrid` | `live`, `cached` (reuse a wallpaper-only blur) or `hybrid` (cached while dragging/resizing, live when still) |
-| `blur_passes` | `3` | blur kernel passes, clamped to 1–6 |
-| `blur_radius` | `8` | blur kernel radius, clamped to 1–32 |
+| `blur_passes` | `2` | blur kernel passes, clamped to 1–6 (2 passes with radius 16 matches the older 3/8 look at ~half the cost) |
+| `blur_radius` | `16` | blur kernel radius, clamped to 1–32 |
 | `frame_log` | `off` | log each 2 s frame-timing window and write the JSON snapshot to `<cache>/frame-times.txt` |
 | `focus_rise_delay_ms` | `0` | delay before a newly focused window is raised in the stack, clamped to 0–2000 (focus itself stays immediate) |
 | `app_icon` | (empty) | Start button icon: path (`/` or `~`) or icon theme name; empty falls back to `$XDG_CONFIG_HOME/polaris/appearance/app-icon.svg|png` then the default star |

@@ -46,6 +46,12 @@ and older rounds are in `PROGRESS.md`; measurements in `docs/benchmarks.md`._
   blur when still. `live` and `cached` remain selectable in Personalization → Advanced.
 - **Docs:** `PROGRESS.md` records the follow-up commits; `BLUR_EXPERIMENT.md` tracks the
   slow-GPU blur experiments.
+- **Clipboard + blur smoothness:** history now listens to the seat `set_selection`
+  signal so Xwayland/X11 copies are captured too (and no longer closes the source's pipe
+  write end, which broke async XWM transfers). Blur defaults are `blur_passes = 2`,
+  `blur_radius = 16`, `blur_mode = hybrid` for the old 3/8 look at ~half the cost.
+  **Reinstall and start a fresh Polaris session** before testing; the old installed
+  binary predates the resize/titlebar fixes and these clipboard/blur fixes.
 
 ## How to test each item
 

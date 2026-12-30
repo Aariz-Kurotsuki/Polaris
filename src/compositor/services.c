@@ -404,8 +404,9 @@ void services_clipboard_selection(struct polaris_server *s, struct wlr_data_sour
 		return;
 	}
 	s->clip_pending_len = 0;
+	/* The data source owns fds[1] and closes it when done (Xwayland may
+	 * write asynchronously, so closing it here breaks the transfer). */
 	wlr_data_source_send(source, mime, fds[1]);
-	close(fds[1]);
 	s->clip_pending_fd = fds[0];
 	s->clip_pending_src = wl_event_loop_add_fd(s->loop, fds[0], WL_EVENT_READABLE,
 		clip_read_cb, s);
