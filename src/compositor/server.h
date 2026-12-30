@@ -172,6 +172,8 @@ struct polaris_toplevel {
 	struct wl_listener x11_destroy;
 	struct wl_listener x11_set_title;
 	struct wl_listener x11_set_class;
+	struct wl_listener x11_set_decorations;
+	struct wl_listener x11_set_size_hints;
 	struct wl_listener x11_request_configure;
 	struct wl_listener x11_request_move;
 	struct wl_listener x11_request_resize;
@@ -938,6 +940,8 @@ void wm_toplevel_snap(struct polaris_toplevel *t, int zone);
 void wm_toplevel_set_floating(struct polaris_toplevel *t, bool floating);
 void wm_toplevel_move_to(struct polaris_toplevel *t, int x, int y);
 void wm_toplevel_resize_to(struct polaris_toplevel *t, int w, int h);
+void wm_toplevel_resize_limits(const struct polaris_toplevel *t,
+		int *min_w, int *min_h, int *max_w, int *max_h);
 void wm_workspace_switch(struct polaris_server *s, int ws);
 void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws);
 void wm_toggle_tiling(struct polaris_server *s);

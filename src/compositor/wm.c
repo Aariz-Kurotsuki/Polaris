@@ -151,6 +151,132 @@ static uint32_t snap_edges(int zone) {
 	}
 }
 
+/* Effective state limits. For xdg-shell the min/max size covers the client
+ * window geometry (CSD included, server-side title bar excluded); X11 size
+ * hints likewise describe the client window, so both are content sizes. */
+static void toplevel_size_limits(const struct polaris_toplevel *t,
+		int *min_w, int *min_h, int *max_w, int *max_h) {
+	int minw = 0, minh = 0, maxw = 0, maxh = 0;
+	if (t && t->xdg) {
+		const struct wlr_xdg_toplevel_state *st = &t->xdg->current;
+		minw = st->min_width;
+		minh = st->min_height;
+		maxw = st->max_width;
+		maxh = st->max_height;
+	} else if (t && t->is_x11 && t->xsurface && t->xsurface->size_hints) {
+		const xcb_size_hints_t *h = t->xsurface->size_hints;
+		if (h->flags & XCB_ICCCM_SIZE_HINT_P_MIN_SIZE) {
+			minw = h->min_width;
+			minh = h->min_height;
+		}
+		if (h->flags & XCB_ICCCM_SIZE_HINT_P_MAX_SIZE) {
+			maxw = h->max_width;
+			maxh = h->max_height;
+		}
+	}
+	if (minw < 0)
+		minw = 0;
+	if (minh < 0)
+		minh = 0;
+	if (maxw < 0)
+		maxw = 0;
+	if (maxh < 0)
+		maxh = 0;
+	/* Ignore nonsensical bounds (e.g. INT32_MAX from toolkits) and max
+	 * smaller than the matching minimum. */
+	if (maxw > 32767)
+		maxw = 0;
+	if (maxh > 32767)
+		maxh = 0;
+	if (maxw > 0 && maxw < minw)
+		maxw = 0;
+	if (maxh > 0 && maxh < minh)
+		maxh = 0;
+	if (min_w)
+		*min_w = minw;
+	if (min_h)
+		*min_h = minh;
+	if (max_w)
+		*max_w = maxw;
+	if (max_h)
+		*max_h = maxh;
+}
+
+/* Height of the compositor title bar that would be shown for an outer width. */
+static int toplevel_title_height_for(const struct polaris_toplevel *t, int outer_width) {
+	if (!t || !t->server)
+		return 0;
+	struct polaris_server *s = t->server;
+	bool show = false;
+	if (!s->config.window_titlebar || t->csd || t->hide_titlebar || t->fullscreen)
+		show = false;
+	else if (t->maximized)
+		show = true;
+	else if (t->tiled && !t->floating)
+		show = false;
+	else
+		show = true;
+	if (!show)
+		return 0;
+	int th = titlebar_height(s);
+	if (outer_width < 3 * th + 20)
+		return 0;
+	return th;
+}
+
+/* Clamp outer frame geometry (title bar included) to the client's content
+ * min/max limits. */
+static void toplevel_clamp_outer(const struct polaris_toplevel *t, int *w, int *h) {
+	if (!t || !w || !h)
+		return;
+	int minw = 0, minh = 0, maxw = 0, maxh = 0;
+	toplevel_size_limits(t, &minw, &minh, &maxw, &maxh);
+	if (*w < 1)
+		*w = 1;
+	if (*h < 1)
+		*h = 1;
+	if (minw > 0 && *w < minw)
+		*w = minw;
+	if (maxw > 0 && *w > maxw)
+		*w = maxw;
+	int th = toplevel_title_height_for(t, *w);
+	int ch = *h - th;
+	if (ch < 1)
+		ch = 1;
+	if (minh > 0 && ch < minh)
+		ch = minh;
+	if (maxh > 0 && ch > maxh)
+		ch = maxh;
+	*h = ch + th;
+}
+
+/* Outer min/max frame size for interactive edge resizing (0 = unbounded). */
+void wm_toplevel_resize_limits(const struct polaris_toplevel *t,
+		int *min_w, int *min_h, int *max_w, int *max_h) {
+	int minw = 0, minh = 0, maxw = 0, maxh = 0;
+	if (t)
+		toplevel_size_limits(t, &minw, &minh, &maxw, &maxh);
+	int th = t ? t->title_offset : 0;
+	int ominw = minw > 120 ? minw : 120;
+	int ominh = (minh > 0 ? minh + th : 0);
+	if (ominh < 80)
+		ominh = 80;
+	int omaxw = maxw;
+	int omaxh = maxh > 0 ? maxh + th : 0;
+	if (omaxw > 0 && omaxw < ominw)
+		omaxw = ominw;
+	if (omaxh > 0 && omaxh < ominh)
+		omaxh = ominh;
+	if (min_w)
+		*min_w = ominw;
+	if (min_h)
+		*min_h = ominh;
+	if (max_w)
+		*max_w = omaxw;
+	if (max_h)
+		*max_h = omaxh;
+}
+
 struct wlr_box wm_toplevel_box(struct polaris_toplevel *t) {
 	if (!t)
 		return (struct wlr_box){0};
@@ -271,6 +397,7 @@ static void cascade_geom(struct polaris_server *s, struct polaris_toplevel *t) {
 		t->geom.width = 1;
 	if (t->geom.height < 1)
 		t->geom.height = 1;
+	toplevel_clamp_outer(t, &t->geom.width, &t->geom.height);
 	bool centered = strcmp(s->config.new_window_placement, "center") == 0;
 	int step = 28;
 	int ox = wa.x + (wa.width - t->geom.width) / 2 - (centered ? 0 : 2 * step);
@@ -441,7 +568,7 @@ static int toplevel_fx_radius(const struct polaris_toplevel *t) {
 static bool toplevel_blur_enabled(const struct polaris_toplevel *t) {
 	if (!t || !t->server)
 		return false;
-	if (t->is_desktop || t->override_redirect || t->fullscreen)
+	if (t->is_desktop || t->override_redirect)
 		return false;
 	if (t->is_bar)
 		return t->server->config.glass && t->server->config.bar_blur;
@@ -831,21 +958,20 @@ void wm_apply_geometry(struct polaris_toplevel *t) {
 	if (box.height < 1)
 		box.height = 1;
 
-	bool show_title = false;
-	if (!s->config.window_titlebar || t->csd || t->hide_titlebar || t->fullscreen)
-		show_title = false;
-	else if (t->maximized)
-		show_title = true;
-	else if (t->tiled && !t->floating)
-		show_title = false;
-	else
-		show_title = true;
+	/* Honor client min/max size constraints on free floating windows. */
+	if (t->floating && !t->maximized && !t->fullscreen && !t->snap_zone) {
+		int cw0 = box.width, ch0 = box.height;
+		toplevel_clamp_outer(t, &cw0, &ch0);
+		if (cw0 != box.width || ch0 != box.height) {
+			box.width = cw0;
+			box.height = ch0;
+			t->geom.width = cw0;
+			t->geom.height = ch0;
+		}
+	}
 
-	int th = show_title ? titlebar_height(s) : 0;
-	if (box.width < 3 * th + 20)
-		show_title = false;
-	if (!show_title)
-		th = 0;
+	int th = toplevel_title_height_for(t, box.width);
+	bool show_title = th > 0;
 
 	wlr_scene_node_set_position(&t->frame_tree->node, box.x, box.y);
 	wlr_scene_node_set_position(&t->scene_tree->node, 0, th);
@@ -978,6 +1104,8 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 			wl_list_remove(&t->x11_destroy.link);
 			wl_list_remove(&t->x11_set_title.link);
 			wl_list_remove(&t->x11_set_class.link);
+			wl_list_remove(&t->x11_set_decorations.link);
+			wl_list_remove(&t->x11_set_size_hints.link);
 			wl_list_remove(&t->x11_request_configure.link);
 			wl_list_remove(&t->x11_request_move.link);
 			wl_list_remove(&t->x11_request_resize.link);
@@ -1699,6 +1827,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 					int y = rd.y < 0 ? 0 : (rd.y > maxy ? maxy : rd.y);
 					t->geom.y = wa.y + y;
 				}
+				toplevel_clamp_outer(t, &t->geom.width, &t->geom.height);
 			}
 		}
 	}
@@ -1876,6 +2005,17 @@ void wm_toplevel_commit(struct polaris_toplevel *t) {
 	if (!toplevel_ready(t))
 		return;
 	issue_initial_configure(t);
+	/* Client min/max constraints may arrive or change after map; re-clamp once
+	 * the new committed state takes effect. */
+	if (t->mapped && t->floating && !t->maximized && !t->fullscreen && !t->snap_zone) {
+		int w = t->geom.width, h = t->geom.height;
+		toplevel_clamp_outer(t, &w, &h);
+		if (w != t->geom.width || h != t->geom.height) {
+			t->geom.width = w;
+			t->geom.height = h;
+			wm_apply_geometry(t);
+		}
+	}
 	/* Keep a floating window's size in sync when the client resizes itself? No:
 	 * the compositor owns geometry; client-initiated sizes are only accepted at map. */
 }
@@ -2358,6 +2498,7 @@ void wm_toplevel_resize_to(struct polaris_toplevel *t, int w, int h) {
 		w = 8192;
 	if (h > 8192)
 		h = 8192;
+	toplevel_clamp_outer(t, &w, &h);
 	t->geom.width = w;
 	t->geom.height = h;
 	if (!t->floating || t->maximized || t->fullscreen || t->snap_zone)
@@ -2924,6 +3065,7 @@ void wm_begin_interactive(struct polaris_toplevel *t, enum cursor_mode mode, uin
 		}
 		t->floating = true;
 		t->has_saved = false;
+		toplevel_clamp_outer(t, &freeb.width, &freeb.height);
 		t->geom = freeb;
 		t->geom.x = (int)lround(cx - rel_x * t->geom.width);
 		t->geom.y = (int)lround(cy - rel_y * t->geom.height);
@@ -3047,6 +3189,10 @@ static void handle_x11_associate(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xs->surface->events.unmap, &t->unmap);
 	t->x11_surface_attached = true;
 	x11_sync_title(t);
+	if (xs->decorations & WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE) {
+		t->csd = true;
+		t->title_dirty = true;
+	}
 	if (xs->surface->mapped) {
 		wm_toplevel_fx_refresh_mask(t);
 		wm_toplevel_map(t);
@@ -3093,6 +3239,36 @@ static void handle_x11_set_class(struct wl_listener *listener, void *data) {
 	struct polaris_toplevel *t = wl_container_of(listener, t, x11_set_class);
 	foreign_toplevel_sync(t);
 	server_notify_changed(t->server);
+}
+
+static void handle_x11_set_decorations(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_set_decorations);
+	if (!t || !t->xsurface)
+		return;
+	bool want = (t->xsurface->decorations & WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE) != 0;
+	if (t->csd == want)
+		return;
+	t->csd = want;
+	t->title_dirty = true;
+	if (t->mapped) {
+		wm_apply_geometry(t);
+		server_notify_changed(t->server);
+	}
+}
+
+static void handle_x11_set_size_hints(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_toplevel *t = wl_container_of(listener, t, x11_set_size_hints);
+	if (!t || !t->mapped || !t->floating || t->maximized || t->fullscreen || t->snap_zone)
+		return;
+	int w = t->geom.width, h = t->geom.height;
+	toplevel_clamp_outer(t, &w, &h);
+	if (w != t->geom.width || h != t->geom.height) {
+		t->geom.width = w;
+		t->geom.height = h;
+		wm_apply_geometry(t);
+	}
 }
 
 static void handle_x11_request_configure(struct wl_listener *listener, void *data) {
@@ -3231,6 +3407,10 @@ static void wm_x11_toplevel_create(struct polaris_server *s, struct wlr_xwayland
 	wl_signal_add(&xs->events.set_title, &t->x11_set_title);
 	t->x11_set_class.notify = handle_x11_set_class;
 	wl_signal_add(&xs->events.set_class, &t->x11_set_class);
+	t->x11_set_decorations.notify = handle_x11_set_decorations;
+	wl_signal_add(&xs->events.set_decorations, &t->x11_set_decorations);
+	t->x11_set_size_hints.notify = handle_x11_set_size_hints;
+	wl_signal_add(&xs->events.set_size_hints, &t->x11_set_size_hints);
 	t->x11_request_configure.notify = handle_x11_request_configure;
 	wl_signal_add(&xs->events.request_configure, &t->x11_request_configure);
 	t->x11_request_move.notify = handle_x11_request_move;

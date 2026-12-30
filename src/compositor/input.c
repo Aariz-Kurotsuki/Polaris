@@ -217,7 +217,18 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 			h = s->grab_geobox.height - (ny - s->grab_geobox.y);
 			y = ny;
 		}
-		int minw = 120, minh = 80;
+		int minw = 120, minh = 80, maxw = 0, maxh = 0;
+		wm_toplevel_resize_limits(t, &minw, &minh, &maxw, &maxh);
+		if (maxw > 0 && w > maxw) {
+			if (s->grab_edges & WLR_EDGE_LEFT)
+				x += w - maxw;
+			w = maxw;
+		}
+		if (maxh > 0 && h > maxh) {
+			if (s->grab_edges & WLR_EDGE_TOP)
+				y += h - maxh;
+			h = maxh;
+		}
 		if (w < minw) {
 			if (s->grab_edges & WLR_EDGE_LEFT)
 				x -= minw - w;

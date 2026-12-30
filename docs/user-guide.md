@@ -152,7 +152,13 @@ Floating and tiled windows get a Polaris title bar with minimise, maximise/resto
 close buttons; dragging it moves the window and right-clicking opens the window menu.
 Clients that request client-side decorations (browsers and header-bar apps) keep their
 own header/tab strip: Polaris hides its title bar for them, so there is only one header,
-and their own drag/resize requests still move and resize the window.
+and their own drag/resize requests still move and resize the window. The same applies to
+X11 apps that declare `_MOTIF_WM_HINTS` without a title decoration (many native/GTK
+clients draw their own header), including apps that add or remove the hint while
+running. Floating windows honour client minimum and maximum size limits from both
+xdg-shell and X11 size hints across interactive edge resizing, `polaris-ctl resize`
+and initial placement; the outer frame size (including the Polaris title bar) is clamped
+while the opposite edge stays fixed when dragging from the left or top.
 
 ## Taskbar, start menu and panel
 
@@ -660,11 +666,12 @@ uses the GLES2/EGL renderer and exits with a clear error if EGL is unavailable.
 - **Blur tuning** — `blur_passes` (1–6, default 3) and `blur_radius` (1–32, default 8)
   tune the SceneFX blur kernel for slower GPUs such as Intel HD 3000: fewer passes and a
   smaller radius cost less per frame. `blur_mode` chooses when the backdrop is re-blurred:
-  `live` (default) blurs the current scene every frame; `cached` reuses a wallpaper-only
-  blur for every frame; `hybrid` uses the cached blur while a window is dragged/resized
-  and switches back to live blur when the pointer is released. Cached and hybrid modes
-  only cache the background wallpaper rectangle, so windows stacked behind a blurred
-  surface are not part of the cached backdrop. All three modes share the same blur
+  `hybrid` (default) uses the cached blur while a window is dragged/resized and switches
+  back to live blur when the pointer is released; `live` blurs the current scene every
+  frame; `cached` reuses a wallpaper-only blur for every frame. Fullscreen windows keep
+  their blurred backdrop, and cached and hybrid modes only cache the background
+  wallpaper rectangle, so windows stacked behind a blurred surface are not part of the
+  cached backdrop. All three modes share the same blur
   look, passes and radius.
 - **Frame timing** — the compositor always keeps in-memory counters for frame interval,
   CPU time inside the scene commit and present latency (monotonic clock, 2 s windows).
@@ -709,7 +716,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `glass` | `on` | blurred-wallpaper glass on Polaris surfaces and compositor UI; `off` = flat opaque tint |
 | `glass_strength` | `50` | glass tint strength 0–100: 0 opaque tint, 50 classic, 100 half the base tint alpha |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80); shell/desktop surfaces stay opaque |
-| `blur_mode` | `live` | `live`, `cached` (wallpaper-only blur reused) or `hybrid` (cached while dragging, live when still) |
+| `blur_mode` | `hybrid` | `live`, `cached` (wallpaper-only blur reused) or `hybrid` (cached while dragging, live when still) |
 | `blur_passes` | `3` | blur kernel passes, clamped to 1–6 (lower is faster) |
 | `blur_radius` | `8` | blur kernel radius, clamped to 1–32 (lower is faster) |
 | `frame_log` | `off` | log each 2 s frame-timing window and write `frame-times.txt` |

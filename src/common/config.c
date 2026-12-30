@@ -113,7 +113,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->window_transparency = 0;
 	c->blur_passes = 3;
 	c->blur_radius = 8;
-	copy_str(c->blur_mode, sizeof(c->blur_mode), "live");
+	copy_str(c->blur_mode, sizeof(c->blur_mode), "hybrid");
 	c->frame_log = false;
 	c->animations = true;
 	copy_str(c->night_light, sizeof(c->night_light), "off");

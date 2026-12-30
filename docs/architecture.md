@@ -32,6 +32,9 @@ xdg-decoration, data-device and primary selection. `xdg-decoration` answers an e
 CLIENT_SIDE request with CLIENT_SIDE and sets `toplevel->csd`, which hides Polaris's
 title bar buffer (title offset 0) so CSD browsers/header-bar apps show a single header;
 SERVER_SIDE requests and clients with no decoration object keep the Polaris title bar.
+X11 toplevels map `_MOTIF_WM_HINTS` decorations onto the same `csd` flag:
+`WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE` hides the Polaris title bar, and
+dynamic `set_decorations` changes toggle it at runtime.
 Client-initiated move/resize requests are handled through `wm_begin_interactive`. Normal windows (xdg-shell and
 XWayland, excluding the bar, launcher and override-redirect surfaces) get a
 `wlr_foreign_toplevel_handle_v1` whose title, app_id, output, maximized/minimized/
@@ -531,7 +534,7 @@ for the look pass.
   workspace (then `wm_arrange_ws` lays that workspace out), float/tile/geometry set the
   initial state (geometry forces floating unless `tile` is set, clamped to
   `server_work_area`), `no-titlebar` sets `t->hide_titlebar` (checked in
-  `wm_apply_geometry` alongside CSD/fullscreen), `opacity` sets `t->rule_opacity`, and
+  `wm_apply_geometry` alongside CSD; fullscreen windows keep their blur backdrop), `opacity` sets `t->rule_opacity`, and
   `maximize` calls `wm_toplevel_set_maximized` after placement. On reload
   `wm_window_rules_refresh` re-evaluates open normal toplevels and refreshes only
   `hide_titlebar` and `rule_opacity` (re-running `wm_apply_geometry` when the titlebar
@@ -687,7 +690,13 @@ session's display.
 
 X11 toplevels are managed like native windows (tile, float, move, resize, snap, maximize,
 fullscreen, minimize, close, workspaces). Override-redirect windows (menus, tooltips) are
-unmanaged on the overlay layer and position themselves. At shutdown XWayland is destroyed
+unmanaged on the overlay layer and position themselves. X11 `_MOTIF_WM_HINTS` with
+no-title hides the Polaris title bar like Wayland CSD (including runtime changes via
+`set_decorations`), and `xcb_size_hints_t` min/max limits are applied like xdg-shell
+minimum/maximum sizes. Floating windows clamp their outer frame (including title bar)
+to the client content limits on placement, client state updates, `polaris-ctl resize`
+and interactive edge drags; dragging the left or top edge keeps the right/bottom edge
+fixed while clamping. At shutdown XWayland is destroyed
 before clients are torn down.
 
 Screenshots render through the output's scene buffer; opaque XRGB output buffers are decoded
