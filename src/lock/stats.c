@@ -81,15 +81,14 @@ static void sample_cpu(struct lock_stats *st) {
 		st->cpu = usage;
 		push_hist(st, usage);
 	} else if (!st->have_cpu) {
-		double la[3] = {0.0, 0.0, 0.0};
-		long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-		if (cpus < 1)
-			cpus = 1;
-		if (getloadavg(la, 3) > 0)
-			st->cpu = la[0] * 100.0 / (double)cpus;
-		if (st->cpu > 100.0)
-			st->cpu = 100.0;
-		push_hist(st, st->cpu);
+		/* First snapshot: prime the counters and use the average since
+		 * boot so the card never flashes a bogus 100% spike. */
+		double usage = 0.0;
+		if (total > 0)
+			usage = 100.0 * (double)(total - (idle > total ? total : idle)) /
+				(double)total;
+		st->cpu = usage;
+		push_hist(st, usage);
 	}
 	st->prev_cpu_total = total;
 	st->prev_cpu_idle = idle;
@@ -149,6 +148,7 @@ static void sample_net(struct lock_stats *st, double now) {
 		snprintf(path, sizeof(path), "/sys/class/net/%s/statistics/rx_bytes", de->d_name);
 		if (!read_ull(path, &a))
 			continue;
+		snprintf(path, sizeof(path), "/sys/class/net/%s/statistics/tx_bytes", de->d_name);
 		if (read_ull(path, &b))
 			tx += b;
 		rx += a;
@@ -230,6 +230,8 @@ static void sample_power(struct lock_stats *st) {
 	closedir(d);
 }
 
+static void sample_uptime(struct lock_stats *st);
+
 void lock_stats_sample(struct lock_stats *st) {
 	if (!st)
 		return;
@@ -239,6 +241,10 @@ void lock_stats_sample(struct lock_stats *st) {
 	sample_disk(st);
 	sample_net(st, now);
 	sample_power(st);
+	sample_uptime(st);
+}
+
+static void sample_uptime(struct lock_stats *st) {
 	struct timespec ts;
 	if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0)
 		st->uptime = (unsigned long long)ts.tv_sec;
@@ -252,9 +258,13 @@ void lock_stats_init(struct lock_stats *st) {
 	memset(st, 0, sizeof(*st));
 	snprintf(st->rx_rate, sizeof(st->rx_rate), "0 B/s");
 	snprintf(st->tx_rate, sizeof(st->tx_rate), "0 B/s");
-	/* Prime CPU and network counters, then take a first visible sample. */
+	/* Prime CPU and network counters without computing a delta over the
+	 * near-zero interval between two back-to-back calls. The first real
+	 * CPU and network rates arrive one STATS_INTERVAL later. */
 	sample_cpu(st);
-	double now = mono_seconds();
-	sample_net(st, now);
-	lock_stats_sample(st);
+	sample_mem(st);
+	sample_disk(st);
+	sample_net(st, mono_seconds());
+	sample_power(st);
+	sample_uptime(st);
 }

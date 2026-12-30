@@ -738,7 +738,7 @@ line under 256 characters; invalid values are rejected and leave the old value i
   service `login`) and is never stored on disk or logged; a wrong password shows a
   generic message and keeps the session locked. System stats refresh every 0.5 s. The
   seal has a slow ambient animation (orbiting rings, drifting markers, twinkling
-  constellation) at 30 fps; the prompt slide/fade, power-menu and
+  constellation) at 24 fps; the prompt slide/fade, power-menu and
   confirmation-dialog transitions run for 0.2 s. Only the seal region (or the `SYSTEM`
   card when stats change) is repainted on those ticks and the blurred prompt backdrop
   is cached, so the animation stays smooth while idle cost stays low. Unavailable data sources hide their rows; `lock_show_monitor`,

@@ -60,7 +60,11 @@
 #define MENU_SECONDS 0.18
 #define CONFIRM_SECONDS 0.20
 #define FRAME_PERIOD (1.0 / 30.0)     /* transitions run at 30 fps */
-#define AMBIENT_PERIOD (1.0 / 30.0)   /* idle seal motion runs at 30 fps */
+/* Idle seal motion: 24 fps sits below the software compositor's repaint
+ * ceiling (~27 fps on the reference machine), so the cadence stays even.
+ * 30 fps requests overran a frame and then double-committed on release,
+ * which read as periodic micro-stutter. */
+#define AMBIENT_PERIOD (1.0 / 24.0)
 #define MAX_PASS 255
 
 struct lock_app;
@@ -258,7 +262,14 @@ static void buffer_release(void *data, struct wl_buffer *buffer) {
 	if (!b)
 		return;
 	b->busy = false;
-	if (b->out && (b->out->dirty || b->out->stats_due || b->out->ambient_due))
+	if (!b->out)
+		return;
+	/* A late release must not replay a missed ambient frame on top of the
+	 * next scheduled tick: drop it and let the regular timer paint the
+	 * next one. Full redraws and stats updates are still never lost. */
+	if (!b->out->dirty && !b->out->stats_due)
+		b->out->ambient_due = false;
+	if (b->out->dirty || b->out->stats_due)
 		render_output(b->out);
 }
 
@@ -427,10 +438,14 @@ static void render_output(struct lock_output *out) {
 		return;
 	if (out->w < 1 || out->h < 1 || out->w > 16384 || out->h > 16384)
 		return;
-	/* A buffer still held by the compositor keeps its flags; the release
-	 * callback re-enters here so the latest state is never lost. */
-	if (out->buf && out->buf->busy)
+	/* A buffer still held by the compositor: keep the full/stats flags for
+	 * the release callback, but skip this ambient frame. The next 24 fps
+	 * tick paints on schedule instead of bursting after a late release. */
+	if (out->buf && out->buf->busy) {
+		if (!out->dirty && !out->stats_due)
+			out->ambient_due = false;
 		return;
+	}
 	int iw = (int)out->w, ih = (int)out->h;
 	bool still_ok = out->still_valid && out->still &&
 		cairo_image_surface_get_width(out->still) == iw &&

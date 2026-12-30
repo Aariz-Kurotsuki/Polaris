@@ -2913,3 +2913,33 @@
   `PATH` at lock time, so the next lock uses it with no session restart. Live session
   not restarted/locked. Real-session smoothness and CPU still to be confirmed by the
   user.
+
+## Checkpoint — Lock follow-up: SYSTEM card, wallpaper scaling, micro-stutter (live feedback)
+
+- **Network card read the wrong file:** `sample_net()` built the `rx_bytes` path once and
+  read it into both `a` and `b`, so download and upload rates were always identical
+  (and neither reflected `tx_bytes`). It now swaps the path to `tx_bytes` for the
+  upload counter; probe shows independent `rx`/`tx` rates.
+- **Bogus initial CPU sample:** `lock_stats_init()` primed `sample_cpu()` and then
+  called `lock_stats_sample()` immediately, so the second /proc/stat delta ran over a
+  few microseconds and reported 100% CPU, pushing a permanent spike into the
+  sparkline; the probe showed `cpu=100.0 hist_len=1` on every start. Init now primes
+  CPU/net once, shows the since-boot average CPU for the first 0.5 s, and starts net
+  rates at 0 B/s; the first real deltas arrive one STATS_INTERVAL later.
+- **Wallpaper scaling:** the lock backdrop's hand-rolled cover matrix had the
+  translation signs inverted, placing the image down-right of the origin (black
+  uncovered band at the top/left and cropped bottom/right at 2428x1365 with the live
+  wallpaper). `paint_backdrop()` now calls the shared `pwall_draw_fit()` with
+  `cfg.wallpaper_fit` (cover/contain/stretch/center/tile), matching the desktop.
+- **Micro-stutter:** ambient seal motion was 30 fps while the software (pixman)
+  compositor repaints at roughly 27 fps, and a late `wl_buffer.release` re-rendered
+  immediately on top of the next tick. Lowered `AMBIENT_PERIOD` to 1/24 s; a busy
+  buffer now drops the ambient frame (full/stats flags are kept for the release
+  callback) and the release callback no longer replays missed ambient frames.
+- **Verified:** `make -j1` clean, `make -j1 test` ALL TESTS PASSED,
+  `scripts/test-lock.sh` 87 checks passed (idle 6 CPU ticks / 3 s). Headless
+  2428x1365 render with the real config/theme/wallpaper: partial stats frame is
+  pixel-identical to a full redraw (0 differing bytes), top/left wallpaper coverage
+  confirmed, stats probe shows plausible CPU/history and independent rx/tx.
+  Installed `build/polaris-lock` to `/usr/local/bin/polaris-lock`; live session not
+  locked/restarted. Real-session check pending with the user.

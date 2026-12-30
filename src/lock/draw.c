@@ -65,30 +65,13 @@ static void draw_stars(cairo_t *cr, int w, int h, const struct ptheme *th, doubl
 }
 
 static void paint_backdrop(cairo_t *cr, int w, int h, cairo_surface_t *wall,
-		int wall_w, int wall_h, const struct ptheme *th, double s, bool stars) {
+		int wall_w, int wall_h, int fit, const struct ptheme *th, double s,
+		bool stars) {
 	/* Base colour from the active theme, then the wallpaper. */
 	set_source(th->bg, 1.0, cr);
 	cairo_paint(cr);
-	if (wall && wall_w > 0 && wall_h > 0) {
-		cairo_save(cr);
-		cairo_rectangle(cr, 0, 0, w, h);
-		cairo_clip(cr);
-		cairo_pattern_t *pat = cairo_pattern_create_for_surface(wall);
-		if (pat) {
-			/* Cover: scale the image uniformly to fill the output. */
-			double sc = w / (double)wall_w > h / (double)wall_h
-				? w / (double)wall_w : h / (double)wall_h;
-			cairo_matrix_t m;
-			cairo_matrix_init(&m, 1.0 / sc, 0, 0, 1.0 / sc,
-				(w - wall_w * sc) / 2.0 / sc, (h - wall_h * sc) / 2.0 / sc);
-			cairo_pattern_set_matrix(pat, &m);
-			cairo_pattern_set_filter(pat, CAIRO_FILTER_GOOD);
-			cairo_set_source(cr, pat);
-			cairo_paint(cr);
-			cairo_pattern_destroy(pat);
-		}
-		cairo_restore(cr);
-	}
+	if (wall && wall_w > 0 && wall_h > 0)
+		pwall_draw_fit(cr, wall, wall_w, wall_h, 0, 0, w, h, fit);
 	/* Theme wash keeps text legible over any wallpaper without hiding it. */
 	double r, g, b, a;
 	ptheme_rgba(th->bg, &r, &g, &b, &a);
@@ -151,17 +134,20 @@ bool lock_bg_build(struct lock_bg *b, int w, int h, cairo_surface_t *wall,
 	double s = fmin(w / 1920.0, h / 1080.0) * ui;
 	if (s < 0.1)
 		s = 0.1;
+	int fit = pwall_fit_from_name(cfg->wallpaper_fit);
+	if (fit < 0)
+		fit = PWALL_FIT_COVER;
 
 	cairo_t *cr = cairo_create(b->bg);
 	if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
-		paint_backdrop(cr, w, h, wall, wall_w, wall_h, th, s, true);
+		paint_backdrop(cr, w, h, wall, wall_w, wall_h, fit, th, s, true);
 	}
 	cairo_destroy(cr);
 
 	cr = cairo_create(b->blur);
 	if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
 		cairo_scale(cr, (double)b->bw / (double)w, (double)b->bh / (double)h);
-		paint_backdrop(cr, w, h, wall, wall_w, wall_h, th, s, false);
+		paint_backdrop(cr, w, h, wall, wall_w, wall_h, fit, th, s, false);
 	}
 	cairo_destroy(cr);
 	cairo_surface_flush(b->bg);

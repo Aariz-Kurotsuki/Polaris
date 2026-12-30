@@ -43,9 +43,12 @@ Interaction:
 
 Animations and timers:
 
-- `STATS_INTERVAL 0.5` s. Ambient seal motion at 30 fps (orbit rings, drifting
+- `STATS_INTERVAL 0.5` s. Ambient seal motion at 24 fps (orbit rings, drifting
   markers, constellation sway/twinkle, star breath), paused while a popup is open or
-  the prompt is focused.
+  the prompt is focused. 24 fps stays below the software compositor's repaint ceiling
+  (~27 fps); a frame whose buffer is still busy is dropped rather than replayed late.
+  The lock wallpaper uses the shared `pwall_draw_fit()` with the config's
+  `wallpaper_fit` (same framing as the desktop).
 - Prompt slide/fade and hint/chevron glide during reveal; power menu slides + fades
   (0.18 s); confirm scrim fades and dialog scales/slides/fades (0.20 s), 30 fps only
   during transitions. All driven by the existing poll timeout, no extra threads.
@@ -109,6 +112,22 @@ continued).
 
 ## Not verified / next steps
 
+- **Follow-up fix (2026-12-31, live feedback "micro freezes" + buggy left card +
+  wallpaper scaling):** (1) `sample_net()` read `rx_bytes` into both counters, so the
+  card always showed identical download/upload rates; it now reads `tx_bytes` for the
+  upload counter. (2) `lock_stats_init()` took two CPU samples back-to-back, so the card
+  opened at a bogus 100% and the sparkline kept that spike; init now primes the counters
+  once and shows the average since boot until the first 0.5 s delta (net rates start at
+  0 B/s). (3) the lock backdrop's own cover matrix had inverted translation signs,
+  shifting the wallpaper down-right and leaving uncovered strips at the top/left; it now
+  calls the shared `pwall_draw_fit()` with `wallpaper_fit` like the desktop. (4) ambient
+  pacing lowered from 30 to 24 fps (below the software compositor's ~27 fps ceiling) and
+  a missed ambient frame is dropped instead of double-committed on buffer release, which
+  removes the periodic micro-stutter. Verified: `make -j1`, `make -j1 test`,
+  `scripts/test-lock.sh` 87 checks green (idle 6 ticks/3 s); headless 2428x1365 renders
+  confirm wallpaper coverage, partial stats frame pixel-identical to full redraw.
+  Installed `build/polaris-lock` to `/usr/local/bin/polaris-lock`; real-session check
+  still pending with the user.
 - **Frame-rate fix (2026-12-31, after the first continuation):** the live lock screen
   felt low-fps for three reasons, all fixed: (1) the main loop only called
   `render_output` for `dirty`, so stats and ambient ticks never painted unless a

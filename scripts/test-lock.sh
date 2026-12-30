@@ -367,7 +367,7 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 		fail "polaris-lock --print-layout did not report click coordinates (seal='$SEAL_XY' power='$POWER_XY' menu='$MENU0_XY' ok='$OK_XY')"
 	fi
 
-	# Idle behaviour: the 30 fps ambient seal animation plus the 0.5 s stats
+	# Idle behaviour: the 24 fps ambient seal animation plus the 0.5 s stats
 	# refresh must stay cheap (only small regions are repainted, so the CPU
 	# cost is a few percent of one core at most).
 	if wait_log "$DIR/p.log" 'lock surface configured'; then
@@ -380,7 +380,7 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 			RSS=$(awk '/VmRSS/{print $2}' "/proc/$CP/status" 2>/dev/null)
 			DT=$(( ${T1:-0} - ${T0:-0} ))
 			if [ "$DT" -le 15 ] && [ "${RSS:-999999}" -le 200000 ]; then
-				note "idle lock client is light with 30 fps ambient animation and 0.5 s stats (cpu_ticks_3s=$DT rss_kb=$RSS)"
+				note "idle lock client is light with 24 fps ambient animation and 0.5 s stats (cpu_ticks_3s=$DT rss_kb=$RSS)"
 			else
 				fail "idle lock client too heavy (cpu_ticks_3s=$DT rss_kb=$RSS)"
 			fi

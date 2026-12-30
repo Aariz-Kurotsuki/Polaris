@@ -44,7 +44,7 @@ thread. IPC power actions while locked are limited to the exact confirmed
 `power <action> --yes` form. `gtklock -d`/`swaylock` remain fallbacks only when
 `polaris-lock` is not on `PATH`. The lock client keeps a cached still layer per
 output (background, clock stack, cards, prompt, popups); idle ticks repaint only the
-seal's ambient region (30 fps, skipped while a popup is open) or the `SYSTEM` card
+seal's ambient region (24 fps, skipped while a popup is open) or the `SYSTEM` card
 region when the 0.5 s stats sample changes, with damage limited to those regions (a
 stats tick that lands on an ambient frame repaints both in one commit). The main loop
 renders whenever a full-dirty or partial flag is set; a busy buffer defers the frame
