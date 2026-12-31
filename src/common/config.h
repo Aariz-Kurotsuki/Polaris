@@ -143,6 +143,8 @@ struct pconfig {
 	char blur_mode[8];           /* live | cached | hybrid */
 	bool frame_log;              /* periodically log aggregate frame timings */
 	bool animations;
+	bool reduced_motion;         /* instant clock digit changes, no flip animation */
+	bool clock_seconds;          /* show the seconds chip in polaris-clock */
 	/* Night light: warm colour overlay, optional and off by default. */
 	char night_light[8];         /* off | on | auto */
 	int night_light_temp;        /* Kelvin, 1500..6500 */

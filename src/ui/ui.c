@@ -59,8 +59,8 @@ struct pui_app {
 
 	int pref_w, pref_h;
 	int pending_w, pending_h;
-	bool pending_maximized, pending_fullscreen;
-	bool maximized, fullscreen;
+	bool pending_maximized, pending_fullscreen, pending_suspended;
+	bool maximized, fullscreen, suspended;
 	int width, height;
 	int scale;
 	bool configured;
@@ -157,6 +157,10 @@ bool pui_app_maximized(const struct pui_app *app) {
 
 bool pui_app_fullscreen(const struct pui_app *app) {
 	return app && app->fullscreen;
+}
+
+bool pui_app_suspended(const struct pui_app *app) {
+	return app && app->suspended;
 }
 
 int pui_app_width(const struct pui_app *app) {
@@ -334,6 +338,7 @@ static void tl_configure_cb(void *data, struct xdg_toplevel *tl, int32_t w, int3
 	app->pending_h = h;
 	app->pending_maximized = false;
 	app->pending_fullscreen = false;
+	app->pending_suspended = false;
 	if (states && states->data) {
 		size_t n = states->size / sizeof(uint32_t);
 		const uint32_t *st = states->data;
@@ -342,6 +347,8 @@ static void tl_configure_cb(void *data, struct xdg_toplevel *tl, int32_t w, int3
 				app->pending_maximized = true;
 			else if (st[i] == XDG_TOPLEVEL_STATE_FULLSCREEN)
 				app->pending_fullscreen = true;
+			else if (st[i] == XDG_TOPLEVEL_STATE_SUSPENDED)
+				app->pending_suspended = true;
 		}
 	}
 }
@@ -384,6 +391,7 @@ static void xs_configure_cb(void *data, struct xdg_surface *xs, uint32_t serial)
 	app->height = nh;
 	app->maximized = app->pending_maximized;
 	app->fullscreen = app->pending_fullscreen;
+	app->suspended = app->pending_suspended;
 	app->configured = true;
 	app->dirty = true;
 	if (changed && app->cb && app->cb->configure)
@@ -630,7 +638,8 @@ static void registry_global_cb(void *data, struct wl_registry *reg, uint32_t nam
 	} else if (strcmp(iface, wl_shm_interface.name) == 0) {
 		app->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
 	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
-		uint32_t v = version < 5 ? version : 5;
+		/* v6 adds the toplevel suspended state, used for minimize. */
+		uint32_t v = version < 6 ? version : 6;
 		app->wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, v);
 		if (app->wm_base)
 			xdg_wm_base_add_listener(app->wm_base, &wm_listener, app);

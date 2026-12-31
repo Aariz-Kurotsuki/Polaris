@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -31,7 +32,7 @@
 #define CLOCK_MIN_W 264 /* 0.55 scale floor of the 480x470 layout */
 #define CLOCK_MIN_H 259
 #define CLOCK_PI 3.14159265358979323846
-#define FLIP_DURATION_MS 400
+#define FLIP_DURATION_MS 300
 #define FLIP_FRAME_MS 16
 
 enum { TAB_CLOCK = 0, TAB_ALARMS, TAB_TIMER, TAB_STOPWATCH, TAB_COUNT };
@@ -120,6 +121,9 @@ struct clock_state {
 	int64_t flip_start_ms;
 	bool flip_active;
 	int flip_last_hm; /* wall-clock HH:MM as h*60+m; -1 until first seen */
+	/* Config watcher (inotify on the config directory, no polling). */
+	int cfg_inotify_fd;
+	char *cfg_dir;
 
 	struct clk_hit hits[48];
 	int nhits;
@@ -634,6 +638,83 @@ static void load_state(struct clock_state *st) {
 	free(text);
 }
 
+/* ------------------------------------------------------- live config watch */
+
+/* Reloads the config when the compositor or Settings rewrites it, so palette,
+ * font, reduced motion and clock_seconds changes apply to an open clock. */
+static void reload_config(struct clock_state *st) {
+	if (!st->cfg_dir)
+		return;
+	char *path = path_join(st->cfg_dir, "config");
+	if (!path)
+		return;
+	struct pconfig cfg;
+	pconfig_defaults(&cfg);
+	pconfig_load(&cfg, path);
+	free(path);
+	st->config = cfg;
+	ptheme_load_shell_config(&st->theme, &st->config);
+	pconfig_parse_font(st->config.font, st->family, sizeof(st->family), &st->base_size);
+	if (st->config.reduced_motion || !st->config.animations)
+		st->flip_active = false;
+	if (st->app)
+		pui_app_request_redraw(st->app);
+}
+
+static void cfg_event_cb(void *user) {
+	struct clock_state *st = user;
+	if (!st || st->cfg_inotify_fd < 0)
+		return;
+	char buf[4096];
+	bool changed = false;
+	for (;;) {
+		ssize_t n = read(st->cfg_inotify_fd, buf, sizeof(buf));
+		if (n <= 0)
+			break;
+		for (ssize_t off = 0; off + (ssize_t)sizeof(struct inotify_event) <= n;) {
+			const struct inotify_event *ev =
+				(const struct inotify_event *)(buf + off);
+			if (ev->len > 0 && strcmp(ev->name, "config") == 0)
+				changed = true;
+			off += (ssize_t)sizeof(struct inotify_event) + ev->len;
+		}
+	}
+	if (changed)
+		reload_config(st);
+}
+
+/* Watches the config directory (not the file) so atomic rewrites and renames
+ * into place are noticed; the wakeup only happens when the config changes. */
+static void config_watch_start(struct clock_state *st) {
+	if (st->cfg_inotify_fd >= 0 || !st->cfg_dir)
+		return;
+	int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (fd < 0)
+		return;
+	int wd = inotify_add_watch(fd, st->cfg_dir,
+		IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
+	if (wd < 0) {
+		mkdir_p(st->cfg_dir, 0700);
+		wd = inotify_add_watch(fd, st->cfg_dir,
+			IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
+	}
+	if (wd < 0) {
+		close(fd);
+		return;
+	}
+	st->cfg_inotify_fd = fd;
+	if (st->app)
+		pui_app_set_extra_fd(st->app, fd, cfg_event_cb, st);
+}
+
+static void config_watch_stop(struct clock_state *st) {
+	if (st->cfg_inotify_fd >= 0)
+		close(st->cfg_inotify_fd);
+	st->cfg_inotify_fd = -1;
+	free(st->cfg_dir);
+	st->cfg_dir = NULL;
+}
+
 /* ------------------------------------------------------------ state publish */
 
 static void publish_state(struct clock_state *st) {
@@ -986,8 +1067,8 @@ static void draw_clock_tab(struct clock_state *st, cairo_t *cr, double w,
 	cairo_arc(cr, colon_cx, y0 + card_h / 2.0 + 9.0 * sc, 2.4 * sc, 0, 2.0 * CLOCK_PI);
 	cairo_fill(cr);
 
-	/* Seconds: a small chip right of the cards, bottom-aligned with them. */
-	{
+	/* Optional seconds chip right of the cards, bottom-aligned with them. */
+	if (st->config.clock_seconds) {
 		char secbuf[8];
 		snprintf(secbuf, sizeof(secbuf), ":%02d", tmv.tm_sec);
 		double sw = 34.0 * sc, sh = 24.0 * sc;
@@ -1946,6 +2027,7 @@ int main(int argc, char **argv) {
 	st->last_check_secs = -1;
 	st->ring_alarm = -1;
 	st->flip_last_hm = -1;
+	st->cfg_inotify_fd = -1;
 	for (int i = 0; i < PCLOCK_MAX_ALARMS; i++)
 		st->last_fired[i] = -1;
 	bool ring_now = false;
@@ -2010,7 +2092,7 @@ int main(int argc, char **argv) {
 	if (cfgpath)
 		pconfig_load(&st->config, cfgpath);
 	free(cfgpath);
-	free(cdir);
+	st->cfg_dir = cdir; /* kept for live config reload; freed in config_watch_stop */
 	ptheme_load_shell_config(&st->theme, &st->config);
 	st->sc = clamp_scale(st->config.ui_scale);
 	st->base_sc = st->sc;
@@ -2051,10 +2133,12 @@ int main(int argc, char **argv) {
 			st->pref_h, &clock_callbacks, st);
 		if (!st->app) {
 			LOG_ERR("polaris-clock: cannot create Wayland window");
+			config_watch_stop(st);
 			free(st);
 			return 1;
 		}
 		pui_app_set_min_size(st->app, CLOCK_MIN_W, CLOCK_MIN_H);
+		config_watch_start(st);
 		pui_app_request_redraw(st->app);
 	}
 	if (ring_now) {
@@ -2085,12 +2169,22 @@ int main(int argc, char **argv) {
 			st->last_sec = tmv.tm_sec;
 			sec_changed = true;
 		}
-		/* Split-flap clock: animate minute (and hour) changes on the Clock tab. */
+		/* The window is visible only when it exists and is not suspended
+		 * (minimized). While hidden we keep alarms/timers running but skip
+		 * repaints and flip animation entirely. */
+		bool visible = st->app && !pui_app_suspended(st->app);
+		bool animate = visible && st->tab == TAB_CLOCK &&
+			st->config.animations && !st->config.reduced_motion;
+		bool seconds_tick = visible && st->config.clock_seconds;
+		bool any_alarm = pclock_alarms_any_on(&st->alarms);
+
+		/* Split-flap clock: animate minute (and hour) changes on the Clock
+		 * tab; unchanged digits stay put. Reduced motion switches instantly. */
 		int hm = tmv.tm_hour * 60 + tmv.tm_min;
-		bool flip_started = flip_sync(st, hm, st->tab == TAB_CLOCK && st->app != NULL);
+		bool flip_started = flip_sync(st, hm, animate);
 		bool flip_finished = false;
 		if (st->flip_active && (nowm - st->flip_start_ms >= FLIP_DURATION_MS ||
-				st->tab != TAB_CLOCK || !st->app)) {
+				!animate)) {
 			st->flip_active = false;
 			flip_finished = true;
 		}
@@ -2098,17 +2192,21 @@ int main(int argc, char **argv) {
 		bool tfinished = timer_update(st);
 		bool was_ringing = st->ringing;
 		ring_tick(st);
-		if (sec_changed || fired || tfinished)
+		/* Publish once a second while the seconds are on screen, a timer or
+		 * stopwatch runs, or alarms are armed; otherwise only on changes. */
+		bool publish_tick = sec_changed && (seconds_tick || st->timer_running ||
+			st->sw_running || (visible && any_alarm));
+		if (publish_tick || fired || tfinished)
 			publish_state(st);
 		if (!st->ringing && was_ringing)
 			publish_state(st);
 
 		/* Decide whether this tick needs a repaint and how long we can sleep. */
-		bool redraw = sec_changed || fired || tfinished || flip_started ||
-			flip_finished || (st->ringing != last_ringing);
-		if (st->flip_active && st->app && nowm - last_frame_ms >= FLIP_FRAME_MS)
+		bool redraw = visible && (sec_changed || fired || tfinished || flip_started ||
+			flip_finished || (st->ringing != last_ringing));
+		if (st->flip_active && visible && nowm - last_frame_ms >= FLIP_FRAME_MS)
 			redraw = true;
-		if (st->tab == TAB_STOPWATCH && st->sw_running && st->app &&
+		if (st->tab == TAB_STOPWATCH && st->sw_running && visible &&
 				nowm - last_frame_ms >= 40)
 			redraw = true;
 		if (st->ringing && nowm - last_frame_ms >= 80)
@@ -2120,16 +2218,17 @@ int main(int argc, char **argv) {
 		last_ringing = st->ringing;
 
 		int timeout = 1000;
-		if (st->flip_active && st->app) {
+		if (st->flip_active && visible) {
 			timeout = FLIP_FRAME_MS;
 		} else if (st->ringing) {
 			timeout = 80;
 		} else if (st->timer_running) {
 			timeout = 100;
-		} else if (st->tab == TAB_STOPWATCH && st->sw_running && st->app) {
+		} else if (st->tab == TAB_STOPWATCH && st->sw_running && visible) {
 			timeout = 40;
-		} else {
-			/* Sleep until just after the next wall-clock second. */
+		} else if (seconds_tick || any_alarm) {
+			/* Tick each second for the seconds chip or second-precision
+			 * alarms. */
 			struct timespec ts;
 			clock_gettime(CLOCK_REALTIME, &ts);
 			int ms = (int)((1000 - ts.tv_nsec / 1000000) % 1000);
@@ -2138,6 +2237,18 @@ int main(int argc, char **argv) {
 				timeout = 10;
 			if (timeout > 1000)
 				timeout = 1000;
+		} else {
+			/* Seconds hidden (or window minimized/suspended): sleep until
+			 * just after the next wall-clock minute. */
+			struct timespec ts;
+			clock_gettime(CLOCK_REALTIME, &ts);
+			int ms = 60000 - (int)(ts.tv_sec % 60) * 1000 -
+				(int)(ts.tv_nsec / 1000000);
+			timeout = ms + 5;
+			if (timeout < 10)
+				timeout = 10;
+			if (timeout > 60000)
+				timeout = 60000;
 		}
 		if (st->win_save_pending) {
 			int64_t left = st->win_save_at - nowm;
@@ -2165,6 +2276,7 @@ int main(int argc, char **argv) {
 	publish_state(st);
 	if (st->app)
 		pui_app_destroy(st->app);
+	config_watch_stop(st);
 	pui_glass_free(&st->glass);
 	if (exit_code < 0)
 		exit_code = 1;

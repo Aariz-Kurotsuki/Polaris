@@ -48,6 +48,9 @@ bool pui_app_closed(const struct pui_app *app);
 bool pui_app_configured(const struct pui_app *app);
 bool pui_app_maximized(const struct pui_app *app);
 bool pui_app_fullscreen(const struct pui_app *app);
+/* True while the compositor reports the toplevel suspended (e.g. minimized):
+ * keep timers running but skip repaints and animations until it clears. */
+bool pui_app_suspended(const struct pui_app *app);
 int pui_app_width(const struct pui_app *app);
 int pui_app_height(const struct pui_app *app);
 double pui_app_scale(const struct pui_app *app);

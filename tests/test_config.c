@@ -607,6 +607,7 @@ int main(void) {
 	CHECK(pc.bar_floating && pc.bar_blur && !pc.bar_autohide && !pc.bar_labels);
 	CHECK(pc.bar_grouping && !pc.bar_per_screen && pc.bar_opacity == 78);
 	CHECK(pc.bar_show_start && pc.bar_show_showdesk && pc.bar_show_apps && pc.bar_show_clock);
+	CHECK(pc.clock_seconds && !pc.reduced_motion);
 	CHECK(pc.bar_show_tray_volume && pc.bar_show_tray_network && pc.bar_show_tray_battery);
 	CHECK(pc.bar_show_notifications && pc.bar_show_mesh);
 	CHECK(pc.window_titlebar && pc.window_shadows && pc.window_borders && pc.window_radius == 10);
@@ -690,6 +691,10 @@ int main(void) {
 	CHECK(pconfig_apply_kv(&pc, "bar_grouping", "off") == true && !pc.bar_grouping);
 	CHECK(pconfig_apply_kv(&pc, "bar_per_screen", "on") == true && pc.bar_per_screen);
 	CHECK(pconfig_apply_kv(&pc, "bar_show_clock", "off") == true && !pc.bar_show_clock);
+	CHECK(pconfig_apply_kv(&pc, "clock_seconds", "off") == true && !pc.clock_seconds);
+	CHECK(pconfig_apply_kv(&pc, "clock_seconds", "on") == true && pc.clock_seconds);
+	CHECK(pconfig_apply_kv(&pc, "reduced_motion", "on") == true && pc.reduced_motion);
+	CHECK(pconfig_apply_kv(&pc, "reduced_motion", "off") == true && !pc.reduced_motion);
 	CHECK(pconfig_apply_kv(&pc, "bar_arrangement", "left:start;center:apps;right:clock") == true);
 	CHECK_STR(pc.bar_arrangement, "left:start;center:apps;right:clock");
 	CHECK(pconfig_apply_kv(&pc, "bar_arrangement", "bad value") == false);

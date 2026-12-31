@@ -24,7 +24,7 @@ the wallpaper, cached under `$XDG_CACHE_HOME/polaris/`, kept readable, and never
 from the system theme; `shell_accent_color` still overrides the accent.
 - `polaris-settings` — single-window settings for layout, appearance, wallpaper, taskbar, windows, display, mouse/keyboard, shortcuts, notifications, quick settings/OSD, apps, power/session and advanced system options (live edits, tabs, search, reset page; `--print`, `--section NAME`).
 - `polaris-wallpaper` — wallpaper picker opened from Settings → Wallpaper & Desktop → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
-- `polaris-clock` — flip-clock, alarms, timer and stopwatch app, installed as the **Polaris Clock** launcher entry (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).
+- `polaris-clock` — flip-clock (300 ms split-flap digits for changed digits only, optional seconds, honours `reduced_motion`), alarms, timer and stopwatch app, installed as the **Polaris Clock** launcher entry (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).
 - `polaris-ctl` — command-line control and status client (windows, workspaces, config,
   notifications, clipboard, volume, brightness, screenshots, power, screen lock).
 

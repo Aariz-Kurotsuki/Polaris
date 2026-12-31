@@ -1078,16 +1078,31 @@ system timers or alarms are ever created.
 It keeps four tabs (Clock, Alarms, Timer, Stopwatch) as a small hit-table UI: the header
 follows the active tab, pointer clicks and keys edit the same state, and all cairo arcs
 start with `cairo_new_path` so pango text leaves no stray current point. The Clock tab
-draws the time as four split-flap cards (HH:MM) that flip over about 0.4 s when a digit
-changes, with small seconds, the date and a 24-hour ring (progress arc, alarm dots
-on/off, current knob, percent, next-alarm line). Alarm additions default to the next
+draws the time as four split-flap cards (HH:MM) that flip over about 0.3 s when a digit
+changes (only cards whose digit changed move; the top half folds onto the split, then
+the new bottom unfolds), with an optional seconds chip (`clock_seconds`, default on),
+the date and a 24-hour ring (progress arc, alarm dots on/off, current knob, percent,
+next-alarm line). `reduced_motion` or `animations = off` switches the digits
+instantly (`flip_sync(..., animate)`), and the animation cancels immediately when the
+setting is turned off. Alarm additions default to the next
 full hour and ON; alarms are otherwise off by default (one pre-filled 05:00 alarm, off). Timer and stopwatch use
 `CLOCK_MONOTONIC` only (timer end timestamp; stopwatch accumulated + start timestamp) and
 are never saved.
 
-Main loop: wall-clock second aligned sleep when idle (about one wake per second), ~16 ms
-only while a flip-clock card is animating, 100 ms while a timer runs, 40 ms while the
-stopwatch runs on its tab, 80 ms while ringing.
+The toolkit tracks the xdg-toplevel `suspended` state (`pui_app_suspended()`, bound at
+xdg_wm_base v6); Polaris's compositor sends it when a window is minimized. The clock
+treats a suspended window as hidden: alarms/timers keep running, but repaints and the
+flip animation are skipped (zero CPU while minimized). A config-directory inotify watch
+(`pui_app_set_extra_fd`, no polling) reloads palette, font, `clock_seconds` and
+`reduced_motion` live and cancels a running flip when it becomes instant.
+
+Main loop: with the seconds chip visible and no flip running, the sleep is aligned to
+the next wall-clock second (one wake per second); ~16 ms only while a flip-clock card
+is animating, 100 ms while a timer runs, 40 ms while the stopwatch runs on its tab,
+80 ms while ringing. With `clock_seconds = off` (or the window suspended/minimized)
+and no armed alarm, it sleeps to the next wall-clock minute, so an idle hidden clock
+wakes once a minute and does no work. Armed alarms still check once a second so
+second-precision alarms are not missed.
 Alarm checks use the elapsed wall-clock window since the previous tick (capped at 120 s
 after a clock jump), with a 60 s duplicate guard per alarm, so a loaded host that skips
 the exact second still fires. Ringing (`start_ring`/`ring_tick`) forks the first found

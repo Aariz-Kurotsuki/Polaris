@@ -159,6 +159,8 @@ void pconfig_defaults(struct pconfig *c) {
 	copy_str(c->blur_mode, sizeof(c->blur_mode), "cached");
 	c->frame_log = false;
 	c->animations = true;
+	c->reduced_motion = false;
+	c->clock_seconds = true;
 	copy_str(c->night_light, sizeof(c->night_light), "off");
 	c->night_light_temp = 3500;
 	copy_str(c->night_light_from, sizeof(c->night_light_from), "19:00");
@@ -752,6 +754,10 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->frame_log = parse_bool(value, c->frame_log);
 	} else if (strcmp(key, "animations") == 0) {
 		c->animations = parse_bool(value, c->animations);
+	} else if (strcmp(key, "reduced_motion") == 0) {
+		c->reduced_motion = parse_bool(value, c->reduced_motion);
+	} else if (strcmp(key, "clock_seconds") == 0) {
+		c->clock_seconds = parse_bool(value, c->clock_seconds);
 	} else if (strcmp(key, "night_light") == 0) {
 		if (one_of(value, "off", "on", "auto")) {
 			const char *norm = strcasecmp(value, "on") == 0 ? "on" :
@@ -1180,6 +1186,8 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "blur_mode") == 0) copy_str(out, cap, c->blur_mode);
 	else if (strcmp(key, "frame_log") == 0) copy_str(out, cap, c->frame_log ? "on" : "off");
 	else if (strcmp(key, "animations") == 0) copy_str(out, cap, c->animations ? "on" : "off");
+	else if (strcmp(key, "reduced_motion") == 0) copy_str(out, cap, c->reduced_motion ? "on" : "off");
+	else if (strcmp(key, "clock_seconds") == 0) copy_str(out, cap, c->clock_seconds ? "on" : "off");
 	else if (strcmp(key, "night_light") == 0) copy_str(out, cap, c->night_light);
 	else if (strcmp(key, "night_light_temp") == 0) snprintf(out, cap, "%d", c->night_light_temp);
 	else if (strcmp(key, "night_light_from") == 0) copy_str(out, cap, c->night_light_from);

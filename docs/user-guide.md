@@ -448,9 +448,9 @@ can draw over the footer strip.
 | Page | Tabs and what it changes |
 | --- | --- |
 | Layout | layout cards (Nova, Orbit, Custom) and `start_menu_style` |
-| Appearance | **Theme**: window theme cards (White, Black, System default), palette tiles and the **Accent colour** picker (`accent_color`); **Effects**: window `glass`, `glass_strength`, `animations`, `blur_mode`, `window_solid_fullscreen` (**Solid when fullscreen**); Advanced `blur_passes`, `blur_radius`, `menu_radius`, `menu_opacity`; **Fonts & icons**: `font`, `icon_theme`, `app_icon`, `cursor_theme`, `cursor_size`; **Shell**: independent Polaris Shell White/Black cards, Shell palette tiles and `shell_accent_color`, `shell_glass`, `shell_glass_strength`, `shell_blur`, `shell_opacity`, `shell_background` |
+| Appearance | **Theme**: window theme cards (White, Black, System default), palette tiles and the **Accent colour** picker (`accent_color`); **Effects**: window `glass`, `glass_strength`, `animations`, `reduced_motion`, `blur_mode`, `window_solid_fullscreen` (**Solid when fullscreen**); Advanced `blur_passes`, `blur_radius`, `menu_radius`, `menu_opacity`; **Fonts & icons**: `font`, `icon_theme`, `app_icon`, `cursor_theme`, `cursor_size`; **Shell**: independent Polaris Shell White/Black cards, Shell palette tiles and `shell_accent_color`, `shell_glass`, `shell_glass_strength`, `shell_blur`, `shell_opacity`, `shell_background` |
 | Wallpaper & Desktop | `wallpaper`, Choose wallpaper… picker, `wallpaper_fit`, `desktop_icons`; Advanced `desktop_icon_size`, `desktop_auto_arrange` |
-| Taskbar | **General**: `taskbar_style`, `bar_position`, `bar_alignment`, `bar_height`, `bar_floating`, `bar_visibility` (Always visible / Auto-hide / Dodge windows / Windows go below); Advanced `bar_hide_delay_ms` (**Hide delay**), `bar_length`, `bar_length_mode`, `bar_extra_edges`, `bar_per_screen`; **Look**: `bar_icon_size`, `bar_labels`; Advanced `bar_margin`, `bar_radius`, `bar_spacing` (background, opacity and backdrop blur moved to Appearance → Shell); **Items**: Edit taskbar, `bar_show_*` and `workspace_switcher` switches; Advanced `bar_grouping`, `bar_arrangement` |
+| Taskbar | **General**: `taskbar_style`, `bar_position`, `bar_alignment`, `bar_height`, `bar_floating`, `bar_visibility` (Always visible / Auto-hide / Dodge windows / Windows go below); Advanced `bar_hide_delay_ms` (**Hide delay**), `bar_length`, `bar_length_mode`, `bar_extra_edges`, `bar_per_screen`; **Look**: `bar_icon_size`, `bar_labels`; Advanced `bar_margin`, `bar_radius`, `bar_spacing` (background, opacity and backdrop blur moved to Appearance → Shell); **Items**: Edit taskbar, `bar_show_*`, `clock_seconds` and `workspace_switcher` switches; Advanced `bar_grouping`, `bar_arrangement` |
 | Windows | **General**: `window_titlebar`, `window_borders`, `window_shadows`; Advanced `window_button_order`, `window_transparency`, `window_radius`, `window_animation_ms`; **Tiling**: `tiling`, `tiling_layout`, `tiling_master_size`, `gaps`, `new_window_placement`, `snap_layout_picker`; **Focus**: `focus_new_windows`, `focus_popups`, `focus_stealing`, `focus_rise_delay_ms`, `alt_tab_previews`, `workspace_overview`; Advanced `focus_policy`; **Rules**: `window_rules` |
 | Display | `output_scale` (staged; see below), `ui_scale`, `night_light`, `night_light_temp`, `night_light_from`, `night_light_to` |
 | Mouse & Keyboard | **Mouse**: `pointer_speed`, `pointer_accel`, `mouse_natural_scroll`, `scroll_factor`; **Touchpad**: `touchpad_natural_scroll`, `touchpad_tap_to_click`, `touchpad_tap_drag`, `touchpad_dwt`, `touchpad_gestures`; **Keyboard**: `keyboard_layout`, `keyboard_repeat_rate`, `keyboard_repeat_delay` |
@@ -1126,7 +1126,9 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `focus_rise_delay_ms` | `0` | milliseconds before a newly focused window is raised in the stack, clamped to 0–2000 |
 | `app_icon` | empty | Start button icon: path (`/` or `~`) or theme icon name; falls back to `$XDG_CONFIG_HOME/polaris/appearance/app-icon.{svg,png}` |
 | `window_rules` | empty | one line of per-window rules (`;` separated, comma clauses); see Window rules above |
-| `animations` | `on` | short menu fade, notification slide, OSD fade and screenshot flash/shrink; `off` = instant (screenshot notification still appears) |
+| `animations` | `on` | short menu fade, notification slide, OSD fade and screenshot flash/shrink, plus the clock flip; `off` = instant (screenshot notification still appears) |
+| `reduced_motion` | `off` | switch `polaris-clock` digits instantly without the split-flap animation |
+| `clock_seconds` | `on` | show the seconds chip in `polaris-clock`; `off` hides it and the clock wakes once a minute instead of every second |
 | `font` | `Sans 10` | UI font family and size |
 | `quicksettings_clipboard` | `off` | show an opt-in Clipboard button in Quick Settings that opens clipboard history |
 | `notifications_dnd` | `off` | do not disturb |
@@ -1369,9 +1371,17 @@ sharing `state.json`.
 
 `polaris-clock` is a glass-card app with four tabs: **Clock**, **Alarms**, **Timer** and
 **Stopwatch** (click a tab or press `1`–`4`; `Tab`/`Shift+Tab` cycles). The Clock tab shows
-the time as a flip clock: four split-flap cards for HH:MM that flip when a digit changes,
-with small seconds, the date, a 24-hour progress ring with alarm markers and the next
-enabled alarm. Polaris Clock is installed as a launcher entry (`polaris-clock.desktop`),
+the time as a flip clock: four split-flap cards for HH:MM; when the minute changes, only
+the digits that actually changed flip, folding their top half down to reveal the new
+digit over about 0.3 s. A small seconds chip sits beside the cards, the date and a
+24-hour progress ring with alarm markers follow, then the next enabled alarm.
+`clock_seconds = off` (Settings → Taskbar → Items → **Clock seconds**) hides the chip;
+`reduced_motion = on` (Settings → Appearance → Effects → **Reduced motion**) switches
+the digits instantly instead of flipping, and `animations = off` also skips the flip.
+Config changes (palette, font, seconds, reduced motion) apply to an open clock window
+without restarting it. While the window is minimized or otherwise suspended it stops
+repainting and uses no CPU; between digit changes nothing animates, and with seconds
+hidden it wakes only once a minute. Polaris Clock is installed as a launcher entry (`polaris-clock.desktop`),
 so it can be found in the Start menu/launcher search (try "clock", "alarm", "timer" or
 "stopwatch") and pinned to the taskbar.
 Alarms are off by default (one 05:00 alarm is pre-filled, switched off); up to eight daily
