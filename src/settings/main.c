@@ -2505,6 +2505,13 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 	st->lk_pw = 0;
 	st->lk_ph = 0;
 	double limit = bottom - 4.0 * sc;
+	/* Action row is pinned to the bottom edge of the page so Save stays
+	 * visible at the default window size; controls above stay clear of it. */
+	double abh = 25.0 * sc;
+	double act_y = limit - abh;
+	if (act_y < top + abh)
+		act_y = top + abh;
+	double ctl_limit = act_y - 6.0 * sc;
 	/* Load note with an unsaved marker. */
 	char note[220];
 	snprintf(note, sizeof(note), "%s%s",
@@ -2515,9 +2522,9 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 	double y = top + 22.0 * sc;
 	/* The preview takes the space left above the controls, up to the full
 	 * content width, and always keeps a 16:9 aspect ratio. */
-	double avail = limit - y - 182.0 * sc;
+	double avail = ctl_limit - y - 191.0 * sc;
 	if (avail < 60.0 * sc)
-		avail = limit - y;
+		avail = ctl_limit - y;
 	if (avail < 30.0 * sc)
 		avail = 30.0 * sc;
 	double pwh = avail;
@@ -2536,7 +2543,7 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 		st->lock.cards[st->lock_sel].visible;
 	double bh = 22.0 * sc, gap = 6.0 * sc;
 	/* Row A: selection read-out with Hide (or Show) and Remove. */
-	if (y + bh <= limit + 1.0) {
+	if (y + bh <= ctl_limit + 1.0) {
 		double bw_tog = 62.0 * sc, bw_rem = 68.0 * sc;
 		double rem_x = cx + cw - bw_rem;
 		double tog_x = rem_x - gap - bw_tog;
@@ -2560,7 +2567,7 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 	}
 	y += bh + 5.0 * sc;
 	/* Row B: Add card - one chip for every hidden card. */
-	if (y + bh <= limit + 1.0) {
+	if (y + bh <= ctl_limit + 1.0) {
 		double ax = cx;
 		pui_draw_text(cr, st->config.font, sc * 0.82, "Add card:", ax, y,
 			56.0 * sc, bh, st->theme.fg_dim, 0, true);
@@ -2590,7 +2597,7 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 	y += bh + 7.0 * sc;
 	/* Row C: Background / Text / Accent hex text fields. */
 	double fgap = 7.0 * sc, fw = (cw - 2.0 * fgap) / 3.0;
-	if (fw > 30.0 * sc && y + 34.0 * sc <= limit + 1.0) {
+	if (fw > 30.0 * sc && y + 34.0 * sc <= ctl_limit + 1.0) {
 		static const char *const cnames[3] = { "Background", "Text", "Accent" };
 		for (int ci = 0; ci < 3; ci++) {
 			double fx = cx + (double)ci * (fw + fgap);
@@ -2642,7 +2649,7 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 	st->lk_sl_rx = cx;
 	st->lk_sl_rw = cw;
 	for (int k = 0; k < 3; k++) {
-		if (y + sh_row > limit + 1.0)
+		if (y + sh_row > ctl_limit + 1.0)
 			break;
 		double lo, hi, step;
 		lock_sl_bounds(k, &lo, &hi, &step);
@@ -2693,19 +2700,17 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 			val_w, sh_row, st->theme.accent, 2, true);
 		y += sh_row;
 	}
-	y += 6.0 * sc;
-	/* Action buttons: Save (primary), Undo, Reset. */
-	double abh = 25.0 * sc;
-	if (y + abh <= limit + 1.0) {
+	/* Action buttons: Save (primary), Undo, Reset - always visible. */
+	{
 		double bw = 76.0 * sc;
 		double save_x = cx + cw - bw;
 		double undo_x = save_x - gap - bw;
 		double reset_x = undo_x - gap - bw;
-		lock_draw_button(cr, st, sc, LK_HIT_RESET, reset_x, y, bw, abh, "Reset",
+		lock_draw_button(cr, st, sc, LK_HIT_RESET, reset_x, act_y, bw, abh, "Reset",
 			false, true);
-		lock_draw_button(cr, st, sc, LK_HIT_UNDO, undo_x, y, bw, abh, "Undo", false,
+		lock_draw_button(cr, st, sc, LK_HIT_UNDO, undo_x, act_y, bw, abh, "Undo", false,
 			st->lock_undo_n > 0);
-		lock_draw_button(cr, st, sc, LK_HIT_SAVE, save_x, y, bw, abh, "Save", true, true);
+		lock_draw_button(cr, st, sc, LK_HIT_SAVE, save_x, act_y, bw, abh, "Save", true, true);
 	}
 }
 
