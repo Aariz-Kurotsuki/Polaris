@@ -164,8 +164,6 @@ struct panel_state {
 	int hover;
 
 	/* Two-step power confirmation (armed first activation, dispatch on second). */
-	char confirm_action[24];
-	int64_t confirm_until;
 	char msg[128];
 	int msg_kind; /* 0 info, 1 error */
 	int64_t msg_until;
@@ -285,10 +283,6 @@ static void set_msg(struct panel_state *st, int kind, const char *fmt, ...) {
 	va_end(ap);
 	st->msg_kind = kind;
 	st->msg_until = now_ms() + 4000;
-}
-
-static bool confirm_active(const struct panel_state *st) {
-	return st->confirm_action[0] != 0 && now_ms() < st->confirm_until;
 }
 
 /* ------------------------------------------------------------------ status */
@@ -1177,20 +1171,13 @@ static void draw_toggle_card(cairo_t *cr, const struct panel_state *st, const ch
 
 static void draw_footer(struct panel_state *st, cairo_t *cr, const char *font, double sc,
 		double x, double y, double w, double h, const char *confirm_label) {
-	if (confirm_label && *confirm_label) {
-		char line[128];
-		snprintf(line, sizeof(line), "Click \"%s\" again to confirm", confirm_label);
-		pui_draw_text(cr, font, sc, line, x, y, w - 96.0 * sc, h, st->theme.urgent, 0, true);
-		pui_draw_text(cr, font, sc, "Esc closes", x + w - 96.0 * sc, y, 96.0 * sc, h,
-			st->theme.fg_dim, 2, false);
-		return;
-	}
+	(void)confirm_label;
 	if (st->msg[0]) {
 		pui_draw_text(cr, font, sc, st->msg, x, y, w, h,
 			st->msg_kind == 1 ? st->theme.urgent : st->theme.accent, 0, true);
 		return;
 	}
-	pui_draw_text(cr, font, sc, "Power actions need a second click", x, y, w, h,
+	pui_draw_text(cr, font, sc, "Power actions ask for confirmation", x, y, w, h,
 		st->theme.fg_dim, 0, true);
 }
 
@@ -1525,21 +1512,16 @@ static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, i
 	double pgap = 8.0 * sc;
 	int npow = (int)(sizeof(power_actions) / sizeof(power_actions[0]));
 	double pw = (inner - (npow - 1) * pgap) / npow;
-	const char *confirm_label = NULL;
-	bool confirm_on = confirm_active(st);
 	for (int i = 0; i < npow; i++) {
-		bool armed = confirm_on && strcmp(st->confirm_action, power_actions[i].action) == 0;
-		if (armed)
-			confirm_label = power_actions[i].label;
 		int idx = st->nbtns;
 		double bx = pad + i * (pw + pgap);
 		add_button(st, PB_POWER, i, bx, ppy, pw, ph);
-		draw_button(cr, st, font, sc, idx, bx, ppy, pw, ph, power_actions[i].label, armed);
+		draw_button(cr, st, font, sc, idx, bx, ppy, pw, ph, power_actions[i].label, false);
 	}
 
 	/* Footer. */
 	double fy = height - pad - 26.0 * sc;
-	draw_footer(st, cr, font, sc, pad, fy, inner, 26.0 * sc, confirm_label);
+	draw_footer(st, cr, font, sc, pad, fy, inner, 26.0 * sc, NULL);
 }
 
 static void draw_x_glyph(cairo_t *cr, double cx, double cy, double s, uint32_t color, double sc) {
@@ -1858,34 +1840,23 @@ static int button_at(const struct panel_state *st, double px, double py) {
 	return -1;
 }
 
-static void clear_confirm(struct panel_state *st) {
-	st->confirm_action[0] = 0;
-	st->confirm_until = 0;
-}
-
 static void power_press(struct panel_state *st, int arg) {
 	if (arg < 0 || arg >= (int)(sizeof(power_actions) / sizeof(power_actions[0])))
 		return;
 	const char *act = power_actions[arg].action;
 	const char *label = power_actions[arg].label;
-	if (confirm_active(st) && strcmp(st->confirm_action, act) == 0) {
-		char line[64];
-		snprintf(line, sizeof(line), "power %s --yes", act);
-		bool ok = panel_ipc(line);
-		clear_confirm(st);
-		if (!ok) {
-			set_msg(st, 1, "No compositor reachable for %s", label);
-			pui_app_request_redraw(st->app);
-			return;
-		}
-		st->msg[0] = 0;
-		pui_app_quit(st->app);
+	/* Ask the compositor to show its centred power confirmation card; the
+	 * action only runs when the user activates Confirm there. */
+	char line[64];
+	snprintf(line, sizeof(line), "power %s --ask", act);
+	bool ok = panel_ipc(line);
+	if (!ok) {
+		set_msg(st, 1, "No compositor reachable for %s", label);
+		pui_app_request_redraw(st->app);
 		return;
 	}
-	snprintf(st->confirm_action, sizeof(st->confirm_action), "%s", act);
-	st->confirm_until = now_ms() + 5000;
 	st->msg[0] = 0;
-	pui_app_request_redraw(st->app);
+	pui_app_quit(st->app);
 }
 
 static void shift_month(struct panel_state *st, int delta) {
@@ -1983,12 +1954,10 @@ static void activate_button(struct panel_state *st, int idx) {
 	struct panel_btn b = st->btns[idx];
 	switch (b.kind) {
 	case PB_SETTINGS:
-		clear_confirm(st);
 		panel_ipc("spawn polaris-settings");
 		pui_app_quit(st->app);
 		break;
 	case PB_CLIPBOARD:
-		clear_confirm(st);
 		if (panel_ipc("clipboard-show")) {
 			pui_app_quit(st->app);
 		} else {
@@ -1997,7 +1966,6 @@ static void activate_button(struct panel_state *st, int idx) {
 		}
 		break;
 	case PB_SHOWDESK:
-		clear_confirm(st);
 		if (panel_ipc("showdesktop"))
 			set_msg(st, 0, "Show desktop toggled");
 		else
@@ -2005,12 +1973,10 @@ static void activate_button(struct panel_state *st, int idx) {
 		pui_app_request_redraw(st->app);
 		break;
 	case PB_SWITCH_CAL:
-		clear_confirm(st);
 		panel_ipc("panel calendar");
 		pui_app_quit(st->app);
 		break;
 	case PB_SWITCH_QS:
-		clear_confirm(st);
 		panel_ipc("panel quicksettings");
 		pui_app_quit(st->app);
 		break;
@@ -2018,19 +1984,15 @@ static void activate_button(struct panel_state *st, int idx) {
 		power_press(st, b.arg);
 		break;
 	case PB_WIFI:
-		clear_confirm(st);
 		toggle_wifi(st);
 		break;
 	case PB_BT:
-		clear_confirm(st);
 		toggle_bluetooth(st);
 		break;
 	case PB_POWERPROF:
-		clear_confirm(st);
 		cycle_powerprof(st);
 		break;
 	case PB_NOTIF_DISMISS: {
-		clear_confirm(st);
 		if (b.arg < 0 || b.arg >= st->nnotif)
 			break;
 		uint64_t id = st->notifs[b.arg].id;
@@ -2047,7 +2009,6 @@ static void activate_button(struct panel_state *st, int idx) {
 		break;
 	}
 	case PB_NOTIF_CLEAR:
-		clear_confirm(st);
 		if (panel_ipc("notifications-clear")) {
 			set_msg(st, 0, "Notifications cleared");
 		} else {
@@ -2059,7 +2020,6 @@ static void activate_button(struct panel_state *st, int idx) {
 	case PB_MEDIA_PREV:
 	case PB_MEDIA_PP:
 	case PB_MEDIA_NEXT: {
-		clear_confirm(st);
 		const char *action = b.kind == PB_MEDIA_PREV ? "prev" :
 			(b.kind == PB_MEDIA_PP ? "play-pause" : "next");
 		char line[48];
@@ -2081,7 +2041,6 @@ static void activate_button(struct panel_state *st, int idx) {
 		break;
 	}
 	case PB_NOTIF_DND: {
-		clear_confirm(st);
 		const char *v = st->dnd ? "off" : "on";
 		char line[64];
 		snprintf(line, sizeof(line), "set-config notifications_dnd %s", v);
@@ -2095,17 +2054,14 @@ static void activate_button(struct panel_state *st, int idx) {
 		break;
 	}
 	case PB_PREV:
-		clear_confirm(st);
 		shift_month(st, -1);
 		pui_app_request_redraw(st->app);
 		break;
 	case PB_NEXT:
-		clear_confirm(st);
 		shift_month(st, 1);
 		pui_app_request_redraw(st->app);
 		break;
 	case PB_TODAY: {
-		clear_confirm(st);
 		time_t t = time(NULL);
 		struct tm tmv;
 		localtime_r(&t, &tmv);
@@ -2158,7 +2114,6 @@ static void panel_pointer_button(struct pui_app *app, double px, double py,
 	if (idx < 0)
 		return;
 	if (st->btns[idx].kind == PB_SLIDER_VOL || st->btns[idx].kind == PB_SLIDER_BRIGHT) {
-		clear_confirm(st);
 		st->drag_slider = st->btns[idx].kind == PB_SLIDER_VOL ? 0 : 1;
 		slider_apply_at(st, st->drag_slider, px);
 		return;
@@ -2174,12 +2129,6 @@ static void panel_key(struct pui_app *app, xkb_keysym_t sym, const char *text,
 	struct panel_state *st = user;
 	if (!pressed || sym != XKB_KEY_Escape)
 		return;
-	if (confirm_active(st)) {
-		clear_confirm(st);
-		set_msg(st, 0, "Cancelled");
-		pui_app_request_redraw(st->app);
-		return;
-	}
 	pui_app_quit(st->app);
 }
 
@@ -2308,10 +2257,6 @@ int main(int argc, char **argv) {
 	while (!pui_app_should_quit(st->app)) {
 		int64_t now = now_ms();
 		bool redraw = false;
-		if (st->confirm_action[0] && now >= st->confirm_until) {
-			clear_confirm(st);
-			redraw = true;
-		}
 		if (st->msg[0] && now >= st->msg_until) {
 			st->msg[0] = 0;
 			redraw = true;

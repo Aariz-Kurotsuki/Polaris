@@ -289,7 +289,8 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   locked, an opaque backdrop and the locker's per-output surfaces cover every layer,
   compositor shortcuts and menus are bypassed, pointer and keyboard input goes only to
   the locker, and `polaris-ctl` accepts only harmless probes plus the locker process's
-  confirmed `power ... --yes` and `media prev|play|play-pause|next` commands (other
+  confirmed `power ... --yes` (from the lock screen's 15 s confirmation dialog) and
+  `media prev|play|play-pause|next` commands (other
   commands answer `err session is locked`; screenshots are refused too). A second
   locker is rejected with `finished`. If the locker dies or is killed the session
   stays locked on a dark red backdrop until a replacement locker unlocks it.
@@ -313,11 +314,16 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   (default `ignore`). `suspend` requests suspend on close (locking first when locking
   is enabled); `lock` locks the session when `lock_enabled = on` and logs that the
   lock screen is disabled otherwise.
-- **Power** — `polaris-ctl power logout|suspend|reboot|poweroff --yes`. Without
-  `--yes` the request is refused with a confirmation message. `logout` quits the
-  compositor; the other actions run `systemctl --no-ask-password <action>` directly
-  (no shell, no sudo). Suspend from the menu, lid, `suspend_timeout` or IPC locks first
-  when locking is enabled and cancels itself if the lock does not engage.
+- **Power** — `polaris-ctl power logout|suspend|reboot|poweroff [--ask|--yes]`.
+  `--ask` opens the centred compositor confirmation card (Confirm runs; Cancel,
+  `Esc`, `Enter` or the 15 s timeout cancels). Panel, launcher and Settings power
+  buttons send `--ask` once on a single click/`Enter`; `--yes` runs immediately and
+  is reserved for scripts and the locked locker IPC. Without either flag the request is
+  refused with a usage message. Automatic idle suspend runs directly without a prompt.
+  `logout` quits the compositor; the other actions run
+  `systemctl --no-ask-password <action>` directly (no shell, no sudo). Suspend from
+  the menu, lid, `suspend_timeout` or IPC locks first when locking is enabled and
+  cancels itself if the lock does not engage.
 - **Media and tray** — the compositor bridges MPRIS players (natively, event-driven)
   for the bar media pill, Quick Settings media card, lock screen media card and
   `polaris-ctl media status|prev|play|play-pause|next`, and hosts a built-in

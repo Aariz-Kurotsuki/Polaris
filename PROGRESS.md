@@ -3170,3 +3170,33 @@ isolation, `test_shellstyle` resolver/blur flags); isolated headless `e2e_shell.
 (migration persistence, `settings --print`, pixel comparisons of bar and Settings for
 shell-vs-legacy changes, Shell tab White card saving `shell_theme = white` without
 touching `theme = black`, no crash). Live session untouched.
+
+**Implemented (item 2 — power confirmation):** every suspend/restart/shutdown/logout
+prompt (panel Quick Settings, launcher Nova/Orbit footer, Settings Power & Session,
+lock screen power menu) now asks for confirmation before acting. Panel, launcher and
+Settings send `power <action> --ask` once on a single click/`Enter` (old inline
+arm/second-click logic removed); the compositor reuses the display confirm overlay
+(`confirm.c`, `struct display_confirm` with `mode` `display|power` and `action`)
+through `power_confirm_start()` / `power_confirm_active()`: centred card, `"<Label>?"`
+title, `"Cancelling in %d s unless you confirm"` subtitle, Cancel Esc / Confirm
+buttons, 15 s timeout. `Esc`, `Enter`, Cancel or timeout cancel without acting;
+Confirm restores focus and runs logout (`server_request_quit()`) or
+`services_run_power()`. IPC `power <act> [--ask|--yes]` refuses unflagged requests
+with a usage error; locked IPC still permits only the locker's `power <act> --yes`.
+`ctl status --json` confirm adds `mode` and `action` (`confirmed`/`cancelled` for
+power). The lock screen confirmation gains a 15 s countdown (`Cancels in N s`) that
+auto-cancels at zero, wakes each second, and labels the action button **Confirm**;
+`Enter`/`Esc`/Cancel cancel. Automatic idle suspend runs directly with no prompt.
+Docs: `docs/user-guide.md`, `docs/architecture.md`, `README.md`, `MORNING.md`.
+Verified in an isolated headless session (`WLR_BACKENDS=headless`,
+`POLARIS_TEST_POWER_BLOCK=1`, `POLARIS_VIRTUAL_INPUT=1`, no live bus): `make -j1`
+clean, `make -j1 test` 15/15, `src/lock/draw.c` ASCII check, `e2e_power.sh` 81/81
+(unflagged rejection, --ask prompt fields, Esc/Enter/Cancel cancel, Confirm runs
+suspend/reboot/poweroff through the blocked path, 15 s timeout cancels, panel/launcher/
+Settings single activation, idle suspend bypass, logout exits cleanly), `e2e_lockcount.sh`
+14/14 (countdown renders/ticks, auto-cancels after 15 s leaving the session locked, Enter
+cancels, Confirm reaches the blocked power path). `scripts/test-lock.sh` power-menu
+checks passed; its sole failure is the pre-existing stale expected PAM log substring
+(`authentication failed: Incorrect password. Try again.` vs
+`authentication failed (attempt 1, delay 0.5s)`), unrelated to this change. Live
+session untouched; live config still temporarily has `idle_timeout = 0`.

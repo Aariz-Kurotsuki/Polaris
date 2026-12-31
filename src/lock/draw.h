@@ -56,6 +56,7 @@ struct lock_view {
 	double t;             /* ambient time in seconds (seal motion) */
 	double menu_t;        /* eased 0..1 power menu open progress */
 	double confirm_t;     /* eased 0..1 confirmation dialog open progress */
+	int confirm_remaining; /* seconds until the confirmation auto-cancels */
 	int pass_chars;       /* number of password characters (never the text) */
 	const struct lock_stats *stats;
 	bool show_monitor;

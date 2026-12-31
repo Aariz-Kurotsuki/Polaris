@@ -394,7 +394,6 @@ struct settings_state {
 	char editing_key[64];
 	char edit_buf[1024];
 	char capturing_action[32];
-	char confirm_action[32];
 
 	/* Key bindings, parallel to bind_actions */
 	char binds[S_MAX_BINDS][64];
@@ -1262,7 +1261,6 @@ static void goto_page(struct settings_state *st, int page) {
 		app_picker_close(st);
 	st->editing_key[0] = 0;
 	st->capturing_action[0] = 0;
-	st->confirm_action[0] = 0;
 	st->message[0] = 0;
 	st->search[0] = 0;
 	st->search_focus = false;
@@ -1304,7 +1302,9 @@ static void reset_current_page(struct settings_state *st) {
 	pui_app_request_redraw(st->app);
 }
 
-/* Power action: only reached on the second explicit activation of the same row. */
+/* Power action: asks the compositor to show its centred confirmation card.
+ * The action only runs when the user activates Confirm there, so a single
+ * activation never suspends, restarts, powers off or logs out by itself. */
 static void run_power_action(struct settings_state *st, const char *action, const char *label) {
 	int fd = ipc_connect();
 	if (fd < 0) {
@@ -1312,9 +1312,9 @@ static void run_power_action(struct settings_state *st, const char *action, cons
 		pui_app_request_redraw(st->app);
 		return;
 	}
-	ipc_send_line(fd, "power %s --yes", action);
+	ipc_send_line(fd, "power %s --ask", action);
 	close(fd);
-	set_message(st, "ok", "%s requested", label);
+	set_message(st, "ok", "Confirm %s in the Polaris prompt", label);
 	pui_app_request_redraw(st->app);
 }
 
@@ -1328,7 +1328,6 @@ static void run_service_action(struct settings_state *st, const char *cmd, const
 	}
 	ipc_send_line(fd, "%s", cmd);
 	close(fd);
-	st->confirm_action[0] = 0;
 	set_message(st, "ok", "%s requested", label);
 	pui_app_request_redraw(st->app);
 }
@@ -1382,7 +1381,6 @@ static void start_numeric_edit(struct settings_state *st, const struct srow *row
 	snprintf(st->editing_key, sizeof(st->editing_key), "%s", row->key);
 	snprintf(st->edit_buf, sizeof(st->edit_buf), "%.1023s", cur);
 	st->capturing_action[0] = 0;
-	st->confirm_action[0] = 0;
 	set_message(st, "ok", "Type a value between %.0f and %.0f. Enter saves, Esc cancels",
 		row->min, row->max);
 	pui_app_request_redraw(st->app);
@@ -1607,7 +1605,6 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 			snprintf(st->editing_key, sizeof(st->editing_key), "%s", row->key);
 			snprintf(st->edit_buf, sizeof(st->edit_buf), "%.1023s", cur);
 			st->capturing_action[0] = 0;
-			st->confirm_action[0] = 0;
 			set_message(st, "ok", "Editing %s. Enter saves, Esc cancels", row->label);
 			pui_app_request_redraw(st->app);
 		}
@@ -1616,7 +1613,6 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 		if (activate) {
 			snprintf(st->capturing_action, sizeof(st->capturing_action), "%s", row->key);
 			st->editing_key[0] = 0;
-			st->confirm_action[0] = 0;
 			set_message(st, "ok", "Press a key for %s (Esc cancels)", row->label);
 			pui_app_request_redraw(st->app);
 		}
@@ -1624,14 +1620,7 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 	case K_POWER:
 		if (!activate || dir != 0)
 			return;
-		if (strcmp(st->confirm_action, row->key) == 0) {
-			st->confirm_action[0] = 0;
-			run_power_action(st, row->key, row->label);
-		} else {
-			snprintf(st->confirm_action, sizeof(st->confirm_action), "%s", row->key);
-			set_message(st, "urgent", "Press Enter again to confirm: %s (any other key cancels)", row->label);
-			pui_app_request_redraw(st->app);
-		}
+		run_power_action(st, row->key, row->label);
 		return;
 	case K_IPC:
 		if (!activate) return;
@@ -1785,7 +1774,6 @@ static void jump_to_result(struct settings_state *st, int idx) {
 	st->hover_card = -1;
 	st->editing_key[0] = 0;
 	st->capturing_action[0] = 0;
-	st->confirm_action[0] = 0;
 	st->message[0] = 0;
 	sync_visible_selection(st);
 	if (page == PG_DISPLAY)
@@ -2259,7 +2247,6 @@ static bool lock_pointer_press(struct settings_state *st, double x, double y) {
 	int hit = lock_hit_button(st, x, y);
 	if (hit != LK_HIT_NONE) {
 		st->search_focus = false;
-		st->confirm_action[0] = 0;
 		st->editing_key[0] = 0;
 		switch (hit) {
 		case LK_HIT_TOGGLE:
@@ -3013,9 +3000,8 @@ static void draw_value_cell(cairo_t *cr, const struct settings_state *st, const 
 		return;
 	}
 	if (row->kind == K_POWER) {
-		bool armed = strcmp(st->confirm_action, row->key) == 0;
-		pui_draw_text(cr, st->config.font, sc, armed ? "Press Enter to confirm" : "Enter",
-			vx, y, vw, row_h, armed ? st->theme.urgent : st->theme.accent, 2, true);
+		pui_draw_text(cr, st->config.font, sc, "Enter",
+			vx, y, vw, row_h, st->theme.accent, 2, true);
 		return;
 	}
 	if (row->kind == K_IPC) {
@@ -4277,14 +4263,6 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 		}
 	}
 
-	/* Any key other than Enter/space disarms a pending power confirmation. */
-	if (st->confirm_action[0] && sym != XKB_KEY_Return &&
-	    sym != XKB_KEY_KP_Enter && sym != XKB_KEY_space) {
-		st->confirm_action[0] = 0;
-		st->message[0] = 0;
-		pui_app_request_redraw(app);
-	}
-
 	/* While a search is shown, navigation walks the results list. */
 	if (st->search[0]) {
 		switch (sym) {
@@ -4406,7 +4384,6 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 			st->selected = st->vis_map[pos];
 		}
 		st->message[0] = 0;
-		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_Up:
@@ -4418,19 +4395,16 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 			st->selected = st->vis_map[pos];
 		}
 		st->message[0] = 0;
-		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_Home:
 		if (st->n_vis_rows > 0)
 			st->selected = st->vis_map[0];
-		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_End:
 		if (st->n_vis_rows > 0)
 			st->selected = st->vis_map[st->n_vis_rows - 1];
-		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	case XKB_KEY_Left:
@@ -4531,7 +4505,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	if (x >= st->search_x && x <= st->search_x + st->search_w &&
 	    y >= st->search_y && y <= st->search_y + st->search_h) {
 		st->search_focus = true;
-		st->confirm_action[0] = 0;
 		pui_app_request_redraw(app);
 		return;
 	}
@@ -4541,14 +4514,13 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		st->search_focus = false;
 		st->editing_key[0] = 0;
 		st->capturing_action[0] = 0;
-		st->confirm_action[0] = 0;
 		set_mode(st, mode == 2);
 		return;
 	}
 	/* Tabs and Reset page (page view only). */
 	if (!st->search[0] && x >= st->side_w) {
 		int ti = -1;
-		if (tab_hit(st, x, y, &ti)) { st->tab[st->page] = ti; st->selected = 0; st->scroll_top = 0; st->confirm_action[0] = 0; sync_visible_selection(st); pui_app_request_redraw(app); return; }
+		if (tab_hit(st, x, y, &ti)) { st->tab[st->page] = ti; st->selected = 0; st->scroll_top = 0; sync_visible_selection(st); pui_app_request_redraw(app); return; }
 		if (st->reset_w > 0 && x >= st->reset_x && x <= st->reset_x + st->reset_w && y >= st->reset_y && y <= st->reset_y + st->reset_h) { reset_current_page(st); return; }
 	}
 	/* Sidebar pages. */
@@ -4578,7 +4550,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			    y >= st->preset_rect_y[i] &&
 			    y <= st->preset_rect_y[i] + st->preset_rect_h[i]) {
 				st->search_focus = false;
-				st->confirm_action[0] = 0;
 				apply_value(st, st->preset_key, st->preset_vals[i]);
 				pui_app_request_redraw(app);
 				return;
@@ -4593,7 +4564,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		    y >= st->disp_btn_primary_y &&
 		    y <= st->disp_btn_primary_y + st->disp_btn_primary_h) {
 			st->search_focus = false;
-			st->confirm_action[0] = 0;
 			display_apply(st);
 			return;
 		}
@@ -4602,7 +4572,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		    y >= st->disp_btn_revert_y &&
 		    y <= st->disp_btn_revert_y + st->disp_btn_revert_h) {
 			st->search_focus = false;
-			st->confirm_action[0] = 0;
 			display_revert(st);
 			return;
 		}
@@ -4619,7 +4588,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			for (int i = 0; i < ncards; i++) {
 				if (y >= st->tcard_y2[i] && y < st->tcard_y2[i] + st->tcard_h && x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w) {
 					st->search_focus = false;
-					st->confirm_action[0] = 0;
 					st->selected = 0;
 					apply_value(st, shell_tab ? "shell_theme" : "theme", theme_card_ids[i]);
 					return;
@@ -4632,7 +4600,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			    y >= st->pellet_rect_y[i] &&
 			    y <= st->pellet_rect_y[i] + st->pellet_rect_h[i]) {
 				st->search_focus = false;
-				st->confirm_action[0] = 0;
 				st->selected = 1;
 				apply_value(st, shell_tab ? "shell_palette" : "palette",
 					st->pellets[i]);
@@ -4648,7 +4615,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 					st->search_focus = false;
 					pui_app_request_redraw(app);
 				}
-				st->confirm_action[0] = 0;
 				apply_layout(st, i);
 				return;
 			}
@@ -4658,11 +4624,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		/* Clicks outside interactive rows disarm a pending confirmation. */
 		if (st->search_focus) {
 			st->search_focus = false;
-			pui_app_request_redraw(app);
-		}
-		if (st->confirm_action[0]) {
-			st->confirm_action[0] = 0;
-			st->message[0] = 0;
 			pui_app_request_redraw(app);
 		}
 		return;
@@ -4682,8 +4643,7 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 		return;
 	int idx = st->vis_map[pos];
 	if (idx != st->selected)
-		st->confirm_action[0] = 0;
-	st->selected = idx;
+		st->selected = idx;
 	st->message[0] = 0;
 	const struct srow *row = &pg->rows[idx];
 	/* The value cell occupies the right half of the row (see draw_value_cell).
@@ -4884,7 +4844,6 @@ static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t ax
 				: (pos + st->n_vis_rows - 1) % st->n_vis_rows;
 		st->selected = st->vis_map[pos];
 		st->message[0] = 0;
-		st->confirm_action[0] = 0;
 	}
 	pui_app_request_redraw(app);
 }

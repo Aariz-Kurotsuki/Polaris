@@ -978,6 +978,12 @@ static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
 	double x = c.x + 28.0 * s, ww = c.w - 56.0 * s;
 	draw_text(cr, titles[act], fam, 24.0 * s, 700, false, th->fg, 1.0,
 		x, c.y + 24.0 * s, ww, 34.0 * s, TA_LEFT, true, false);
+	if (v->confirm_remaining > 0) {
+		char cd[48];
+		snprintf(cd, sizeof(cd), "Cancels in %d s", v->confirm_remaining);
+		draw_text(cr, cd, fam, 12.5 * s, 600, false, th->accent, 0.95,
+			x, c.y + 30.0 * s, ww, 22.0 * s, TA_RIGHT, true, false);
+	}
 	draw_text(cr, bodies[act], fam, 15.0 * s, 400, false, th->fg_dim, 0.98,
 		x, c.y + 70.0 * s, ww, 64.0 * s, TA_LEFT, false, true);
 
@@ -1001,7 +1007,7 @@ static void draw_confirm(cairo_t *cr, int w, int h, const struct lock_layout *l,
 	rounded_rect(cr, ok.x, ok.y, ok.w, ok.h, 10.0 * s);
 	set_source(th->accent, ok_hot ? 1.0 : 0.90, cr);
 	cairo_fill(cr);
-	draw_text(cr, lock_power_labels[act], fam, 14.0 * s, 700, false, th->bg, 1.0,
+	draw_text(cr, "Confirm", fam, 14.0 * s, 700, false, th->bg, 1.0,
 		ok.x, ok.y + (ok.h - 19.0 * s) / 2.0, ok.w, 19.0 * s, TA_CENTER, true, false);
 	cairo_restore(cr);
 	if (!direct) {

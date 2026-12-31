@@ -103,7 +103,7 @@ headless/nested test session; never against the live Mango session.
    - `touchpad_gestures`: 3-finger horizontal swipe switches workspace; 3-finger swipe
      up opens the overview (real touchpad needed — see UNVERIFIED).
    - `session_restore`: open a couple of windows, exit Polaris gracefully
-     (`Super+Shift+E` or `polaris-ctl power logout --yes` after confirmation), start
+     (`Super+Shift+E` and confirm the power prompt, or `polaris-ctl power logout --ask`), start
      Polaris again — the apps reopen in the same workspaces/geometry. Off = no save or
      restore. Saved file: `~/.local/state/polaris/session`.
    - `workspace_switcher`: nine dots centred in the bar; click any dot to switch. Off

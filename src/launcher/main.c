@@ -102,10 +102,6 @@ struct launcher_state {
 	/* Nova footer user chip bounds. */
 	double user_x, user_y, user_w, user_h;
 
-	/* Power footer: -1 when idle, else action index awaiting confirmation. */
-	int armed_power;
-	long armed_ms;
-
 	/* Layout of the last painted frame, in logical pixels. */
 	double list_x, list_y, list_w, row_h;
 	int vis_rows;
@@ -654,17 +650,9 @@ static bool entry_is_settings(const struct desktop_entry *e);
 static const char *const power_action_ids[4] = { "logout", "suspend", "reboot", "poweroff" };
 static const char *const power_action_labels[4] = { "Log out", "Suspend", "Reboot", "Power off" };
 
-static long now_ms(void) {
-	struct timespec ts;
-	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
-		return 0;
-	return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
-
 static void run_power(struct launcher_state *st, int action) {
 	if (!st || action < 0 || action >= 4)
 		return;
-	st->armed_power = -1;
 	st->message[0] = 0;
 	int fd = ipc_connect();
 	if (fd < 0) {
@@ -673,7 +661,9 @@ static void run_power(struct launcher_state *st, int action) {
 		return;
 	}
 	bool ok = false;
-	if (ipc_send_line(fd, "power %s --yes", power_action_ids[action])) {
+	/* Ask the compositor to show its centred power confirmation card; the
+	 * action only runs when the user activates Confirm there. */
+	if (ipc_send_line(fd, "power %s --ask", power_action_ids[action])) {
 		struct pollfd pfd = { .fd = fd, .events = POLLIN };
 		int pr = poll(&pfd, 1, 800);
 		if (pr > 0) {
@@ -1110,20 +1100,12 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 		double bw = (avail - 3.0 * pgap) / 4.0;
 		for (int a = 0; a < 4 && bw >= 8.0 * sc; a++) {
 			double rx = px0 + (double)a * (bw + pgap);
-			bool armed = st->armed_power == a;
-			bool hov = st->hover_power == a && !armed;
-			pui_rgba(cr, armed || hov ? st->theme.selection : st->theme.bg_alt);
+			bool hov = st->hover_power == a;
+			pui_rgba(cr, hov ? st->theme.selection : st->theme.bg_alt);
 			pui_rrect(cr, rx, footer_y, bw, btn_h, 6.0 * sc);
 			cairo_fill(cr);
-			if (armed) {
-				pui_rgba(cr, st->theme.urgent);
-				cairo_set_line_width(cr, 1.2 * sc);
-				pui_rrect(cr, rx + 0.6 * sc, footer_y + 0.6 * sc, bw - 1.2 * sc,
-					btn_h - 1.2 * sc, 6.0 * sc);
-				cairo_stroke(cr);
-			}
 			pui_draw_text(cr, font, sc * 0.86, power_action_labels[a], rx, footer_y, bw, btn_h,
-				armed ? st->theme.urgent : st->theme.fg, 1, true);
+				st->theme.fg, 1, true);
 			if (st->npower_hits < 4) {
 				struct power_hit *ph = &st->power_hits[st->npower_hits++];
 				ph->x = rx;
@@ -1166,20 +1148,12 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 			st->theme.fg_dim, 0, true);
 		for (int a = 0; a < 4 && bw >= 8.0 * sc; a++) {
 			double rx = bx0 + (double)a * (bw + pgap);
-			bool armed = st->armed_power == a;
-			bool hov = st->hover_power == a && !armed;
-			pui_rgba(cr, armed || hov ? st->theme.selection : st->theme.bg_alt);
+			bool hov = st->hover_power == a;
+			pui_rgba(cr, hov ? st->theme.selection : st->theme.bg_alt);
 			pui_rrect(cr, rx, footer_y, bw, btn_h, 6.0 * sc);
 			cairo_fill(cr);
-			if (armed) {
-				pui_rgba(cr, st->theme.urgent);
-				cairo_set_line_width(cr, 1.2 * sc);
-				pui_rrect(cr, rx + 0.6 * sc, footer_y + 0.6 * sc, bw - 1.2 * sc,
-					btn_h - 1.2 * sc, 6.0 * sc);
-				cairo_stroke(cr);
-			}
 			pui_draw_text(cr, font, sc * 0.86, power_action_labels[a], rx, footer_y, bw, btn_h,
-				armed ? st->theme.urgent : st->theme.fg, 1, true);
+				st->theme.fg, 1, true);
 			if (st->npower_hits < 4) {
 				struct power_hit *ph = &st->power_hits[st->npower_hits++];
 				ph->x = rx;
@@ -1370,15 +1344,8 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	}
 
 	if (st->menu) {
-		/* Status strip: confirmation text, error, or hints + counter. */
-		if (st->armed_power >= 0 && st->armed_power < 4) {
-			char conf[96];
-			snprintf(conf, sizeof(conf), "Click \"%s\" again to confirm",
-				power_action_labels[st->armed_power]);
-			pui_rgba(cr, st->theme.urgent);
-			pui_draw_text(cr, font, sc * 0.82, conf, pad, status_y, width - pad * 2.0,
-				status_h, st->theme.urgent, 0, true);
-		} else if (st->message[0]) {
+		/* Status strip: message or hints + counter. */
+		if (st->message[0]) {
 			uint32_t mc = st->message_ok ? st->theme.accent : st->theme.urgent;
 			pui_rgba(cr, mc);
 			pui_draw_text(cr, font, sc * 0.82, st->message, pad, status_y,
@@ -1456,13 +1423,6 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 			return;
 	}
 	st->message[0] = 0;
-	if (st->armed_power >= 0) {
-		/* Any key cancels an armed power action; Esc just cancels it here. */
-		st->armed_power = -1;
-		pui_app_request_redraw(app);
-		if (sym == XKB_KEY_Escape)
-			return;
-	}
 	switch (sym) {
 	case XKB_KEY_Escape:
 		pui_app_quit(app);
@@ -1702,8 +1662,6 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	}
 	if (button == BTN_RIGHT) {
 		if (st->menu && start_menu_nova(st)) {
-			if (st->armed_power >= 0)
-				st->armed_power = -1;
 			st->message[0] = 0;
 			char id[L_ID_LEN];
 			if (nova_app_item_at(st, x, y, id, sizeof(id))) {
@@ -1743,20 +1701,8 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	if (st->menu) {
 		int pw = hit_power(st, x, y);
 		if (pw >= 0) {
-			if (st->armed_power == pw) {
-				run_power(st, pw);
-			} else {
-				st->armed_power = pw;
-				st->armed_ms = now_ms();
-				st->message[0] = 0;
-				pui_app_request_redraw(app);
-			}
+			run_power(st, pw);
 			return;
-		}
-		if (st->armed_power >= 0) {
-			/* Clicking anywhere else cancels the pending confirmation. */
-			st->armed_power = -1;
-			pui_app_request_redraw(app);
 		}
 		if (hit_user(st, x, y)) {
 			/* User chip opens Settings (or the first settings entry). */
@@ -1816,10 +1762,6 @@ static void pointer_axis_cb(struct pui_app *app, double x, double y, uint32_t ax
 	if (axis != 0)
 		return;
 	struct launcher_state *st = user;
-	if (st->armed_power >= 0) {
-		st->armed_power = -1;
-		pui_app_request_redraw(app);
-	}
 	if (st->nresults <= 0)
 		return;
 	int step = value > 0 ? 1 : -1;
@@ -1950,8 +1892,6 @@ int main(int argc, char **argv) {
 	st->hover_pin = -1;
 	st->hover_power = -1;
 	st->hover_recent = -1;
-	st->armed_power = -1;
-	st->armed_ms = 0;
 	char *dir = polaris_config_dir();
 	st->cfgpath = dir ? path_join(dir, "config") : NULL;
 	free(dir);
@@ -1983,17 +1923,6 @@ int main(int argc, char **argv) {
 	pui_app_request_redraw(st->app);
 	while (!pui_app_should_quit(st->app)) {
 		int timeout = -1;
-		if (st->armed_power >= 0) {
-			long elapsed = now_ms() - st->armed_ms;
-			if (elapsed < 0 || elapsed >= 5000) {
-				st->armed_power = -1;
-				pui_app_request_redraw(st->app);
-			} else {
-				timeout = (int)(5000 - elapsed);
-				if (timeout > 250)
-					timeout = 250;
-			}
-		}
 		/* While the glass backdrop is still missing, poll until the compositor
 		 * reports our rect (forced, short interval) and the blur cache is loaded,
 		 * then let the draw callback take over. */

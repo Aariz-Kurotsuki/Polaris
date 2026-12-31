@@ -482,8 +482,12 @@ struct polaris_frame_stats {
  * are applied by the compositor and automatically reverted unless the user
  * confirms with Keep, Enter or a button click before the countdown ends. */
 #define CONFIRM_MAX_KEYS 8
+#define CONFIRM_MODE_DISPLAY 0
+#define CONFIRM_MODE_POWER 1
 struct display_confirm {
 	bool active;
+	int mode; /* CONFIRM_MODE_DISPLAY or CONFIRM_MODE_POWER */
+	char action[16]; /* power action for CONFIRM_MODE_POWER */
 	char keys[CONFIRM_MAX_KEYS][32];
 	char old_values[CONFIRM_MAX_KEYS][64];
 	char new_values[CONFIRM_MAX_KEYS][64];
@@ -1188,6 +1192,9 @@ void screenshot_area_fini(struct polaris_server *s);
 /* confirm.c */
 void confirm_fini(struct polaris_server *s);
 bool confirm_active(const struct polaris_server *s);
+bool power_confirm_active(const struct polaris_server *s);
+bool power_confirm_start(struct polaris_server *s, const char *action,
+	char *err, size_t errcap);
 bool confirm_start(struct polaris_server *s, int timeout_ms, int argc, char **argv,
 	char *err, size_t errcap);
 bool confirm_keep(struct polaris_server *s);

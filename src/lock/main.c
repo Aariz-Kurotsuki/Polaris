@@ -60,6 +60,7 @@
 #define STATS_INTERVAL 0.5
 #define MENU_SECONDS 0.18
 #define CONFIRM_SECONDS 0.20
+#define LOCK_CONFIRM_SECONDS 15.0
 #define FRAME_PERIOD (1.0 / 30.0)     /* transitions run at 30 fps */
 /* Idle seal motion runs on an integer number of output vblanks per frame
  * (two at 60 Hz = 30 fps) so every tick lands on the same phase of the
@@ -157,6 +158,7 @@ struct lock_app {
 	int refresh_hz;         /* best known output refresh rate */
 	double menu_start;      /* power menu open animation start */
 	double confirm_start;   /* confirmation dialog open animation start */
+	int confirm_remaining;  /* seconds until the confirmation auto-cancels */
 	bool menu_done;         /* final menu frame drawn */
 	bool confirm_done;      /* final confirmation frame drawn */
 
@@ -436,11 +438,15 @@ static void fill_view(struct lock_app *app, struct lock_view *v) {
 		v->menu_t = 1.0 - pow(1.0 - t, 3.0);
 	}
 	v->confirm_t = 0.0;
+	v->confirm_remaining = 0;
 	if (app->popup == LOCK_POPUP_CONFIRM) {
 		double t = (now - app->confirm_start) / CONFIRM_SECONDS;
 		if (t < 0.0) t = 0.0;
 		if (t > 1.0) t = 1.0;
 		v->confirm_t = 1.0 - pow(1.0 - t, 3.0);
+		double left = app->confirm_start + LOCK_CONFIRM_SECONDS - now;
+		if (left < 0.0) left = 0.0;
+		v->confirm_remaining = (int)ceil(left);
 	}
 	v->pass_chars = app->pass_chars;
 	v->stats = &app->stats;
@@ -1108,6 +1114,7 @@ static void pointer_handle_button(void *data, struct wl_pointer *pointer,
 			app->pending_action = item;
 			app->popup = LOCK_POPUP_CONFIRM;
 			app->confirm_start = mono_now();
+			app->confirm_remaining = (int)LOCK_CONFIRM_SECONDS;
 			app->confirm_done = false;
 			app->hover_item = -1;
 			app->hover_confirm = 0;
@@ -1908,6 +1915,19 @@ static int compute_timeout_ms(struct lock_app *app) {
 		if (frame < deadline - now)
 			deadline = now + frame;
 	}
+	/* While the confirmation is open, wake at each countdown second and at
+	 * its 15 s auto-cancel deadline. */
+	if (app->popup == LOCK_POPUP_CONFIRM) {
+		double left = app->confirm_start + LOCK_CONFIRM_SECONDS - now;
+		if (left < 0.0)
+			left = 0.0;
+		int rem = (int)ceil(left);
+		double wait = left - (double)(rem > 0 ? rem - 1 : 0);
+		if (wait < 0.0)
+			wait = 0.0;
+		if (now + wait < deadline)
+			deadline = now + wait;
+	}
 	/* Ambient seal motion while locked: one small frame at a time, only
 	 * on the sealed screen (the prompt hides the seal; PAM checking does
 	 * not need animation frames either). */
@@ -1942,6 +1962,22 @@ static void tick_timers(struct lock_app *app) {
 		if (now - app->menu_start >= MENU_SECONDS)
 			app->menu_done = true;
 		mark_all_dirty(app);
+	}
+	if (app->popup == LOCK_POPUP_CONFIRM) {
+		double left = app->confirm_start + LOCK_CONFIRM_SECONDS - now;
+		if (left <= 0.0) {
+			/* No answer in 15 s: cancel without acting. */
+			app->popup = LOCK_POPUP_NONE;
+			app->hover_confirm = 0;
+			app->confirm_remaining = 0;
+			mark_all_dirty(app);
+		} else {
+			int rem = (int)ceil(left);
+			if (rem != app->confirm_remaining) {
+				app->confirm_remaining = rem;
+				mark_all_dirty(app);
+			}
+		}
 	}
 	if (app->popup == LOCK_POPUP_CONFIRM && !app->confirm_done) {
 		if (now - app->confirm_start >= CONFIRM_SECONDS)

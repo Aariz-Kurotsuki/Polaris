@@ -304,11 +304,11 @@ The **Recent** list is fed by the compositor: each successful desktop launch is 
 `$XDG_STATE_HOME/polaris/recent-apps`, written atomically; the launcher shows the newest
 four still-installed entries.
 
-A power button needs two consecutive clicks: the first arms it (red outline and
-confirmation text), any other click, key, selection move or 5 seconds cancels it; the
-second click asks the compositor to run `power <action> --yes` and closes the menu on
-success. Log out exits Polaris after confirmation; suspend/reboot/poweroff require
-`systemctl`.
+A single click on a power button sends `power <action> --ask` and closes the menu on
+success, opening the centred compositor confirmation card: **Confirm** runs the
+action, while **Cancel**, `Esc`, `Enter` or the 15-second countdown cancelling it
+leaves everything unchanged. Log out exits Polaris after confirmation;
+suspend/reboot/poweroff require `systemctl`.
 
 `Super+D` (or `polaris-ctl launcher open|toggle`) opens the compact **apps launcher** with
 the same search and list.
@@ -372,8 +372,9 @@ context menu:
   throttled `volume set <pct>` / `brightness set <pct>` IPC while dragging, three toggle
   cards — **Wi-Fi** (on/off, shows the connected SSID when on), **Bluetooth** (on/off) and
   **Power mode** (cycles the available power profiles) — Show Desktop, Calendar, Settings
-  buttons, and Log out / Suspend / Reboot / Power off buttons. Power buttons arm for 5
-  seconds and require a second click to confirm. With `quicksettings_clipboard = on`
+  buttons, and Log out / Suspend / Reboot / Power off buttons. Each power button sends
+  `power <action> --ask` and closes the panel, so one click opens the centred power
+  confirmation card described under [Idle, lid and power](#idle-lid-and-power). With `quicksettings_clipboard = on`
   (off by default) a fourth **Clipboard** quick action appears and the quick-action row
   becomes a 2×2 grid; clicking it closes the panel and opens (or focuses) the existing
   `polaris-clip` history window.
@@ -531,9 +532,9 @@ clipped above the footer, so no row or card can draw over the footer strip.
   defaults. The lock screen reads this file when it starts, so changes apply at the
   next lock; a missing, unreadable or corrupt file falls back to the built-in layout
   without breaking unlock.
-- **System power rows** — Log out, Suspend, Reboot and Power off arm on the first
-  `Enter`/click and run only on a second one; any other key or click disarms them. The
-  footer shows "Press Enter again to confirm: ...".
+- **System power rows** — Log out, Suspend, Reboot and Power off send
+  `power <action> --ask` on the first `Enter`/click and open the centred compositor
+  confirmation card; the footer shows "Confirm <action> in the Polaris prompt".
 - **Saving** — edits other than the staged Display scaling are sent to the running
   compositor via `set-config` and written to the config file; if no compositor is running
   the settings app writes the file directly. Offline edits apply the next time Polaris
@@ -795,9 +796,11 @@ line under 256 characters; invalid values are rejected and leave the old value i
   their rows; `lock_show_monitor`, `lock_show_session` and `lock_show_power` hide the
   cards/power button. The card positions, visibility and style come from
   `~/.config/polaris/lock-layout.json` (see the Lock Screen settings page). When shown,
-  the power button opens a menu with Suspend, Restart, Power off and Log out; each asks
-  for confirmation first (`Enter`/`Esc` cancel, only clicking the confirm button
-  acts). Confirmed power actions and the media transport buttons from the locker
+  the power button opens a menu with Suspend, Restart, Power off and Log out; each opens
+  a confirmation dialog with a 15-second countdown (`Cancels in N s`). **Confirm**
+  runs the action; **Cancel**, `Enter`/`Esc`, or letting the countdown reach zero
+  closes it without acting. Confirmed power actions and the media transport buttons
+  from the locker
   process are the only mutating IPC accepted while locked.
 - **Lock security boundary** — while locked, an opaque backdrop and the locker's
   per-output surfaces cover every layer; compositor shortcuts, menus and OSD are
@@ -835,12 +838,16 @@ line under 256 characters; invalid values are rejected and leave the old value i
   lid close (through the secure lock-first path when locking is enabled); `lock` requests the lock screen (which needs
   `lock_enabled = on`, otherwise Polaris logs that the lock screen is disabled). Real
   lid events are hardware-dependent.
-- `polaris-ctl power logout|suspend|reboot|poweroff --yes`: without `--yes` the request
-  is refused with a confirmation message. `logout` quits Polaris; the other three run
-  `systemctl --no-ask-password <action>` directly (no shell, no sudo). The Settings and
-  start-menu power buttons send `--yes` only after their two-step confirmation. Suspend
-  (from the menu, lid, `suspend_timeout` or IPC) locks first when locking is enabled
-  and cancels itself if the lock does not engage.
+- `polaris-ctl power logout|suspend|reboot|poweroff --ask|--yes`: `--ask` (used once
+  by the start-menu, Quick Settings and Settings power buttons) opens the centred
+  compositor confirmation card; **Confirm** runs the action, while **Cancel**, `Esc`,
+  `Enter` or the 15-second timeout cancels it. `--yes` runs the action immediately and
+  is reserved for scripts and the lock screen. Without either flag the request is
+  refused with a usage message. `logout` quits Polaris; the other three run
+  `systemctl --no-ask-password <action>` directly (no shell, no sudo). Automatic idle
+  suspend runs directly without a prompt. Suspend (from the menu, lid,
+  `suspend_timeout` or IPC) locks first when locking is enabled and cancels itself if
+  the lock does not engage.
 
 ### Autostart, pinned apps and default apps
 
@@ -1247,7 +1254,7 @@ polaris-ctl tray [list|activate|context|menu] ...      # StatusNotifierItem tray
 polaris-ctl lock                      # lock the screen (needs lock_enabled = on)
 polaris-ctl set-config <key> <value> | reload   (empty value clears default_* keys)
 polaris-ctl confirm-display <ms> <key> <value> ... | confirm-keep | confirm-revert | confirm-status
-polaris-ctl power logout|suspend|reboot|poweroff --yes
+polaris-ctl power logout|suspend|reboot|poweroff [--ask|--yes]
 polaris-ctl subscribe                # live event stream
 polaris-ctl quit                     # same as power logout --yes
 ```

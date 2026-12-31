@@ -322,13 +322,31 @@ void confirm_redraw(struct polaris_server *s) {
 		cairo_set_line_width(cr, 1.1);
 		cairo_stroke(cr);
 
+		bool power = c->mode == CONFIRM_MODE_POWER;
 		char title[128], sub[192];
-		snprintf(title, sizeof(title), "Keep these display changes?");
 		int rem = c->remaining > 0 ? c->remaining : 0;
-		if (rem > 0)
-			snprintf(sub, sizeof(sub), "Reverting in %d s unless you keep them", rem);
-		else
-			snprintf(sub, sizeof(sub), "Reverting now unless you keep them");
+		if (power) {
+			const char *label = "power action";
+			if (strcmp(c->action, "logout") == 0)
+				label = "Log out";
+			else if (strcmp(c->action, "suspend") == 0)
+				label = "Suspend";
+			else if (strcmp(c->action, "reboot") == 0)
+				label = "Restart";
+			else if (strcmp(c->action, "poweroff") == 0)
+				label = "Power off";
+			snprintf(title, sizeof(title), "%s?", label);
+			if (rem > 0)
+				snprintf(sub, sizeof(sub), "Cancelling in %d s unless you confirm", rem);
+			else
+				snprintf(sub, sizeof(sub), "Cancelling now");
+		} else {
+			snprintf(title, sizeof(title), "Keep these display changes?");
+			if (rem > 0)
+				snprintf(sub, sizeof(sub), "Reverting in %d s unless you keep them", rem);
+			else
+				snprintf(sub, sizeof(sub), "Reverting now unless you keep them");
+		}
 		confirm_text(cr, family, fsize + 2.0, PANGO_WEIGHT_SEMIBOLD, s->shell_theme.fg, 1.0,
 			CONF_TITLE_X, CONF_TITLE_Y, CONF_TITLE_W, CONF_TITLE_H, 0, title);
 		confirm_text(cr, family, fsize, PANGO_WEIGHT_NORMAL, s->shell_theme.accent, 1.0,
@@ -363,14 +381,16 @@ void confirm_redraw(struct polaris_server *s) {
 		cairo_set_line_width(cr, 1.0);
 		cairo_stroke(cr);
 		confirm_text(cr, family, fsize, PANGO_WEIGHT_SEMIBOLD, s->shell_theme.fg, 1.0,
-			CONF_REVERT_X, CONF_BTN_Y, CONF_REVERT_W, CONF_BTN_H, 1, "Revert  Esc");
+			CONF_REVERT_X, CONF_BTN_Y, CONF_REVERT_W, CONF_BTN_H, 1,
+			power ? "Cancel  Esc" : "Revert  Esc");
 
 		/* Keep button (accent filled). */
 		rounded_rect(cr, CONF_KEEP_X, CONF_BTN_Y, CONF_KEEP_W, CONF_BTN_H, 8.0);
 		set_source_hex(cr, c->hover_keep ? s->shell_theme.fg : s->shell_theme.accent, 1.0);
 		cairo_fill(cr);
 		confirm_text(cr, family, fsize, PANGO_WEIGHT_SEMIBOLD, s->shell_theme.bg, 1.0,
-			CONF_KEEP_X, CONF_BTN_Y, CONF_KEEP_W, CONF_BTN_H, 1, "Keep  Enter");
+			CONF_KEEP_X, CONF_BTN_Y, CONF_KEEP_W, CONF_BTN_H, 1,
+			power ? "Confirm" : "Keep  Enter");
 	}
 	cairo_destroy(cr);
 	cairo_surface_destroy(surf);
@@ -427,6 +447,7 @@ static int confirm_timer_cb(void *data) {
 	struct display_confirm *c = &s->confirm;
 	int64_t now = confirm_now_ms();
 	if (now >= c->deadline_ms) {
+		/* confirm_revert() cancels power prompts and reverts display changes. */
 		confirm_revert(s);
 		return 0;
 	}
@@ -442,6 +463,71 @@ static int confirm_timer_cb(void *data) {
 
 bool confirm_active(const struct polaris_server *s) {
 	return s && s->confirm.active;
+}
+
+bool power_confirm_active(const struct polaris_server *s) {
+	return s && s->confirm.active && s->confirm.mode == CONFIRM_MODE_POWER;
+}
+
+static bool power_action_known(const char *action) {
+	return action && (strcmp(action, "logout") == 0 || strcmp(action, "suspend") == 0 ||
+		strcmp(action, "reboot") == 0 || strcmp(action, "poweroff") == 0);
+}
+
+/* Opens the compositor-owned power confirmation: a centred Polaris Shell card
+ * with Confirm and Cancel, a 15 s countdown that cancels if unanswered, and
+ * Esc/Enter cancelling. Nothing is executed until Confirm is activated. */
+bool power_confirm_start(struct polaris_server *s, const char *action,
+		char *err, size_t errcap) {
+	if (!s) {
+		if (err && errcap)
+			snprintf(err, errcap, "no server");
+		return false;
+	}
+	if (!power_action_known(action)) {
+		if (err && errcap)
+			snprintf(err, errcap, "usage: power logout|suspend|reboot|poweroff --ask");
+		return false;
+	}
+	struct display_confirm *c = &s->confirm;
+	if (c->active && c->mode == CONFIRM_MODE_DISPLAY) {
+		if (err && errcap)
+			snprintf(err, errcap, "display confirmation is active");
+		return false;
+	}
+	const int timeout_ms = 15000;
+	struct display_confirm next;
+	memset(&next, 0, sizeof(next));
+	next.buffer = c->buffer;
+	next.shadow = c->shadow;
+	next.blur = c->blur;
+	next.timer = c->timer;
+	next.active = true;
+	next.mode = CONFIRM_MODE_POWER;
+	snprintf(next.action, sizeof(next.action), "%s", action);
+	next.timeout_ms = timeout_ms;
+	next.deadline_ms = confirm_now_ms() + timeout_ms;
+	next.remaining = (timeout_ms + 999) / 1000;
+	*c = next;
+
+	if (s->area.active)
+		screenshot_area_cancel(s);
+	if (s->menu.open)
+		wm_menu_close(s);
+	if (s->launcher_open)
+		server_close_launcher(s);
+	if (s->panel_open)
+		server_close_panel(s);
+	if (s->cursor_mode != CUR_NORMAL && s->grabbed)
+		wm_end_interactive(s);
+	if (s->seat)
+		wlr_seat_pointer_notify_clear_focus(s->seat);
+	confirm_schedule(s);
+	confirm_redraw(s);
+	server_cursor_update(s);
+	server_notify_changed(s);
+	LOG_INFO("power confirmation started: %s (%d s)", action, timeout_ms / 1000);
+	return true;
 }
 
 bool confirm_start(struct polaris_server *s, int timeout_ms, int argc, char **argv,
@@ -517,7 +603,8 @@ bool confirm_start(struct polaris_server *s, int timeout_ms, int argc, char **ar
 	next.shadow = c->shadow;
 	next.blur = c->blur;
 	next.timer = c->timer;
-	if (c->active) {
+	next.mode = CONFIRM_MODE_DISPLAY;
+	if (c->active && c->mode == CONFIRM_MODE_DISPLAY) {
 		next.nkeys = c->nkeys;
 		for (int i = 0; i < c->nkeys; i++) {
 			snprintf(next.keys[i], sizeof(next.keys[i]), "%s", c->keys[i]);
@@ -590,12 +677,28 @@ bool confirm_keep(struct polaris_server *s) {
 	if (!s || !s->confirm.active)
 		return false;
 	struct display_confirm *c = &s->confirm;
+	bool power = c->mode == CONFIRM_MODE_POWER;
+	char action[16] = "";
+	if (power)
+		snprintf(action, sizeof(action), "%s", c->action);
 	c->active = false;
 	c->hover_keep = false;
 	c->hover_revert = false;
 	if (c->timer)
 		wl_event_source_timer_update(c->timer, 0);
 	confirm_hide_buffer(c);
+	if (power) {
+		snprintf(c->result, sizeof(c->result), "confirmed");
+		LOG_INFO("power confirmation confirmed: %s", action);
+		confirm_restore_focus(s);
+		server_notify_changed(s);
+		if (strcmp(action, "logout") == 0) {
+			server_request_quit(s);
+		} else if (!services_run_power(s, action)) {
+			LOG_WARN("power action failed: %s", action);
+		}
+		return true;
+	}
 	snprintf(c->result, sizeof(c->result), "kept");
 	LOG_INFO("display changes kept");
 	confirm_restore_focus(s);
@@ -607,12 +710,20 @@ bool confirm_revert(struct polaris_server *s) {
 	if (!s || !s->confirm.active)
 		return false;
 	struct display_confirm *c = &s->confirm;
+	bool power = c->mode == CONFIRM_MODE_POWER;
 	c->active = false;
 	c->hover_keep = false;
 	c->hover_revert = false;
 	if (c->timer)
 		wl_event_source_timer_update(c->timer, 0);
 	confirm_hide_buffer(c);
+	if (power) {
+		snprintf(c->result, sizeof(c->result), "cancelled");
+		LOG_INFO("power confirmation cancelled: %s", c->action);
+		confirm_restore_focus(s);
+		server_notify_changed(s);
+		return true;
+	}
 	snprintf(c->result, sizeof(c->result), "reverted");
 	if (s->config_path) {
 		for (int i = 0; i < c->nkeys; i++)
@@ -658,10 +769,17 @@ bool confirm_handle_key(struct polaris_server *s, uint32_t sym, bool pressed) {
 	if (!s || !s->confirm.active)
 		return false;
 	if (pressed) {
-		if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)
-			confirm_keep(s);
-		else if (sym == XKB_KEY_Escape)
+		bool power = s->confirm.mode == CONFIRM_MODE_POWER;
+		/* Power prompts never confirm from the keyboard: Enter and Esc both
+		 * cancel, so a stray Enter can never suspend, restart or log out. */
+		if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			if (power)
+				confirm_revert(s);
+			else
+				confirm_keep(s);
+		} else if (sym == XKB_KEY_Escape) {
 			confirm_revert(s);
+		}
 	}
 	return true;
 }
@@ -682,9 +800,12 @@ void confirm_append_state_json(struct polaris_server *s, struct strbuf *sb) {
 	if (!s || !sb)
 		return;
 	struct display_confirm *c = &s->confirm;
-	strbuf_appendf(sb, ",\"confirm\":{\"active\":%s,\"remaining\":%d,\"result\":\"%s\",\"keys\":[",
+	strbuf_appendf(sb, ",\"confirm\":{\"active\":%s,\"remaining\":%d,\"result\":\"%s\","
+		"\"mode\":\"%s\",\"action\":\"%s\",\"keys\":[",
 		c->active ? "true" : "false", c->active ? c->remaining : 0,
-		c->result[0] ? c->result : "none");
+		c->result[0] ? c->result : "none",
+		c->mode == CONFIRM_MODE_POWER ? "power" : "display",
+		c->mode == CONFIRM_MODE_POWER ? c->action : "");
 	for (int i = 0; i < c->nkeys; i++) {
 		if (i)
 			strbuf_append(sb, ",");

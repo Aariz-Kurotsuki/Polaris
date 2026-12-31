@@ -182,7 +182,8 @@ clients using reserved app_ids:
   most 48 results; Enter jumps to the page, switches to the row's tab and selects it.
   Edits are applied live through `set-config` (or written to the config file when the
   compositor is not running); footer messages use the row label, not the config key.
-  Keybinding rows capture the next key press; power rows need two activations. Theme
+  Keybinding rows capture the next key press; power rows send `power <action> --ask`
+  once on `Enter`/click to open the compositor confirmation card. Theme
   lookup is config-driven: `ptheme_load_config` resolves the base (`theme` =
   `system|white|black`) then the palette (`palette` = `default`, built-in
   `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a file in `~/.config/polaris/themes/`).
@@ -232,7 +233,17 @@ clients using reserved app_ids:
   back and reloads; `confirm-status` reports
   `confirm active <0|1> remaining <s> result <kept|reverted|none>`, and `state.json`
   carries the same `confirm` object. Its timer schedules to whole-second boundaries so
-  the countdown redraws only once per second.
+  the countdown redraws only once per second. The same card handles power actions:
+  `power <action> --ask` calls `power_confirm_start()` with mode `power` (title
+  `"<Label>?"`, subtitle `"Cancelling in %d s unless you confirm"`, **Cancel Esc** /
+  **Confirm**), refuses if a display confirmation is already active, and otherwise
+  replaces any active power prompt. For power prompts `Enter` and `Esc` both cancel;
+  timeout also cancels without touching config. **Confirm** sets result `confirmed`,
+  restores focus and runs logout (`server_request_quit()`) or
+  `services_run_power()`; result values are `confirmed`/`cancelled` for power and
+  `kept`/`reverted` for display. JSON `confirm` adds `mode` (`display`|`power`) and
+  `action`; the status line format is unchanged. Automatic idle suspend calls
+  `services_run_power()` directly and never opens a prompt.
 
 Third-party layer-shell, foreign-toplevel-management, screencopy and xdg-output clients
 can use the standard protocols directly. Polaris' own IPC still provides window list,
@@ -294,12 +305,10 @@ focus and screenshot functionality for its own clients.
   `pinned`, notifies state and closes the launcher; a release elsewhere cancels and closes
   it; a press released below the threshold is forwarded as a plain click that launches the
   app. Launcher unmap/destroy cancels the armed drag; failures raise a `Taskbar`
-  notification. A power button arms on the first click (red outline +
-  `Click "<action>" again to confirm`), any other click, key, wheel or a 5 s timeout
-  cancels the arm, and a second consecutive click sends `power <action> --yes` over IPC
-  and closes the menu on `ok`. While armed, Esc only cancels the arm; the next Esc closes
-  the menu. On headless tests `POLARIS_TEST_POWER_BLOCK=1` logs the dispatch instead of
-  running systemctl.
+  notification. A single click on a power button sends `power <action> --ask` over IPC
+  and closes the menu on `ok`; the compositor then shows the centred power confirmation
+  card. `Esc` closes the menu. On headless tests `POLARIS_TEST_POWER_BLOCK=1` logs the
+  dispatch instead of running systemctl.
 - Launching sends `spawn-desktop <id>` over IPC and closes the launcher on `ok`
   (the compositor runs the entry via fork/exec without a shell).
 
@@ -391,7 +400,7 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `notifications-dismiss <id>`, `notifications-dnd` (replies `on`/`off`),
 `clipboard [--json]`, `clipboard-clear`, `clipboard-show` (open/focus clipboard history),
 `keyboard-layout [next|set <index|name>]`,
-`power <action> --yes`, `media [status|prev|play|play-pause|next]`,
+`power <action> [--ask|--yes]`, `media [status|prev|play|play-pause|next]`,
 `tray [list|activate <service>|context <service>|menu <service> [item-id]]`.
 
 With `subscribe`, the server pushes a full snapshot whenever windows/workspaces/focus change:
@@ -540,9 +549,9 @@ layer:
   cycling the listed profiles), quick buttons Show desktop, Calendar, Settings (plus an
   opt-in Clipboard button when `quicksettings_clipboard = on`, which turns the quick actions
   into a 2×2 grid and adds 50 logical px to the panel height), and four
-  power buttons (Log out, Suspend, Reboot, Power off) that arm on first click and dispatch
-  `power <action> --yes` only on a second consecutive click within 5 s (any other button
-  or outside click disarms; `Esc` closes).
+  power buttons (Log out, Suspend, Reboot, Power off) that send
+  `power <action> --ask` on a single click and close the panel on `ok` (the compositor
+  shows the centred confirmation card; `Esc` closes).
 - Notifications (mode `notifications`, own pref size/title): cards grouped by app with
   count headers for up to `P_MAX_NOTIF` (8) stored entries, each card has a dismiss ×
   button (IPC `notifications-dismiss <id>`), plus Clear all (`notifications-clear`) and a
@@ -654,8 +663,10 @@ block the event loop.
   the closed state runs `lid_action`: `ignore` (default) nothing, `suspend` runs
   `systemctl --no-ask-password suspend`, `lock` calls `session_lock_request()` (spawns
   the locker when `lock_enabled = on`, otherwise logs that the lock screen is disabled).
-- **Power**: `power <logout|suspend|reboot|poweroff> --yes`. The trailing `--yes` is
-  mandatory; `logout` quits the compositor, the others fork/exec
+- **Power**: `power <logout|suspend|reboot|poweroff> [--ask|--yes]`. `--ask` opens the
+  compositor confirmation card (see `confirm.c` above); `--yes` runs immediately and
+  is the form accepted from the locker process; neither flag returns a usage error.
+  `logout` quits the compositor, the others fork/exec
   `systemctl --no-ask-password <action>` without a shell or sudo. Suspend is secure:
   when locking is enabled and the session is unlocked, `services_run_power()` first
   starts the locker and only runs `systemctl suspend` once the lock is active; it polls
@@ -1105,6 +1116,8 @@ rejects malformed or truncated JSON without touching live state.
   removed cleanly before display teardown.
 - `POLARIS_TEST_POWER_BLOCK=1` on the headless backend only: `services_run_power()` logs
   the action and returns without running `systemctl`, for safe power-menu UI tests.
+  Combined with `WLR_BACKENDS=headless`, the power confirmation, lock-screen countdown
+  and automatic idle suspend can be exercised without touching the live session.
 - Key repeat is owned by the compositor (`input.c`, `struct polaris_keyboard.repeat_timer`):
   wlroots 0.20 only stores repeat info and no longer injects repeat key events, so a
   `wl_event_loop_add_timer` timer synthesizes repeated presses for repeatable keys using

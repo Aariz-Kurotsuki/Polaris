@@ -25,7 +25,7 @@ static void usage(FILE *f) {
 		"  keyboard-layout [next|set <index|name>],\n"
 		"  night-light [on|off|auto|temp <1500-6500>],\n"
 		"  volume <up|down|mute|set 0-100>, brightness <up|down|set 0-100>,\n"
-		"  mesh [--json], power <logout|suspend|reboot|poweroff> --yes\n");
+		"  mesh [--json], power <logout|suspend|reboot|poweroff> [--ask] [--yes]\n");
 }
 
 int main(int argc, char **argv) {

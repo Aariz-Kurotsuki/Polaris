@@ -1558,16 +1558,31 @@ static void handle_command(struct ipc_client *c, char *line) {
 		}
 	} else if (strcmp(cmd, "power") == 0) {
 		const char *act = argc > 1 ? argv[1] : NULL;
-		bool yes = false;
-		for (int i = 2; i < argc; i++)
+		bool yes = false, ask = false;
+		for (int i = 2; i < argc; i++) {
 			if (strcmp(argv[i], "--yes") == 0)
 				yes = true;
+			else if (strcmp(argv[i], "--ask") == 0)
+				ask = true;
+		}
 		bool known = act && (strcmp(act, "logout") == 0 || strcmp(act, "suspend") == 0 ||
 			strcmp(act, "reboot") == 0 || strcmp(act, "poweroff") == 0);
 		if (!known) {
-			client_err(c, "usage: power logout|suspend|reboot|poweroff --yes");
+			client_err(c, "usage: power logout|suspend|reboot|poweroff [--ask] [--yes]");
+		} else if (ask && !yes) {
+			/* Power menus ask the compositor to show the centred confirmation
+			 * card; nothing runs until the user activates Confirm there. */
+			char perr[160] = "";
+			if (power_confirm_start(s, act, perr, sizeof(perr))) {
+				client_ok(c);
+			} else {
+				char msg[200];
+				snprintf(msg, sizeof(msg), "%s",
+					perr[0] ? perr : "cannot start power confirmation");
+				client_err(c, msg);
+			}
 		} else if (!yes) {
-			client_err(c, "power action requires --yes confirmation");
+			client_err(c, "power action requires --ask or --yes confirmation");
 		} else if (strcmp(act, "logout") == 0) {
 			client_ok(c);
 			server_request_quit(s);
