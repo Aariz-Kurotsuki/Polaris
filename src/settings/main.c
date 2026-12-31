@@ -189,6 +189,7 @@ static const struct srow rows_windows[] = {
 	{ "Snap layout picker", "Show snap zones when dragging to an edge", "snap_layout_picker", K_BOOL, 0, 0, 0, NULL, 0, "Tiling", false },
 	{ "Focus follows", "Click to focus, or follow the pointer", "focus_policy", K_ENUM, 0, 0, 1, enum_focus, 2, "Focus", false },
 	{ "Focus new windows", "Focus windows as they open", "focus_new_windows", K_BOOL, 0, 0, 0, NULL, 0, "Focus", false },
+	{ "Focus new popups", "New windows and popups take focus until the pointer enters another window", "focus_popups", K_BOOL, 0, 0, 0, NULL, 0, "Focus", false },
 	{ "Focus stealing prevention", "How strongly to stop apps grabbing focus", "focus_stealing", K_ENUM, 0, 0, 1, enum_focus_stealing, 3, "Focus", false },
 	{ "Focus rise delay", "Delay before the focused window rises, milliseconds", "focus_rise_delay_ms", K_INT, 0, 2000, 50, NULL, 0, "Focus", false },
 	{ "Alt+Tab window previews", "Show window previews in the switcher", "alt_tab_previews", K_BOOL, 0, 0, 0, NULL, 0, "Focus", false },

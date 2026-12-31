@@ -156,6 +156,7 @@ struct pconfig {
 	int window_animation_ms;     /* 0..1000 */
 	char focus_policy[16];       /* click | follow */
 	bool focus_new_windows;      /* focus newly mapped normal windows */
+	bool focus_popups;           /* new popups take focus until the pointer enters another window */
 	char focus_stealing[16];     /* off | low | high (prevent focus stealing) */
 	int focus_rise_delay_ms;     /* 0..2000 ms before a focused window rises */
 	bool desktop_icons;

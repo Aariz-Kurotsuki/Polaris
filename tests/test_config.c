@@ -572,6 +572,7 @@ int main(void) {
 	CHECK(pc.settings_advanced == false);
 	/* Item 7: tiling/focus/appearance keys. */
 	CHECK(pc.focus_new_windows == true);
+	CHECK(pc.focus_popups == true);
 	CHECK_STR(pc.focus_stealing, "low");
 	CHECK_STR(pc.tiling_layout, "dwindle");
 	CHECK(pc.tiling_master_size == 55);
@@ -583,6 +584,8 @@ int main(void) {
 	CHECK(pc.menu_radius == 9);
 	CHECK(pc.menu_opacity == 84);
 	CHECK(pconfig_apply_kv(&pc, "focus_new_windows", "off") == true && !pc.focus_new_windows);
+	CHECK(pconfig_apply_kv(&pc, "focus_popups", "off") == true && !pc.focus_popups);
+	CHECK(pconfig_apply_kv(&pc, "focus_popups", "on") == true && pc.focus_popups);
 	CHECK(pconfig_apply_kv(&pc, "focus_stealing", "high") == true);
 	CHECK_STR(pc.focus_stealing, "high");
 	CHECK(pconfig_apply_kv(&pc, "focus_stealing", "bogus") == false);
@@ -682,6 +685,9 @@ int main(void) {
 	CHECK(pconfig_format_value(&pc, "window_button_order", fbuf, sizeof(fbuf)) && strcmp(fbuf, "close,max,min") == 0);
 	CHECK(pconfig_format_value(&pc, "window_titlebar", fbuf, sizeof(fbuf)) && strcmp(fbuf, "off") == 0);
 	CHECK(pconfig_format_value(&pc, "focus_policy", fbuf, sizeof(fbuf)) && strcmp(fbuf, "follow") == 0);
+	CHECK(pconfig_format_value(&pc, "focus_popups", fbuf, sizeof(fbuf)) && strcmp(fbuf, "on") == 0);
+	CHECK(pconfig_apply_kv(&pc, "focus_popups", "off") == true);
+	CHECK(pconfig_format_value(&pc, "focus_popups", fbuf, sizeof(fbuf)) && strcmp(fbuf, "off") == 0);
 	CHECK(pconfig_format_value(&pc, "desktop_icons", fbuf, sizeof(fbuf)) && strcmp(fbuf, "off") == 0);
 	CHECK(pconfig_format_value(&pc, "settings_advanced", fbuf, sizeof(fbuf)) && strcmp(fbuf, "on") == 0);
 	CHECK(pconfig_apply_kv(&pc, "tiling_layout", "columns") == true);

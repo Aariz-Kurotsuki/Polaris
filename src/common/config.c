@@ -147,6 +147,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->window_animation_ms = 150;
 	copy_str(c->focus_policy, sizeof(c->focus_policy), "click");
 	c->focus_new_windows = true;
+	c->focus_popups = true;
 	copy_str(c->focus_stealing, sizeof(c->focus_stealing), "low");
 	c->focus_rise_delay_ms = 0;
 	copy_str(c->tiling_layout, sizeof(c->tiling_layout), "dwindle");
@@ -793,6 +794,8 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		}
 	} else if (strcmp(key, "focus_new_windows") == 0) {
 		c->focus_new_windows = parse_bool(value, c->focus_new_windows);
+	} else if (strcmp(key, "focus_popups") == 0) {
+		c->focus_popups = parse_bool(value, c->focus_popups);
 	} else if (strcmp(key, "focus_stealing") == 0) {
 		if (strcmp(value, "off") == 0 || strcmp(value, "low") == 0 ||
 				strcmp(value, "high") == 0)
@@ -1156,6 +1159,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "window_animation_ms") == 0) snprintf(out, cap, "%d", c->window_animation_ms);
 	else if (strcmp(key, "focus_policy") == 0) copy_str(out, cap, c->focus_policy);
 	else if (strcmp(key, "focus_new_windows") == 0) copy_str(out, cap, c->focus_new_windows ? "on" : "off");
+	else if (strcmp(key, "focus_popups") == 0) copy_str(out, cap, c->focus_popups ? "on" : "off");
 	else if (strcmp(key, "focus_stealing") == 0) copy_str(out, cap, c->focus_stealing);
 	else if (strcmp(key, "focus_rise_delay_ms") == 0) snprintf(out, cap, "%d", c->focus_rise_delay_ms);
 	else if (strcmp(key, "tiling_layout") == 0) copy_str(out, cap, c->tiling_layout);

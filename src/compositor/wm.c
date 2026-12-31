@@ -1186,6 +1186,8 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (!t)
 		return;
 	struct polaris_server *s = t->server;
+	if (s->pointer_hover == t)
+		s->pointer_hover = NULL;
 	if (t->is_launcher)
 		pin_drag_launcher_unmap(s, t);
 	wm_focus_rise_forget(s, t);
@@ -1292,6 +1294,8 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	if (!t || !t->mapped)
 		return;
 	struct polaris_server *s = t->server;
+	if (s->pointer_hover == t)
+		s->pointer_hover = NULL;
 	if (t->is_launcher)
 		pin_drag_launcher_unmap(s, t);
 	wm_focus_rise_forget(s, t);
@@ -1974,8 +1978,14 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	bool cur_window = cur && cur != t && cur->mapped && !cur->is_bar &&
 		!cur->is_launcher && !cur->is_panel && !cur->is_desktop &&
 		cur->workspace == t->workspace;
+	/* focus_popups: a newly opened window/popup takes focus and keeps it
+	 * until the pointer enters another window (follow focus is entry-based,
+	 * see input.c). This is an explicit choice, so it overrides focus
+	 * stealing prevention; focus_new_windows still decides whether plain
+	 * new windows are focused at all. With focus_popups off, focus_stealing
+	 * applies as before. */
 	if (want_focus && cur_window && !transient && !is_helper &&
-			!(rule_ok && rd.focus == 1)) {
+			!(rule_ok && rd.focus == 1) && !s->config.focus_popups) {
 		const char *fs = s->config.focus_stealing[0] ? s->config.focus_stealing
 			: "off";
 		if (strcmp(fs, "low") == 0 && cur->fullscreen)

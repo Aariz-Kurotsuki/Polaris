@@ -889,6 +889,10 @@ struct polaris_server {
 	/* Focus-rise deferral (focus_rise_delay_ms). */
 	struct polaris_toplevel *focus_rise_pending;
 	struct wl_event_source *focus_rise_timer;
+	/* Toplevel the pointer is currently over; follow-focus changes only when
+	 * the pointer enters a different window, so a newly focused popup keeps
+	 * focus while the cursor moves inside the window it was already over. */
+	struct polaris_toplevel *pointer_hover;
 
 	/* Output frame timing telemetry (frame_log, frame-times IPC). */
 	struct polaris_frame_stats frame;

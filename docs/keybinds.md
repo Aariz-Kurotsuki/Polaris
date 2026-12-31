@@ -206,7 +206,8 @@ scheduled outside the `polaris-clock` process.
 | `window_shadows` | `on` | rounded shadows around normal floating windows |
 | `window_borders` | `on` | 1 px theme-coloured border around normal windows, cut at `window_radius` corners |
 | `window_animation_ms` | `150` | window open fade-in, clamped to 0–1000 ms (needs `animations = on` and non-zero) |
-| `focus_policy` | `click` | `click` (click to focus) or `follow` (hover focuses normal windows) |
+| `focus_policy` | `click` | `click` (click to focus) or `follow` (hover focuses normal windows; focus changes when the pointer enters a different window) |
+| `focus_popups` | `on` | new windows and popups take focus and keep it until the pointer enters a different window (overrides `focus_stealing`; with `off`, focus-stealing prevention applies as before) |
 | `animations` | `on` | short menu/notification/OSD/window animations, including the screenshot flash/shrink (skipped when off; the preview notification still appears) |
 | `settings_advanced` | `off` | Settings window shows all rows (Advanced) instead of common rows (Normal) |
 | `pinned` | `polaris-settings.desktop` on first run | comma-separated desktop ids pinned to the bar |

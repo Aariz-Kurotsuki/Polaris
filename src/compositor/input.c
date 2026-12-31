@@ -296,29 +296,34 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	double ly = s->cursor->y;
 	if (pin_drag_motion(s, lx, ly)) {
 		wlr_seat_pointer_notify_clear_focus(s->seat);
+		s->pointer_hover = NULL;
 		server_cursor_update(s);
 		return;
 	}
 	if (extras_overlay_active(s)) {
 		extras_pointer_motion(s, lx, ly);
 		wlr_seat_pointer_notify_clear_focus(s->seat);
+		s->pointer_hover = NULL;
 		server_cursor_update(s);
 		return;
 	}
 	wm_bar_autohide_motion(s, lx, ly);
 	if (confirm_pointer_motion(s, lx, ly)) {
 		wlr_seat_pointer_notify_clear_focus(s->seat);
+		s->pointer_hover = NULL;
 		server_cursor_update(s);
 		return;
 	}
 	if (screenshot_area_active(s)) {
 		screenshot_area_motion(s, lx, ly);
 		wlr_seat_pointer_notify_clear_focus(s->seat);
+		s->pointer_hover = NULL;
 		server_cursor_update(s);
 		return;
 	}
 	if (wm_menu_is_open(s)) {
 		wm_menu_pointer_motion(s, lx, ly);
+		s->pointer_hover = NULL;
 		server_cursor_update(s);
 		return;
 	}
@@ -326,6 +331,7 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	if (extras_overlay_active(s)) {
 		extras_pointer_motion(s, lx, ly);
 		wlr_seat_pointer_notify_clear_focus(s->seat);
+		s->pointer_hover = NULL;
 		server_cursor_update(s);
 		return;
 	}
@@ -333,11 +339,19 @@ static void process_cursor_motion(struct polaris_server *s, uint32_t time) {
 	double sx = 0, sy = 0;
 	struct polaris_toplevel *t = wm_toplevel_at(s, lx, ly, &surface, &sx, &sy);
 	if (!t || !surface) {
+		s->pointer_hover = NULL;
 		wlr_seat_pointer_notify_clear_focus(s->seat);
 		server_cursor_update(s);
 		return;
 	}
-	if (strcmp(s->config.focus_policy, "follow") == 0 && t != s->focused &&
+	/* Follow focus is entry-based: focus changes only when the pointer
+	 * enters a different toplevel. A new popup that took focus therefore
+	 * keeps it while the cursor moves inside the window it was already on;
+	 * moving onto another window (or back onto the popup) switches focus. */
+	bool entered = s->pointer_hover != t;
+	s->pointer_hover = t;
+	if (strcmp(s->config.focus_policy, "follow") == 0 && entered &&
+			t != s->focused &&
 			!t->is_bar && !t->is_launcher && !t->is_panel && !t->is_desktop &&
 			!t->override_redirect && !s->launcher_open && !s->panel_open)
 		wm_focus(s, t);
