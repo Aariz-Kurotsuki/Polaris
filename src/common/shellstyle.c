@@ -32,19 +32,15 @@ void pshell_style_resolve(struct pshell_style *out, const char *background,
 	st.opaque = st.background == PSHELL_BG_OPAQUE;
 	st.translucent = st.background == PSHELL_BG_TRANSLUCENT;
 
-	if (st.opaque) {
-		st.opacity = 1.0;
-		st.tint = local_base;
-		st.glass = false;
-	} else {
-		if (st.translucent && op > 0.55)
-			op = 0.55;
-		st.opacity = op;
-		st.tint = local_base * op;
-		if (st.translucent && st.tint > 0.42)
-			st.tint = 0.42;
-		st.glass = glass && bar_blur;
-	}
+	if (st.translucent && op > 0.55)
+		op = 0.55;
+	/* bar_opacity always decides the fill; "opaque" only means no backdrop
+	 * blur, so the opacity slider keeps working in every background mode. */
+	st.opacity = op;
+	st.tint = local_base * op;
+	if (st.translucent && st.tint > 0.42)
+		st.tint = 0.42;
+	st.glass = !st.opaque && glass && bar_blur;
 	st.glass_alpha = pglass_tint_alpha(st.tint, glass_strength);
 	*out = st;
 }
@@ -84,8 +80,8 @@ bool pshell_style_fill(const struct pshell_style *st, struct pglass *backdrop,
 		cairo_paint(cr);
 		return true;
 	}
-	/* No glass: a flat theme tint. Opaque is fully solid; otherwise the
-	 * taskbar opacity (and translucent cap) controls the surface. */
+	/* No glass: a flat theme tint at the resolved taskbar opacity (which
+	 * applies in every background mode, including opaque). */
 	shell_source_rgba(cr, tint, st->opacity);
 	cairo_paint(cr);
 	return false;

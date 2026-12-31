@@ -55,9 +55,13 @@ int main(void) {
 	CHECK(!st.glass);
 	check_near(st.opacity, 0.78, 1e-9);
 
-	/* Opaque: full alpha regardless of bar_opacity, no backdrop blur. */
+	/* Opaque: no backdrop blur, but bar_opacity still controls the fill. */
 	pshell_style_resolve(&st, "opaque", 30, true, true, 50, 0.74);
 	CHECK(st.opaque && !st.translucent && !st.glass);
+	check_near(st.opacity, 0.30, 1e-9);
+	check_near(st.tint, 0.74 * 0.30, 1e-9);
+	pshell_style_resolve(&st, "opaque", 100, true, true, 50, 0.74);
+	CHECK(st.opaque && !st.glass);
 	check_near(st.opacity, 1.0, 1e-9);
 	check_near(st.tint, 0.74, 1e-9);
 
@@ -88,8 +92,12 @@ int main(void) {
 	check_near(st.tint, 0.0, 1e-9);
 	pshell_style_resolve(NULL, "default", 78, true, true, 50, 0.74);
 
-	/* Flat fallback alpha: opaque 255, default 50% ~128, translucent cap. */
+	/* Flat fallback alpha: opaque follows bar_opacity (20% ~51, 100 = 255),
+	 * default 50% ~128, translucent cap. */
 	pshell_style_resolve(&st, "opaque", 20, false, false, 50, 0.74);
+	int o20 = pixel_alpha(&st, 0x112233ff);
+	CHECK(o20 >= 50 && o20 <= 52);
+	pshell_style_resolve(&st, "opaque", 100, false, false, 50, 0.74);
 	CHECK(pixel_alpha(&st, 0x112233ff) == 255);
 	pshell_style_resolve(&st, "default", 50, false, false, 50, 0.74);
 	int a50 = pixel_alpha(&st, 0x112233ff);

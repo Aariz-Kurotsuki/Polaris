@@ -3014,3 +3014,25 @@ lock uses it with no session restart. `build/polaris` (sha256
 `/usr/local/bin/polaris` (backup `polaris.bak-pre-db2178b`); compositor fixes take
 effect on the next Polaris launch/session. The running session was not restarted or
 locked. Real-session smoothness check still pending with the user.
+
+## Checkpoint — Taskbar opacity ignored with opaque background (2026-12-31)
+
+Root cause: live config had `bar_background = opaque` and `bar_opacity = 20`;
+`pshell_style_resolve()` forced `opacity = 1.0` for `opaque`, so the Opacity slider
+had no visible effect on the bar or any Polaris Shell surface.
+
+Fix: `src/common/shellstyle.c` now applies `bar_opacity` in every background mode and
+multiplies the base tint by it; `opaque` only disables backdrop blur (100 = fully
+solid), `translucent` keeps the 55% / 0.42 caps. Updated `src/common/shellstyle.h`
+comments, `tests/test_shellstyle.c` (opaque follows opacity), the Settings Background
+description, and `docs/user-guide.md` / `docs/keybinds.md` / `docs/architecture.md`.
+
+Verified: `make -j1` clean, `make -j1 test` ALL TESTS PASSED, `test_shellstyle` ok,
+`scripts/test-lock.sh` all passed. Headless 1280x720 run with `bar_background = opaque`,
+classic bar: bar strip pixels (rows 676-719) change between `bar_opacity = 20` and
+`80` after the 2 s config reload. Headless respawn test confirmed the compositor
+restarts a killed bar. Installed `polaris`, `polaris-bar`, `polaris-launcher`,
+`polaris-panel`, `polaris-lock`, `polaris-settings` (backups
+`*.bak-pre-shellstyle`); killed the live bar PID 1438589, compositor respawned PID
+1851190 from `/usr/local/bin/polaris-bar` (new binary). Live compositor PID 1438364
+was not restarted.

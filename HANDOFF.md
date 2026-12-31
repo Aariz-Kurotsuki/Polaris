@@ -187,6 +187,23 @@ continued).
   (intentionally not implemented), easing curve tuning after seeing it on real 60 Hz
   hardware.
 
+## Taskbar opacity fix (2026-12-31)
+
+`bar_background = opaque` used to force `opacity = 1.0` in
+`pshell_style_resolve()` (`src/common/shellstyle.c`), so the taskbar **Opacity**
+slider and `bar_opacity` did nothing whenever Background was Opaque — including the
+bar, launcher, panel, menus, notifications, OSD, confirm card and lock cards. The
+resolver now always uses `bar_opacity` (clamped 0..1) for the fill and scales the base
+tint by it; `opaque` only disables the backdrop blur (100 = fully solid, lower values =
+flat see-through tint), while `translucent` keeps the 0.55 opacity / 0.42 tint caps.
+`tests/test_shellstyle` updated accordingly; Settings description and
+`docs/user-guide.md`, `docs/keybinds.md`, `docs/architecture.md` document the new
+meaning. Verified headless: with `opaque` the classic bar strip's pixels differ between
+`bar_opacity = 20` and `80`. Installed `polaris`, `polaris-bar`, `polaris-launcher`,
+`polaris-panel`, `polaris-lock`, `polaris-settings` (backups
+`/usr/local/bin/*.bak-pre-shellstyle`); the compositor respawned the live bar on the new
+binary (no session restart).
+
 ## Gotchas
 
 - `draw.c` must stay ASCII (write special glyphs as C hex escapes; edit via a Python

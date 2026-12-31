@@ -729,11 +729,12 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   the taskbar Look settings (`bar_background`, `bar_opacity`, `bar_blur`) plus the global
   `glass` and `glass_strength` into one effective surface style. Each caller supplies its
   local base tint: modern bar 0.58 dark / 0.62 light, classic bar 0.68, launcher 0.74,
-  panel 0.72, menu/notifications/OSD their opacity keys, confirm card 0.90. `default`
-  keeps the base tint multiplied by the effective opacity; `opaque` forces opacity 1 and
-  disables backdrop blur; `translucent` caps opacity at 0.55 and the glass tint base at
-  0.42. Backdrop blur is requested only when `glass && bar_blur` and the surface is not
-  opaque. `pshell_style_fill()` paints the aligned backdrop with the strength-mapped tint
+  panel 0.72, menu/notifications/OSD their opacity keys, confirm card 0.90. In every
+  mode the effective opacity is `bar_opacity` (clamped 0..1), and the base tint is
+  multiplied by it: `opaque` disables backdrop blur (so 100 is fully solid and lower
+  values are a flat see-through tint); `translucent` additionally caps opacity at 0.55
+  and the glass tint base at 0.42. Backdrop blur is requested only when
+  `glass && bar_blur` and the mode is not `opaque`. `pshell_style_fill()` paints the aligned backdrop with the strength-mapped tint
   when available, otherwise a flat theme tint at the effective opacity. It is shared by
   `bar` (modern and classic), `launcher`, `panel`, `menu.c`, `notify.c`, `osd.c` and
   `confirm.c`; Settings clients and compositor overlays cannot drift apart.

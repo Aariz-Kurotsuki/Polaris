@@ -840,11 +840,13 @@ display confirm card and other Polaris-drawn chrome. It is not `$SHELL`. The tas
 **Look** controls under **Settings → Taskbar → Look** style every Polaris Shell surface,
 not only the bar:
 
-- **Background** (`bar_background`) — `default` (theme tint), `opaque` (full-strength
-theme tint, no backdrop blur) or `translucent` (opacity capped at 55% and glass tint at
-0.42). Icons, text and controls stay at full strength.
+- **Background** (`bar_background`) — `default` (theme tint), `opaque` (flat theme
+tint, no backdrop blur) or `translucent` (opacity capped at 55% and glass tint at
+0.42). `opaque` only disables the blur; **Opacity** still applies, so 100 is fully solid
+and lower values show the desktop through the flat tint. Icons, text and controls stay at
+full strength.
 - **Opacity** (`bar_opacity`, 0–100) — the effective background opacity for Polaris
-Shell, and it scales the glass tint on top of each surface's own base tint (modern taskbar
+Shell in every background mode, and it scales the glass tint on top of each surface's own base tint (modern taskbar
 0.58 dark / 0.62 light, classic taskbar 0.68, launcher 0.74, panel 0.72, menus /
 notifications / OSD use their opacity keys, confirm card 0.90).
 - **Backdrop blur** (`bar_blur`) — lets Polaris Shell surfaces use the blurred backdrop;
@@ -922,8 +924,8 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `default_editor` | empty | command for text files opened via `open-path` |
 | `bar_height` / `bar_position` / `bar_alignment` | `45` / `bottom` / `center` | bar size, edge and content alignment |
 | `bar_length_mode` | `fill` | bar length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length` px) |
-| `bar_background` | `default` | Polaris Shell background: `default` (theme tint), `opaque` (solid, no glass), `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text unchanged |
-| `bar_opacity` | `78` | effective background opacity 0–100 for the taskbar and every Polaris Shell surface (opaque = 100, translucent capped at 55); scales the glass tint |
+| `bar_background` | `default` | Polaris Shell background: `default` (theme tint), `opaque` (flat tint, no backdrop blur; still follows `bar_opacity`), `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text unchanged |
+| `bar_opacity` | `78` | effective background opacity 0–100 for the taskbar and every Polaris Shell surface in all background modes (translucent capped at 55; `opaque` at 100 is fully solid); scales the glass tint |
 | `bar_blur` | `on` | backdrop blur for the taskbar and every Polaris Shell surface; needs `glass = on`; off draws flat tinted cards at the effective opacity |
 | `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` (primary edge excluded), e.g. `top` |
 | `bar_visibility` | `always` | taskbar visibility: `always` (reserves its edge), `autohide` (reveal from the screen edge), `dodge` (hide while a window overlaps it) or `below` (normal windows may cover it); fullscreen covers the bar in every mode. `bar_autohide = on` is the legacy alias for `autohide` |

@@ -13,7 +13,7 @@
 
 enum pshell_bg_mode {
 	PSHELL_BG_DEFAULT = 0,   /* theme tint at bar_opacity */
-	PSHELL_BG_OPAQUE,        /* full opacity, no backdrop blur */
+	PSHELL_BG_OPAQUE,        /* flat theme tint at bar_opacity, no backdrop blur */
 	PSHELL_BG_TRANSLUCENT,   /* opacity capped at 0.55, tint capped at 0.42 */
 };
 

@@ -153,8 +153,8 @@ scheduled outside the `polaris-clock` process.
 | `bar_hide_delay_ms` | `300` | delay before an auto-hide or dodge bar hides, 0–5000 ms (the same delay is used before a dodge bar hides; reveal from the edge is immediate) |
 | `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area in `always` mode, and reveals/hides independently under `autohide`/`dodge` |
 | `bar_length_mode` | `fill` | panel length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length`); also in Settings → Taskbar (right-click taskbar → Taskbar Settings…) |
-| `bar_background` | `default` | Polaris Shell background for the bar, launcher, panels, menus, notifications, OSD and confirm card: `default`, `opaque`, `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text are unchanged; also in Settings → Taskbar → Look |
-| `bar_opacity` | `78` | effective background opacity 0–100 for the bar and every other Polaris Shell surface; also scales the glass tint; in Settings → Taskbar → Look |
+| `bar_background` | `default` | Polaris Shell background for the bar, launcher, panels, menus, notifications, OSD and confirm card: `default`, `opaque` (flat tint, no backdrop blur; still follows `bar_opacity`), `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text are unchanged; also in Settings → Taskbar → Look |
+| `bar_opacity` | `78` | effective background opacity 0–100 for the bar and every other Polaris Shell surface in every background mode (`opaque` at 100 is fully solid); also scales the glass tint; in Settings → Taskbar → Look |
 | `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` excluding the main edge, e.g. `top`; also in Settings → Taskbar → General (Advanced) |
 | `taskbar_style` | `modern` | `modern` (floating rounded glass pill, drawn tray glyphs) or `classic` (full-width strip, text tray labels) |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |

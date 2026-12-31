@@ -138,7 +138,7 @@ static const struct srow rows_taskbar[] = {
 	{ "Length mode", "Fill the screen, fit the items, or a custom length", "bar_length_mode", K_ENUM, 0, 0, 1, enum_bar_len, 3, "General", true },
 	{ "Extra panels", "Second bar on another edge of the same screens", "bar_extra_edges", K_ENUM, 0, 0, 1, enum_bar_edge, 4, "General", true },
 	{ "Bar on every screen", "One bar on each connected display", "bar_per_screen", K_BOOL, 0, 0, 0, NULL, 0, "General", true },
-	{ "Background", "Polaris Shell background: system, solid or translucent", "bar_background", K_ENUM, 0, 0, 1, enum_bar_bg, 3, "Look", false },
+	{ "Background", "Polaris Shell background: default, opaque (flat, no blur) or translucent (capped at 55%)", "bar_background", K_ENUM, 0, 0, 1, enum_bar_bg, 3, "Look", false },
 	{ "Opacity", "Polaris Shell background opacity", "bar_opacity", K_INT, 0, 100, 5, NULL, 0, "Look", false },
 	{ "Backdrop blur", "Blur the wallpaper behind Polaris Shell surfaces, needs glass effects", "bar_blur", K_BOOL, 0, 0, 0, NULL, 0, "Look", false },
 	{ "Icon size", "App icon size, 0 means automatic", "bar_icon_size", K_INT, 0, 96, 2, NULL, 0, "Look", false },
