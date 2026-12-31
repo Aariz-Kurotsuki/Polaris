@@ -109,6 +109,7 @@ struct pconfig {
 	bool lock_show_session;      /* session card on the right */
 	bool lock_show_power;        /* power button and confirmed power menu */
 	int idle_timeout;
+	int blank_timeout;            /* idle seconds before display blanking, 0 = lock fallback */
 	int suspend_timeout;          /* idle seconds before suspend, 0 = never */
 	char lid_action[16];
 	bool notifications_dnd;

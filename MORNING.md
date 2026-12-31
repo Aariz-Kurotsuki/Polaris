@@ -187,3 +187,12 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
 - Docs updated: `README.md`, `docs/keybinds.md`, `docs/user-guide.md`,
   `docs/architecture.md`, `docs/benchmarks.md`; earlier security notes in `SECURITY.md`.
 - Test harnesses live under `/tmp/opencode/r5/` (temporary; not part of the repo).
+
+## Latest fix (idle screen-blank setting)
+
+- **Power & Session → Screen blank after** (`blank_timeout`, seconds idle, default 0)
+  restores control over when the screen goes black. Setting a value blanks displays
+  after that many idle seconds independently of locking; `0` keeps the current
+  15 s-after-lock blanking (or never when locking is off). Changes apply on reload;
+  input wakes the display. Verified headlessly (`e2e_blank.sh` 5/5, `e2e_idle.sh`
+  12/12, unit tests 14/14); live session untouched.

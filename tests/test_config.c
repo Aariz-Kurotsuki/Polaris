@@ -691,11 +691,16 @@ int main(void) {
 	CHECK(pconfig_format_value(&pc, "quicksettings_clipboard", fbuf, sizeof(fbuf)) && strcmp(fbuf, "on") == 0);
 	CHECK(pconfig_apply_kv(&pc, "quicksettings_clipboard", "off") == true && !pc.quicksettings_clipboard);
 	CHECK(pc.idle_timeout == 0);
+	CHECK(pc.blank_timeout == 0);
 	CHECK(pc.suspend_timeout == 0);
 	CHECK(pconfig_apply_kv(&pc, "idle_timeout", "300") == true && pc.idle_timeout == 300);
+	CHECK(pconfig_apply_kv(&pc, "blank_timeout", "120") == true && pc.blank_timeout == 120);
 	CHECK(pconfig_apply_kv(&pc, "suspend_timeout", "900") == true && pc.suspend_timeout == 900);
 	CHECK(pconfig_format_value(&pc, "idle_timeout", fbuf, sizeof(fbuf)) && strcmp(fbuf, "300") == 0);
+	CHECK(pconfig_format_value(&pc, "blank_timeout", fbuf, sizeof(fbuf)) && strcmp(fbuf, "120") == 0);
 	CHECK(pconfig_format_value(&pc, "suspend_timeout", fbuf, sizeof(fbuf)) && strcmp(fbuf, "900") == 0);
+	CHECK(pconfig_apply_kv(&pc, "blank_timeout", "999999") == true && pc.blank_timeout == 86400);
+	CHECK(pconfig_apply_kv(&pc, "blank_timeout", "-5") == true && pc.blank_timeout == 0);
 	CHECK(pconfig_apply_kv(&pc, "suspend_timeout", "999999") == true && pc.suspend_timeout == 86400);
 	CHECK(pconfig_apply_kv(&pc, "suspend_timeout", "-5") == true && pc.suspend_timeout == 0);
 	CHECK(pc.lock_enabled == false);

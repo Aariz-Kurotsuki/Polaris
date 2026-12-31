@@ -3134,3 +3134,14 @@ then fake `systemctl suspend`). `make -j1` clean and `make -j1 test` 14/14 pass.
 
 **Process hygiene:** orphan headless test trees killed; benchmark/E2E scripts now use
 process groups; live Polaris PIDs untouched.
+
+**Follow-up fix (Power & Session blank timeout regression):** restored an explicit
+idle screen-blank setting removed when `Idle timeout` became `Lock after` in
+`7f96070`. New config key `blank_timeout` (0..86400, default 0) with Settings
+**Power & Session** row **Screen blank after**; `blank_timer` in `services.c` blanks
+outputs after `blank_timeout` seconds of inactivity independently of locking (and
+wakes on input). With `blank_timeout = 0`, the existing 15 s post-lock blanking
+fallback is preserved. Config reload re-arms/disarms the timer; shutdown removes it.
+`test_config` covers default, range clamp and formatting. Verified: `make -j1` clean,
+`make -j1 test` 14/14, isolated `e2e_blank.sh` 5/5 (blank, wake, reload applies new
+timeout), `e2e_idle.sh` 12/12 (legacy fallback). Live session untouched.

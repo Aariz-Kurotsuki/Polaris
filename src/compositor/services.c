@@ -610,6 +610,7 @@ char *services_clipboard_text(struct polaris_server *s) {
 #define SUSPEND_LOCK_STEP_MS 250
 
 static struct wl_event_source *screen_off_timer;
+static struct wl_event_source *blank_timer;
 static bool outputs_blanked;
 static struct wl_event_source *suspend_timer;
 static struct polaris_server *suspend_server;
@@ -668,6 +669,41 @@ static void schedule_screen_off(struct polaris_server *s) {
 	wl_event_source_timer_update(screen_off_timer, IDLE_SCREEN_OFF_MS);
 }
 
+static int blank_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || s->config.blank_timeout <= 0)
+		return 0;
+	int64_t need = (int64_t)s->config.blank_timeout * 1000;
+	int64_t elapsed = mono_ms() - s->idle_last_ms;
+	if (elapsed < need) {
+		if (blank_timer)
+			wl_event_source_timer_update(blank_timer, (int)(need - elapsed));
+		return 0;
+	}
+	if (!outputs_blanked && outputs_power(s, false)) {
+		outputs_blanked = true;
+		LOG_INFO("idle: displays off (%d seconds idle)", s->config.blank_timeout);
+	}
+	return 0;
+}
+
+static void arm_blank_timer(struct polaris_server *s, int delay_ms) {
+	if (!s)
+		return;
+	if (s->config.blank_timeout <= 0) {
+		if (blank_timer)
+			wl_event_source_timer_update(blank_timer, 0);
+		return;
+	}
+	if (!s->loop)
+		return;
+	if (!blank_timer)
+		blank_timer = wl_event_loop_add_timer(s->loop, blank_cb, s);
+	if (!blank_timer)
+		return;
+	wl_event_source_timer_update(blank_timer, delay_ms > 0 ? delay_ms : 1);
+}
+
 static int auto_suspend_cb(void *data);
 
 static void arm_auto_suspend(struct polaris_server *s, int delay_ms) {
@@ -722,9 +758,10 @@ static int idle_timer_cb(void *data) {
 		LOG_INFO("idle: %d seconds without input", s->config.idle_timeout);
 		server_notify_changed(s);
 	}
-	/* Auto-lock first, then switch the displays off a little later. The
-	 * display-off timer only blanks while the session is actually locked. */
-	if (session_lock_active(s) || (session_lock_enabled(s) && session_lock_request(s)))
+	/* Auto-lock first. An explicit blank_timeout owns idle blanking; without
+	 * one, switch the displays off 15 s after the lock engages. */
+	if (s->config.blank_timeout <= 0 &&
+	    (session_lock_active(s) || (session_lock_enabled(s) && session_lock_request(s))))
 		schedule_screen_off(s);
 	return 0;
 }
@@ -743,6 +780,10 @@ void server_apply_idle_config(struct polaris_server *s) {
 	} else if (s->idle_timer) {
 		wl_event_source_timer_update(s->idle_timer, 0);
 	}
+	if (s->config.blank_timeout > 0)
+		arm_blank_timer(s, s->config.blank_timeout * 1000);
+	else
+		arm_blank_timer(s, 0);
 	if (s->config.suspend_timeout > 0)
 		arm_auto_suspend(s, s->config.suspend_timeout * 1000);
 	else
@@ -755,6 +796,8 @@ void server_activity(struct polaris_server *s) {
 	if (!s)
 		return;
 	s->idle_last_ms = mono_ms();
+	if (s->config.blank_timeout > 0)
+		arm_blank_timer(s, s->config.blank_timeout * 1000);
 	if (s->config.suspend_timeout > 0)
 		arm_auto_suspend(s, s->config.suspend_timeout * 1000);
 	if (outputs_blanked)
@@ -941,6 +984,10 @@ void services_fini(struct polaris_server *s) {
 	if (s->idle_timer) {
 		wl_event_source_remove(s->idle_timer);
 		s->idle_timer = NULL;
+	}
+	if (blank_timer) {
+		wl_event_source_remove(blank_timer);
+		blank_timer = NULL;
 	}
 	if (auto_suspend_timer) {
 		wl_event_source_remove(auto_suspend_timer);

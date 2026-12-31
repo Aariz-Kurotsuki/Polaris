@@ -266,6 +266,7 @@ static const struct srow rows_apps[] = {
 	{ "Pinned apps", "Taskbar pins, separated by commas", "pinned", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
 };
 static const struct srow rows_power[] = {
+	{ "Screen blank after", "Seconds idle before the screen blanks; 0 = 15 s after lock", "blank_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
 	{ "Lock after", "Seconds idle before locking (needs Lock screen), 0 means never", "idle_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
 	{ "Suspend after", "Seconds idle before suspending, 0 means never", "suspend_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
 	{ "Lid action", "What closing the lid does", "lid_action", K_ENUM, 0, 0, 1, enum_lid, 3, NULL, false },

@@ -294,10 +294,12 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   `$XDG_CONFIG_HOME/polaris/lock-layout.json`. Unlocking restores the previous layer
   visibility, night light, focus and cursor.
 - **Idle** — `idle_timeout = seconds` (0 = off) after which `"idle": true` is set in
-  `state.json`; with `lock_enabled = on` the same timer locks the session first and
-  switches displays off 15 s after the lock engages. `suspend_timeout = seconds`
-  (0 = off) suspends after idle time, locking first through the secure suspend path
-  when locking is enabled. Any input resets both timers.
+  `state.json`; with `lock_enabled = on` the same timer locks the session first.
+  `blank_timeout = seconds` blanks displays after idle time independently of locking
+  (0 = 15 s after the lock engages, or never when locking is off).
+  `suspend_timeout = seconds` (0 = off) suspends after idle time, locking first
+  through the secure suspend path when locking is enabled. Any input resets the
+  timers and wakes blanked displays.
 - **Lid** — the lid switch is read through wlroots; `lid_action = ignore|suspend|lock`
   (default `ignore`). `suspend` requests suspend on close (locking first when locking
   is enabled); `lock` locks the session when `lock_enabled = on` and logs that the

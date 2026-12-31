@@ -105,6 +105,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->lock_show_session = true;
 	c->lock_show_power = true;
 	c->idle_timeout = 0;
+	c->blank_timeout = 0;
 	c->suspend_timeout = 0;
 	copy_str(c->lid_action, sizeof(c->lid_action), "ignore");
 	c->notifications_dnd = false;
@@ -614,6 +615,8 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->lock_show_power = parse_bool(value, c->lock_show_power);
 	} else if (strcmp(key, "idle_timeout") == 0) {
 		c->idle_timeout = parse_int(value, c->idle_timeout, 0, 86400);
+	} else if (strcmp(key, "blank_timeout") == 0) {
+		c->blank_timeout = parse_int(value, c->blank_timeout, 0, 86400);
 	} else if (strcmp(key, "suspend_timeout") == 0) {
 		c->suspend_timeout = parse_int(value, c->suspend_timeout, 0, 86400);
 	} else if (strcmp(key, "lid_action") == 0) {
@@ -977,6 +980,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "lock_show_session") == 0) copy_str(out, cap, c->lock_show_session ? "on" : "off");
 	else if (strcmp(key, "lock_show_power") == 0) copy_str(out, cap, c->lock_show_power ? "on" : "off");
 	else if (strcmp(key, "idle_timeout") == 0) snprintf(out, cap, "%d", c->idle_timeout);
+	else if (strcmp(key, "blank_timeout") == 0) snprintf(out, cap, "%d", c->blank_timeout);
 	else if (strcmp(key, "suspend_timeout") == 0) snprintf(out, cap, "%d", c->suspend_timeout);
 	else if (strcmp(key, "lid_action") == 0) copy_str(out, cap, c->lid_action);
 	else if (strcmp(key, "quicksettings_clipboard") == 0) copy_str(out, cap, c->quicksettings_clipboard ? "on" : "off");
