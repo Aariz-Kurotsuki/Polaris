@@ -346,6 +346,8 @@ enum look_source {
 	LOOK_SRC_BUILTIN
 };
 
+struct look_job_ctl;
+
 struct look_state {
 	struct wlr_scene_buffer *wallpaper_node;
 	struct wlr_scene_optimized_blur *optimized_blur;
@@ -374,6 +376,26 @@ struct look_state {
 	bool notified_live;
 	char notified_resolved[600];
 	struct wl_event_source *poll_timer;
+	/* Asynchronous wallpaper decode: one short-lived worker renders the fitted
+	 * pixels into a shared mapping and publishes the glass backdrop; the
+	 * compositor only attaches the finished buffer from its event callback. */
+	bool load_active;
+	pid_t load_pid;
+	int load_fd;
+	struct wl_event_source *load_fd_src;
+	struct wl_event_source *load_timer;
+	void *load_pixels;
+	size_t load_pixels_len;
+	struct look_job_ctl *load_ctl;
+	char load_id[800];
+	char load_path[600];
+	int load_source;
+	bool load_builtin;
+	bool load_live;
+	bool load_glass_wanted;
+	int load_rx, load_ry, load_rw, load_rh;
+	int load_fit;
+	uint32_t load_bg_rgb;
 };
 
 struct screenshot_area {
@@ -415,6 +437,10 @@ struct pin_drag {
 	struct wlr_scene_buffer *ghost;
 	struct wlr_scene_rect *bar_hl;
 	struct wlr_scene_rect *bar_edge[4];
+	/* Desktop entries loaded once per drag instead of rescanning XDG app
+	 * directories for the name lookup and again for the drop/pin. */
+	struct desktop_list *app_cache;
+	bool app_cache_loaded;
 };
 
 /* Optional desktop extras. The overlay buffer, screenshot pixels and pending
@@ -625,6 +651,9 @@ struct polaris_bar {
 	int start_x, start_y, start_w, start_h;
 };
 
+struct shot_job;
+typedef void (*shot_done_fn)(void *ctx, bool ok);
+
 struct ipc_client {
 	struct wl_list link;
 	struct polaris_server *server;
@@ -636,6 +665,8 @@ struct ipc_client {
 	char outbuf[IPC_MAX_LINE * 2];
 	size_t outlen;
 	bool closing;
+	/* Deferred screenshot reply: the job owns the reply until it finishes. */
+	struct shot_job *pending_shot;
 };
 
 struct polaris_server {
@@ -853,6 +884,9 @@ struct polaris_server {
 	/* Screenshot flash + shrink-to-notification animation. */
 	struct screenshot_fx shotfx;
 
+	/* In-flight asynchronous screenshot encoders (shotjob.c). */
+	struct wl_list shot_jobs;
+
 	/* Nova drag-to-pin state and overlay (pindrag.c). */
 	struct pin_drag pindrag;
 
@@ -970,6 +1004,15 @@ bool notifications_ui_click(struct polaris_server *s, double x, double y);
 /* Final screen rectangle of the newest popup card's preview image, if any. */
 bool notifications_ui_newest_thumb_rect(struct polaris_server *s,
 	double *x, double *y, double *w, double *h);
+/* shotjob.c */
+struct shot_job *shot_job_start(struct polaris_server *s,
+	const void *pixels, int width, int height, int stride, bool xrgb,
+	const char *path, const char *title,
+	double fx_x, double fx_y, double fx_w, double fx_h, bool want_fx,
+	shot_done_fn done, void *ctx, char *err, size_t errcap);
+void shot_job_detach(struct shot_job *job);
+void shot_jobs_fini(struct polaris_server *s);
+
 /* shotfx.c */
 struct _cairo_surface;
 void screenshot_fx_init(struct polaris_server *s);

@@ -10,10 +10,14 @@
 
 #include <cairo/cairo.h>
 #include <drm_fourcc.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wlr/interfaces/wlr_buffer.h>
@@ -28,11 +32,16 @@ struct look_buffer {
 	unsigned char *data;
 	size_t stride;
 	int width, height;
+	bool mapped;      /* data is a shared mmap filled by the decode worker */
+	size_t map_len;
 };
 
 static void look_buffer_destroy(struct wlr_buffer *buf) {
 	struct look_buffer *lb = wl_container_of(buf, lb, base);
-	free(lb->data);
+	if (lb->mapped)
+		munmap(lb->data, lb->map_len);
+	else
+		free(lb->data);
 	free(lb);
 }
 
@@ -427,10 +436,448 @@ static bool look_load_candidate(struct polaris_server *s, const struct wp_cand *
 	return true;
 }
 
+static void look_refresh(struct polaris_server *s);
+
+/* ---- asynchronous wallpaper decode ---------------------------------- */
+
+/* Shared between the compositor and the short-lived load worker, plus a shared
+ * anonymous pixel mapping the worker draws the fitted wallpaper into. The
+ * nesting/blur/decode work all happens off the event loop. */
+enum look_job_status {
+	LOOK_JOB_DECODE_FAIL = 0,
+	LOOK_JOB_OK = 1,
+	LOOK_JOB_DRAW_FAIL = 2,
+};
+
+struct look_job_ctl {
+	volatile int status;
+	volatile int glass_ok;
+	volatile int theme_seed_ok;
+	char theme_seed[1024];
+};
+
+#define LOOK_JOB_TIMEOUT_MS 5000
+
+static int look_job_fd_cb(int fd, uint32_t mask, void *data);
+static int look_job_timer_cb(void *data);
+
+static bool look_map_pixels(int w, int h, void **out, size_t *out_len) {
+	if (!out || !out_len || w < 1 || h < 1)
+		return false;
+	/* Same bound as look_buffer_create so a huge layout falls back safely. */
+	if (w > 8192 || h > 8192 || (long long)w * (long long)h > 40ll * 1024ll * 1024ll)
+		return false;
+	size_t len = (size_t)w * 4u * (size_t)h;
+	void *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (p == MAP_FAILED)
+		return false;
+	*out = p;
+	*out_len = len;
+	return true;
+}
+
+static struct look_buffer *look_buffer_from_map(void *data, size_t len, int w, int h) {
+	struct look_buffer *lb = xcalloc(1, sizeof(*lb));
+	lb->data = data;
+	lb->stride = (size_t)w * 4;
+	lb->width = w;
+	lb->height = h;
+	lb->mapped = true;
+	lb->map_len = len;
+	wlr_buffer_init(&lb->base, &look_buffer_impl, w, h);
+	return lb;
+}
+
+static void look_job_release_sources(struct polaris_server *s) {
+	struct look_state *lk = &s->look;
+	if (lk->load_fd_src) {
+		wl_event_source_remove(lk->load_fd_src);
+		lk->load_fd_src = NULL;
+	}
+	if (lk->load_timer) {
+		wl_event_source_remove(lk->load_timer);
+		lk->load_timer = NULL;
+	}
+	if (lk->load_fd >= 0) {
+		close(lk->load_fd);
+		lk->load_fd = -1;
+	}
+}
+
+static void look_job_cancel(struct polaris_server *s) {
+	struct look_state *lk = &s->look;
+	if (!lk->load_active)
+		return;
+	look_job_release_sources(s);
+	if (lk->load_pid > 0) {
+		kill(lk->load_pid, SIGKILL);
+		lk->load_pid = 0;
+	}
+	if (lk->load_pixels)
+		munmap(lk->load_pixels, lk->load_pixels_len);
+	if (lk->load_ctl)
+		munmap(lk->load_ctl, sizeof(*lk->load_ctl));
+	lk->load_pixels = NULL;
+	lk->load_pixels_len = 0;
+	lk->load_ctl = NULL;
+	lk->load_active = false;
+}
+
+static void look_job_mark_failed(struct polaris_server *s, bool timed_out) {
+	struct look_state *lk = &s->look;
+	if (timed_out)
+		LOG_WARN("wallpaper '%s' decode timed out",
+			lk->load_builtin ? "builtin" : lk->load_path);
+	if (lk->load_builtin && lk->load_path[0]) {
+		unlink(lk->load_path);
+	} else {
+		snprintf(lk->failed_id, sizeof(lk->failed_id), "%s", lk->load_id);
+	}
+	if (strcmp(lk->warn_key, lk->load_id) != 0) {
+		snprintf(lk->warn_key, sizeof(lk->warn_key), "%.*s",
+			(int)sizeof(lk->warn_key) - 1, lk->load_id);
+		if (!timed_out) {
+			if (lk->load_builtin)
+				LOG_WARN("built-in wallpaper could not be rendered");
+			else
+				LOG_WARN("wallpaper '%s' could not be decoded", lk->load_path);
+		}
+	}
+}
+
+/* Completes the in-flight worker: attaches its shared pixels on success or
+ * records the failure, then lets look_refresh() settle glass/blur/notify. */
+static void look_job_finish(struct polaris_server *s, bool timed_out) {
+	struct look_state *lk = &s->look;
+	if (!lk->load_active)
+		return;
+	look_job_release_sources(s);
+	lk->load_pid = 0;
+	lk->load_active = false;
+	void *pixels = lk->load_pixels;
+	size_t pixels_len = lk->load_pixels_len;
+	struct look_job_ctl *ctl = lk->load_ctl;
+	lk->load_pixels = NULL;
+	lk->load_pixels_len = 0;
+	lk->load_ctl = NULL;
+	int status = (ctl && !timed_out) ? ctl->status : LOOK_JOB_DECODE_FAIL;
+
+	/* Discard a result computed for a layout/fit/theme/blur/candidate that has
+	 * since changed. A stale result is not a decode failure, so the same
+	 * candidate may be retried for the new settings. */
+	int rx, ry, rw, rh;
+	look_layout_box(s, &rx, &ry, &rw, &rh);
+	int fit = pwall_fit_from_name(s->config.wallpaper_fit);
+	if (fit < 0)
+		fit = PWALL_FIT_COVER;
+	uint32_t bg = s->theme.bg & 0xFFFFFFu;
+	bool live = pwall_mira_live_active();
+	bool glass_on = pshell_config_blur(&s->config);
+	bool cfg_same = rx == lk->load_rx && ry == lk->load_ry && rw == lk->load_rw &&
+		rh == lk->load_rh && fit == lk->load_fit && bg == lk->load_bg_rgb &&
+		live == lk->load_live && glass_on == lk->load_glass_wanted;
+	bool still_candidate = false;
+	struct wp_cand cur[WP_MAX_CAND];
+	int ncur = look_build_candidates(s, cur, WP_MAX_CAND);
+	for (int i = 0; i < ncur; i++) {
+		if (strcmp(cur[i].id, lk->load_id) == 0 &&
+				!(lk->failed_id[0] && strcmp(cur[i].id, lk->failed_id) == 0)) {
+			still_candidate = true;
+			break;
+		}
+	}
+	bool stale = status == LOOK_JOB_OK && (!cfg_same || !still_candidate);
+	bool ok = status == LOOK_JOB_OK && pixels && cfg_same && still_candidate;
+
+	if (!ok) {
+		if (pixels)
+			munmap(pixels, pixels_len);
+		if (!stale)
+			look_job_mark_failed(s, timed_out);
+		if (ctl)
+			munmap(ctl, sizeof(*ctl));
+		look_refresh(s);
+		return;
+	}
+
+	struct look_buffer *lb = look_buffer_from_map(pixels, pixels_len, lk->load_rw,
+		lk->load_rh);
+	if (!lb) {
+		munmap(pixels, pixels_len);
+		if (ctl)
+			munmap(ctl, sizeof(*ctl));
+		look_job_mark_failed(s, false);
+		look_refresh(s);
+		return;
+	}
+	if (lk->wallpaper_node) {
+		wlr_scene_buffer_set_buffer(lk->wallpaper_node, &lb->base);
+		wlr_scene_buffer_set_dest_size(lk->wallpaper_node, rw, rh);
+		wlr_scene_node_set_position(&lk->wallpaper_node->node, lk->load_rx,
+			lk->load_ry);
+		wlr_scene_node_set_enabled(&lk->wallpaper_node->node, !lk->load_live);
+	}
+	wlr_buffer_drop(&lb->base);
+
+	lk->wp_valid = true;
+	lk->live_hidden = lk->load_live;
+	lk->wp_source = lk->load_source;
+	lk->wp_fit = lk->load_fit;
+	lk->bg_color = lk->load_bg_rgb;
+	if (lk->load_builtin)
+		snprintf(lk->wp_resolved, sizeof(lk->wp_resolved), "builtin");
+	else
+		snprintf(lk->wp_resolved, sizeof(lk->wp_resolved), "%s", lk->load_path);
+	snprintf(lk->wp_loaded, sizeof(lk->wp_loaded), "%s", lk->load_id);
+	if (ctl && ctl->theme_seed_ok && ctl->theme_seed[0]) {
+		ctl->theme_seed[sizeof(ctl->theme_seed) - 1] = 0;
+		snprintf(lk->theme_seeded, sizeof(lk->theme_seeded), "%s", ctl->theme_seed);
+	}
+	if (glass_on) {
+		lk->glass_published = ctl && !pglass_gpu_enabled() && ctl->glass_ok;
+		lk->want_glass = true;
+		pglass_refresh(&lk->glass, true);
+	} else {
+		lk->want_glass = false;
+	}
+	if (ctl)
+		munmap(ctl, sizeof(*ctl));
+	look_refresh(s);
+}
+
+static int look_job_fd_cb(int fd, uint32_t mask, void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->look.load_active || fd != s->look.load_fd)
+		return 0;
+	char buf[8];
+	bool done = false;
+	for (;;) {
+		ssize_t n = read(fd, buf, sizeof(buf));
+		if (n > 0)
+			continue;
+		if (n == 0) {
+			done = true;
+			break;
+		}
+		if (errno == EINTR)
+			continue;
+		if (errno == EAGAIN || errno == EWOULDBLOCK)
+			break;
+		done = true;
+		break;
+	}
+	if (done || (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)))
+		look_job_finish(s, false);
+	return 0;
+}
+
+static int look_job_timer_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->look.load_active)
+		return 0;
+	if (s->look.load_pid > 0) {
+		kill(s->look.load_pid, SIGKILL);
+		s->look.load_pid = 0;
+	}
+	look_job_finish(s, true);
+	return 0;
+}
+
+/* Starts the decode worker. Returns true when the worker was launched (the
+ * result arrives asynchronously); false means the caller should decode
+ * synchronously as a fallback. */
+static bool look_start_load(struct polaris_server *s, const struct wp_cand *cand,
+		int rx, int ry, int rw, int rh, int fit, uint32_t bg_rgb, bool live) {
+	struct look_state *lk = &s->look;
+	if (!s->loop || lk->load_active)
+		return false;
+	void *pixels = NULL;
+	size_t pixels_len = 0;
+	if (!look_map_pixels(rw, rh, &pixels, &pixels_len))
+		return false;
+	struct look_job_ctl *ctl = mmap(NULL, sizeof(*ctl), PROT_READ | PROT_WRITE,
+		MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (ctl == MAP_FAILED) {
+		munmap(pixels, pixels_len);
+		return false;
+	}
+	memset(ctl, 0, sizeof(*ctl));
+	ctl->status = LOOK_JOB_DECODE_FAIL;
+	int pfd[2];
+	if (pipe(pfd) < 0) {
+		munmap(ctl, sizeof(*ctl));
+		munmap(pixels, pixels_len);
+		return false;
+	}
+	(void)set_cloexec(pfd[0]);
+	(void)set_cloexec(pfd[1]);
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(pfd[0]);
+		close(pfd[1]);
+		munmap(ctl, sizeof(*ctl));
+		munmap(pixels, pixels_len);
+		return false;
+	}
+	if (pid == 0) {
+		close(pfd[0]);
+		int devnull = open("/dev/null", O_RDWR);
+		if (devnull >= 0) {
+			dup2(devnull, STDIN_FILENO);
+			dup2(devnull, STDERR_FILENO);
+			if (devnull > 2)
+				close(devnull);
+		}
+		dup2(pfd[1], STDOUT_FILENO);
+		if (pfd[1] > 2)
+			close(pfd[1]);
+		server_close_extra_fds();
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		signal(SIGHUP, SIG_DFL);
+		sigset_t empty;
+		sigemptyset(&empty);
+		sigprocmask(SIG_SETMASK, &empty, NULL);
+
+		cairo_surface_t *img = NULL;
+		if (cand->builtin) {
+			int maxd = rw > rh ? rw : rh;
+			double sc = maxd > 2560 ? 2560.0 / (double)maxd : 1.0;
+			int bw = (int)(rw * sc + 0.5), bh = (int)(rh * sc + 0.5);
+			img = pwall_builtin_surface(bw, bh);
+		} else {
+			img = pwall_load_image(cand->path, 4096);
+		}
+		if (!img || cairo_surface_status(img) != CAIRO_STATUS_SUCCESS) {
+			if (img)
+				cairo_surface_destroy(img);
+			ctl->status = LOOK_JOB_DECODE_FAIL;
+			goto done;
+		}
+		int sw = cairo_image_surface_get_width(img);
+		int sh = cairo_image_surface_get_height(img);
+		if (sw < 1 || sh < 1) {
+			cairo_surface_destroy(img);
+			ctl->status = LOOK_JOB_DECODE_FAIL;
+			goto done;
+		}
+		cairo_surface_t *surf = cairo_image_surface_create_for_data(pixels,
+			CAIRO_FORMAT_ARGB32, rw, rh, rw * 4);
+		if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+			cairo_surface_destroy(surf);
+			cairo_surface_destroy(img);
+			ctl->status = LOOK_JOB_DRAW_FAIL;
+			goto done;
+		}
+		cairo_t *cr = cairo_create(surf);
+		if (cairo_status(cr) != CAIRO_STATUS_SUCCESS) {
+			cairo_destroy(cr);
+			cairo_surface_destroy(surf);
+			cairo_surface_destroy(img);
+			ctl->status = LOOK_JOB_DRAW_FAIL;
+			goto done;
+		}
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_rgb(cr, (double)((bg_rgb >> 16) & 0xff) / 255.0,
+			(double)((bg_rgb >> 8) & 0xff) / 255.0,
+			(double)(bg_rgb & 0xff) / 255.0);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		pwall_draw_fit(cr, img, sw, sh, 0, 0, rw, rh, fit);
+		cairo_destroy(cr);
+		cairo_surface_flush(surf);
+		cairo_surface_destroy(surf);
+		ctl->status = LOOK_JOB_OK;
+
+		/* Seed the wallpaper-derived theme cache once per path/mtime/size. */
+		if (!cand->builtin && cand->path[0]) {
+			struct stat tst;
+			char seed[1024];
+			if (stat(cand->path, &tst) == 0 && S_ISREG(tst.st_mode))
+				snprintf(seed, sizeof(seed), "%s|%lld|%ld|%lld", cand->path,
+					(long long)tst.st_mtim.tv_sec, (long)tst.st_mtim.tv_nsec,
+					(long long)tst.st_size);
+			else
+				snprintf(seed, sizeof(seed), "%s", cand->path);
+			if (strcmp(seed, lk->theme_seeded) != 0) {
+				struct ptheme tw;
+				if (ptheme_wallpaper_from_surface(&tw, cand->path, img, NULL)) {
+					ctl->theme_seed_ok = 1;
+					snprintf(ctl->theme_seed, sizeof(ctl->theme_seed), "%s", seed);
+				}
+			}
+		}
+		if (pshell_config_blur(&s->config) && !pglass_gpu_enabled()) {
+			char dir[256];
+			pglass_dir(dir, sizeof(dir));
+			ctl->glass_ok = pglass_publish(img, rx, ry, rw, rh, fit,
+				PGLASS_DEFAULT_BLUR, bg_rgb, dir) ? 1 : 0;
+		}
+		cairo_surface_destroy(img);
+done:
+		{
+			char byte = ctl->status == LOOK_JOB_OK ? '1' : '0';
+			ssize_t wr = write(STDOUT_FILENO, &byte, 1);
+			(void)wr;
+		}
+		_exit(0);
+	}
+	close(pfd[1]);
+	(void)set_nonblock(pfd[0]);
+	lk->load_active = true;
+	lk->load_pid = pid;
+	lk->load_fd = pfd[0];
+	lk->load_pixels = pixels;
+	lk->load_pixels_len = pixels_len;
+	lk->load_ctl = ctl;
+	snprintf(lk->load_id, sizeof(lk->load_id), "%s", cand->id);
+	snprintf(lk->load_path, sizeof(lk->load_path), "%s", cand->path);
+	lk->load_source = cand->source;
+	lk->load_builtin = cand->builtin;
+	lk->load_live = live;
+	lk->load_glass_wanted = pshell_config_blur(&s->config);
+	lk->load_rx = rx;
+	lk->load_ry = ry;
+	lk->load_rw = rw;
+	lk->load_rh = rh;
+	lk->load_fit = fit;
+	lk->load_bg_rgb = bg_rgb;
+	lk->load_fd_src = wl_event_loop_add_fd(s->loop, pfd[0], WL_EVENT_READABLE,
+		look_job_fd_cb, s);
+	lk->load_timer = wl_event_loop_add_timer(s->loop, look_job_timer_cb, s);
+	if (!lk->load_fd_src || !lk->load_timer) {
+		if (lk->load_fd_src) {
+			wl_event_source_remove(lk->load_fd_src);
+			lk->load_fd_src = NULL;
+		}
+		if (lk->load_timer) {
+			wl_event_source_remove(lk->load_timer);
+			lk->load_timer = NULL;
+		}
+		close(lk->load_fd);
+		lk->load_fd = -1;
+		kill(lk->load_pid, SIGKILL);
+		lk->load_pid = 0;
+		munmap(lk->load_pixels, lk->load_pixels_len);
+		munmap(lk->load_ctl, sizeof(*lk->load_ctl));
+		lk->load_pixels = NULL;
+		lk->load_pixels_len = 0;
+		lk->load_ctl = NULL;
+		lk->load_active = false;
+		return false;
+	}
+	wl_event_source_timer_update(lk->load_timer, LOOK_JOB_TIMEOUT_MS);
+	return true;
+}
+
 static void look_refresh(struct polaris_server *s) {
 	if (!s || !s->look.wallpaper_node)
 		return;
 	struct look_state *lk = &s->look;
+	if (lk->load_active)
+		return; /* worker completion calls look_refresh() again */
 	int rx, ry, rw, rh;
 	look_layout_box(s, &rx, &ry, &rw, &rh);
 	bool geom_changed = !lk->have_geom || lk->rx != rx || lk->ry != ry ||
@@ -455,6 +902,7 @@ static void look_refresh(struct polaris_server *s) {
 	bool was_valid = lk->wp_valid;
 	bool reloaded = false;
 	bool shown = false;
+	bool loading = false;
 	for (int i = 0; i < ncand; i++) {
 		struct wp_cand *cand = &cands[i];
 		if (lk->failed_id[0] && strcmp(cand->id, lk->failed_id) == 0)
@@ -463,6 +911,10 @@ static void look_refresh(struct polaris_server *s) {
 		bool need_load = !same || geom_changed || fit_changed || bg_changed ||
 			glass_newly_on;
 		if (need_load) {
+			if (look_start_load(s, cand, rx, ry, rw, rh, fit, bg_rgb, live)) {
+				loading = true;
+				break; /* completion applies the buffer and refreshes */
+			}
 			if (!look_load_candidate(s, cand, rx, ry, rw, rh, fit, bg_rgb, live))
 				continue; /* failed_id set; try the next candidate */
 			reloaded = true;
@@ -474,6 +926,8 @@ static void look_refresh(struct polaris_server *s) {
 		shown = true;
 		break;
 	}
+	if (loading)
+		return;
 
 	char dir[256];
 	pglass_dir(dir, sizeof(dir));
@@ -579,6 +1033,7 @@ void server_look_layout(struct polaris_server *s) {
 void server_look_fini(struct polaris_server *s) {
 	if (!s)
 		return;
+	look_job_cancel(s);
 	if (s->look.poll_timer) {
 		wl_event_source_remove(s->look.poll_timer);
 		s->look.poll_timer = NULL;

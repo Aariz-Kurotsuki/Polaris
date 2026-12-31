@@ -215,13 +215,36 @@ static bool point_in_box(const struct wlr_box *b, double x, double y) {
 		y >= b->y && y < b->y + b->height;
 }
 
+/* Loads the XDG desktop list at most once per drag (kept until cancel/release)
+ * so the ghost-name lookup and the drop both share one scan. */
+static struct desktop_list *pin_drag_desktop_cache(struct pin_drag *d) {
+	if (!d)
+		return NULL;
+	if (!d->app_cache_loaded) {
+		d->app_cache = calloc(1, sizeof(*d->app_cache));
+		if (d->app_cache)
+			desktop_list_load(d->app_cache);
+		d->app_cache_loaded = true;
+	}
+	return d->app_cache;
+}
+
+static void pin_drag_desktop_cache_clear(struct pin_drag *d) {
+	if (!d)
+		return;
+	if (d->app_cache) {
+		desktop_list_free(d->app_cache);
+		free(d->app_cache);
+		d->app_cache = NULL;
+	}
+	d->app_cache_loaded = false;
+}
+
 static void pin_drag_resolve_name(struct pin_drag *d) {
 	if (d->app_name[0])
 		return;
-	struct desktop_list list;
-	memset(&list, 0, sizeof(list));
-	desktop_list_load(&list);
-	struct desktop_entry *e = desktop_list_find(&list, d->app_id);
+	struct desktop_list *list = pin_drag_desktop_cache(d);
+	struct desktop_entry *e = list ? desktop_list_find(list, d->app_id) : NULL;
 	if (e && e->name && *e->name) {
 		snprintf(d->app_name, sizeof(d->app_name), "%s", e->name);
 	} else {
@@ -233,7 +256,6 @@ static void pin_drag_resolve_name(struct pin_drag *d) {
 		snprintf(d->app_name, sizeof(d->app_name), "%.*s",
 			(int)sizeof(d->app_name) - 1, buf);
 	}
-	desktop_list_free(&list);
 }
 
 /* Renders the pill that follows the cursor. Returns true when the buffer was
@@ -455,6 +477,7 @@ void pin_drag_cancel(struct polaris_server *s) {
 	d->app_name[0] = 0;
 	d->ghost_w = 0;
 	d->ghost_h = 0;
+	pin_drag_desktop_cache_clear(d);
 	pin_drag_hide(s);
 	if (was_active && s->cursor)
 		server_cursor_update(s);
@@ -590,14 +613,12 @@ bool pin_drag_release(struct polaris_server *s) {
 	char err[128] = "";
 	bool ok = false;
 	if (dropped) {
-		struct desktop_list list;
-		memset(&list, 0, sizeof(list));
-		desktop_list_load(&list);
-		struct desktop_entry *e = desktop_list_find(&list, id);
+		struct desktop_list *list = pin_drag_desktop_cache(d);
+		struct desktop_entry *e = list ? desktop_list_find(list, id) : NULL;
 		char *with_suffix = NULL;
-		if (!e) {
+		if (!e && list) {
 			with_suffix = xasprintf("%s.desktop", id);
-			e = desktop_list_find(&list, with_suffix);
+			e = desktop_list_find(list, with_suffix);
 		}
 		if (!e || !e->id) {
 			snprintf(err, sizeof(err), "Application not found");
@@ -615,7 +636,6 @@ bool pin_drag_release(struct polaris_server *s) {
 			server_notify_changed(s);
 		}
 		free(with_suffix);
-		desktop_list_free(&list);
 	}
 	pin_drag_cancel(s);
 	if (dropped && !ok) {

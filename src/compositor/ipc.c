@@ -43,7 +43,9 @@ static void client_update_events(struct ipc_client *c) {
 		 * client's callback (see ipc_broadcast_snapshot). */
 		mask = WL_EVENT_WRITABLE;
 	} else {
-		mask = WL_EVENT_READABLE;
+		/* While a deferred reply (async screenshot) is outstanding, stop
+		 * reading more commands from this client until it is answered. */
+		mask = c->pending_shot ? 0 : WL_EVENT_READABLE;
 		if (c->outlen > 0)
 			mask |= WL_EVENT_WRITABLE;
 	}
@@ -53,6 +55,10 @@ static void client_update_events(struct ipc_client *c) {
 void ipc_client_close(struct ipc_client *c) {
 	if (!c)
 		return;
+	if (c->pending_shot) {
+		shot_job_detach(c->pending_shot);
+		c->pending_shot = NULL;
+	}
 	if (c->source) {
 		wl_event_source_remove(c->source);
 		c->source = NULL;
@@ -434,25 +440,45 @@ bool ipc_screenshot_default(struct polaris_server *s, char *err, size_t errcap) 
 	return ok;
 }
 
-bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap) {
+static void screenshot_done_default(void *ctx, bool ok) {
+	(void)ctx;
+	if (!ok)
+		LOG_WARN("screenshot: write failed");
+}
+
+static void screenshot_done_client(void *ctx, bool ok) {
+	struct ipc_client *c = ctx;
+	if (!c)
+		return;
+	if (c->pending_shot)
+		c->pending_shot = NULL;
+	if (ok)
+		client_ok(c);
+	else
+		client_err(c, "write failed");
+	client_update_events(c);
+}
+
+static struct shot_job *ipc_screenshot_start(struct polaris_server *s, const char *path,
+		shot_done_fn done, void *ctx, char *err, size_t errcap) {
 	if (!s || !path || !*path) {
 		snprintf(err, errcap, "missing path");
-		return false;
+		return NULL;
 	}
 	if (session_lock_active(s)) {
 		snprintf(err, errcap, "session is locked");
-		return false;
+		return NULL;
 	}
 	struct polaris_output *po = server_primary_output(s);
 	if (!po || !po->wlr_output || !po->scene_output) {
 		snprintf(err, errcap, "no output");
-		return false;
+		return NULL;
 	}
 	struct wlr_output *wo = po->wlr_output;
 	int w = wo->width, h = wo->height;
 	if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
 		snprintf(err, errcap, "bad output size");
-		return false;
+		return NULL;
 	}
 
 	/* wlr_scene_output_build_state renders into the output's swapchain and
@@ -467,7 +493,7 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 	if (!rendered || !state.buffer) {
 		wlr_output_state_finish(&state);
 		snprintf(err, errcap, "render failed");
-		return false;
+		return NULL;
 	}
 	void *data = NULL;
 	uint32_t format = 0;
@@ -482,7 +508,7 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 		if (bw0 <= 0 || bh0 <= 0 || bw0 > 16384 || bh0 > 16384) {
 			wlr_output_state_finish(&state);
 			snprintf(err, errcap, "bad buffer");
-			return false;
+			return NULL;
 		}
 		struct wlr_texture *tex = wlr_texture_from_buffer(s->renderer, state.buffer);
 		size_t st = (size_t)bw0 * 4;
@@ -501,7 +527,7 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 			free(pixels);
 			wlr_output_state_finish(&state);
 			snprintf(err, errcap, "buffer access failed");
-			return false;
+			return NULL;
 		}
 		data = pixels;
 		format = DRM_FORMAT_ARGB8888;
@@ -518,42 +544,33 @@ bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_
 			free(data);
 		wlr_output_state_finish(&state);
 		snprintf(err, errcap, "bad buffer");
-		return false;
+		return NULL;
 	}
 	/* Opaque XRGB buffers carry an unused alpha byte that may be zero;
 	 * decode those as RGB24 so the PNG is not interpreted as transparent. */
-	cairo_format_t cfmt = (format == DRM_FORMAT_XRGB8888)
-		? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32;
-	cairo_surface_t *surface = cairo_image_surface_create_for_data((unsigned char *)data,
-		cfmt, bw, bh, (int)stride);
-	bool ok = false;
-	if (surface && cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
-		cairo_surface_mark_dirty(surface);
-		ok = write_png_atomic(path, surface);
-		if (ok) {
-			struct wlr_box obox = server_output_box(s, wo);
-			if (obox.width <= 0 || obox.height <= 0) {
-				obox.x = 0;
-				obox.y = 0;
-				obox.width = w;
-				obox.height = h;
-			}
-			screenshot_fx_show(s, surface, obox.x, obox.y, obox.width,
-				obox.height, path, "Screenshot saved");
-		}
+	bool xrgb = format == DRM_FORMAT_XRGB8888;
+	struct wlr_box obox = server_output_box(s, wo);
+	if (obox.width <= 0 || obox.height <= 0) {
+		obox.x = 0;
+		obox.y = 0;
+		obox.width = w;
+		obox.height = h;
 	}
-	if (surface)
-		cairo_surface_destroy(surface);
+	struct shot_job *job = shot_job_start(s, data, bw, bh, (int)stride, xrgb,
+		path, "Screenshot saved", obox.x, obox.y, obox.width, obox.height,
+		true, done, ctx, err, errcap);
 	if (owned_data)
 		free(data);
 	else
 		wlr_buffer_end_data_ptr_access(state.buffer);
 	wlr_output_state_finish(&state);
-	if (!ok) {
+	if (!job && (!err || !err[0]))
 		snprintf(err, errcap, "write failed");
-		return false;
-	}
-	return true;
+	return job;
+}
+
+bool ipc_screenshot(struct polaris_server *s, const char *path, char *err, size_t errcap) {
+	return ipc_screenshot_start(s, path, screenshot_done_default, NULL, err, errcap) != NULL;
 }
 
 /* ------------------------------------------------------------------ command dispatch */
@@ -1223,10 +1240,15 @@ static void handle_command(struct ipc_client *c, char *line) {
 			path = default_screenshot_path();
 		}
 		char err[128] = "";
-		if (ipc_screenshot(s, path, err, sizeof(err)))
-			client_ok(c);
-		else
+		struct shot_job *job = ipc_screenshot_start(s, path,
+			screenshot_done_client, c, err, sizeof(err));
+		if (job) {
+			/* Reply is deferred until the worker has written the PNG. */
+			c->pending_shot = job;
+			client_update_events(c);
+		} else {
 			client_err(c, err[0] ? err : "screenshot failed");
+		}
 		free(path);
 	} else if (strcmp(cmd, "screenshot-area") == 0) {
 		const char *tail = argc > 1 ? ipc_tail(orig, 1) : NULL;
@@ -1722,6 +1744,8 @@ static int client_readable_cb(int fd, uint32_t mask, void *data) {
 			ipc_client_close(c);
 			return 0;
 		}
+		if (c->pending_shot)
+			return 0; /* wait for the deferred reply; reads resume after it */
 	}
 	return 0;
 }

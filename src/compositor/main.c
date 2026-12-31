@@ -568,6 +568,7 @@ int main(int argc, char **argv) {
 	wl_list_init(&s->keyboards);
 	wl_list_init(&s->pointers);
 	wl_list_init(&s->ipc_clients);
+	wl_list_init(&s->shot_jobs);
 	for (int i = 0; i < POLARIS_WORKSPACES; i++) {
 		wl_list_init(&s->workspaces[i].windows);
 		wl_list_init(&s->workspaces[i].tiles);
@@ -759,6 +760,7 @@ int main(int argc, char **argv) {
 	tray_dbus_fini(s);
 	services_fini(s);
 	ipc_server_stop(s);
+	shot_jobs_fini(s);
 	lock_fini(s);
 	if (s->config_watch) {
 		wl_event_source_remove(s->config_watch);

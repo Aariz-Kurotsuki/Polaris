@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <systemd/sd-bus.h>
 #include <unistd.h>
@@ -74,6 +75,18 @@ struct media_bridge {
 	uint64_t next_serial;
 	struct media_player players[MEDIA_MAX_PLAYERS];
 	int nplayers;
+	/* Local album-art decode runs in a short-lived child (one at a time) so a
+	 * large or slow cover file can never stall the compositor's event loop. */
+	pid_t art_pid;
+	int art_fd;
+	struct wl_event_source *art_fd_src;
+	struct wl_event_source *art_timer;
+	bool art_job_ok;
+	char art_job_url[POLARIS_MEDIA_ART_MAX];
+	char art_job_cache[POLARIS_MEDIA_ARTFILE_MAX];
+	char art_pending_url[POLARIS_MEDIA_ART_MAX];
+	char art_pending_cache[POLARIS_MEDIA_ARTFILE_MAX];
+	char art_failed_cache[POLARIS_MEDIA_ARTFILE_MAX];
 };
 
 static struct media_bridge g_media = {
@@ -306,18 +319,22 @@ static void media_art_prune(const char *dir, const char *keep_name) {
 	closedir(dp);
 }
 
-/* Returns a malloc'ed path to a cached PNG for a local file:// art URL, or
- * NULL when the URL is remote/invalid, the file is missing/oversized/not an
- * image, or decoding/writing fails. Results are cached by path+mtime+size so
- * repeated publishes do not decode again. */
-static char *media_art_cache(const char *url) {
+/* Computes the cache path for a local file:// art URL without touching the
+ * decoded image. Returns false when the URL is remote/invalid or the source is
+ * missing/oversized/not a regular file; *exists reports whether a usable cached
+ * PNG is already present. Cheap enough to run on the compositor thread. */
+static bool media_art_prepare(const char *url, char *out, size_t cap, bool *exists) {
+	if (exists)
+		*exists = false;
+	if (!out || cap < 2)
+		return false;
 	char local[POLARIS_MEDIA_ART_MAX];
 	if (!media_art_local_path(url, local, sizeof(local)))
-		return NULL;
+		return false;
 	struct stat st;
 	if (lstat(local, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
 			(unsigned long long)st.st_size > MEDIA_ART_MAX_FILE)
-		return NULL;
+		return false;
 	uint64_t h = 1469598103934665603ULL;
 	h = media_art_hash(h, local, strlen(local));
 	h = media_art_hash(h, &st.st_size, sizeof(st.st_size));
@@ -325,34 +342,47 @@ static char *media_art_cache(const char *url) {
 	h = media_art_hash(h, &st.st_mtim.tv_nsec, sizeof(st.st_mtim.tv_nsec));
 	char *base = polaris_cache_dir();
 	if (!base)
-		return NULL;
+		return false;
 	char *dir = path_join(base, "media-art");
 	free(base);
 	if (!dir)
+		return false;
+	int pn = snprintf(out, cap, "%s/art-%016llx.png", dir, (unsigned long long)h);
+	free(dir);
+	if (pn <= 0 || (size_t)pn >= cap)
+		return false;
+	if (exists)
+		*exists = media_art_cache_ok(out);
+	return true;
+}
+
+/* Decodes the cover and writes the cached PNG. Runs only in the art worker
+ * child (or synchronous callers), never on the compositor's event loop.
+ * Returns a malloc'ed cache path, or NULL when decoding/writing fails. */
+static char *media_art_cache(const char *url) {
+	char cache[POLARIS_MEDIA_ARTFILE_MAX];
+	bool exists = false;
+	if (!media_art_prepare(url, cache, sizeof(cache), &exists))
 		return NULL;
-	if (!mkdir_p(dir, 0700)) {
-		free(dir);
+	if (exists)
+		return xstrdup(cache);
+	char dir[POLARIS_MEDIA_ARTFILE_MAX];
+	char *slash = strrchr(cache, '/');
+	if (!slash || slash == cache || (size_t)(slash - cache) >= sizeof(dir))
 		return NULL;
-	}
-	char name[64];
-	snprintf(name, sizeof(name), "art-%016llx.png", (unsigned long long)h);
-	char *cache = path_join(dir, name);
-	if (!cache) {
-		free(dir);
+	size_t dl = (size_t)(slash - cache);
+	memcpy(dir, cache, dl);
+	dir[dl] = 0;
+	const char *name = slash + 1;
+	char local[POLARIS_MEDIA_ART_MAX];
+	if (!media_art_local_path(url, local, sizeof(local)))
 		return NULL;
-	}
-	if (media_art_cache_ok(cache)) {
-		media_art_prune(dir, name);
-		free(dir);
-		return cache;
-	}
+	if (!mkdir_p(dir, 0700))
+		return NULL;
 	cairo_surface_t *surf = pwall_load_image_bounded(local, MEDIA_ART_MAX_DIM,
 		MEDIA_ART_MAX_FILE, MEDIA_ART_MAX_SRC_DIM);
-	if (!surf) {
-		free(dir);
-		free(cache);
+	if (!surf)
 		return NULL;
-	}
 	int sw = cairo_image_surface_get_width(surf);
 	int sh = cairo_image_surface_get_height(surf);
 	bool ok = sw >= 1 && sh >= 1 && sw <= MEDIA_ART_MAX_DIM && sh <= MEDIA_ART_MAX_DIM;
@@ -369,14 +399,207 @@ static char *media_art_cache(const char *url) {
 		}
 	}
 	cairo_surface_destroy(surf);
-	if (!ok) {
-		free(dir);
-		free(cache);
+	if (!ok)
 		return NULL;
-	}
 	media_art_prune(dir, name);
-	free(dir);
-	return cache;
+	return xstrdup(cache);
+}
+
+/* ---- asynchronous cover decode worker --------------------------------- */
+
+static int media_art_fd_cb(int fd, uint32_t mask, void *data);
+static int media_art_timer_cb(void *data);
+
+static bool media_art_spawn(struct media_bridge *b, const char *url, const char *cache);
+
+static void media_art_abort(struct media_bridge *b) {
+	if (!b)
+		return;
+	if (b->art_fd_src) {
+		wl_event_source_remove(b->art_fd_src);
+		b->art_fd_src = NULL;
+	}
+	if (b->art_timer) {
+		wl_event_source_remove(b->art_timer);
+		b->art_timer = NULL;
+	}
+	if (b->art_fd >= 0) {
+		close(b->art_fd);
+		b->art_fd = -1;
+	}
+	if (b->art_pid > 0) {
+		kill(b->art_pid, SIGKILL);
+		b->art_pid = 0;
+	}
+	b->art_job_ok = false;
+	b->art_job_url[0] = 0;
+	b->art_job_cache[0] = 0;
+	b->art_pending_url[0] = 0;
+	b->art_pending_cache[0] = 0;
+	b->art_failed_cache[0] = 0;
+}
+
+/* Ends the in-flight worker. A succeeded decode is picked up by the
+ * media_publish() below from the cache file; a failure is remembered per
+ * cache path so the same broken/undecodable source is never retried in a loop. */
+static void media_art_job_end(struct media_bridge *b, bool timed_out) {
+	if (!b)
+		return;
+	bool ok = !timed_out && b->art_job_ok;
+	if (b->art_pid > 0) {
+		if (timed_out)
+			kill(b->art_pid, SIGKILL);
+		b->art_pid = 0;
+	}
+	if (b->art_fd_src) {
+		wl_event_source_remove(b->art_fd_src);
+		b->art_fd_src = NULL;
+	}
+	if (b->art_timer) {
+		wl_event_source_remove(b->art_timer);
+		b->art_timer = NULL;
+	}
+	if (b->art_fd >= 0) {
+		close(b->art_fd);
+		b->art_fd = -1;
+	}
+	if (b->art_job_cache[0]) {
+		if (ok && media_art_cache_ok(b->art_job_cache))
+			b->art_failed_cache[0] = 0;
+		else
+			snprintf(b->art_failed_cache, sizeof(b->art_failed_cache), "%s",
+				b->art_job_cache);
+	}
+	char p_url[POLARIS_MEDIA_ART_MAX];
+	char p_cache[POLARIS_MEDIA_ARTFILE_MAX];
+	snprintf(p_url, sizeof(p_url), "%s", b->art_pending_url);
+	snprintf(p_cache, sizeof(p_cache), "%s", b->art_pending_cache);
+	b->art_job_ok = false;
+	b->art_job_url[0] = 0;
+	b->art_job_cache[0] = 0;
+	b->art_pending_url[0] = 0;
+	b->art_pending_cache[0] = 0;
+	if (p_cache[0] && strcmp(b->art_failed_cache, p_cache) != 0)
+		(void)media_art_spawn(b, p_url, p_cache);
+	media_publish(b);
+}
+
+static int media_art_fd_cb(int fd, uint32_t mask, void *data) {
+	struct media_bridge *b = data;
+	if (!b || fd != b->art_fd)
+		return 0;
+	char buf[8];
+	for (;;) {
+		ssize_t n = read(fd, buf, sizeof(buf));
+		if (n > 0) {
+			for (ssize_t i = 0; i < n; i++)
+				if (buf[i] == '1')
+					b->art_job_ok = true;
+			continue;
+		}
+		if (n == 0) {
+			media_art_job_end(b, false);
+			return 0;
+		}
+		if (errno == EINTR)
+			continue;
+		if (errno == EAGAIN || errno == EWOULDBLOCK)
+			break;
+		media_art_job_end(b, false);
+		return 0;
+	}
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))
+		media_art_job_end(b, false);
+	return 0;
+}
+
+static int media_art_timer_cb(void *data) {
+	struct media_bridge *b = data;
+	if (b && b->art_pid > 0)
+		media_art_job_end(b, true);
+	return 0;
+}
+
+/* Spawns one short-lived worker that decodes the cover and writes the cached
+ * PNG. The compositor only waits on the pipe via the event loop (2.5 s cap). */
+static bool media_art_spawn(struct media_bridge *b, const char *url, const char *cache) {
+	if (!b || !b->server || !b->server->loop || !url || !*url || !cache || !*cache)
+		return false;
+	if (b->art_pid > 0 || b->art_fd >= 0 || b->art_fd_src || b->art_timer)
+		return false;
+	int pfd[2];
+	if (pipe(pfd) < 0) {
+		snprintf(b->art_failed_cache, sizeof(b->art_failed_cache), "%s", cache);
+		return false;
+	}
+	(void)set_cloexec(pfd[0]);
+	(void)set_cloexec(pfd[1]);
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(pfd[0]);
+		close(pfd[1]);
+		snprintf(b->art_failed_cache, sizeof(b->art_failed_cache), "%s", cache);
+		return false;
+	}
+	if (pid == 0) {
+		close(pfd[0]);
+		int devnull = open("/dev/null", O_RDWR);
+		if (devnull >= 0) {
+			dup2(devnull, STDIN_FILENO);
+			dup2(devnull, STDERR_FILENO);
+			if (devnull > 2)
+				close(devnull);
+		}
+		dup2(pfd[1], STDOUT_FILENO);
+		if (pfd[1] > 2)
+			close(pfd[1]);
+		server_close_extra_fds();
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		sigset_t empty;
+		sigemptyset(&empty);
+		sigprocmask(SIG_SETMASK, &empty, NULL);
+		char *cached = media_art_cache(url);
+		char c = cached ? '1' : '0';
+		free(cached);
+		ssize_t wr = write(STDOUT_FILENO, &c, 1);
+		(void)wr;
+		_exit(0);
+	}
+	close(pfd[1]);
+	(void)set_nonblock(pfd[0]);
+	b->art_pid = pid;
+	b->art_fd = pfd[0];
+	b->art_job_ok = false;
+	snprintf(b->art_job_url, sizeof(b->art_job_url), "%s", url);
+	snprintf(b->art_job_cache, sizeof(b->art_job_cache), "%s", cache);
+	b->art_fd_src = wl_event_loop_add_fd(b->server->loop, pfd[0], WL_EVENT_READABLE,
+		media_art_fd_cb, b);
+	b->art_timer = wl_event_loop_add_timer(b->server->loop, media_art_timer_cb, b);
+	if (!b->art_fd_src || !b->art_timer) {
+		if (b->art_fd_src) {
+			wl_event_source_remove(b->art_fd_src);
+			b->art_fd_src = NULL;
+		}
+		if (b->art_timer) {
+			wl_event_source_remove(b->art_timer);
+			b->art_timer = NULL;
+		}
+		close(b->art_fd);
+		b->art_fd = -1;
+		if (b->art_pid > 0) {
+			kill(b->art_pid, SIGKILL);
+			b->art_pid = 0;
+		}
+		b->art_job_url[0] = 0;
+		b->art_job_cache[0] = 0;
+		snprintf(b->art_failed_cache, sizeof(b->art_failed_cache), "%s", cache);
+		return false;
+	}
+	wl_event_source_timer_update(b->art_timer, 2500);
+	return true;
 }
 
 /* ------------------------------------------------------------------ JSON */
@@ -837,17 +1060,25 @@ static void media_publish(struct media_bridge *b) {
 	 * track reuses the already-cached PNG without touching the disk. */
 	char art_file[POLARIS_MEDIA_ARTFILE_MAX] = { 0 };
 	if (p && p->art[0]) {
-		char local[POLARIS_MEDIA_ART_MAX];
-		if (media_art_local_path(p->art, local, sizeof(local))) {
+		char cache[POLARIS_MEDIA_ARTFILE_MAX];
+		bool exists = false;
+		if (media_art_prepare(p->art, cache, sizeof(cache), &exists)) {
 			if (old.art_file[0] && strcmp(old.art, p->art) == 0 &&
 					media_art_cache_ok(old.art_file) &&
 					strlen(old.art_file) < sizeof(art_file)) {
 				snprintf(art_file, sizeof(art_file), "%s", old.art_file);
-			} else {
-				char *cached = media_art_cache(p->art);
-				if (cached) {
-					snprintf(art_file, sizeof(art_file), "%s", cached);
-					free(cached);
+			} else if (exists) {
+				snprintf(art_file, sizeof(art_file), "%s", cache);
+			} else if (strcmp(b->art_failed_cache, cache) != 0) {
+				/* Decode in the background; the next media_publish() after the
+				 * worker finishes picks up the cache file. */
+				if (b->art_pid <= 0 && b->art_fd < 0) {
+					(void)media_art_spawn(b, p->art, cache);
+				} else if (strcmp(b->art_job_cache, cache) != 0) {
+					snprintf(b->art_pending_url, sizeof(b->art_pending_url), "%s",
+						p->art);
+					snprintf(b->art_pending_cache, sizeof(b->art_pending_cache),
+						"%s", cache);
 				}
 			}
 		}
@@ -1108,6 +1339,7 @@ static int media_on_properties_changed(sd_bus_message *m, void *userdata,
 static void media_bridge_drop(struct media_bridge *b) {
 	if (!b)
 		return;
+	media_art_abort(b);
 	if (b->fd_src) {
 		wl_event_source_remove(b->fd_src);
 		b->fd_src = NULL;
@@ -1297,6 +1529,7 @@ void media_dbus_init(struct polaris_server *s) {
 		return;
 	}
 	memset(&g_media, 0, sizeof(g_media));
+	g_media.art_fd = -1;
 	media_state_reset(&g_media.state);
 	g_media.server = s;
 	g_media.retry_ms = MEDIA_RETRY_MIN_MS;
@@ -1319,6 +1552,7 @@ void media_dbus_fini(struct polaris_server *s) {
 		g_media.retry_timer = NULL;
 	}
 	memset(&g_media, 0, sizeof(g_media));
+	g_media.art_fd = -1;
 	media_state_reset(&g_media.state);
 }
 

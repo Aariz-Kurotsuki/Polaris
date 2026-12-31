@@ -127,6 +127,7 @@ enum tray_call_kind {
 	TRAY_CALL_OWNER,
 	TRAY_CALL_ABOUT,
 	TRAY_CALL_LAYOUT,
+	TRAY_CALL_NAMES,
 };
 
 struct tray_state;
@@ -171,6 +172,7 @@ static bool tray_request_menu_layout(struct tray_state *st, uint64_t token, uint
 static int tray_connect(struct tray_state *st);
 static int tray_about_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
 static int tray_layout_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
+static int tray_names_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
 static void tray_menu_cache_clear(struct tray_state *st);
 static void tray_parsed_clear(struct tray_item_parsed *p);
 static void tray_item_clear_pixmap(struct tray_item *it);
@@ -1794,29 +1796,26 @@ static void tray_schedule_reconnect(struct tray_state *st) {
 	wl_event_source_timer_update(st->reconnect_src, (int)delay_ms);
 }
 
-static void tray_scan_existing(struct tray_state *st) {
-	if (!st || !st->bus)
-		return;
-	sd_bus_error err = SD_BUS_ERROR_NULL;
-	sd_bus_message *call = NULL, *reply = NULL;
-	int r = sd_bus_message_new_method_call(st->bus, &call, "org.freedesktop.DBus",
-		"/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames");
-	if (r < 0)
-		return;
-	(void)sd_bus_message_set_auto_start(call, 0);
-	(void)sd_bus_message_set_allow_interactive_authorization(call, 0);
-	r = sd_bus_call(st->bus, call, TRAY_SYNC_TIMEOUT_USEC, &err, &reply);
-	sd_bus_message_unref(call);
-	if (r < 0) {
-		LOG_DEBUG("tray ListNames failed: %s", err.message ? err.message : strerror(-r));
-		sd_bus_error_free(&err);
-		return;
+static int tray_names_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error) {
+	(void)ret_error;
+	struct tray_call_ctx *ctx = userdata;
+	if (!ctx)
+		return 0;
+	struct tray_state *st = ctx->st;
+	tray_call_release(ctx);
+	if (!st || !st->bus || !m)
+		return 0;
+	if (sd_bus_message_is_method_error(m, NULL)) {
+		const sd_bus_error *e = sd_bus_message_get_error(m);
+		LOG_DEBUG("tray ListNames failed: %s",
+			e && e->message ? e->message : "method error");
+		return 0;
 	}
-	r = sd_bus_message_enter_container(reply, 'a', "s");
+	int r = sd_bus_message_enter_container(m, 'a', "s");
 	if (r > 0) {
 		const char *name = NULL;
 		int candidates = 0;
-		while (sd_bus_message_read(reply, "s", &name) > 0) {
+		while (sd_bus_message_read(m, "s", &name) > 0) {
 			if (!name || strncmp(name, TRAY_SNI_IFACE, strlen(TRAY_SNI_IFACE)) != 0)
 				continue;
 			if (candidates >= TRAY_MAX_ITEMS * 2 || st->nitems >= TRAY_MAX_ITEMS)
@@ -1826,10 +1825,35 @@ static void tray_scan_existing(struct tray_state *st) {
 			candidates++;
 			(void)tray_add_item(st, name, TRAY_SNI_PATH, NULL, true);
 		}
-		(void)sd_bus_message_exit_container(reply);
+		(void)sd_bus_message_exit_container(m);
 	}
-	sd_bus_message_unref(reply);
-	sd_bus_error_free(&err);
+	return 0;
+}
+
+/* Asynchronous so a slow or hung session bus can never stall the compositor. */
+static void tray_scan_existing(struct tray_state *st) {
+	if (!st || !st->bus)
+		return;
+	struct tray_call_ctx *ctx = tray_call_alloc(st, TRAY_CALL_NAMES, 0, 0, 0);
+	if (!ctx)
+		return;
+	int r = 0;
+	sd_bus_message *call = tray_call_new(st, "org.freedesktop.DBus",
+		"/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", &r);
+	if (!call) {
+		tray_call_release(ctx);
+		return;
+	}
+	if (r >= 0)
+		r = sd_bus_call_async(st->bus, NULL, call, tray_names_cb, ctx,
+			TRAY_CALL_TIMEOUT_USEC);
+	sd_bus_message_unref(call);
+	if (r < 0) {
+		tray_call_release(ctx);
+		LOG_DEBUG("tray ListNames request failed: %s", strerror(-r));
+		return;
+	}
+	tray_update_sources(st);
 }
 
 static int tray_connect(struct tray_state *st) {

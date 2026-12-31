@@ -234,6 +234,24 @@ void screenshot_area_cancel(struct polaris_server *s) {
 	area_cancel(s);
 }
 
+struct area_shot_ctx {
+	int w, h;
+	char *path;
+};
+
+static void area_shot_done(void *ctx, bool ok) {
+	struct area_shot_ctx *a = ctx;
+	if (!a)
+		return;
+	if (ok)
+		LOG_INFO("screenshot area saved %dx%d to %s", a->w, a->h,
+			a->path ? a->path : "");
+	else
+		LOG_WARN("screenshot area: write failed");
+	free(a->path);
+	free(a);
+}
+
 static bool area_capture(struct polaris_server *s, const char *path, double lx, double ly,
 		double lw, double lh, char *err, size_t errcap) {
 	struct polaris_output *po = server_primary_output(s);
@@ -313,7 +331,7 @@ static bool area_capture(struct polaris_server *s, const char *path, double lx, 
 		? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32;
 	cairo_surface_t *full = cairo_image_surface_create_for_data((unsigned char *)data,
 		cfmt, bw, bh, (int)stride);
-	bool ok = false;
+	bool started = false;
 	if (full && cairo_surface_status(full) == CAIRO_STATUS_SUCCESS) {
 		cairo_surface_mark_dirty(full);
 		double sx = (double)bw / (double)box.width;
@@ -338,10 +356,31 @@ static bool area_capture(struct polaris_server *s, const char *path, double lx, 
 				cairo_paint(cr);
 			}
 			cairo_destroy(cr);
-			ok = write_png_atomic(path, out);
-			if (ok)
-				screenshot_fx_show(s, out, lx, ly, lw, lh, path,
-					"Area screenshot saved");
+			cairo_surface_flush(out);
+			int ow = cairo_image_surface_get_width(out);
+			int oh = cairo_image_surface_get_height(out);
+			int ostride = cairo_image_surface_get_stride(out);
+			const unsigned char *opix = cairo_image_surface_get_data(out);
+			struct area_shot_ctx *actx = (opix && ow > 0 && oh > 0 && ostride > 0)
+				? calloc(1, sizeof(*actx)) : NULL;
+			if (actx) {
+				actx->w = ow;
+				actx->h = oh;
+				actx->path = xstrdup(path);
+				struct shot_job *job = shot_job_start(s, opix, ow, oh, ostride,
+					false, path, "Area screenshot saved", lx, ly, lw, lh,
+					true, area_shot_done, actx, err, errcap);
+				if (job) {
+					started = true;
+				} else {
+					free(actx->path);
+					free(actx);
+				}
+			} else if (err && errcap && !err[0]) {
+				snprintf(err, errcap, "out of memory");
+			}
+		} else if (err && errcap && !err[0]) {
+			snprintf(err, errcap, "out of memory");
 		}
 		if (out)
 			cairo_surface_destroy(out);
@@ -353,9 +392,9 @@ static bool area_capture(struct polaris_server *s, const char *path, double lx, 
 	else
 		wlr_buffer_end_data_ptr_access(state.buffer);
 	wlr_output_state_finish(&state);
-	if (!ok)
+	if (!started && err && errcap && !err[0])
 		snprintf(err, errcap, "write failed");
-	return ok;
+	return started;
 }
 
 bool screenshot_area_begin(struct polaris_server *s, const char *path, char *err,
@@ -440,10 +479,7 @@ bool screenshot_area_pointer_button(struct polaris_server *s, uint32_t button, b
 			area_cancel(s);
 			if (save) {
 				char err[128] = "";
-				if (area_capture(s, path, rx, ry, rw, rh, err, sizeof(err)))
-					LOG_INFO("screenshot area saved %dx%d to %s",
-						(int)lround(rw), (int)lround(rh), path);
-				else
+				if (!area_capture(s, path, rx, ry, rw, rh, err, sizeof(err)))
 					LOG_WARN("screenshot area: %s", err[0] ? err : "failed");
 			}
 			free(path);
