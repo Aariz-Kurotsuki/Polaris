@@ -680,14 +680,49 @@ static void draw_media_card(cairo_t *cr, const struct lock_layout *l,
 	double x = c.x + 16.0 * s;
 	double w = c.w - 32.0 * s;
 	double top = c.y;
+	/* Optional square cover art sits top-right, clear of the control strip
+	 * and the title/artist text. Too-narrow cards keep the full text width. */
+	double tw = w;
+	double art = 0.0, ax = 0.0, ay = 0.0;
+	if (v->media_art) {
+		art = fmin(c.h - 46.0 * s, c.w * 0.28);
+		if (art < 34.0 * s || w - art - 10.0 * s < 80.0 * s)
+			art = 0.0;
+	}
+	if (art > 0.0) {
+		ax = c.x + c.w - 14.0 * s - art;
+		ay = top + 12.0 * s;
+		tw = ax - 8.0 * s - x;
+		cairo_save(cr);
+		rounded_rect(cr, ax, ay, art, art, 8.0 * s);
+		cairo_clip(cr);
+		double iw = cairo_image_surface_get_width(v->media_art);
+		double ih = cairo_image_surface_get_height(v->media_art);
+		double scale = fmax(art / iw, art / ih);
+		cairo_translate(cr, ax + (art - iw * scale) / 2.0,
+			ay + (art - ih * scale) / 2.0);
+		cairo_scale(cr, scale, scale);
+		cairo_pattern_t *pat = cairo_pattern_create_for_surface(v->media_art);
+		if (pat) {
+			cairo_pattern_set_filter(pat, CAIRO_FILTER_GOOD);
+			cairo_set_source(cr, pat);
+			cairo_paint(cr);
+			cairo_pattern_destroy(pat);
+		}
+		cairo_restore(cr);
+		rounded_rect(cr, ax + 0.5, ay + 0.5, art - 1.0, art - 1.0, 8.0 * s);
+		set_source(th->border, 0.65, cr);
+		cairo_set_line_width(cr, 1.0);
+		cairo_stroke(cr);
+	}
 	draw_text(cr, "NOW PLAYING", fam, 12.0 * s, 600, false, th->fg_dim, 0.9,
-		x, top + 12.0 * s, w, 16.0 * s, TA_LEFT, false, false);
+		x, top + 12.0 * s, tw, 16.0 * s, TA_LEFT, false, false);
 	draw_text(cr, v->media_title[0] ? v->media_title : "Unknown title",
-		fam, 16.0 * s, 700, false, th->fg, 0.97, x, top + 30.0 * s, w,
+		fam, 16.0 * s, 700, false, th->fg, 0.97, x, top + 30.0 * s, tw,
 		22.0 * s, TA_LEFT, true, false);
 	if (v->media_artist[0])
 		draw_text(cr, v->media_artist, fam, 12.5 * s, 500, false, th->fg_dim,
-			0.95, x, top + 52.0 * s, w, 18.0 * s, TA_LEFT, true, false);
+			0.95, x, top + 52.0 * s, tw, 18.0 * s, TA_LEFT, true, false);
 	/* Three equal control zones along the bottom strip; the click targets
 	 * are defined by lock_hit_media(). */
 	double by = c.y + c.h - 30.0 * s;

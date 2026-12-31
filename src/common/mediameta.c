@@ -59,6 +59,8 @@ bool mediameta_read(struct mediameta *out) {
 			sanitize_val(out->artist, sizeof(out->artist), val);
 		else if (strcmp(line, "status") == 0)
 			sanitize_val(out->status, sizeof(out->status), val);
+		else if (strcmp(line, "art_file") == 0)
+			sanitize_val(out->art_file, sizeof(out->art_file), val);
 	}
 	free(data);
 	if (!out->status[0])
@@ -66,6 +68,7 @@ bool mediameta_read(struct mediameta *out) {
 	if (!out->active) {
 		out->title[0] = 0;
 		out->artist[0] = 0;
+		out->art_file[0] = 0;
 		snprintf(out->status, sizeof(out->status), "Stopped");
 	}
 	return true;
@@ -75,9 +78,11 @@ bool mediameta_write(const struct mediameta *m) {
 	if (!m)
 		return false;
 	char title[MEDIAMETA_TITLE_MAX], artist[MEDIAMETA_ARTIST_MAX], status[MEDIAMETA_STATUS_MAX];
+	char art_file[MEDIAMETA_ARTFILE_MAX];
 	sanitize_val(title, sizeof(title), m->title);
 	sanitize_val(artist, sizeof(artist), m->artist);
 	sanitize_val(status, sizeof(status), m->status);
+	sanitize_val(art_file, sizeof(art_file), m->art_file);
 	char *dir = polaris_cache_dir();
 	if (!dir)
 		return false;
@@ -86,8 +91,8 @@ bool mediameta_write(const struct mediameta *m) {
 	free(dir);
 	if (!path)
 		return false;
-	char *buf = xasprintf("active=%d\ntitle=%s\nartist=%s\nstatus=%s\n",
-		m->active ? 1 : 0, title, artist, status);
+	char *buf = xasprintf("active=%d\ntitle=%s\nartist=%s\nstatus=%s\nart_file=%s\n",
+		m->active ? 1 : 0, title, artist, status, m->active ? art_file : "");
 	bool ok = write_file_atomic_nosync_str(path, buf);
 	free(buf);
 	free(path);

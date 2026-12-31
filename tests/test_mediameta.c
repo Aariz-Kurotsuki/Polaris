@@ -30,6 +30,7 @@ int main(void) {
 	snprintf(m.title, sizeof(m.title), "Song \"One\"\nline2");
 	snprintf(m.artist, sizeof(m.artist), "Artist\tName");
 	snprintf(m.status, sizeof(m.status), "Playing");
+	snprintf(m.art_file, sizeof(m.art_file), "/tmp/cache/polaris/media-art/art-0123456789abcdef.png");
 	CHECK(mediameta_write(&m));
 	char path[512];
 	snprintf(path, sizeof(path), "%s/polaris/media.state", root);
@@ -41,12 +42,13 @@ int main(void) {
 	CHECK_STR(r.title, "Song \"One\" line2");
 	CHECK_STR(r.artist, "Artist Name");
 	CHECK_STR(r.status, "Playing");
+	CHECK_STR(r.art_file, "/tmp/cache/polaris/media-art/art-0123456789abcdef.png");
 
-	/* Inactive snapshots clear title/artist regardless of file contents. */
+	/* Inactive snapshots clear title/artist/art regardless of file contents. */
 	FILE *f = fopen(path, "wb");
 	CHECK(f != NULL);
 	if (f) {
-		fputs("active=0\ntitle=Hidden\nartist=Ghost\nstatus=Playing\n", f);
+		fputs("active=0\ntitle=Hidden\nartist=Ghost\nstatus=Playing\nart_file=/tmp/leak.png\n", f);
 		fclose(f);
 	}
 	CHECK(mediameta_read(&r));
@@ -54,18 +56,20 @@ int main(void) {
 	CHECK_STR(r.title, "");
 	CHECK_STR(r.artist, "");
 	CHECK_STR(r.status, "Stopped");
+	CHECK_STR(r.art_file, "");
 
 	/* Unknown keys ignored; control bytes stripped; missing status defaults. */
 	f = fopen(path, "wb");
 	CHECK(f != NULL);
 	if (f) {
-		fputs("active=1\nfoo=bar\ntitle=A\x01" "B\nstatus=\n", f);
+		fputs("active=1\nfoo=bar\ntitle=A\x01" "B\nstatus=\nart_file=/tmp/a\x02" "b\tc.png\n", f);
 		fclose(f);
 	}
 	CHECK(mediameta_read(&r));
 	CHECK(r.active);
 	CHECK_STR(r.title, "AB");
 	CHECK_STR(r.status, "Stopped");
+	CHECK_STR(r.art_file, "/tmp/ab c.png");
 
 	/* Oversized file is rejected without loading huge data. */
 	f = fopen(path, "wb");

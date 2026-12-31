@@ -67,6 +67,7 @@ struct lock_view {
 	char layout[24];
 	double card_radius;   /* < 0: per-card default */
 	double font_scale;    /* <= 0: 1.0 */
+	cairo_surface_t *media_art; /* cached local cover art, or NULL */
 	bool media_active;
 	char media_title[256];
 	char media_artist[256];

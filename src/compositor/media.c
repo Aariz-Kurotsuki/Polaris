@@ -3,14 +3,21 @@
 #include "log.h"
 #include "mediameta.h"
 
+#include "wallpaper_pix.h"
+#include "util.h"
+
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <systemd/sd-bus.h>
+#include <unistd.h>
 #include <wayland-server-core.h>
 
 #define MEDIA_PREFIX "org.mpris.MediaPlayer2."
@@ -208,6 +215,170 @@ static void media_set_art(char *dst, size_t cap, const char *url) {
 		dst[0] = 0;
 }
 
+/* ---- local album art (bounded decode + disk cache) ------------------- */
+
+#define MEDIA_ART_MAX_FILE (8u * 1024u * 1024u)
+#define MEDIA_ART_MAX_SRC_DIM 4096
+#define MEDIA_ART_MAX_DIM 512
+#define MEDIA_ART_CACHE_MAX_FILE (4u * 1024u * 1024u)
+
+static bool media_hexval(char c, int *out) {
+	if (c >= '0' && c <= '9') { *out = c - '0'; return true; }
+	if (c >= 'a' && c <= 'f') { *out = c - 'a' + 10; return true; }
+	if (c >= 'A' && c <= 'F') { *out = c - 'A' + 10; return true; }
+	return false;
+}
+
+/* Converts a file:// URL to an absolute local path. Non-local hosts, control
+ * bytes, malformed escapes and overlong paths are rejected; http(s) never
+ * reaches this function. */
+static bool media_art_local_path(const char *url, char *out, size_t cap) {
+	if (!url || !out || cap < 2)
+		return false;
+	const char *p = url;
+	if (strncasecmp(p, "file://", 7) != 0)
+		return false;
+	p += 7;
+	if (strncasecmp(p, "localhost/", 10) == 0)
+		p += 9; /* keep the leading slash */
+	else if (*p != '/')
+		return false;
+	size_t o = 0;
+	while (*p) {
+		int c = (unsigned char)*p++;
+		if (c == '%') {
+			int hi = 0, lo = 0;
+			if (!media_hexval(p[0], &hi) || !media_hexval(p[1], &lo))
+				return false;
+			c = hi * 16 + lo;
+			p += 2;
+		}
+		if (c == 0 || c < 0x20 || c == 0x7f)
+			return false;
+		if (o + 1 >= cap)
+			return false;
+		out[o++] = (char)c;
+	}
+	out[o] = 0;
+	return o > 0 && out[0] == '/';
+}
+
+static uint64_t media_art_hash(uint64_t h, const void *data, size_t n) {
+	const unsigned char *p = data;
+	for (size_t i = 0; i < n; i++) {
+		h ^= p[i];
+		h *= 1099511628211ULL;
+	}
+	return h;
+}
+
+static bool media_art_cache_ok(const char *path) {
+	if (!path || !*path)
+		return false;
+	struct stat st;
+	return lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
+		(unsigned long long)st.st_size <= MEDIA_ART_CACHE_MAX_FILE;
+}
+
+/* Prunes older cached covers, keeping only keep_name. The directory is our
+ * private 0700 cache subdirectory and only art-*.png files are touched. */
+static void media_art_prune(const char *dir, const char *keep_name) {
+	if (!dir || !keep_name)
+		return;
+	DIR *dp = opendir(dir);
+	if (!dp)
+		return;
+	struct dirent *de;
+	while ((de = readdir(dp))) {
+		if (strncmp(de->d_name, "art-", 4) != 0)
+			continue;
+		size_t n = strlen(de->d_name);
+		if (n < 4 || strcmp(de->d_name + n - 4, ".png") != 0)
+			continue;
+		if (strcmp(de->d_name, keep_name) == 0)
+			continue;
+		char *p = path_join(dir, de->d_name);
+		if (p) {
+			unlink(p);
+			free(p);
+		}
+	}
+	closedir(dp);
+}
+
+/* Returns a malloc'ed path to a cached PNG for a local file:// art URL, or
+ * NULL when the URL is remote/invalid, the file is missing/oversized/not an
+ * image, or decoding/writing fails. Results are cached by path+mtime+size so
+ * repeated publishes do not decode again. */
+static char *media_art_cache(const char *url) {
+	char local[POLARIS_MEDIA_ART_MAX];
+	if (!media_art_local_path(url, local, sizeof(local)))
+		return NULL;
+	struct stat st;
+	if (lstat(local, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+			(unsigned long long)st.st_size > MEDIA_ART_MAX_FILE)
+		return NULL;
+	uint64_t h = 1469598103934665603ULL;
+	h = media_art_hash(h, local, strlen(local));
+	h = media_art_hash(h, &st.st_size, sizeof(st.st_size));
+	h = media_art_hash(h, &st.st_mtim.tv_sec, sizeof(st.st_mtim.tv_sec));
+	h = media_art_hash(h, &st.st_mtim.tv_nsec, sizeof(st.st_mtim.tv_nsec));
+	char *base = polaris_cache_dir();
+	if (!base)
+		return NULL;
+	char *dir = path_join(base, "media-art");
+	free(base);
+	if (!dir)
+		return NULL;
+	if (!mkdir_p(dir, 0700)) {
+		free(dir);
+		return NULL;
+	}
+	char name[64];
+	snprintf(name, sizeof(name), "art-%016llx.png", (unsigned long long)h);
+	char *cache = path_join(dir, name);
+	if (!cache) {
+		free(dir);
+		return NULL;
+	}
+	if (media_art_cache_ok(cache)) {
+		media_art_prune(dir, name);
+		free(dir);
+		return cache;
+	}
+	cairo_surface_t *surf = pwall_load_image_bounded(local, MEDIA_ART_MAX_DIM,
+		MEDIA_ART_MAX_FILE, MEDIA_ART_MAX_SRC_DIM);
+	if (!surf) {
+		free(dir);
+		free(cache);
+		return NULL;
+	}
+	int sw = cairo_image_surface_get_width(surf);
+	int sh = cairo_image_surface_get_height(surf);
+	bool ok = sw >= 1 && sh >= 1 && sw <= MEDIA_ART_MAX_DIM && sh <= MEDIA_ART_MAX_DIM;
+	if (ok) {
+		char *tmp = xasprintf("%s.tmp.%ld", cache, (long)getpid());
+		ok = false;
+		if (tmp) {
+			if (cairo_surface_write_to_png(surf, tmp) == CAIRO_STATUS_SUCCESS &&
+					chmod(tmp, 0600) == 0 && rename(tmp, cache) == 0)
+				ok = true;
+			else
+				unlink(tmp);
+			free(tmp);
+		}
+	}
+	cairo_surface_destroy(surf);
+	if (!ok) {
+		free(dir);
+		free(cache);
+		return NULL;
+	}
+	media_art_prune(dir, name);
+	free(dir);
+	return cache;
+}
+
 /* ------------------------------------------------------------------ JSON */
 
 static size_t media_json_escaped_len(const char *s) {
@@ -293,11 +464,13 @@ char *media_state_json(struct polaris_server *s) {
 	const char *album = active ? (m ? m->album : "") : "";
 	const char *status = active && m && m->status[0] ? m->status : "Stopped";
 	const char *art = active ? (m ? m->art : "") : "";
+	const char *art_file = active ? (m ? m->art_file : "") : "";
 	const char *player = active ? (m ? m->player : "") : "";
 	size_t need = 160;
 	need += media_json_escaped_len(title) + media_json_escaped_len(artist) +
 		media_json_escaped_len(album) + media_json_escaped_len(status) +
-		media_json_escaped_len(art) + media_json_escaped_len(player);
+		media_json_escaped_len(art) + media_json_escaped_len(art_file) +
+		media_json_escaped_len(player);
 	char *out = malloc(need);
 	if (!out)
 		return NULL;
@@ -314,6 +487,8 @@ char *media_state_json(struct polaris_server *s) {
 	p = media_json_escaped(p, status);
 	p = media_json_raw(p, "\",\"art\":\"");
 	p = media_json_escaped(p, art);
+	p = media_json_raw(p, "\",\"art_file\":\"");
+	p = media_json_escaped(p, art_file);
 	p = media_json_raw(p, "\",\"player\":\"");
 	p = media_json_escaped(p, player);
 	p = media_json_raw(p, "\"}");
@@ -658,6 +833,25 @@ static void media_publish(struct media_bridge *b) {
 		}
 		return;
 	}
+	/* Resolve local cover art before resetting the snapshot so an unchanged
+	 * track reuses the already-cached PNG without touching the disk. */
+	char art_file[POLARIS_MEDIA_ARTFILE_MAX] = { 0 };
+	if (p && p->art[0]) {
+		char local[POLARIS_MEDIA_ART_MAX];
+		if (media_art_local_path(p->art, local, sizeof(local))) {
+			if (old.art_file[0] && strcmp(old.art, p->art) == 0 &&
+					media_art_cache_ok(old.art_file) &&
+					strlen(old.art_file) < sizeof(art_file)) {
+				snprintf(art_file, sizeof(art_file), "%s", old.art_file);
+			} else {
+				char *cached = media_art_cache(p->art);
+				if (cached) {
+					snprintf(art_file, sizeof(art_file), "%s", cached);
+					free(cached);
+				}
+			}
+		}
+	}
 	struct polaris_media *m = &b->state;
 	memset(m, 0, sizeof(*m));
 	m->active = true;
@@ -666,6 +860,7 @@ static void media_publish(struct media_bridge *b) {
 	media_copy_text(m->album, sizeof(m->album), p->album);
 	media_status_set(m->status, sizeof(m->status), p->status);
 	media_copy_text(m->art, sizeof(m->art), p->art);
+	media_copy_text(m->art_file, sizeof(m->art_file), art_file);
 	media_copy_text(m->player, sizeof(m->player), p->name);
 	m->can_control = p->can_control;
 	m->can_play = p->can_play;
@@ -681,6 +876,7 @@ static void media_publish(struct media_bridge *b) {
 	snprintf(mm.title, sizeof(mm.title), "%s", m->title);
 	snprintf(mm.artist, sizeof(mm.artist), "%s", m->artist);
 	snprintf(mm.status, sizeof(mm.status), "%s", m->status);
+	snprintf(mm.art_file, sizeof(mm.art_file), "%s", m->art_file);
 	mediameta_write(&mm);
 	if (b->server)
 		server_notify_changed(b->server);

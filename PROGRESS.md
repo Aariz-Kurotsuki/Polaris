@@ -3261,3 +3261,30 @@ locked; typing the correct password afterwards unlocks on the first attempt with
 `authentication failed`; unlocked volume keys and OSD still work; no crash markers.
 Screenshot inspected: `/tmp/opencode/e2e/shots/lock-media-02-brightness.png`. Docs:
 `docs/user-guide.md`, `README.md`.
+
+## Item 4 — Local-only album art in Quick Settings and lock screen
+
+- MPRIS cover art is now decoded and cached by the compositor, local files only:
+  `file://` URLs (empty/localhost host, absolute percent-decoded path, control bytes and
+  overlong paths rejected) are read with a bounded loader (`pwall_load_image_bounded`:
+  source file <= 8 MiB, PNG IHDR dimensions <= 4096, scaled to longest side <= 512). No
+  `http(s)` URL is fetched or downloaded.
+- The scaled PNG is written atomically (0600) to
+  `$XDG_CACHE_HOME/polaris/media-art/art-<fnv64(path+mtime(ns)+size)>.png`; a valid
+  cache entry is reused without decoding, and older `art-*.png` files are pruned so
+  only the current cover remains. `media.status`/`media.state` gain `art_file`
+  (`MEDIAMETA_ARTFILE_MAX 512`), cleared when inactive or for remote/invalid art; the
+  path is sanitised on read/write.
+- Quick Settings (`src/panel/main.c`) and the lock screen (`src/lock/main.c`,
+  `src/lock/draw.c`; ASCII-only) load only the cached PNG through cairo with
+  regular-file, 4 MiB and 1024-px checks, draw it as a rounded cover, and keep the
+  vector placeholder when absent.
+- Verified: `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED (extended
+  `tests/test_mediameta.c` for `art_file` round-trip/sanitise/inactive clear), isolated
+  headless `e2e_mediaart.sh` 40/40 with a private session bus and fake MPRIS player
+  (percent-escaped `file://` path cached as 512x256 PNG, cache reuse keeps mtime, https
+  URL leaves `art_file` empty with no fetch/cache, >8 MiB / 5000-px / non-image files
+  rejected, new blue cover creates a new cache and prunes the old, panel and lock cards
+  paint blue cover pixels, no crash markers). Screenshots inspected:
+  `/tmp/opencode/e2e/shots/mediaart-01-panel.png`, `mediaart-02-lock.png`. Live session
+  untouched; installed binaries not yet updated.

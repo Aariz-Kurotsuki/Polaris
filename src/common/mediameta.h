@@ -11,12 +11,14 @@
 #define MEDIAMETA_TITLE_MAX 256
 #define MEDIAMETA_ARTIST_MAX 256
 #define MEDIAMETA_STATUS_MAX 16
+#define MEDIAMETA_ARTFILE_MAX 512
 
 struct mediameta {
 	bool active;
 	char title[MEDIAMETA_TITLE_MAX];
 	char artist[MEDIAMETA_ARTIST_MAX];
 	char status[MEDIAMETA_STATUS_MAX];
+	char art_file[MEDIAMETA_ARTFILE_MAX]; /* local cached PNG path, or empty */
 };
 
 /* Fills out. Missing, unreadable or corrupt files leave active=false. */

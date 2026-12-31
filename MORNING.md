@@ -247,3 +247,14 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
 - Verified headlessly in an isolated session: unit tests all pass, `e2e_lockmedia.sh`
   27/27 (fake `wpctl` and fake backlight tree; password unlock still works afterwards).
   Live session untouched; installed binaries not yet updated.
+
+## Latest work (local-only album art — item 4)
+
+- Quick Settings media card and lock screen media card now show album art, but only from
+  local `file://` cover files. The compositor bounds the source (<= 8 MiB, <= 4096 px
+  side), scales it to <= 512 px, and caches one PNG under
+  `$XDG_CACHE_HOME/polaris/media-art/`. Remote `http(s)` art is never fetched; the
+  cards keep their built-in glyph.
+- Verified headlessly in an isolated session (unit tests all pass, `e2e_mediaart.sh`
+  40/40, screenshots inspected); live session untouched, installed binaries not yet
+  updated.

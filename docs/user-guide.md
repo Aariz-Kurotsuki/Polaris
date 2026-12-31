@@ -245,6 +245,11 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
   shows the track title and artist with a play/pause note glyph; clicking it toggles
   play/pause. Metadata is pushed from the compositor's event-driven MPRIS bridge (no
   polling) and can be inspected with `polaris-ctl media status`.
+- **Album art** — when a player reports local cover art (`file://` URL), the
+  compositor decodes it with a size limit (file <= 8 MiB, longest side <= 512 px),
+  caches the result under `$XDG_CACHE_HOME/polaris/media-art/` and both the Quick
+  Settings media card and the lock screen media card show it. Remote `http(s)` art is
+  never fetched; those cards fall back to a built-in glyph.
 - **Show-desktop strip** at the right edge: minimize/restore all windows.
 - Hover tooltips work on icon/tile labels. The bar polls config mtime every 2 seconds and
   updates the clock/status every few seconds.

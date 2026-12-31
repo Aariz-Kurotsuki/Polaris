@@ -6,12 +6,21 @@
 #include <sys/stat.h>
 
 cairo_surface_t *pwall_load_image(const char *path, int max_dim) {
+	return pwall_load_image_bounded(path, max_dim, 0, 0);
+}
+
+cairo_surface_t *pwall_load_image_bounded(const char *path, int max_dim,
+		size_t max_file, int max_src_dim) {
 	if (!path || !*path)
 		return NULL;
+	if (max_file == 0 || max_file > PWALL_IMAGE_MAX_FILE)
+		max_file = PWALL_IMAGE_MAX_FILE;
+	if (max_src_dim <= 0 || max_src_dim > PWALL_IMAGE_MAX_DIM)
+		max_src_dim = PWALL_IMAGE_MAX_DIM;
 	/* Never hand an unbounded or non-regular file to an image decoder. */
 	struct stat st;
 	if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
-			(unsigned long long)st.st_size > (unsigned long long)PWALL_IMAGE_MAX_FILE)
+			(unsigned long long)st.st_size > (unsigned long long)max_file)
 		return NULL;
 	if (max_dim <= 0 || max_dim > PWALL_IMAGE_MAX_DIM)
 		max_dim = PWALL_IMAGE_MAX_DIM;
@@ -20,11 +29,13 @@ cairo_surface_t *pwall_load_image(const char *path, int max_dim) {
 	/* A PNG declaring absurd dimensions must never reach a decoder. */
 	if (png == 0)
 		return NULL;
+	if (png == 1 && (png_w > max_src_dim || png_h > max_src_dim))
+		return NULL;
 	GError *err = NULL;
 	GdkPixbuf *pb = NULL;
 	int ow = 0, oh = 0;
 	if (gdk_pixbuf_get_file_info(path, &ow, &oh) && ow > 0 && oh > 0) {
-		if (ow > PWALL_IMAGE_MAX_DIM || oh > PWALL_IMAGE_MAX_DIM)
+		if (ow > max_src_dim || oh > max_src_dim)
 			return NULL;
 		if (ow > max_dim || oh > max_dim) {
 			double s = (double)max_dim / (double)(ow > oh ? ow : oh);
@@ -51,7 +62,7 @@ cairo_surface_t *pwall_load_image(const char *path, int max_dim) {
 		if (pngsurf && cairo_surface_status(pngsurf) == CAIRO_STATUS_SUCCESS) {
 			int cw = cairo_image_surface_get_width(pngsurf);
 			int ch = cairo_image_surface_get_height(pngsurf);
-			if (cw < 1 || ch < 1 || cw > PWALL_IMAGE_MAX_DIM || ch > PWALL_IMAGE_MAX_DIM) {
+			if (cw < 1 || ch < 1 || cw > max_src_dim || ch > max_src_dim) {
 				cairo_surface_destroy(pngsurf);
 				return NULL;
 			}
@@ -63,7 +74,7 @@ cairo_surface_t *pwall_load_image(const char *path, int max_dim) {
 	}
 	int w = gdk_pixbuf_get_width(pb);
 	int h = gdk_pixbuf_get_height(pb);
-	if (w < 1 || h < 1 || w > PWALL_IMAGE_MAX_DIM || h > PWALL_IMAGE_MAX_DIM) {
+	if (w < 1 || h < 1 || w > max_src_dim || h > max_src_dim) {
 		g_object_unref(pb);
 		return NULL;
 	}

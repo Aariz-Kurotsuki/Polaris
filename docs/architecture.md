@@ -80,9 +80,17 @@ clock, weather-free stats and active media card (from `media.state` below).
 connection on the session bus (event-loop fd, no polling; optional retry timer only
 when the bus is absent/restarted) that watches `org.mpris.MediaPlayer2.*` names,
 `PropertiesChanged` and `NameOwnerChanged`. It selects the best player (Playing beats
-Paused; Stopped is hidden but still a Play target), bounds every string, validates
-cover-art URLs to `http(s)/file` only, and keeps the current title/artist/album/status
-in memory plus a tiny `$XDG_CACHE_HOME/polaris/media.state` snapshot for the locker.
+Paused; Stopped is hidden but still a Play target), bounds every string, and covers
+only `http(s)`/`file` art URLs. Local `file://` art (empty or localhost host, absolute
+percent-decoded path, no control bytes) is decoded in-process with strict limits: source
+file <= 8 MiB, source dimensions <= 4096, longest side scaled to <= 512. The result is
+written atomically as a 0600 PNG to
+`$XDG_CACHE_HOME/polaris/media-art/art-<fnv64(path+mtime+size)>.png`; a valid existing
+cache is reused, and older `art-*.png` files are pruned so only the current cover
+remains. Remote URLs are never fetched: `art` keeps the URL, `art_file` stays empty.
+Clients (bar/panel/lock) load only the cached PNG through cairo with regular-file,
+4 MiB and 1024-px checks. The current title/artist/album/status plus `art_file` live
+in memory and in the tiny `$XDG_CACHE_HOME/polaris/media.state` snapshot for the locker.
 State changes call `server_notify_changed()` so the bar's `media` line updates once;
 unchanged metadata causes no redraw or polling. `media status` returns the JSON
 snapshot; `media prev|play|play-pause|next` calls the player over MPRIS (no shell).

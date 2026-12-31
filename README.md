@@ -330,7 +330,9 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   for the bar media pill, Quick Settings media card, lock screen media card and
   `polaris-ctl media status|prev|play|play-pause|next`, and hosts a built-in
   StatusNotifierItem tray watcher for the bar chips (`polaris-ctl tray ...`), including
-  right-click dbusmenu dropdowns and IconThemePath/pixmap icons cached locally.
+  right-click dbusmenu dropdowns and IconThemePath/pixmap icons cached locally. Album
+  art comes from local `file://` covers only (bounded, cached as PNG under
+  `$XDG_CACHE_HOME/polaris/media-art/`); remote URLs are never fetched.
 - **Screenshots** — `Print` or `polaris-ctl screenshot [path]` captures the whole
   output. `Shift+Print` or `polaris-ctl screenshot-area [path]` dims the screen and lets
   you drag a rectangle; the selection is cropped at full resolution (a size badge and

@@ -210,6 +210,8 @@ struct lock_app {
 	char media_title[MEDIAMETA_TITLE_MAX];
 	char media_artist[MEDIAMETA_ARTIST_MAX];
 	char media_status[MEDIAMETA_STATUS_MAX];
+	char media_art[MEDIAMETA_ARTFILE_MAX];
+	cairo_surface_t *media_art_surf;
 };
 
 static void mark_all_dirty(struct lock_app *app);
@@ -458,6 +460,7 @@ static void fill_view(struct lock_app *app, struct lock_view *v) {
 	snprintf(v->layout, sizeof(v->layout), "%s", app->layout);
 	v->card_radius = app->has_llayout ? app->llayout.style.radius : -1.0;
 	v->font_scale = app->has_llayout ? app->llayout.style.font_scale : 1.0;
+	v->media_art = app->media_art_surf;
 	v->media_active = app->media_active;
 	snprintf(v->media_title, sizeof(v->media_title), "%s", app->media_title);
 	snprintf(v->media_artist, sizeof(v->media_artist), "%s", app->media_artist);
@@ -2092,6 +2095,30 @@ static void load_identity(struct lock_app *app) {
 	}
 }
 
+/* Loads the compositor's cached cover PNG with strict on-disk limits. */
+static cairo_surface_t *lock_art_load(const char *path) {
+	if (!path || path[0] != '/')
+		return NULL;
+	struct stat st;
+	if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+			(unsigned long long)st.st_size > 4u * 1024u * 1024u)
+		return NULL;
+	cairo_surface_t *surf = cairo_image_surface_create_from_png(path);
+	if (!surf)
+		return NULL;
+	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(surf);
+		return NULL;
+	}
+	int w = cairo_image_surface_get_width(surf);
+	int h = cairo_image_surface_get_height(surf);
+	if (w < 1 || h < 1 || w > 1024 || h > 1024) {
+		cairo_surface_destroy(surf);
+		return NULL;
+	}
+	return surf;
+}
+
 /* Reads the compositor's media snapshot (if any) and repaints only when it
  * changed. Never touches D-Bus, so the lock client gains no new dependency. */
 static void lock_media_refresh(struct lock_app *app, bool force) {
@@ -2102,13 +2129,23 @@ static void lock_media_refresh(struct lock_app *app, bool force) {
 	if (!force && m.active == app->media_active &&
 			strcmp(m.title, app->media_title) == 0 &&
 			strcmp(m.artist, app->media_artist) == 0 &&
-			strcmp(m.status, app->media_status) == 0)
+			strcmp(m.status, app->media_status) == 0 &&
+			strcmp(m.art_file, app->media_art) == 0)
 		return;
 	bool was_active = app->media_active;
 	app->media_active = m.active;
 	snprintf(app->media_title, sizeof(app->media_title), "%s", m.title);
 	snprintf(app->media_artist, sizeof(app->media_artist), "%s", m.artist);
 	snprintf(app->media_status, sizeof(app->media_status), "%s", m.status);
+	if (strcmp(m.art_file, app->media_art) != 0) {
+		if (app->media_art_surf) {
+			cairo_surface_destroy(app->media_art_surf);
+			app->media_art_surf = NULL;
+		}
+		snprintf(app->media_art, sizeof(app->media_art), "%s", m.art_file);
+		if (app->media_art[0] == '/')
+			app->media_art_surf = lock_art_load(app->media_art);
+	}
 	if (app->locked && (force || was_active != app->media_active || m.active))
 		mark_all_dirty(app);
 	else if (app->locked)
@@ -2434,6 +2471,8 @@ int main(int argc, char **argv) {
 	app_cleanup(&app, false);
 	if (app.wall)
 		cairo_surface_destroy(app.wall);
+	if (app.media_art_surf)
+		cairo_surface_destroy(app.media_art_surf);
 	if (app.xkb_state)
 		xkb_state_unref(app.xkb_state);
 	if (app.xkb_keymap)

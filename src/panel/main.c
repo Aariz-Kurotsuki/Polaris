@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
@@ -79,7 +80,11 @@ struct panel_media {
 	char title[160];
 	char artist[160];
 	char status[16];
+	char art_file[512];
 };
+
+#define PANEL_ART_MAX_FILE (4u * 1024u * 1024u)
+#define PANEL_ART_MAX_DIM 1024
 
 #define MEDIA_CARD_H 74.0
 #define MEDIA_CARD_GAP 10.0
@@ -143,6 +148,8 @@ struct panel_state {
 
 	/* Media card (refreshed with the status snapshot). */
 	struct panel_media media;
+	cairo_surface_t *media_art;
+	char media_art_path[512];
 
 	/* Notification panel state (refreshed via IPC while open). */
 	struct panel_notif notifs[P_MAX_NOTIF];
@@ -576,7 +583,7 @@ static void parse_notifications(struct panel_state *st, const char *json) {
 				p++;
 			p = json_skip_ws(p);
 			if (*p == '"') {
-				char val[256];
+				char val[512];
 				const char *r = json_string(p, val, sizeof(val));
 				if (!r)
 					return;
@@ -722,6 +729,8 @@ static bool parse_media_json(const char *json, struct panel_media *out) {
 				snprintf(m.artist, sizeof(m.artist), "%.*s", (int)sizeof(m.artist) - 1, val);
 			else if (strcmp(key, "status") == 0)
 				snprintf(m.status, sizeof(m.status), "%.*s", (int)sizeof(m.status) - 1, val);
+			else if (strcmp(key, "art_file") == 0)
+				snprintf(m.art_file, sizeof(m.art_file), "%.*s", (int)sizeof(m.art_file) - 1, val);
 		} else if (strncmp(p, "true", 4) == 0 || strncmp(p, "false", 5) == 0) {
 			bool v = *p == 't';
 			p += v ? 4 : 5;
@@ -748,14 +757,53 @@ static bool parse_media_json(const char *json, struct panel_media *out) {
 	return false;
 }
 
+/* Loads the compositor's cached cover PNG with strict on-disk limits. Only a
+ * regular, bounded file is handed to cairo; anything else falls back to the
+ * placeholder glyph. */
+static cairo_surface_t *panel_art_load(const char *path) {
+	if (!path || path[0] != '/' || strlen(path) >= 512)
+		return NULL;
+	struct stat st;
+	if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+			(unsigned long long)st.st_size > PANEL_ART_MAX_FILE)
+		return NULL;
+	cairo_surface_t *surf = cairo_image_surface_create_from_png(path);
+	if (!surf)
+		return NULL;
+	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(surf);
+		return NULL;
+	}
+	int w = cairo_image_surface_get_width(surf);
+	int h = cairo_image_surface_get_height(surf);
+	if (w < 1 || h < 1 || w > PANEL_ART_MAX_DIM || h > PANEL_ART_MAX_DIM) {
+		cairo_surface_destroy(surf);
+		return NULL;
+	}
+	return surf;
+}
+
 static void refresh_media(struct panel_state *st) {
 	char buf[16384];
 	struct panel_media m;
 	if (!panel_query("media status", buf, sizeof(buf)) || !parse_media_json(buf, &m)) {
 		memset(&st->media, 0, sizeof(st->media));
+		st->media_art_path[0] = 0;
+		if (st->media_art) {
+			cairo_surface_destroy(st->media_art);
+			st->media_art = NULL;
+		}
 		return;
 	}
 	st->media = m;
+	if (strcmp(m.art_file, st->media_art_path) != 0) {
+		if (st->media_art) {
+			cairo_surface_destroy(st->media_art);
+			st->media_art = NULL;
+		}
+		snprintf(st->media_art_path, sizeof(st->media_art_path), "%s", m.art_file);
+		st->media_art = panel_art_load(st->media_art_path);
+	}
 }
 
 static void refresh_status(struct panel_state *st) {
@@ -1312,15 +1360,40 @@ static void draw_media_card(struct panel_state *st, cairo_t *cr, const char *fon
 	pui_rrect(cr, x + 0.5 * sc, y + 0.5 * sc, w - sc, h - sc, radius);
 	cairo_stroke(cr);
 
-	/* Cover-art placeholder (no network fetch). */
+	/* Cover art from the compositor's local cache; vector placeholder when
+	 * no local art is available (remote URLs are never fetched). */
 	double art = 46.0 * sc;
 	double ax = x + 12.0 * sc;
 	double ay = y + (h - art) / 2.0;
-	fill_tinted(cr, st->theme.selection, 0.65);
-	pui_rrect(cr, ax, ay, art, art, 9.0 * sc);
-	cairo_fill(cr);
-	draw_media_glyph(cr, sc, ax + art / 2.0, ay + art / 2.0, art * 0.46,
-		st->theme.accent, 3, false);
+	if (st->media_art) {
+		double iw = cairo_image_surface_get_width(st->media_art);
+		double ih = cairo_image_surface_get_height(st->media_art);
+		double scale = fmax(art / iw, art / ih);
+		cairo_save(cr);
+		pui_rrect(cr, ax, ay, art, art, 9.0 * sc);
+		cairo_clip(cr);
+		cairo_translate(cr, ax + (art - iw * scale) / 2.0,
+			ay + (art - ih * scale) / 2.0);
+		cairo_scale(cr, scale, scale);
+		cairo_pattern_t *pat = cairo_pattern_create_for_surface(st->media_art);
+		if (pat) {
+			cairo_pattern_set_filter(pat, CAIRO_FILTER_GOOD);
+			cairo_set_source(cr, pat);
+			cairo_paint(cr);
+			cairo_pattern_destroy(pat);
+		}
+		cairo_restore(cr);
+		pui_rgba(cr, st->theme.border);
+		cairo_set_line_width(cr, 1.0 * sc);
+		pui_rrect(cr, ax + 0.5 * sc, ay + 0.5 * sc, art - sc, art - sc, 9.0 * sc);
+		cairo_stroke(cr);
+	} else {
+		fill_tinted(cr, st->theme.selection, 0.65);
+		pui_rrect(cr, ax, ay, art, art, 9.0 * sc);
+		cairo_fill(cr);
+		draw_media_glyph(cr, sc, ax + art / 2.0, ay + art / 2.0, art * 0.46,
+			st->theme.accent, 3, false);
+	}
 
 	/* Title / artist. */
 	double tx = ax + art + 10.0 * sc;

@@ -10,6 +10,7 @@ struct polaris_server;
 #define POLARIS_MEDIA_ARTIST_MAX 256
 #define POLARIS_MEDIA_ALBUM_MAX 256
 #define POLARIS_MEDIA_ART_MAX 1024
+#define POLARIS_MEDIA_ARTFILE_MAX 512
 #define POLARIS_MEDIA_PLAYER_MAX 256
 
 /* Current MPRIS snapshot. active is true only while a Playing or Paused player
@@ -23,6 +24,7 @@ struct polaris_media {
 	char album[POLARIS_MEDIA_ALBUM_MAX];
 	char status[16];
 	char art[POLARIS_MEDIA_ART_MAX]; /* only file://, http:// or https:// URLs */
+	char art_file[POLARIS_MEDIA_ARTFILE_MAX]; /* cached local PNG for file:// art; empty otherwise */
 	char player[POLARIS_MEDIA_PLAYER_MAX];
 	bool can_control;
 	bool can_play;
