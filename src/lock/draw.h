@@ -61,6 +61,15 @@ struct lock_view {
 	bool show_monitor;
 	bool show_session;
 	bool show_power;
+	bool caps_on;
+	bool low_battery;
+	char layout[24];
+	double card_radius;   /* < 0: per-card default */
+	double font_scale;    /* <= 0: 1.0 */
+	bool media_active;
+	char media_title[256];
+	char media_artist[256];
+	char media_status[16];
 };
 
 /* Builds bg and blur from the wallpaper (or the built-in sky when wall is

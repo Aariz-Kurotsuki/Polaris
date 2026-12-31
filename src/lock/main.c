@@ -16,6 +16,7 @@
 #include "config.h"
 #include "ipc.h"
 #include "log.h"
+#include "mediameta.h"
 #include "shellstyle.h"
 #include "theme.h"
 #include "util.h"
@@ -194,9 +195,24 @@ struct lock_app {
 	bool checking;
 	int auth_rfd;
 	pthread_t auth_thread;
+	int fail_count;
+	double cooldown_until;
+	bool caps_on;
+	char layout[24];
+	bool low_battery;
+
+	/* Optional user lock layout (cards, style) and media snapshot. */
+	struct locklayout llayout;
+	bool has_llayout;
+	bool media_active;
+	char media_title[MEDIAMETA_TITLE_MAX];
+	char media_artist[MEDIAMETA_ARTIST_MAX];
+	char media_status[MEDIAMETA_STATUS_MAX];
 };
 
 static void mark_all_dirty(struct lock_app *app);
+static void lock_media_refresh(struct lock_app *app, bool force);
+static void lock_media_cmd(const char *cmd);
 static void render_output(struct lock_output *out);
 static void submit_password(struct lock_app *app);
 static void handle_auth_result(struct lock_app *app);
@@ -431,6 +447,15 @@ static void fill_view(struct lock_app *app, struct lock_view *v) {
 	v->show_monitor = app->cfg.lock_show_monitor;
 	v->show_session = app->cfg.lock_show_session;
 	v->show_power = app->cfg.lock_show_power;
+	v->caps_on = app->caps_on;
+	v->low_battery = app->low_battery;
+	snprintf(v->layout, sizeof(v->layout), "%s", app->layout);
+	v->card_radius = app->has_llayout ? app->llayout.style.radius : -1.0;
+	v->font_scale = app->has_llayout ? app->llayout.style.font_scale : 1.0;
+	v->media_active = app->media_active;
+	snprintf(v->media_title, sizeof(v->media_title), "%s", app->media_title);
+	snprintf(v->media_artist, sizeof(v->media_artist), "%s", app->media_artist);
+	snprintf(v->media_status, sizeof(v->media_status), "%s", app->media_status);
 	/* Shared Polaris Shell styling (taskbar Look + global glass). Side cards
 	 * are quiet glass; menus and confirmation dialogs are denser so their
 	 * text always stays readable over any wallpaper. */
@@ -441,6 +466,19 @@ static void fill_view(struct lock_app *app, struct lock_view *v) {
 		c->glass, c->bar_blur, c->glass_strength, 0.88);
 	pshell_style_resolve(&v->confirm_style, c->bar_background, c->bar_opacity,
 		c->glass, c->bar_blur, c->glass_strength, 0.94);
+	/* User lock-layout opacity applies to the side cards (prompt, menu and
+	 * confirm stay dense so text remains readable). */
+	if (app->has_llayout) {
+		double op = app->llayout.style.opacity;
+		if (op < LOCKLAYOUT_OPACITY_MIN)
+			op = LOCKLAYOUT_OPACITY_MIN;
+		if (op > LOCKLAYOUT_OPACITY_MAX)
+			op = LOCKLAYOUT_OPACITY_MAX;
+		if (v->card_style.glass)
+			v->card_style.glass_alpha = op;
+		else
+			v->card_style.opacity = op;
+	}
 	/* Menus and dialogs float above the side cards, and the lock client's
 	 * synthetic backdrop only holds the wallpaper, so the card text would
 	 * bleed through a taskbar-level opacity. Keep them dense either way. */
@@ -1091,6 +1129,13 @@ static void pointer_handle_button(void *data, struct wl_pointer *pointer,
 		mark_all_dirty(app);
 		return;
 	}
+	if (app->media_active) {
+		int mh = lock_hit_media(&l, x, y);
+		if (mh > 0) {
+			lock_media_cmd(mh == 1 ? "prev" : (mh == 3 ? "next" : "play-pause"));
+			return;
+		}
+	}
 	if (lock_hit_seal(&l, x, y) && app->phase == LOCK_PHASE_SEAL)
 		begin_reveal(app);
 }
@@ -1148,6 +1193,38 @@ static const struct wl_pointer_listener pointer_listener = {
 	.axis_value120 = pointer_handle_axis_value120,
 };
 
+static bool mod_active(struct lock_app *app, const char *name);
+
+/* Caps Lock and active keyboard layout shown in the hint line. */
+static void lock_update_indicators(struct lock_app *app, bool force) {
+	if (!app)
+		return;
+	bool caps = mod_active(app, XKB_MOD_NAME_CAPS);
+	char layout[24] = "";
+	if (app->xkb_state && app->xkb_keymap) {
+		xkb_layout_index_t idx = xkb_state_key_get_layout(app->xkb_state,
+			XKB_KEY_d);
+		const char *nm = xkb_keymap_layout_get_name(app->xkb_keymap, idx);
+		if (nm && *nm) {
+			size_t o = 0;
+			for (; nm[o] && o + 1 < sizeof(layout); o++) {
+				unsigned char c = (unsigned char)nm[o];
+				layout[o] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;
+			}
+			layout[o] = 0;
+		}
+	}
+	if (!force && caps == app->caps_on && strcmp(layout, app->layout) == 0)
+		return;
+	app->caps_on = caps;
+	snprintf(app->layout, sizeof(app->layout), "%s", layout);
+	if (app->phase == LOCK_PHASE_REVEAL || app->phase == LOCK_PHASE_INPUT ||
+			app->phase == LOCK_PHASE_CHECKING)
+		mark_prompt_dirty(app);
+	else if (app->popup == LOCK_POPUP_NONE)
+		mark_all_dirty(app);
+}
+
 static void keyboard_handle_keymap(void *data, struct wl_keyboard *keyboard,
 		uint32_t format, int32_t fd, uint32_t size) {
 	(void)keyboard;
@@ -1180,6 +1257,7 @@ static void keyboard_handle_keymap(void *data, struct wl_keyboard *keyboard,
 		xkb_keymap_unref(app->xkb_keymap);
 	app->xkb_keymap = km;
 	app->xkb_state = st;
+	lock_update_indicators(app, true);
 }
 
 static bool key_is_down(const struct lock_app *app, uint32_t key) {
@@ -1248,6 +1326,7 @@ static void keyboard_handle_modifiers(void *data, struct wl_keyboard *keyboard,
 	struct lock_app *app = data;
 	if (app->xkb_state)
 		xkb_state_update_mask(app->xkb_state, depressed, latched, locked, 0, 0, group);
+	lock_update_indicators(app, false);
 }
 
 static void keyboard_handle_repeat_info(void *data, struct wl_keyboard *keyboard,
@@ -1551,6 +1630,11 @@ static void submit_password(struct lock_app *app) {
 		return;
 	if (app->pass_len == 0)
 		return;
+	if (mono_now() < app->cooldown_until) {
+		snprintf(app->error, sizeof(app->error), "Please wait before trying again");
+		mark_prompt_dirty(app);
+		return;
+	}
 	int fds[2];
 	if (pipe(fds) != 0) {
 		snprintf(app->error, sizeof(app->error), "Authentication unavailable");
@@ -1635,6 +1719,8 @@ static void handle_auth_result(struct lock_app *app) {
 	/* PAM messages are not echoed; only our own generic result messages. */
 	if (ok && res.code == LOCK_AUTH_OK && res.msg[0] == 0) {
 		lock_wipe(&res, sizeof(res));
+		app->fail_count = 0;
+		app->cooldown_until = 0.0;
 		unlock_session(app);
 		return;
 	}
@@ -1648,7 +1734,17 @@ static void handle_auth_result(struct lock_app *app) {
 		snprintf(app->error, sizeof(app->error), "Incorrect password. Try again.");
 	}
 	lock_wipe(&res, sizeof(res));
-	LOG_WARN("authentication failed: %s", app->error);
+	/* Progressive delay after failed attempts: 0.5 s, 1 s, 2 s, capped at 4 s.
+	 * The UI stays locked and input is accepted; only submission is held. */
+	if (app->fail_count < 8)
+		app->fail_count++;
+	double delay = 0.5 * (double)(1 << (app->fail_count - 1));
+	if (delay > 4.0)
+		delay = 4.0;
+	app->cooldown_until = mono_now() + delay;
+	snprintf(app->error, sizeof(app->error), "%.70s Wait %.0f s.",
+		app->error[0] ? app->error : "Incorrect password.", delay);
+	LOG_WARN("authentication failed (attempt %d, delay %.1fs)", app->fail_count, delay);
 	mark_prompt_dirty(app);
 }
 
@@ -1783,6 +1879,9 @@ static int compute_timeout_ms(struct lock_app *app) {
 		minute_ms = 50;
 	if ((double)minute_ms / 1000.0 < deadline - now)
 		deadline = now + (double)minute_ms / 1000.0;
+	if (app->phase == LOCK_PHASE_INPUT && app->cooldown_until > now &&
+			app->cooldown_until - now < deadline - now)
+		deadline = app->cooldown_until;
 	if (app->phase == LOCK_PHASE_REVEAL) {
 		double rem = app->reveal_start + REVEAL_SECONDS - now;
 		if (rem < 0.0)
@@ -1812,8 +1911,8 @@ static int compute_timeout_ms(struct lock_app *app) {
 	/* Ambient seal motion while locked: one small frame at a time, only
 	 * on the sealed screen (the prompt hides the seal; PAM checking does
 	 * not need animation frames either). */
-	if (app->popup == LOCK_POPUP_NONE && app->phase == LOCK_PHASE_SEAL &&
-			app->next_anim < deadline)
+	if (!app->low_battery && app->popup == LOCK_POPUP_NONE &&
+			app->phase == LOCK_PHASE_SEAL && app->next_anim < deadline)
 		deadline = app->next_anim;
 	double ms = (deadline - now) * 1000.0;
 	if (ms < 0.0)
@@ -1827,6 +1926,13 @@ static void tick_timers(struct lock_app *app) {
 	if (!app || !app->locked)
 		return;
 	double now = mono_now();
+	if (app->cooldown_until > 0.0 && now >= app->cooldown_until) {
+		app->cooldown_until = 0.0;
+		if (app->phase == LOCK_PHASE_INPUT) {
+			snprintf(app->error, sizeof(app->error), "Incorrect password. Try again.");
+			mark_prompt_dirty(app);
+		}
+	}
 	if (app->phase == LOCK_PHASE_REVEAL) {
 		if (now - app->reveal_start >= REVEAL_SECONDS)
 			app->phase = LOCK_PHASE_INPUT;
@@ -1853,12 +1959,26 @@ static void tick_timers(struct lock_app *app) {
 				app->ambient_period) + 1.0;
 			app->next_anim += missed * app->ambient_period;
 		}
-		if (app->popup == LOCK_POPUP_NONE && app->phase == LOCK_PHASE_SEAL)
+		if (!app->low_battery && app->popup == LOCK_POPUP_NONE &&
+				app->phase == LOCK_PHASE_SEAL)
 			mark_ambient(app);
 	}
 	if (now >= app->next_stats) {
 		lock_stats_sample(&app->stats);
 		app->next_stats = now + STATS_INTERVAL;
+		lock_media_refresh(app, false);
+		/* Pause the ambient seal animation on a low battery so the locked
+		 * screen stops waking the display while discharging. Never pause
+		 * while on AC: a plugged-in laptop with a flat or missing pack is
+		 * not discharging. */
+		bool low = lock_stats_low_battery(&app->stats);
+		if (low != app->low_battery) {
+			app->low_battery = low;
+			if (!low)
+				app->next_anim = now + app->ambient_period;
+			LOG_INFO("low battery mode %s", low ? "enabled (animations paused)" : "cleared");
+			mark_all_dirty(app);
+		}
 		/* Only the SYSTEM card shows sampled values, so repaint just that
 		 * small region instead of the whole screen twice a second. Skip it
 		 * while the monitor card is hidden, blurred behind the prompt or
@@ -1936,6 +2056,41 @@ static void load_identity(struct lock_app *app) {
 	}
 }
 
+/* Reads the compositor's media snapshot (if any) and repaints only when it
+ * changed. Never touches D-Bus, so the lock client gains no new dependency. */
+static void lock_media_refresh(struct lock_app *app, bool force) {
+	if (!app)
+		return;
+	struct mediameta m;
+	mediameta_read(&m);
+	if (!force && m.active == app->media_active &&
+			strcmp(m.title, app->media_title) == 0 &&
+			strcmp(m.artist, app->media_artist) == 0 &&
+			strcmp(m.status, app->media_status) == 0)
+		return;
+	bool was_active = app->media_active;
+	app->media_active = m.active;
+	snprintf(app->media_title, sizeof(app->media_title), "%s", m.title);
+	snprintf(app->media_artist, sizeof(app->media_artist), "%s", m.artist);
+	snprintf(app->media_status, sizeof(app->media_status), "%s", m.status);
+	if (app->locked && (force || was_active != app->media_active || m.active))
+		mark_all_dirty(app);
+	else if (app->locked)
+		mark_all_dirty(app);
+}
+
+/* Fire-and-forget media control over the compositor IPC (allowed from the
+ * locker process only while locked; see ipc_allowed_while_locked). */
+static void lock_media_cmd(const char *cmd) {
+	if (!cmd || !*cmd)
+		return;
+	int fd = ipc_connect();
+	if (fd < 0)
+		return;
+	ipc_send_line(fd, "media %s", cmd);
+	close(fd);
+}
+
 static void load_settings(struct lock_app *app) {
 	pconfig_defaults(&app->cfg);
 	char *dir = polaris_config_dir();
@@ -1949,6 +2104,25 @@ static void load_settings(struct lock_app *app) {
 	}
 	ptheme_load_config(&app->theme, &app->cfg);
 	app->quote = app->cfg.lock_quote[0] ? app->cfg.lock_quote : LOCK_QUOTE_DEFAULT;
+	/* Optional lock-layout file: card positions/visibility, card style and
+	 * colours. Missing or corrupt files fall back to the built-in layout. */
+	if (locklayout_load(&app->llayout)) {
+		app->has_llayout = true;
+		lock_layout_set_config(&app->llayout);
+		uint32_t col;
+		if (ptheme_parse_color(app->llayout.style.bg_color, app->theme.bg, &col))
+			app->theme.bg = col;
+		if (ptheme_parse_color(app->llayout.style.fg_color, app->theme.fg, &col))
+			app->theme.fg = col;
+		if (ptheme_parse_color(app->llayout.style.accent_color,
+				app->theme.accent, &col))
+			app->theme.accent = col;
+		LOG_INFO("lock layout: custom overlay loaded");
+	} else {
+		app->has_llayout = false;
+		lock_layout_set_config(NULL);
+	}
+	lock_media_refresh(app, true);
 }
 
 static int print_layout(double w, double h) {
@@ -1963,6 +2137,9 @@ static int print_layout(double w, double h) {
 		}
 		free(dir);
 	}
+	struct locklayout ll;
+	if (locklayout_load(&ll))
+		lock_layout_set_config(&ll);
 	struct lock_layout l;
 	lock_layout_compute(w, h, cfg.ui_scale, &l);
 	printf("scale=%.6f\n", l.s);
@@ -1982,6 +2159,8 @@ static int print_layout(double w, double h) {
 	printf("session=%.2f,%.2f,%.2f,%.2f\n", l.session.x, l.session.y, l.session.w, l.session.h);
 	printf("quote-card=%.2f,%.2f,%.2f,%.2f\n", l.quote_card.x, l.quote_card.y,
 		l.quote_card.w, l.quote_card.h);
+	printf("media-card=%.2f,%.2f,%.2f,%.2f\n", l.media_card.x, l.media_card.y,
+		l.media_card.w, l.media_card.h);
 	printf("clock=%.2f,%.2f\n", l.clock_x, l.clock_y);
 	printf("hint=%.2f,%.2f\n", l.seal_x, l.hint_seal_y);
 	return 0;

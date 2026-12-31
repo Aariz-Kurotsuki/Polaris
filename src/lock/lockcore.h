@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "locklayout.h"
+
 /* Pure layout and small helpers shared by the lock client, its unit tests and
  * the --print-layout test hook. All rectangles are in surface-local pixels;
  * constants are expressed in 1920x1080 design units and multiplied by scale. */
@@ -36,6 +38,7 @@ struct lock_layout {
 	struct lock_rect monitor;
 	struct lock_rect session;
 	struct lock_rect quote_card;
+	struct lock_rect media_card;
 	struct lock_rect prompt;
 	struct lock_rect power_btn;
 	struct lock_rect menu;
@@ -56,9 +59,14 @@ struct lock_layout {
  * layout so the clock, seal and prompt never collide on unusual sizes. */
 void lock_layout_compute(double w, double h, double ui_scale,
 	struct lock_layout *out);
+/* Applies a user lock-layout file (card positions/visibility) to every
+ * subsequent lock_layout_compute() until cleared with NULL. */
+void lock_layout_set_config(const struct locklayout *cfg);
 bool lock_hit_seal(const struct lock_layout *l, double x, double y);
 bool lock_hit_power(const struct lock_layout *l, double x, double y);
 int lock_hit_menu_item(const struct lock_layout *l, double x, double y); /* 0..3 or -1 */
+/* Media card controls: 0 none, 1 previous, 2 play/pause, 3 next. */
+int lock_hit_media(const struct lock_layout *l, double x, double y);
 int lock_hit_confirm(const struct lock_layout *l, double x, double y); /* 1 cancel, 2 ok, 0 none */
 
 /* Formats into out; always NUL-terminates. */

@@ -4,6 +4,8 @@
 #include "log.h"
 #include "state.h"
 #include "stall.h"
+#include "media.h"
+#include "tray.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -111,6 +113,8 @@ static int startup_deferred_cb(void *data) {
 		_exit(0);
 	}
 	notif_dbus_init(s);
+	media_dbus_init(s);
+	tray_dbus_init(s);
 	if (s->theme_timer)
 		wl_event_source_timer_update(s->theme_timer, 450);
 	STALL_END(stall_t0, "startup deferred work");
@@ -595,6 +599,8 @@ int main(int argc, char **argv) {
 		s->bar_retry_timer = NULL;
 	}
 	server_xwayland_fini(s);
+	media_dbus_fini(s);
+	tray_dbus_fini(s);
 	services_fini(s);
 	ipc_server_stop(s);
 	lock_fini(s);

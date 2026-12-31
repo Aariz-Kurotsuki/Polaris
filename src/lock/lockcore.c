@@ -11,6 +11,40 @@ const char *const lock_power_labels[LOCK_MENU_ITEMS] = {
 	"Suspend", "Restart", "Power off", "Log out"
 };
 
+static struct locklayout g_layout_cfg;
+static bool g_layout_has;
+
+void lock_layout_set_config(const struct locklayout *cfg) {
+	if (!cfg) {
+		g_layout_has = false;
+		return;
+	}
+	g_layout_cfg = *cfg;
+	g_layout_has = true;
+}
+
+static void apply_card(const struct locklayout_card *c, double pw, double ph,
+		struct lock_rect *r) {
+	if (!c || !r)
+		return;
+	if (!c->visible || !(c->w > 0.0) || !(c->h > 0.0)) {
+		memset(r, 0, sizeof(*r));
+		return;
+	}
+	double x = floor(c->x * pw + 0.5);
+	double y = floor(c->y * ph + 0.5);
+	double x2 = floor((c->x + c->w) * pw + 0.5);
+	double y2 = floor((c->y + c->h) * ph + 0.5);
+	if (x2 <= x)
+		x2 = x + 1.0;
+	if (y2 <= y)
+		y2 = y + 1.0;
+	r->x = x;
+	r->y = y;
+	r->w = x2 - x;
+	r->h = y2 - y;
+}
+
 static struct lock_rect rect_units(double x, double y, double w, double h, double s) {
 	struct lock_rect r = { x * s, y * s, w * s, h * s };
 	return r;
@@ -89,10 +123,29 @@ void lock_layout_compute(double w, double h, double ui_scale, struct lock_layout
 	out->chevron_y = out->hint_y + 26.0 * s;
 	out->chevron_seal_y = out->hint_seal_y + 26.0 * s;
 
+	/* Optional user layout: card rectangles are normalized to the surface,
+	 * so the same file keeps cards in place across resolutions. Hidden cards
+	 * get a zero rect and are not drawn or hit-tested. */
+	if (g_layout_has) {
+		apply_card(&g_layout_cfg.cards[LOCKLAYOUT_CARD_MONITOR], w, h,
+			&out->monitor);
+		apply_card(&g_layout_cfg.cards[LOCKLAYOUT_CARD_SESSION], w, h,
+			&out->session);
+		apply_card(&g_layout_cfg.cards[LOCKLAYOUT_CARD_QUOTE], w, h,
+			&out->quote_card);
+		apply_card(&g_layout_cfg.cards[LOCKLAYOUT_CARD_MEDIA], w, h,
+			&out->media_card);
+		out->side = true;
+	}
+
 	/* Power button in the session card's bottom-right corner. It keeps the
 	 * same anchor when the session card is hidden so the layout stays stable. */
 	double pb_x = U - LOCK_CARD_MARGIN - 14.0 - LOCK_POWER_BTN;
 	double pb_y = V - LOCK_CARD_BOTTOM - 14.0 - LOCK_POWER_BTN;
+	if (out->session.w > 0.0 && out->session.h > 0.0 && s > 0.0) {
+		pb_x = (out->session.x + out->session.w) / s - 14.0 - LOCK_POWER_BTN;
+		pb_y = (out->session.y + out->session.h) / s - 14.0 - LOCK_POWER_BTN;
+	}
 	out->power_btn = rect_units(pb_x, pb_y, LOCK_POWER_BTN, LOCK_POWER_BTN, s);
 
 	double menu_h = LOCK_MENU_ITEMS * LOCK_MENU_ITEM_H;
@@ -120,6 +173,24 @@ bool lock_hit_seal(const struct lock_layout *l, double x, double y) {
 	double dx = x - l->seal_x, dy = y - l->seal_y;
 	double r = l->seal_r * 1.18;
 	return dx * dx + dy * dy <= r * r;
+}
+
+int lock_hit_media(const struct lock_layout *l, double x, double y) {
+	if (!l || l->media_card.w <= 0.0 || l->media_card.h <= 0.0)
+		return 0;
+	struct lock_rect c = l->media_card;
+	double strip = 38.0 * l->s;
+	if (strip > c.h)
+		strip = c.h;
+	if (x < c.x || x >= c.x + c.w || y < c.y + c.h - strip ||
+			y >= c.y + c.h)
+		return 0;
+	double rel = (x - c.x) / c.w;
+	if (rel < 1.0 / 3.0)
+		return 1;
+	if (rel < 2.0 / 3.0)
+		return 2;
+	return 3;
 }
 
 bool lock_hit_power(const struct lock_layout *l, double x, double y) {

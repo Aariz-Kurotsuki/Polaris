@@ -24,7 +24,7 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
-#define P_MAX_BTNS 16
+#define P_MAX_BTNS 24
 #define PANEL_PI 3.14159265358979323846
 
 enum {
@@ -46,6 +46,9 @@ enum {
 	PB_NOTIF_CLEAR,
 	PB_NOTIF_DND,
 	PB_CLIPBOARD,
+	PB_MEDIA_PREV,
+	PB_MEDIA_PP,
+	PB_MEDIA_NEXT,
 };
 
 #define P_MAX_NOTIF 8
@@ -64,6 +67,22 @@ struct panel_btn {
 	int kind;
 	int arg;
 };
+
+/* Compact MPRIS snapshot for the Quick Settings media card (fixed size). */
+struct panel_media {
+	bool active;
+	bool can_control;
+	bool can_play;
+	bool can_pause;
+	bool can_next;
+	bool can_prev;
+	char title[160];
+	char artist[160];
+	char status[16];
+};
+
+#define MEDIA_CARD_H 74.0
+#define MEDIA_CARD_GAP 10.0
 
 static const struct {
 	const char *action;
@@ -121,6 +140,9 @@ struct panel_state {
 	char pp_list[3][24];
 	int pp_count;
 	int64_t next_toggle_at;
+
+	/* Media card (refreshed with the status snapshot). */
+	struct panel_media media;
 
 	/* Notification panel state (refreshed via IPC while open). */
 	struct panel_notif notifs[P_MAX_NOTIF];
@@ -604,6 +626,144 @@ static void refresh_notifications(struct panel_state *st) {
 		st->dnd = strncmp(dnd, "on", 2) == 0;
 }
 
+/* Skips one JSON value (string, container or bare token). Returns the
+ * position after it, or NULL on malformed/overly nested input. */
+static const char *json_skip_value(const char *p) {
+	p = json_skip_ws(p);
+	if (!p || !*p)
+		return NULL;
+	if (*p == '"') {
+		char tmp[8];
+		return json_string(p, tmp, sizeof(tmp));
+	}
+	if (*p == '{' || *p == '[') {
+		int depth = 0;
+		bool instr = false, esc = false;
+		for (; *p; p++) {
+			char c = *p;
+			if (instr) {
+				if (esc)
+					esc = false;
+				else if (c == '\\')
+					esc = true;
+				else if (c == '"')
+					instr = false;
+				continue;
+			}
+			if (c == '"') {
+				instr = true;
+			} else if (c == '{' || c == '[') {
+				if (++depth > 32)
+					return NULL;
+			} else if (c == '}' || c == ']') {
+				if (--depth == 0)
+					return p + 1;
+			}
+		}
+		return NULL;
+	}
+	const char *start = p;
+	while (*p && *p != ',' && *p != '}' && *p != ']' && !isspace((unsigned char)*p))
+		p++;
+	return p > start ? p : NULL;
+}
+
+/* Parses the flat media JSON object into out. Missing can_* flags default to
+ * enabled so older compositor replies stay controllable; malformed input is
+ * rejected without touching out. Strings are decoded/truncated by json_string. */
+static bool parse_media_json(const char *json, struct panel_media *out) {
+	if (!json || !out)
+		return false;
+	const char *p = strchr(json, '{');
+	if (!p)
+		return false;
+	p++;
+	struct panel_media m;
+	memset(&m, 0, sizeof(m));
+	m.can_control = true;
+	m.can_play = true;
+	m.can_pause = true;
+	m.can_next = true;
+	m.can_prev = true;
+	while (*p) {
+		p = json_skip_ws(p);
+		if (*p == '}') {
+			p++;
+			if (!m.can_control) {
+				m.can_play = false;
+				m.can_pause = false;
+				m.can_next = false;
+				m.can_prev = false;
+			}
+			if (!m.active || !m.title[0])
+				m = (struct panel_media){ .can_control = m.can_control,
+					.can_play = m.can_play, .can_pause = m.can_pause,
+					.can_next = m.can_next, .can_prev = m.can_prev };
+			*out = m;
+			return true;
+		}
+		if (*p == ',') {
+			p++;
+			continue;
+		}
+		if (*p != '"')
+			return false;
+		char key[24];
+		const char *q = json_string(p, key, sizeof(key));
+		if (!q)
+			return false;
+		p = json_skip_ws(q);
+		if (*p != ':')
+			return false;
+		p = json_skip_ws(p + 1);
+		if (*p == '"') {
+			char val[256];
+			const char *r = json_string(p, val, sizeof(val));
+			if (!r)
+				return false;
+			p = r;
+			if (strcmp(key, "title") == 0)
+				snprintf(m.title, sizeof(m.title), "%.*s", (int)sizeof(m.title) - 1, val);
+			else if (strcmp(key, "artist") == 0)
+				snprintf(m.artist, sizeof(m.artist), "%.*s", (int)sizeof(m.artist) - 1, val);
+			else if (strcmp(key, "status") == 0)
+				snprintf(m.status, sizeof(m.status), "%.*s", (int)sizeof(m.status) - 1, val);
+		} else if (strncmp(p, "true", 4) == 0 || strncmp(p, "false", 5) == 0) {
+			bool v = *p == 't';
+			p += v ? 4 : 5;
+			if (strcmp(key, "active") == 0)
+				m.active = v;
+			else if (strcmp(key, "can_control") == 0)
+				m.can_control = v;
+			else if (strcmp(key, "can_play") == 0)
+				m.can_play = v;
+			else if (strcmp(key, "can_pause") == 0)
+				m.can_pause = v;
+			else if (strcmp(key, "can_next") == 0)
+				m.can_next = v;
+			else if (strcmp(key, "can_prev") == 0)
+				m.can_prev = v;
+		} else if (strncmp(p, "null", 4) == 0) {
+			p += 4;
+		} else {
+			p = json_skip_value(p);
+			if (!p)
+				return false;
+		}
+	}
+	return false;
+}
+
+static void refresh_media(struct panel_state *st) {
+	char buf[16384];
+	struct panel_media m;
+	if (!panel_query("media status", buf, sizeof(buf)) || !parse_media_json(buf, &m)) {
+		memset(&st->media, 0, sizeof(st->media));
+		return;
+	}
+	st->media = m;
+}
+
 static void refresh_status(struct panel_state *st) {
 	refresh_time(st);
 	bool have_vol = false, have_bright = false;
@@ -618,6 +778,8 @@ static void refresh_status(struct panel_state *st) {
 		refresh_brightness(st);
 	refresh_battery(st);
 	refresh_network(st);
+	if (!st->calendar && !st->notifications)
+		refresh_media(st);
 }
 
 /* ------------------------------------------------------------------ toggles */
@@ -1080,6 +1242,147 @@ static void draw_slider(struct panel_state *st, cairo_t *cr, const char *font, d
 	}
 }
 
+/* Vector glyphs for the media card (no bundled icon needed). */
+static void draw_media_glyph(cairo_t *cr, double sc,
+		double cx, double cy, double s, uint32_t color, int kind, bool playing) {
+	pui_rgba(cr, color);
+	double r, g, b, a;
+	ptheme_rgba(color, &r, &g, &b, &a);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	if (kind == 3) {
+		/* Music note placeholder for cover art. */
+		double hw = s * 0.16;
+		double hx1 = cx - s * 0.42, hx2 = cx + s * 0.18;
+		double hy = cy + s * 0.42;
+		cairo_save(cr);
+		cairo_translate(cr, hx1, hy);
+		cairo_rotate(cr, -0.35);
+		cairo_scale(cr, hw * 1.35, hw);
+		cairo_arc(cr, 0, 0, 1.0, 0, 2.0 * PANEL_PI);
+		cairo_restore(cr);
+		cairo_fill(cr);
+		cairo_save(cr);
+		cairo_translate(cr, hx2, hy - s * 0.14);
+		cairo_rotate(cr, -0.35);
+		cairo_scale(cr, hw * 1.35, hw);
+		cairo_arc(cr, 0, 0, 1.0, 0, 2.0 * PANEL_PI);
+		cairo_restore(cr);
+		cairo_fill(cr);
+		cairo_set_line_width(cr, fmax(1.6 * sc, 1.2));
+		cairo_move_to(cr, hx1 + hw * 0.9, hy - hw * 0.5);
+		cairo_line_to(cr, hx1 + hw * 0.9, cy - s * 0.52);
+		cairo_line_to(cr, hx2 + hw * 0.9, cy - s * 0.68);
+		cairo_line_to(cr, hx2 + hw * 0.9, hy - s * 0.14 - hw * 0.5);
+		cairo_stroke(cr);
+		return;
+	}
+	if (kind == 0) { /* previous */
+		cairo_rectangle(cr, cx - s * 0.55, cy - s * 0.42, s * 0.16, s * 0.84);
+		cairo_fill(cr);
+		cairo_move_to(cr, cx + s * 0.48, cy - s * 0.44);
+		cairo_line_to(cr, cx - s * 0.28, cy);
+		cairo_line_to(cr, cx + s * 0.48, cy + s * 0.44);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+	} else if (kind == 2) { /* next */
+		cairo_rectangle(cr, cx + s * 0.39, cy - s * 0.42, s * 0.16, s * 0.84);
+		cairo_fill(cr);
+		cairo_move_to(cr, cx - s * 0.48, cy - s * 0.44);
+		cairo_line_to(cr, cx + s * 0.28, cy);
+		cairo_line_to(cr, cx - s * 0.48, cy + s * 0.44);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+	} else if (playing) { /* pause */
+		cairo_rectangle(cr, cx - s * 0.34, cy - s * 0.42, s * 0.24, s * 0.84);
+		cairo_fill(cr);
+		cairo_rectangle(cr, cx + s * 0.10, cy - s * 0.42, s * 0.24, s * 0.84);
+		cairo_fill(cr);
+	} else { /* play */
+		cairo_move_to(cr, cx - s * 0.30, cy - s * 0.44);
+		cairo_line_to(cr, cx + s * 0.46, cy);
+		cairo_line_to(cr, cx - s * 0.30, cy + s * 0.44);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+	}
+}
+
+static void draw_media_card(struct panel_state *st, cairo_t *cr, const char *font, double sc,
+		double x, double y, double w, double h) {
+	const struct panel_media *m = &st->media;
+	double radius = 10.0 * sc;
+	double btn = 32.0 * sc;
+	double bgap = 4.0 * sc;
+	double ctrl_w = 3.0 * btn + 2.0 * bgap;
+	double ctrl_x = x + w - 10.0 * sc - ctrl_w;
+	/* Card background. */
+	double r, g, b, a;
+	ptheme_rgba(st->theme.bg_alt, &r, &g, &b, &a);
+	cairo_set_source_rgba(cr, r, g, b, a);
+	pui_rrect(cr, x, y, w, h, radius);
+	cairo_fill(cr);
+	pui_rgba(cr, st->theme.border);
+	cairo_set_line_width(cr, 1.0 * sc);
+	pui_rrect(cr, x + 0.5 * sc, y + 0.5 * sc, w - sc, h - sc, radius);
+	cairo_stroke(cr);
+
+	/* Cover-art placeholder (no network fetch). */
+	double art = 46.0 * sc;
+	double ax = x + 12.0 * sc;
+	double ay = y + (h - art) / 2.0;
+	fill_tinted(cr, st->theme.selection, 0.65);
+	pui_rrect(cr, ax, ay, art, art, 9.0 * sc);
+	cairo_fill(cr);
+	draw_media_glyph(cr, sc, ax + art / 2.0, ay + art / 2.0, art * 0.46,
+		st->theme.accent, 3, false);
+
+	/* Title / artist. */
+	double tx = ax + art + 10.0 * sc;
+	double tw = ctrl_x - tx - 8.0 * sc;
+	if (tw < 20.0 * sc)
+		tw = 20.0 * sc;
+	char tbuf[160], abuf[160];
+	pui_ellipsize(cr, font, sc * 0.96, m->title, tw, tbuf, sizeof(tbuf));
+	const char *artist = m->artist[0] ? m->artist :
+		(strcmp(m->status, "Stopped") == 0 ? "Stopped" : "Unknown artist");
+	pui_ellipsize(cr, font, sc * 0.82, artist, tw, abuf, sizeof(abuf));
+	pui_draw_text(cr, font, sc * 0.96, tbuf, tx, y + 11.0 * sc, tw, 22.0 * sc,
+		st->theme.fg, 0, true);
+	pui_draw_text(cr, font, sc * 0.82, abuf, tx, y + 36.0 * sc, tw, 20.0 * sc,
+		st->theme.fg_dim, 0, true);
+
+	/* Controls. */
+	bool playing = strcmp(m->status, "Playing") == 0;
+	bool enabled[3] = {
+		m->can_control && m->can_prev,
+		m->can_control && (playing ? m->can_pause : m->can_play),
+		m->can_control && m->can_next,
+	};
+	int kinds[3] = { PB_MEDIA_PREV, PB_MEDIA_PP, PB_MEDIA_NEXT };
+	for (int i = 0; i < 3; i++) {
+		double bx = ctrl_x + i * (btn + bgap);
+		double by = y + (h - btn) / 2.0;
+		int idx = st->nbtns;
+		if (enabled[i])
+			add_button(st, kinds[i], 0, bx, by, btn, btn);
+		bool hov = enabled[i] && st->hover == idx;
+		if (hov) {
+			pui_rgba(cr, st->theme.selection);
+			pui_rrect(cr, bx, by, btn, btn, 8.0 * sc);
+			cairo_fill(cr);
+			pui_rgba(cr, st->theme.accent);
+			cairo_set_line_width(cr, 1.3 * sc);
+			pui_rrect(cr, bx + 0.5 * sc, by + 0.5 * sc, btn - sc, btn - sc, 8.0 * sc);
+			cairo_stroke(cr);
+		}
+		uint32_t col = !enabled[i] ? st->theme.fg_dim :
+			(hov ? st->theme.accent : st->theme.fg);
+		double cx = bx + btn / 2.0, cy = by + btn / 2.0;
+		int gkind = i == 0 ? 0 : (i == 1 ? 1 : 2);
+		draw_media_glyph(cr, sc, cx, cy, 15.0 * sc, col, gkind, playing);
+	}
+}
+
 static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, int height,
 		double sc, const char *font) {
 	double pad = 18.0 * sc;
@@ -1095,8 +1398,15 @@ static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, i
 	pui_draw_text(cr, font, sc, when, pad, pad + 32.0 * sc, inner, 20.0 * sc,
 		st->theme.fg_dim, 0, true);
 
-	/* Status tiles. */
+	/* Media card (hidden while no active track). The panel reserves its height
+	 * unconditionally so the fixed-size window never overlaps when it appears. */
 	double ty = pad + 62.0 * sc;
+	if (st->media.active && st->media.title[0]) {
+		draw_media_card(st, cr, font, sc, pad, ty, inner, MEDIA_CARD_H * sc);
+		ty += (MEDIA_CARD_H + MEDIA_CARD_GAP) * sc;
+	}
+
+	/* Status tiles. */
 	double tile_h = 86.0 * sc;
 	double gap = 8.0 * sc;
 	double tile_w = (inner - 2.0 * gap) / 3.0;
@@ -1747,6 +2057,30 @@ static void activate_button(struct panel_state *st, int idx) {
 		refresh_notifications(st);
 		pui_app_request_redraw(st->app);
 		break;
+	case PB_MEDIA_PREV:
+	case PB_MEDIA_PP:
+	case PB_MEDIA_NEXT: {
+		clear_confirm(st);
+		const char *action = b.kind == PB_MEDIA_PREV ? "prev" :
+			(b.kind == PB_MEDIA_PP ? "play-pause" : "next");
+		char line[48];
+		snprintf(line, sizeof(line), "media %s", action);
+		bool ok = panel_ipc(line);
+		if (!ok) {
+			set_msg(st, 1, "No compositor reachable");
+		} else {
+			st->msg[0] = 0;
+			/* Optimistic play/pause label; the next status refresh reconciles. */
+			if (b.kind == PB_MEDIA_PP) {
+				if (strcmp(st->media.status, "Playing") == 0)
+					snprintf(st->media.status, sizeof(st->media.status), "Paused");
+				else
+					snprintf(st->media.status, sizeof(st->media.status), "Playing");
+			}
+		}
+		pui_app_request_redraw(st->app);
+		break;
+	}
 	case PB_NOTIF_DND: {
 		clear_confirm(st);
 		const char *v = st->dnd ? "off" : "on";
@@ -1947,8 +2281,10 @@ int main(int argc, char **argv) {
 			if (logical_h > 640.0)
 				logical_h = 640.0;
 		}
-	} else if (st->config.quicksettings_clipboard) {
-		logical_h += 50.0; /* second quick-action row for the opt-in Clipboard button */
+	} else {
+		logical_h += MEDIA_CARD_H + MEDIA_CARD_GAP; /* reserves the media card slot */
+		if (st->config.quicksettings_clipboard)
+			logical_h += 50.0; /* second quick-action row for the opt-in Clipboard button */
 	}
 	st->pref_h = (int)lround(logical_h * sc);
 	const char *wtitle = st->calendar ? "Polaris Calendar" :

@@ -305,6 +305,7 @@ static void lock_unlock_session(struct polaris_server *s) {
 		return;
 	s->lock.active = false;
 	s->lock.locker_pid = 0;
+	services_screen_wake(s);
 	if (s->seat) {
 		server_keyboards_repeat_stop(s);
 		wlr_seat_keyboard_notify_clear_focus(s->seat);

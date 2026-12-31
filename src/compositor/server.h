@@ -276,6 +276,7 @@ struct polaris_toplevel {
 
 struct polaris_menu_item {
 	char label[160];
+	char arg[264]; /* per-item argument (e.g. tray service name) */
 	int action;
 	bool enabled;
 	bool danger;
@@ -291,7 +292,7 @@ struct polaris_menu {
 	int count;
 	int hover;
 	int target_id;
-	char arg[200];
+	char arg[264];
 	struct wlr_scene_buffer *buffer;
 	struct wlr_scene_shadow *shadow;
 	struct wlr_scene_blur *blur;
@@ -897,6 +898,7 @@ void services_init(struct polaris_server *s);
 void services_fini(struct polaris_server *s);
 void server_activity(struct polaris_server *s);
 void server_apply_idle_config(struct polaris_server *s);
+void services_screen_wake(struct polaris_server *s);
 bool services_notify(struct polaris_server *s, const char *title, const char *body);
 uint64_t services_notify_ex(struct polaris_server *s, const char *app, const char *title,
 	const char *body, int expire_timeout_ms, int urgency, uint64_t replaces_id);
@@ -1082,6 +1084,7 @@ void wm_menu_open_window(struct polaris_server *s, struct polaris_toplevel *t);
 void wm_menu_open_titlebar(struct polaris_server *s, struct polaris_toplevel *t);
 void wm_menu_open_taskbar(struct polaris_server *s);
 void wm_menu_open_tray(struct polaris_server *s, bool clock);
+void wm_menu_open_sni(struct polaris_server *s);
 bool wm_menu_pointer_motion(struct polaris_server *s, double lx, double ly);
 bool wm_menu_pointer_button(struct polaris_server *s, double lx, double ly,
 	uint32_t button, bool pressed);

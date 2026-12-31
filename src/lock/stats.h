@@ -33,5 +33,8 @@ struct lock_stats {
 void lock_stats_init(struct lock_stats *st);
 /* Samples again. first=false only: call after lock_stats_init on each timer. */
 void lock_stats_sample(struct lock_stats *st);
+/* True only when actually running on a low, discharging battery. AC power or
+ * a charging/full battery never pauses the lock animation. */
+bool lock_stats_low_battery(const struct lock_stats *st);
 
 #endif

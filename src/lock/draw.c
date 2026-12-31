@@ -171,12 +171,18 @@ enum text_align { TA_LEFT = 0, TA_CENTER, TA_RIGHT };
 
 /* Draws text into a logical rect. Pango handles shaping and wrapping. The
  * caller owns the font family string (from the Polaris config). */
+/* Optional user font scale from the lock layout file. Applied centrally so
+ * every text run (clock, cards, prompt) scales consistently. */
+static double g_lock_font_scale = 1.0;
+
 static double draw_text(cairo_t *cr, const char *text, const char *family,
 		double size, int weight, bool italic, uint32_t color, double alpha,
 		double x, double y, double w, double h, enum text_align align,
 		bool ellipsize, bool wrap) {
 	if (!text || !*text || size <= 0.1)
 		return 0.0;
+	if (g_lock_font_scale > 0.0 && g_lock_font_scale != 1.0)
+		size *= g_lock_font_scale;
 	PangoLayout *layout = pango_cairo_create_layout(cr);
 	if (!layout)
 		return 0.0;
@@ -512,7 +518,8 @@ static void draw_monitor_card(cairo_t *cr, const struct lock_layout *l,
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
 	struct lock_rect c = l->monitor;
-	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h, 20.0 * s);
+	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h,
+		v->card_radius >= 0.0 ? v->card_radius * s : 20.0 * s);
 	double x = c.x + 20.0 * s;
 	double w = c.w - 40.0 * s;
 	double top = c.y;
@@ -566,7 +573,8 @@ static void draw_quote_card(cairo_t *cr, const struct lock_layout *l,
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
 	struct lock_rect c = l->quote_card;
-	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h, 18.0 * s);
+	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h,
+		v->card_radius >= 0.0 ? v->card_radius * s : 18.0 * s);
 	/* Decorative opening quotation mark, then up to three lines. */
 	draw_text(cr, "\xE2\x80\x9C", fam, 34.0 * s, 700, false, th->accent, 0.85,
 		c.x + 14.0 * s, c.y + 4.0 * s, 36.0 * s, 36.0 * s, TA_LEFT, false, false);
@@ -612,7 +620,8 @@ static void draw_session_card(cairo_t *cr, const struct lock_layout *l,
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
 	struct lock_rect c = l->session;
-	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h, 20.0 * s);
+	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h,
+		v->card_radius >= 0.0 ? v->card_radius * s : 20.0 * s);
 	double x = c.x + 20.0 * s;
 	double w = c.w - 40.0 * s;
 	double top = c.y;
@@ -654,6 +663,46 @@ static void draw_session_card(cairo_t *cr, const struct lock_layout *l,
 		TA_LEFT, true, false);
 }
 
+/* ---- media card (optional, positioned by the lock layout file) --------- */
+
+static void draw_media_card(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v, const struct lock_bg *bg) {
+	if (!v->media_active)
+		return;
+	struct lock_rect c = l->media_card;
+	if (c.w < 40.0 * l->s || c.h < 48.0 * l->s)
+		return;
+	double s = l->s;
+	const struct ptheme *th = v->theme;
+	const char *fam = v->cfg->font;
+	draw_card(cr, bg, &v->card_style, th, c.x, c.y, c.w, c.h,
+		v->card_radius >= 0.0 ? v->card_radius * s : 20.0 * s);
+	double x = c.x + 16.0 * s;
+	double w = c.w - 32.0 * s;
+	double top = c.y;
+	draw_text(cr, "NOW PLAYING", fam, 12.0 * s, 600, false, th->fg_dim, 0.9,
+		x, top + 12.0 * s, w, 16.0 * s, TA_LEFT, false, false);
+	draw_text(cr, v->media_title[0] ? v->media_title : "Unknown title",
+		fam, 16.0 * s, 700, false, th->fg, 0.97, x, top + 30.0 * s, w,
+		22.0 * s, TA_LEFT, true, false);
+	if (v->media_artist[0])
+		draw_text(cr, v->media_artist, fam, 12.5 * s, 500, false, th->fg_dim,
+			0.95, x, top + 52.0 * s, w, 18.0 * s, TA_LEFT, true, false);
+	/* Three equal control zones along the bottom strip; the click targets
+	 * are defined by lock_hit_media(). */
+	double by = c.y + c.h - 30.0 * s;
+	double zw = c.w / 3.0;
+	uint32_t col = th->fg;
+	bool playing = strcmp(v->media_status, "Playing") == 0;
+	draw_text(cr, "\xE2\x97\x80", fam, 16.0 * s, 600, false, col, 0.92,
+		c.x, by, zw, 22.0 * s, TA_CENTER, false, false);
+	draw_text(cr, playing ? "II" : "\xE2\x96\xB6", fam,
+		15.0 * s, 600, false, th->accent, 0.98, c.x + zw, by, zw,
+		22.0 * s, TA_CENTER, false, false);
+	draw_text(cr, "\xE2\x96\xB8", fam, 16.0 * s, 600, false, col, 0.92,
+		c.x + 2.0 * zw, by, zw, 22.0 * s, TA_CENTER, false, false);
+}
+
 /* ---- password prompt, hint and chevron -------------------------------- */
 
 static void draw_chevron(cairo_t *cr, double cx, double cy, double s,
@@ -676,9 +725,16 @@ static void draw_hint(cairo_t *cr, const struct lock_layout *l,
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
 	bool err = v->error && *v->error;
-	const char *line = err ? v->error :
+	const char *base = err ? v->error :
 		(v->phase == LOCK_PHASE_SEAL ? "Scroll, click or type to unlock" :
 		"Enter to unlock  \xC2\xB7  Esc to clear");
+	char line[320];
+	snprintf(line, sizeof(line), "%s", base);
+	if (v->caps_on)
+		snprintf(line + strlen(line), sizeof(line) - strlen(line), "  \xC2\xB7  CAPS");
+	if (v->layout[0])
+		snprintf(line + strlen(line), sizeof(line) - strlen(line), "  \xC2\xB7  %s",
+			v->layout);
 	uint32_t col = err ? th->urgent : th->fg_dim;
 	double tw = fmin(560.0, l->U - 48.0) * s;
 	draw_text(cr, line, fam, 14.0 * s, 500, false, col,
@@ -995,7 +1051,7 @@ bool lock_stats_region(int w, int h, double ui_scale, struct lock_rect *out) {
 		return false;
 	struct lock_layout l;
 	lock_layout_compute((double)w, (double)h, ui_scale, &l);
-	if (!l.side || l.s <= 0.0)
+	if (!l.side || l.s <= 0.0 || l.monitor.w <= 0.0 || l.monitor.h <= 0.0)
 		return false;
 	/* Card border stroke and rounded corners sit just outside the rect. */
 	double x0 = floor(l.monitor.x - 3.0 * l.s);
@@ -1022,9 +1078,11 @@ void lock_draw_stats(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 		const struct lock_view *v) {
 	if (!cr || !v || !v->cfg || !v->theme || w < 1 || h < 1)
 		return;
+	g_lock_font_scale = v->font_scale > 0.0 ? v->font_scale : 1.0;
 	struct lock_layout l;
 	lock_layout_compute((double)w, (double)h, v->cfg->ui_scale, &l);
-	if (!l.side || !v->show_monitor || lock_prompt_focused(v))
+	if (!l.side || !v->show_monitor || l.monitor.w <= 0.0 ||
+			lock_prompt_focused(v))
 		return;
 	struct lock_rect reg;
 	if (!lock_stats_region(w, h, v->cfg->ui_scale, &reg))
@@ -1106,14 +1164,15 @@ static void draw_scene(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 	 * lock_draw_seal_motion(). */
 	draw_seal_glow(cr, l, v);
 
-	/* Side columns: system monitor and quote on the left, session card
-	 * (with the power button in its corner) bottom-right. */
-	if (l->side && v->show_monitor)
+	/* Side cards: system monitor, quote and session by default; a user
+	 * layout file can move or hide any of them and add the media card. */
+	if (l->side && v->show_monitor && l->monitor.w > 0.0 && l->monitor.h > 0.0)
 		draw_monitor_card(cr, l, v, bg);
-	if (l->side)
+	if (l->side && l->quote_card.w > 0.0 && l->quote_card.h > 0.0)
 		draw_quote_card(cr, l, v, bg);
-	if (l->side && v->show_session)
+	if (l->side && v->show_session && l->session.w > 0.0 && l->session.h > 0.0)
 		draw_session_card(cr, l, v, bg);
+	draw_media_card(cr, l, v, bg);
 	draw_power_button(cr, l, v, bg);
 }
 
@@ -1214,6 +1273,7 @@ void lock_draw_static(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 		const struct lock_view *v) {
 	if (!cr || !v || !v->cfg || !v->theme || w < 1 || h < 1)
 		return;
+	g_lock_font_scale = v->font_scale > 0.0 ? v->font_scale : 1.0;
 	struct lock_layout l;
 	lock_layout_compute((double)w, (double)h, v->cfg->ui_scale, &l);
 

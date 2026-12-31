@@ -102,7 +102,9 @@ COMMON_SRCS := \
 	src/common/shellstyle.c \
 	src/common/wallpaper.c \
 	src/common/atlas_mesh.c \
-	src/common/clockcore.c
+	src/common/clockcore.c \
+	src/common/locklayout.c \
+	src/common/mediameta.c
 
 COMMON_OBJS := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(COMMON_SRCS))
 WALLPAPER_PIX_OBJ := $(BUILD)/obj/common/wallpaper_pix.o
@@ -167,7 +169,7 @@ BINS := polaris polaris-bar polaris-launcher polaris-panel polaris-clip polaris-
 
 all: $(addprefix $(BUILD)/,$(BINS)) $(PROTO_GEN)
 
-COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c systemtheme.c look.c mesh.c stall.c confirm.c fx.c extras.c frames.c shotfx.c pindrag.c lock.c
+COMPOSITOR_SRCS := main.c output.c input.c xdg.c wm.c ipc.c state.c server.c titlebar.c menu.c area.c services.c notify.c notifydbus.c osd.c foreign.c nightlight.c systemtheme.c look.c mesh.c stall.c confirm.c fx.c extras.c frames.c shotfx.c pindrag.c lock.c media.c tray.c
 COMPOSITOR_OBJS := $(patsubst %.c,$(BUILD)/obj/compositor/%.o,$(COMPOSITOR_SRCS))
 
 $(BUILD)/polaris: $(COMPOSITOR_OBJS) $(WALLPAPER_PIX_OBJ) $(BUILD)/libpolaris-common.a $(GEN_OBJS) $(BUILD)/generated/wlr-layer-shell-unstable-v1-protocol.h
@@ -223,12 +225,12 @@ $(BUILD)/polaris-lock: $(LOCK_OBJS) $(WALLPAPER_PIX_OBJ) $(EXT_LOCK_OBJ) $(BUILD
 	$(CC) $(LDFLAGS) -o $@ $(filter %.o %.a,$^) $(UI_LIBS) $(GDK_PIXBUF_LIBS) $(COMMON_LIBS) $(PAM_LIBS) $(MATH_LIBS)
 
 # ---------------------------------------------------------------- tests
-TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state test_wallpaper test_clock test_mesh test_shellstyle test_lock
+TESTS := test_util test_config test_theme test_apps test_ipc test_desktop test_state test_wallpaper test_clock test_mesh test_shellstyle test_lock test_locklayout test_mediameta
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
 
-$(BUILD)/tests/test_lock: tests/test_lock.c $(BUILD)/obj/lock/auth.o $(BUILD)/obj/lock/lockcore.o $(BUILD)/libpolaris-common.a
+$(BUILD)/tests/test_lock: tests/test_lock.c $(BUILD)/obj/lock/auth.o $(BUILD)/obj/lock/lockcore.o $(BUILD)/obj/lock/stats.o $(BUILD)/libpolaris-common.a
 	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(PAM_CFLAGS) -Isrc/lock -Itests -o $@ tests/test_lock.c $(BUILD)/obj/lock/auth.o $(BUILD)/obj/lock/lockcore.o $(BUILD)/libpolaris-common.a $(COMMON_LIBS) $(PAM_LIBS) $(MATH_LIBS)
+	$(CC) $(ALL_CFLAGS) $(COMMON_CFLAGS) $(PAM_CFLAGS) -Isrc/lock -Itests -o $@ tests/test_lock.c $(BUILD)/obj/lock/auth.o $(BUILD)/obj/lock/lockcore.o $(BUILD)/obj/lock/stats.o $(BUILD)/libpolaris-common.a $(COMMON_LIBS) $(PAM_LIBS) $(MATH_LIBS)
 
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libpolaris-common.a
 	@mkdir -p $(dir $@)

@@ -1,0 +1,1176 @@
+#include "media.h"
+#include "server.h"
+#include "log.h"
+#include "mediameta.h"
+
+#include <errno.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <systemd/sd-bus.h>
+#include <wayland-server-core.h>
+
+#define MEDIA_PREFIX "org.mpris.MediaPlayer2."
+#define MEDIA_PREFIX_LEN (sizeof(MEDIA_PREFIX) - 1)
+#define MEDIA_BUS_DEST "org.freedesktop.DBus"
+#define MEDIA_BUS_PATH "/org/freedesktop/DBus"
+#define MEDIA_MPRIS_PATH "/org/mpris/MediaPlayer2"
+#define MEDIA_PLAYER_IFACE "org.mpris.MediaPlayer2.Player"
+#define MEDIA_PROPS_IFACE "org.freedesktop.DBus.Properties"
+#define MEDIA_MAX_PLAYERS 16
+#define MEDIA_OWNER_MAX 256
+#define MEDIA_RETRY_MIN_MS 500U
+#define MEDIA_RETRY_MAX_MS 30000U
+#define MEDIA_CALL_TIMEOUT_USEC 5000000ULL
+
+#define MEDIA_MATCH_NAME_OWNER \
+	"type='signal',sender='org.freedesktop.DBus'," \
+	"interface='org.freedesktop.DBus',member='NameOwnerChanged'," \
+	"arg0namespace='org.mpris.MediaPlayer2'"
+#define MEDIA_MATCH_PROPERTIES \
+	"type='signal',interface='org.freedesktop.DBus.Properties'," \
+	"member='PropertiesChanged',path='/org/mpris/MediaPlayer2'," \
+	"arg0='org.mpris.MediaPlayer2.Player'"
+
+struct media_player {
+	uint32_t id;
+	uint64_t serial; /* discovery order, stable tie-breaker */
+	bool ready;
+	bool refresh_pending;
+	bool can_control;
+	bool can_play;
+	bool can_pause;
+	bool can_next;
+	bool can_prev;
+	char name[POLARIS_MEDIA_PLAYER_MAX];
+	char owner[MEDIA_OWNER_MAX];
+	char status[16];
+	char title[POLARIS_MEDIA_TITLE_MAX];
+	char artist[POLARIS_MEDIA_ARTIST_MAX];
+	char album[POLARIS_MEDIA_ALBUM_MAX];
+	char art[POLARIS_MEDIA_ART_MAX];
+};
+
+struct media_bridge {
+	struct polaris_server *server;
+	struct polaris_media state;
+	sd_bus *bus;
+	struct wl_event_source *fd_src;
+	int bus_fd;
+	struct wl_event_source *retry_timer;
+	unsigned retry_ms;
+	bool list_pending;
+	uint32_t next_id;
+	uint64_t next_serial;
+	struct media_player players[MEDIA_MAX_PLAYERS];
+	int nplayers;
+};
+
+static struct media_bridge g_media = {
+	.state = { .active = false, .status = "Stopped" },
+};
+
+static void media_bridge_drop(struct media_bridge *b);
+static bool media_bridge_connect(struct media_bridge *b);
+static void media_bridge_schedule_retry(struct media_bridge *b);
+static bool media_bridge_pump(struct media_bridge *b);
+static int media_request_list(struct media_bridge *b);
+static int media_request_get_all(struct media_bridge *b, struct media_player *p);
+static int media_request_owner(struct media_bridge *b, struct media_player *p);
+static void media_publish(struct media_bridge *b);
+static int media_on_list_names(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
+static int media_on_get_owner(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
+static int media_on_get_all(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
+static int media_on_name_owner_changed(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
+static int media_on_properties_changed(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
+static int media_on_bus_fd(int fd, uint32_t mask, void *data);
+static int media_on_retry_timer(void *data);
+
+/* ------------------------------------------------------------------ snapshot */
+
+static void media_state_reset(struct polaris_media *m) {
+	if (!m)
+		return;
+	memset(m, 0, sizeof(*m));
+	memcpy(m->status, "Stopped", sizeof("Stopped"));
+}
+
+struct polaris_media *media_dbus_get(struct polaris_server *s) {
+	if (!s)
+		return NULL;
+	if (g_media.server && g_media.server != s)
+		return NULL;
+	return &g_media.state;
+}
+
+bool media_active(struct polaris_server *s) {
+	struct polaris_media *m = media_dbus_get(s);
+	return m && m->active;
+}
+
+const char *media_title(struct polaris_server *s) {
+	struct polaris_media *m = media_dbus_get(s);
+	return m ? m->title : "";
+}
+
+const char *media_artist(struct polaris_server *s) {
+	struct polaris_media *m = media_dbus_get(s);
+	return m ? m->artist : "";
+}
+
+const char *media_album(struct polaris_server *s) {
+	struct polaris_media *m = media_dbus_get(s);
+	return m ? m->album : "";
+}
+
+const char *media_status(struct polaris_server *s) {
+	struct polaris_media *m = media_dbus_get(s);
+	return (m && m->status[0]) ? m->status : "Stopped";
+}
+
+const char *media_art(struct polaris_server *s) {
+	struct polaris_media *m = media_dbus_get(s);
+	return m ? m->art : "";
+}
+
+const char *media_player(struct polaris_server *s) {
+	struct polaris_media *m = media_dbus_get(s);
+	return m ? m->player : "";
+}
+
+static void media_copy_text(char *dst, size_t cap, const char *src) {
+	if (!dst || cap == 0)
+		return;
+	if (!src) {
+		dst[0] = 0;
+		return;
+	}
+	size_t n = 0;
+	while (n + 1 < cap && src[n])
+		n++;
+	if (src[n]) {
+		/* Do not leave a partial UTF-8 sequence behind when truncating. */
+		while (n > 0 && ((unsigned char)src[n] & 0xc0) == 0x80)
+			n--;
+	}
+	memcpy(dst, src, n);
+	dst[n] = 0;
+}
+
+static void media_status_set(char *dst, size_t cap, const char *src) {
+	if (src && strcmp(src, "Playing") == 0)
+		media_copy_text(dst, cap, "Playing");
+	else if (src && strcmp(src, "Paused") == 0)
+		media_copy_text(dst, cap, "Paused");
+	else
+		media_copy_text(dst, cap, "Stopped");
+}
+
+static int media_status_rank(const char *status) {
+	if (!status)
+		return 0;
+	if (strcmp(status, "Playing") == 0)
+		return 3;
+	if (strcmp(status, "Paused") == 0)
+		return 2;
+	if (strcmp(status, "Stopped") == 0)
+		return 1;
+	return 0;
+}
+
+/* Only approved schemes and bounded, control-free URLs pass through. Nothing is
+ * fetched or decoded here; the caller may hand file/http(s) URLs to its UI. */
+static bool media_art_valid(const char *url, size_t cap) {
+	if (!url || !*url)
+		return false;
+	size_t n = 0;
+	for (; url[n]; n++) {
+		if (n + 1 >= cap)
+			return false;
+		unsigned char c = (unsigned char)url[n];
+		if (c < 0x20 || c == 0x7f)
+			return false;
+	}
+	return strncasecmp(url, "file://", 7) == 0 ||
+		strncasecmp(url, "http://", 7) == 0 ||
+		strncasecmp(url, "https://", 8) == 0;
+}
+
+static void media_set_art(char *dst, size_t cap, const char *url) {
+	if (!dst || cap == 0)
+		return;
+	if (media_art_valid(url, cap))
+		media_copy_text(dst, cap, url);
+	else
+		dst[0] = 0;
+}
+
+/* ------------------------------------------------------------------ JSON */
+
+static size_t media_json_escaped_len(const char *s) {
+	size_t n = 0;
+	if (!s)
+		return 0;
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+		switch (*p) {
+		case '"':
+		case '\\':
+		case '\b':
+		case '\f':
+		case '\n':
+		case '\r':
+		case '\t':
+			n += 2;
+			break;
+		default:
+			n += *p < 0x20 ? 6 : 1;
+			break;
+		}
+	}
+	return n;
+}
+
+static char *media_json_escaped(char *out, const char *s) {
+	if (!s)
+		return out;
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+		switch (*p) {
+		case '"':
+			*out++ = '\\';
+			*out++ = '"';
+			break;
+		case '\\':
+			*out++ = '\\';
+			*out++ = '\\';
+			break;
+		case '\b':
+			*out++ = '\\';
+			*out++ = 'b';
+			break;
+		case '\f':
+			*out++ = '\\';
+			*out++ = 'f';
+			break;
+		case '\n':
+			*out++ = '\\';
+			*out++ = 'n';
+			break;
+		case '\r':
+			*out++ = '\\';
+			*out++ = 'r';
+			break;
+		case '\t':
+			*out++ = '\\';
+			*out++ = 't';
+			break;
+		default:
+			if (*p < 0x20) {
+				snprintf(out, 7, "\\u%04x", (unsigned)*p);
+				out += 6;
+			} else {
+				*out++ = (char)*p;
+			}
+			break;
+		}
+	}
+	return out;
+}
+
+static char *media_json_raw(char *out, const char *s) {
+	size_t n = strlen(s);
+	memcpy(out, s, n);
+	return out + n;
+}
+
+char *media_state_json(struct polaris_server *s) {
+	struct polaris_media *m = media_dbus_get(s);
+	bool active = m && m->active;
+	const char *title = active ? (m ? m->title : "") : "";
+	const char *artist = active ? (m ? m->artist : "") : "";
+	const char *album = active ? (m ? m->album : "") : "";
+	const char *status = active && m && m->status[0] ? m->status : "Stopped";
+	const char *art = active ? (m ? m->art : "") : "";
+	const char *player = active ? (m ? m->player : "") : "";
+	size_t need = 160;
+	need += media_json_escaped_len(title) + media_json_escaped_len(artist) +
+		media_json_escaped_len(album) + media_json_escaped_len(status) +
+		media_json_escaped_len(art) + media_json_escaped_len(player);
+	char *out = malloc(need);
+	if (!out)
+		return NULL;
+	char *p = out;
+	p = media_json_raw(p, "{\"active\":");
+	p = media_json_raw(p, active ? "true" : "false");
+	p = media_json_raw(p, ",\"title\":\"");
+	p = media_json_escaped(p, title);
+	p = media_json_raw(p, "\",\"artist\":\"");
+	p = media_json_escaped(p, artist);
+	p = media_json_raw(p, "\",\"album\":\"");
+	p = media_json_escaped(p, album);
+	p = media_json_raw(p, "\",\"status\":\"");
+	p = media_json_escaped(p, status);
+	p = media_json_raw(p, "\",\"art\":\"");
+	p = media_json_escaped(p, art);
+	p = media_json_raw(p, "\",\"player\":\"");
+	p = media_json_escaped(p, player);
+	p = media_json_raw(p, "\"}");
+	*p = 0;
+	return out;
+}
+
+/* ------------------------------------------------------------------ D-Bus parsing */
+
+/* Variant readers return 1 when a value was consumed, 0 when a value of an
+ * unexpected type was skipped, and a negative errno on a malformed message. */
+static int media_read_variant_bool(sd_bus_message *m, bool *out) {
+	char type = 0;
+	const char *sig = NULL;
+	int r = sd_bus_message_peek_type(m, &type, &sig);
+	if (r <= 0)
+		return r;
+	if (type != 'v' || !sig || strcmp(sig, "b") != 0) {
+		r = sd_bus_message_skip(m, "v");
+		return r < 0 ? r : 0;
+	}
+	r = sd_bus_message_enter_container(m, 'v', "b");
+	if (r <= 0)
+		return r;
+	int v = 0;
+	r = sd_bus_message_read(m, "b", &v);
+	if (r < 0)
+		return r;
+	r = sd_bus_message_exit_container(m);
+	if (r < 0)
+		return r;
+	*out = v != 0;
+	return 1;
+}
+
+static void media_append_piece(char *dst, size_t cap, size_t *used, const char *src) {
+	if (*used >= cap)
+		return;
+	if (*used > 0 && *used + 2 < cap) {
+		dst[(*used)++] = ',';
+		dst[(*used)++] = ' ';
+	}
+	media_copy_text(dst + *used, cap - *used, src);
+	*used += strlen(dst + *used);
+}
+
+static int media_read_variant_text(sd_bus_message *m, char *dst, size_t cap) {
+	char type = 0;
+	const char *sig = NULL;
+	int r = sd_bus_message_peek_type(m, &type, &sig);
+	if (r <= 0)
+		return r;
+	if (type != 'v' || !sig) {
+		r = sd_bus_message_skip(m, "v");
+		return r < 0 ? r : 0;
+	}
+	if (strcmp(sig, "s") == 0) {
+		const char *v = NULL;
+		r = sd_bus_message_enter_container(m, 'v', "s");
+		if (r <= 0)
+			return r;
+		r = sd_bus_message_read(m, "s", &v);
+		if (r < 0)
+			return r;
+		media_copy_text(dst, cap, v);
+		r = sd_bus_message_exit_container(m);
+		return r < 0 ? r : 1;
+	}
+	if (strcmp(sig, "as") == 0) {
+		const char *v = NULL;
+		size_t used = 0;
+		dst[0] = 0;
+		r = sd_bus_message_enter_container(m, 'v', "as");
+		if (r <= 0)
+			return r;
+		r = sd_bus_message_enter_container(m, 'a', "s");
+		if (r < 0)
+			return r;
+		if (r > 0) {
+			while ((r = sd_bus_message_read(m, "s", &v)) > 0)
+				media_append_piece(dst, cap, &used, v);
+			if (r < 0)
+				return r;
+			r = sd_bus_message_exit_container(m);
+			if (r < 0)
+				return r;
+		}
+		r = sd_bus_message_exit_container(m);
+		return r < 0 ? r : 1;
+	}
+	r = sd_bus_message_skip(m, "v");
+	return r < 0 ? r : 0;
+}
+
+static int media_read_variant_url(sd_bus_message *m, char *dst, size_t cap) {
+	char type = 0;
+	const char *sig = NULL;
+	int r = sd_bus_message_peek_type(m, &type, &sig);
+	if (r <= 0)
+		return r;
+	if (type != 'v' || !sig || strcmp(sig, "s") != 0) {
+		r = sd_bus_message_skip(m, "v");
+		return r < 0 ? r : 0;
+	}
+	const char *v = NULL;
+	r = sd_bus_message_enter_container(m, 'v', "s");
+	if (r <= 0)
+		return r;
+	r = sd_bus_message_read(m, "s", &v);
+	if (r < 0)
+		return r;
+	media_set_art(dst, cap, v);
+	r = sd_bus_message_exit_container(m);
+	return r < 0 ? r : 1;
+}
+
+static int media_parse_metadata(sd_bus_message *m, struct media_player *p) {
+	char type = 0;
+	const char *sig = NULL;
+	int r = sd_bus_message_peek_type(m, &type, &sig);
+	if (r <= 0)
+		return r;
+	if (type != 'v' || !sig || strcmp(sig, "a{sv}") != 0) {
+		r = sd_bus_message_skip(m, "v");
+		return r < 0 ? r : 0;
+	}
+	char title[POLARIS_MEDIA_TITLE_MAX] = { 0 };
+	char artist[POLARIS_MEDIA_ARTIST_MAX] = { 0 };
+	char album[POLARIS_MEDIA_ALBUM_MAX] = { 0 };
+	char art[POLARIS_MEDIA_ART_MAX] = { 0 };
+	r = sd_bus_message_enter_container(m, 'v', "a{sv}");
+	if (r <= 0)
+		return r;
+	r = sd_bus_message_enter_container(m, 'a', "{sv}");
+	if (r < 0)
+		return r;
+	if (r > 0) {
+		while ((r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
+			const char *key = NULL;
+			r = sd_bus_message_read(m, "s", &key);
+			if (r < 0)
+				return r;
+			int q = 0;
+			if (key && strcmp(key, "xesam:title") == 0) {
+				q = media_read_variant_text(m, title, sizeof(title));
+			} else if (key && strcmp(key, "xesam:artist") == 0) {
+				q = media_read_variant_text(m, artist, sizeof(artist));
+			} else if (key && strcmp(key, "xesam:album") == 0) {
+				q = media_read_variant_text(m, album, sizeof(album));
+			} else if (key && strcmp(key, "mpris:artUrl") == 0) {
+				q = media_read_variant_url(m, art, sizeof(art));
+			} else {
+				q = sd_bus_message_skip(m, "v");
+				if (q >= 0)
+					q = 0;
+			}
+			if (q < 0)
+				return q;
+			r = sd_bus_message_exit_container(m);
+			if (r < 0)
+				return r;
+		}
+		if (r < 0)
+			return r;
+		r = sd_bus_message_exit_container(m);
+		if (r < 0)
+			return r;
+	}
+	r = sd_bus_message_exit_container(m); /* variant */
+	if (r < 0)
+		return r;
+	media_copy_text(p->title, sizeof(p->title), title);
+	media_copy_text(p->artist, sizeof(p->artist), artist);
+	media_copy_text(p->album, sizeof(p->album), album);
+	media_copy_text(p->art, sizeof(p->art), art);
+	return 1;
+}
+
+static void media_player_clear_values(struct media_player *p) {
+	p->ready = false;
+	p->can_control = false;
+	p->can_play = false;
+	p->can_pause = false;
+	p->can_next = false;
+	p->can_prev = false;
+	p->status[0] = 0;
+	p->title[0] = 0;
+	p->artist[0] = 0;
+	p->album[0] = 0;
+	p->art[0] = 0;
+}
+
+/* Reads a{sv} at the current position, applying only properties that exist. */
+static int media_parse_props_dict(sd_bus_message *m, struct media_player *p) {
+	int r = sd_bus_message_enter_container(m, 'a', "{sv}");
+	if (r < 0)
+		return r;
+	if (r > 0) {
+		while ((r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
+			const char *key = NULL;
+			r = sd_bus_message_read(m, "s", &key);
+			if (r < 0)
+				return r;
+			int q = 0;
+			if (key && strcmp(key, "PlaybackStatus") == 0) {
+				char st[16] = { 0 };
+				q = media_read_variant_text(m, st, sizeof(st));
+				if (q > 0)
+					media_status_set(p->status, sizeof(p->status), st);
+			} else if (key && strcmp(key, "Metadata") == 0) {
+				q = media_parse_metadata(m, p);
+			} else if (key && strcmp(key, "CanControl") == 0) {
+				bool v = false;
+				q = media_read_variant_bool(m, &v);
+				if (q > 0)
+					p->can_control = v;
+			} else if (key && strcmp(key, "CanPlay") == 0) {
+				bool v = false;
+				q = media_read_variant_bool(m, &v);
+				if (q > 0)
+					p->can_play = v;
+			} else if (key && strcmp(key, "CanPause") == 0) {
+				bool v = false;
+				q = media_read_variant_bool(m, &v);
+				if (q > 0)
+					p->can_pause = v;
+			} else if (key && strcmp(key, "CanGoNext") == 0) {
+				bool v = false;
+				q = media_read_variant_bool(m, &v);
+				if (q > 0)
+					p->can_next = v;
+			} else if (key && strcmp(key, "CanGoPrevious") == 0) {
+				bool v = false;
+				q = media_read_variant_bool(m, &v);
+				if (q > 0)
+					p->can_prev = v;
+			} else {
+				q = sd_bus_message_skip(m, "v");
+				if (q >= 0)
+					q = 0;
+			}
+			if (q < 0)
+				return q;
+			r = sd_bus_message_exit_container(m);
+			if (r < 0)
+				return r;
+		}
+		if (r < 0)
+			return r;
+		r = sd_bus_message_exit_container(m);
+		if (r < 0)
+			return r;
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------ player table */
+
+static bool media_is_player_name(const char *name) {
+	return name && strncmp(name, MEDIA_PREFIX, MEDIA_PREFIX_LEN) == 0 &&
+		name[MEDIA_PREFIX_LEN] != 0;
+}
+
+static struct media_player *media_find_id(struct media_bridge *b, uint32_t id) {
+	if (!b || id == 0)
+		return NULL;
+	for (int i = 0; i < b->nplayers; i++) {
+		if (b->players[i].id == id)
+			return &b->players[i];
+	}
+	return NULL;
+}
+
+static struct media_player *media_find_name(struct media_bridge *b, const char *name) {
+	if (!b || !name)
+		return NULL;
+	for (int i = 0; i < b->nplayers; i++) {
+		if (strcmp(b->players[i].name, name) == 0)
+			return &b->players[i];
+	}
+	return NULL;
+}
+
+static struct media_player *media_find_owner(struct media_bridge *b, const char *owner) {
+	if (!b || !owner || !*owner)
+		return NULL;
+	for (int i = 0; i < b->nplayers; i++) {
+		if (b->players[i].owner[0] && strcmp(b->players[i].owner, owner) == 0)
+			return &b->players[i];
+	}
+	return NULL;
+}
+
+static void media_remove_player(struct media_bridge *b, struct media_player *p) {
+	if (!b || !p)
+		return;
+	int idx = (int)(p - b->players);
+	if (idx < 0 || idx >= b->nplayers)
+		return;
+	int tail = b->nplayers - idx - 1;
+	if (tail > 0)
+		memmove(&b->players[idx], &b->players[idx + 1],
+			(size_t)tail * sizeof(b->players[0]));
+	b->nplayers--;
+	if (tail > 0)
+		memset(&b->players[b->nplayers], 0, sizeof(b->players[0]));
+}
+
+static struct media_player *media_best_player(struct media_bridge *b, int min_rank) {
+	struct media_player *best = NULL;
+	int best_rank = 0;
+	for (int i = 0; i < b->nplayers; i++) {
+		struct media_player *p = &b->players[i];
+		if (!p->ready)
+			continue;
+		int rank = media_status_rank(p->status);
+		if (rank < min_rank || rank <= 0)
+			continue;
+		if (!best || rank > best_rank ||
+				(rank == best_rank && p->serial < best->serial)) {
+			best = p;
+			best_rank = rank;
+		}
+	}
+	return best;
+}
+
+/* A Playing player always beats a Paused one; Stopped players are not shown
+ * (active stays false) but remain available as a target for media_cmd(play). */
+static void media_publish(struct media_bridge *b) {
+	struct polaris_media old = b->state;
+	struct media_player *p = media_best_player(b, 2);
+	if (!p) {
+		media_state_reset(&b->state);
+		if (old.active) {
+			struct mediameta mm;
+			memset(&mm, 0, sizeof(mm));
+			snprintf(mm.status, sizeof(mm.status), "Stopped");
+			mediameta_write(&mm);
+			if (b->server)
+				server_notify_changed(b->server);
+		}
+		return;
+	}
+	struct polaris_media *m = &b->state;
+	memset(m, 0, sizeof(*m));
+	m->active = true;
+	media_copy_text(m->title, sizeof(m->title), p->title);
+	media_copy_text(m->artist, sizeof(m->artist), p->artist);
+	media_copy_text(m->album, sizeof(m->album), p->album);
+	media_status_set(m->status, sizeof(m->status), p->status);
+	media_copy_text(m->art, sizeof(m->art), p->art);
+	media_copy_text(m->player, sizeof(m->player), p->name);
+	m->can_control = p->can_control;
+	m->can_play = p->can_play;
+	m->can_pause = p->can_pause;
+	m->can_next = p->can_next;
+	m->can_prev = p->can_prev;
+	if (memcmp(&old, m, sizeof(old)) == 0)
+		return;
+	/* Publish the lock-screen snapshot and tell the bar to refresh. */
+	struct mediameta mm;
+	memset(&mm, 0, sizeof(mm));
+	mm.active = m->active;
+	snprintf(mm.title, sizeof(mm.title), "%s", m->title);
+	snprintf(mm.artist, sizeof(mm.artist), "%s", m->artist);
+	snprintf(mm.status, sizeof(mm.status), "%s", m->status);
+	mediameta_write(&mm);
+	if (b->server)
+		server_notify_changed(b->server);
+}
+
+static int media_request_get_all(struct media_bridge *b, struct media_player *p) {
+	if (!b || !b->bus || !p || p->refresh_pending || !p->name[0])
+		return 0;
+	sd_bus_message *m = NULL;
+	int r = sd_bus_message_new_method_call(b->bus, &m, p->name,
+		MEDIA_MPRIS_PATH, MEDIA_PROPS_IFACE, "GetAll");
+	if (r < 0)
+		return r;
+	r = sd_bus_message_append(m, "s", MEDIA_PLAYER_IFACE);
+	if (r >= 0) {
+		r = sd_bus_call_async(b->bus, NULL, m, media_on_get_all,
+			(void *)(uintptr_t)p->id, 0);
+	}
+	sd_bus_message_unref(m);
+	if (r >= 0)
+		p->refresh_pending = true;
+	return r;
+}
+
+static int media_request_owner(struct media_bridge *b, struct media_player *p) {
+	if (!b || !b->bus || !p || !p->name[0])
+		return 0;
+	sd_bus_message *m = NULL;
+	int r = sd_bus_message_new_method_call(b->bus, &m, MEDIA_BUS_DEST,
+		MEDIA_BUS_PATH, MEDIA_BUS_DEST, "GetNameOwner");
+	if (r < 0)
+		return r;
+	r = sd_bus_message_append(m, "s", p->name);
+	if (r >= 0) {
+		r = sd_bus_call_async(b->bus, NULL, m, media_on_get_owner,
+			(void *)(uintptr_t)p->id, 0);
+	}
+	sd_bus_message_unref(m);
+	return r;
+}
+
+static struct media_player *media_add_player(struct media_bridge *b, const char *name,
+		const char *owner) {
+	if (!b || !media_is_player_name(name))
+		return NULL;
+	if (b->nplayers >= MEDIA_MAX_PLAYERS) {
+		LOG_DEBUG("media: player table full, ignoring %s", name);
+		return NULL;
+	}
+	struct media_player *p = &b->players[b->nplayers++];
+	memset(p, 0, sizeof(*p));
+	p->id = ++b->next_id;
+	if (p->id == 0)
+		p->id = ++b->next_id;
+	p->serial = ++b->next_serial;
+	media_copy_text(p->name, sizeof(p->name), name);
+	media_copy_text(p->owner, sizeof(p->owner), owner ? owner : "");
+	media_status_set(p->status, sizeof(p->status), "Stopped");
+	int r = p->owner[0] ? media_request_get_all(b, p) : media_request_owner(b, p);
+	if (r < 0) {
+		LOG_DEBUG("media: request for %s failed: %s", name, strerror(-r));
+		b->nplayers--;
+		memset(p, 0, sizeof(*p));
+		return NULL;
+	}
+	return p;
+}
+
+static void media_remove_by_name(struct media_bridge *b, const char *name) {
+	struct media_player *p = media_find_name(b, name);
+	if (p)
+		media_remove_player(b, p);
+}
+
+static int media_request_list(struct media_bridge *b) {
+	if (!b || !b->bus || b->list_pending)
+		return 0;
+	sd_bus_message *m = NULL;
+	int r = sd_bus_message_new_method_call(b->bus, &m, MEDIA_BUS_DEST,
+		MEDIA_BUS_PATH, MEDIA_BUS_DEST, "ListNames");
+	if (r < 0)
+		return r;
+	r = sd_bus_call_async(b->bus, NULL, m, media_on_list_names, b, 0);
+	sd_bus_message_unref(m);
+	if (r >= 0)
+		b->list_pending = true;
+	return r;
+}
+
+/* ------------------------------------------------------------------ D-Bus callbacks */
+
+static int media_on_list_names(sd_bus_message *m, void *userdata, sd_bus_error *ret_error) {
+	(void)ret_error;
+	struct media_bridge *b = userdata;
+	if (b != &g_media)
+		return 0;
+	b->list_pending = false;
+	if (sd_bus_message_is_method_error(m, NULL))
+		return 0;
+	const char *name = NULL;
+	int r = sd_bus_message_enter_container(m, 'a', "s");
+	if (r <= 0)
+		return 0;
+	while ((r = sd_bus_message_read(m, "s", &name)) > 0) {
+		if (!media_is_player_name(name) || media_find_name(b, name))
+			continue;
+		(void)media_add_player(b, name, "");
+	}
+	if (r >= 0)
+		(void)sd_bus_message_exit_container(m);
+	media_publish(b);
+	return 0;
+}
+
+static int media_on_get_owner(sd_bus_message *m, void *userdata, sd_bus_error *ret_error) {
+	(void)ret_error;
+	struct media_bridge *b = &g_media;
+	uint32_t id = (uint32_t)(uintptr_t)userdata;
+	struct media_player *p = media_find_id(b, id);
+	if (!p || p->owner[0])
+		return 0;
+	if (sd_bus_message_is_method_error(m, NULL)) {
+		media_remove_player(b, p);
+		media_publish(b);
+		return 0;
+	}
+	const char *owner = NULL;
+	int r = sd_bus_message_read(m, "s", &owner);
+	if (r < 0 || !owner || !*owner) {
+		media_remove_player(b, p);
+		media_publish(b);
+		return 0;
+	}
+	media_copy_text(p->owner, sizeof(p->owner), owner);
+	r = media_request_get_all(b, p);
+	if (r < 0)
+		media_remove_player(b, p);
+	media_publish(b);
+	return 0;
+}
+
+static int media_on_get_all(sd_bus_message *m, void *userdata, sd_bus_error *ret_error) {
+	(void)ret_error;
+	struct media_bridge *b = &g_media;
+	uint32_t id = (uint32_t)(uintptr_t)userdata;
+	struct media_player *p = media_find_id(b, id);
+	if (!p)
+		return 0;
+	p->refresh_pending = false;
+	struct media_player tmp = *p;
+	bool failed = sd_bus_message_is_method_error(m, NULL);
+	media_player_clear_values(&tmp);
+	if (!failed) {
+		const char *sender = sd_bus_message_get_sender(m);
+		if (sender && *sender)
+			media_copy_text(tmp.owner, sizeof(tmp.owner), sender);
+		int r = media_parse_props_dict(m, &tmp);
+		if (r < 0)
+			media_player_clear_values(&tmp);
+	}
+	if (!tmp.status[0])
+		media_status_set(tmp.status, sizeof(tmp.status), "Stopped");
+	tmp.ready = true;
+	tmp.refresh_pending = false;
+	*p = tmp;
+	media_publish(b);
+	return 0;
+}
+
+static int media_on_name_owner_changed(sd_bus_message *m, void *userdata,
+		sd_bus_error *ret_error) {
+	(void)ret_error;
+	struct media_bridge *b = userdata;
+	if (b != &g_media)
+		return 0;
+	const char *name = NULL, *old_owner = NULL, *new_owner = NULL;
+	if (sd_bus_message_read(m, "sss", &name, &old_owner, &new_owner) < 0)
+		return 0;
+	(void)old_owner;
+	if (!media_is_player_name(name))
+		return 0;
+	/* Always replace the candidate so callbacks from the previous owner are
+	 * ignored by id and the new owner's properties are fetched from scratch. */
+	media_remove_by_name(b, name);
+	if (new_owner && *new_owner)
+		(void)media_add_player(b, name, new_owner);
+	media_publish(b);
+	return 0;
+}
+
+static int media_on_properties_changed(sd_bus_message *m, void *userdata,
+		sd_bus_error *ret_error) {
+	(void)ret_error;
+	struct media_bridge *b = userdata;
+	if (b != &g_media)
+		return 0;
+	const char *iface = NULL;
+	if (sd_bus_message_read(m, "s", &iface) < 0 || !iface ||
+			strcmp(iface, MEDIA_PLAYER_IFACE) != 0)
+		return 0;
+	const char *sender = sd_bus_message_get_sender(m);
+	struct media_player *p = media_find_owner(b, sender);
+	if (!p)
+		return 0;
+	if (media_parse_props_dict(m, p) < 0)
+		return 0;
+	bool invalidated = false;
+	const char *prop = NULL;
+	int r = sd_bus_message_enter_container(m, 'a', "s");
+	if (r > 0) {
+		while ((r = sd_bus_message_read(m, "s", &prop)) > 0) {
+			if (prop && *prop)
+				invalidated = true;
+		}
+		if (r >= 0)
+			(void)sd_bus_message_exit_container(m);
+	}
+	if (invalidated && !p->refresh_pending) {
+		int q = media_request_get_all(b, p);
+		if (q < 0)
+			LOG_DEBUG("media: refresh for %s failed: %s", p->name, strerror(-q));
+	}
+	media_publish(b);
+	return 0;
+}
+
+/* ------------------------------------------------------------------ event loop integration */
+
+static void media_bridge_drop(struct media_bridge *b) {
+	if (!b)
+		return;
+	if (b->fd_src) {
+		wl_event_source_remove(b->fd_src);
+		b->fd_src = NULL;
+	}
+	b->bus_fd = -1;
+	if (b->bus) {
+		/* Do not flush here: teardown/reconnect must never block the compositor. */
+		sd_bus_close(b->bus);
+		sd_bus_unref(b->bus);
+		b->bus = NULL;
+	}
+	b->nplayers = 0;
+	b->list_pending = false;
+	b->next_serial = 0;
+	b->next_id = 0;
+	media_state_reset(&b->state);
+}
+
+static void media_bridge_schedule_retry(struct media_bridge *b) {
+	if (!b || !b->server || !b->server->loop)
+		return;
+	if (!b->retry_timer) {
+		b->retry_timer = wl_event_loop_add_timer(b->server->loop,
+			media_on_retry_timer, b);
+		if (!b->retry_timer)
+			return;
+	}
+	unsigned delay = b->retry_ms;
+	if (delay < MEDIA_RETRY_MIN_MS)
+		delay = MEDIA_RETRY_MIN_MS;
+	if (delay > MEDIA_RETRY_MAX_MS)
+		delay = MEDIA_RETRY_MAX_MS;
+	wl_event_source_timer_update(b->retry_timer, (int)delay);
+	b->retry_ms = delay > MEDIA_RETRY_MAX_MS / 2 ? MEDIA_RETRY_MAX_MS : delay * 2;
+}
+
+static bool media_bridge_update_sources(struct media_bridge *b) {
+	if (!b || !b->bus || !b->server || !b->server->loop)
+		return false;
+	int fd = sd_bus_get_fd(b->bus);
+	if (fd < 0)
+		return false;
+	int events = sd_bus_get_events(b->bus);
+	if (events < 0)
+		return false;
+	uint32_t mask = 0;
+	if (events & POLLIN)
+		mask |= WL_EVENT_READABLE;
+	if (events & POLLOUT)
+		mask |= WL_EVENT_WRITABLE;
+	if (!mask)
+		mask = WL_EVENT_READABLE;
+	if (b->fd_src && b->bus_fd != fd) {
+		wl_event_source_remove(b->fd_src);
+		b->fd_src = NULL;
+		b->bus_fd = -1;
+	}
+	if (!b->fd_src) {
+		b->fd_src = wl_event_loop_add_fd(b->server->loop, fd, mask,
+			media_on_bus_fd, b);
+		if (!b->fd_src)
+			return false;
+		b->bus_fd = fd;
+	} else if (wl_event_source_fd_update(b->fd_src, mask) < 0) {
+		return false;
+	}
+	return true;
+}
+
+static void media_bridge_disconnect(struct media_bridge *b, int err) {
+	LOG_DEBUG("media: session bus disconnected: %s",
+		strerror(err < 0 ? -err : err));
+	media_bridge_drop(b);
+	media_bridge_schedule_retry(b);
+}
+
+static bool media_bridge_pump(struct media_bridge *b) {
+	if (!b || !b->bus)
+		return false;
+	int r;
+	do {
+		r = sd_bus_process(b->bus, NULL);
+	} while (r > 0);
+	if (r < 0) {
+		media_bridge_disconnect(b, r);
+		return false;
+	}
+	if (!media_bridge_update_sources(b)) {
+		media_bridge_disconnect(b, -EIO);
+		return false;
+	}
+	return true;
+}
+
+static int media_on_bus_fd(int fd, uint32_t mask, void *data) {
+	(void)fd;
+	struct media_bridge *b = data;
+	if (!b || !b->bus)
+		return 0;
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+		media_bridge_disconnect(b, -ECONNRESET);
+		return 0;
+	}
+	if (mask & WL_EVENT_WRITABLE) {
+		int r = sd_bus_flush(b->bus);
+		if (r < 0) {
+			media_bridge_disconnect(b, r);
+			return 0;
+		}
+	}
+	(void)media_bridge_pump(b);
+	return 0;
+}
+
+static int media_on_retry_timer(void *data) {
+	struct media_bridge *b = data;
+	if (!b || !b->server)
+		return 0;
+	if (!b->bus) {
+		if (media_bridge_connect(b)) {
+			LOG_DEBUG("media: session bus reconnected");
+			return 0;
+		}
+		media_bridge_schedule_retry(b);
+	}
+	return 0;
+}
+
+static bool media_bridge_connect(struct media_bridge *b) {
+	if (!b || !b->server || !b->server->loop)
+		return false;
+	if (b->bus)
+		return true;
+	sd_bus *bus = NULL;
+	int r = sd_bus_open_user(&bus);
+	if (r < 0) {
+		LOG_DEBUG("media: session bus unavailable: %s", strerror(-r));
+		return false;
+	}
+	(void)sd_bus_set_method_call_timeout(bus, MEDIA_CALL_TIMEOUT_USEC);
+	b->bus = bus;
+	b->bus_fd = -1;
+	b->list_pending = false;
+	b->nplayers = 0;
+	b->next_id = 0;
+	b->next_serial = 0;
+	b->retry_ms = MEDIA_RETRY_MIN_MS;
+	media_state_reset(&b->state);
+	r = sd_bus_add_match(bus, NULL, MEDIA_MATCH_NAME_OWNER,
+		media_on_name_owner_changed, b);
+	if (r >= 0) {
+		r = sd_bus_add_match(bus, NULL, MEDIA_MATCH_PROPERTIES,
+			media_on_properties_changed, b);
+	}
+	if (r >= 0)
+		r = media_request_list(b);
+	if (r < 0 || !media_bridge_update_sources(b)) {
+		LOG_DEBUG("media: session bus setup failed: %s",
+			strerror(r < 0 ? -r : EIO));
+		media_bridge_drop(b);
+		return false;
+	}
+	if (b->retry_timer)
+		wl_event_source_timer_update(b->retry_timer, 0);
+	return true;
+}
+
+/* ------------------------------------------------------------------ public API */
+
+static bool media_test_env_enabled(void) {
+	const char *v = getenv("POLARIS_TEST_MEDIA");
+	return v && strcmp(v, "1") == 0;
+}
+
+void media_dbus_init(struct polaris_server *s) {
+	if (!s || !s->loop)
+		return;
+	if (g_media.server == s)
+		return;
+	if (g_media.server)
+		media_dbus_fini(g_media.server);
+	/* Nested/test compositors may live inside another desktop whose session bus
+	 * belongs to someone else; stay passive unless explicitly opted in. */
+	if ((s->nested || s->headless) && !media_test_env_enabled()) {
+		LOG_DEBUG("media D-Bus skipped in %s mode (set POLARIS_TEST_MEDIA=1 to enable)",
+			s->nested ? "nested" : "headless");
+		return;
+	}
+	memset(&g_media, 0, sizeof(g_media));
+	media_state_reset(&g_media.state);
+	g_media.server = s;
+	g_media.retry_ms = MEDIA_RETRY_MIN_MS;
+	if (!media_bridge_connect(&g_media)) {
+		media_bridge_schedule_retry(&g_media);
+		return;
+	}
+	LOG_DEBUG("media: MPRIS D-Bus client ready");
+}
+
+void media_dbus_fini(struct polaris_server *s) {
+	if (!s || g_media.server != s) {
+		if (!g_media.server)
+			media_state_reset(&g_media.state);
+		return;
+	}
+	media_bridge_drop(&g_media);
+	if (g_media.retry_timer) {
+		wl_event_source_remove(g_media.retry_timer);
+		g_media.retry_timer = NULL;
+	}
+	memset(&g_media, 0, sizeof(g_media));
+	media_state_reset(&g_media.state);
+}
+
+void media_dbus_sync(struct polaris_server *s) {
+	if (!s || g_media.server != s)
+		return;
+	if (!g_media.bus) {
+		if (!media_bridge_connect(&g_media))
+			return;
+	} else if (media_request_list(&g_media) < 0) {
+		LOG_DEBUG("media: ListNames refresh failed");
+	}
+	(void)media_bridge_pump(&g_media);
+}
+
+bool media_cmd(struct polaris_server *s, const char *cmd) {
+	if (!s || !cmd || g_media.server != s || !g_media.bus)
+		return false;
+	const char *member = NULL;
+	if (strcmp(cmd, "prev") == 0)
+		member = "Previous";
+	else if (strcmp(cmd, "play") == 0)
+		member = "Play";
+	else if (strcmp(cmd, "next") == 0)
+		member = "Next";
+	else if (strcmp(cmd, "play-pause") == 0)
+		member = "PlayPause";
+	else
+		return false;
+	/* Prefer the currently shown player; if playback is stopped, let Play (or
+	 * PlayPause) start the best Stopped candidate instead. */
+	struct media_player *p = media_best_player(&g_media, 2);
+	if (!p)
+		p = media_best_player(&g_media, 1);
+	if (!p)
+		return false;
+	sd_bus_message *m = NULL;
+	int r = sd_bus_message_new_method_call(g_media.bus, &m, p->name,
+		MEDIA_MPRIS_PATH, MEDIA_PLAYER_IFACE, member);
+	if (r < 0)
+		return false;
+	(void)sd_bus_message_set_expect_reply(m, 0);
+	r = sd_bus_send(g_media.bus, m, NULL);
+	sd_bus_message_unref(m);
+	if (r < 0) {
+		LOG_DEBUG("media: %s to %s failed: %s", member, p->name, strerror(-r));
+		return false;
+	}
+	(void)media_bridge_pump(&g_media);
+	return true;
+}

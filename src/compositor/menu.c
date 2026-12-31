@@ -2,6 +2,7 @@
 #include "util.h"
 #include "log.h"
 #include "shellstyle.h"
+#include "tray.h"
 
 #include <cairo/cairo.h>
 #include <drm_fourcc.h>
@@ -40,6 +41,7 @@ enum {
 	ACT_CLEAR_NOTIF,
 	ACT_EDIT_TASKBAR,
 	ACT_TASKBAR_SETTINGS,
+	ACT_TRAY_ACTIVATE,
 };
 
 struct soft_buffer {
@@ -623,6 +625,38 @@ void wm_menu_open_tray(struct polaris_server *s, bool clock) {
 	menu_show(s);
 }
 
+/* Overflow tray menu: lists every StatusNotifierItem so hidden icons stay
+ * reachable; choosing one sends its Activate request. */
+void wm_menu_open_sni(struct polaris_server *s) {
+	if (!s)
+		return;
+	menu_reset(s);
+	int count = tray_item_count(s);
+	if (count <= 0) {
+		menu_add(s, "No tray items", ACT_NONE, false, false);
+		menu_show(s);
+		return;
+	}
+	menu_add_header(s, "Tray");
+	int shown = count < 12 ? count : 12;
+	for (int i = 0; i < shown; i++) {
+		char service[256], title[160];
+		if (!tray_item_info(s, i, service, sizeof(service), title, sizeof(title)))
+			continue;
+		if (!title[0])
+			snprintf(title, sizeof(title), "%.159s", service);
+		struct polaris_menu_item *it = menu_add(s, title, ACT_TRAY_ACTIVATE, true, false);
+		if (it)
+			snprintf(it->arg, sizeof(it->arg), "%.255s", service);
+	}
+	if (count > shown) {
+		char more[48];
+		snprintf(more, sizeof(more), "+%d more", count - shown);
+		menu_add(s, more, ACT_NONE, false, false);
+	}
+	menu_show(s);
+}
+
 static void start_settings(struct polaris_server *s) {
 	if (!s)
 		return;
@@ -718,6 +752,14 @@ static void menu_run(struct polaris_server *s, int action, int target_id, const 
 		ipc_broadcast_snapshot(s);
 		server_notify_changed(s);
 		break;
+	case ACT_TRAY_ACTIVATE:
+		if (pin_id[0]) {
+			char cmd[sizeof(s->menu.arg) + 16];
+			snprintf(cmd, sizeof(cmd), "activate %.255s", pin_id);
+			if (!tray_cmd(s, cmd))
+				LOG_DEBUG("menu: tray activate failed for %s", pin_id);
+		}
+		break;
 	default:
 		break;
 	}
@@ -730,7 +772,10 @@ static void menu_activate(struct polaris_server *s, int idx) {
 	if (it->sep || it->header || !it->enabled)
 		return;
 	char arg[sizeof(s->menu.arg)];
-	memcpy(arg, s->menu.arg, sizeof(arg));
+	if (it->arg[0])
+		snprintf(arg, sizeof(arg), "%s", it->arg);
+	else
+		memcpy(arg, s->menu.arg, sizeof(arg));
 	menu_run(s, it->action, s->menu.target_id, arg);
 }
 

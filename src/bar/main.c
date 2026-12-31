@@ -34,6 +34,12 @@
 #define BAR_IPC_BUF 32768
 #define BAR_MAX_HITS 320
 #define BAR_MAX_TRAY 3
+#define BAR_MAX_SNI 16
+#define BAR_SNI_VISIBLE 4
+/* HIT_TRAY index space: 0..2 are the built-in status glyphs. */
+#define HIT_TRAY_SNI_BASE 3
+#define HIT_TRAY_OVERFLOW (HIT_TRAY_SNI_BASE + BAR_SNI_VISIBLE)
+#define HIT_TRAY_MEDIA (HIT_TRAY_OVERFLOW + 1)
 #define BAR_WORKSPACES 9
 #define HOVER_ANIM_MS 115
 #define BAR_PI 3.14159265358979323846
@@ -133,6 +139,22 @@ struct bar_item {
 	bool other_ws;
 };
 
+/* StatusNotifierItem entry mirrored from the compositor's tray snapshot. */
+struct bar_sni {
+	char id[128];
+	char title[128];
+	char icon[128];
+	bool has_menu;
+	bool attention;
+};
+
+struct bar_media {
+	bool active;
+	char title[128];
+	char artist[128];
+	char status[16];
+};
+
 struct bar_state {
 	struct pui_app *app;
 	struct pconfig config;
@@ -217,6 +239,14 @@ struct bar_state {
 
 	/* Tooltip labels for tray glyphs drawn in the modern style. */
 	char tray_tip[BAR_MAX_TRAY][24];
+
+	/* Live tray and media state from the compositor snapshot. */
+	struct bar_sni snis[BAR_MAX_SNI];
+	int nsnis;
+	struct bar_sni pend_snis[BAR_MAX_SNI];
+	int npend_snis;
+	struct bar_media media;
+	struct bar_media pend_media;
 
 	struct bar_hit hits[BAR_MAX_HITS];
 	int nhits;
@@ -411,6 +441,274 @@ static void desktops_check(struct bar_state *st) {
 	strbuf_free(&sb);
 }
 
+/* ---------------------------------------------------------- tiny JSON reader */
+static const char *json_ws(const char *p) {
+	while (p && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
+		p++;
+	return p;
+}
+
+static bool json_hex4(const char *p, unsigned *out) {
+	unsigned v = 0;
+	for (int i = 0; i < 4; i++) {
+		char c = p[i];
+		v <<= 4;
+		if (c >= '0' && c <= '9')
+			v |= (unsigned)(c - '0');
+		else if (c >= 'a' && c <= 'f')
+			v |= (unsigned)(c - 'a' + 10);
+		else if (c >= 'A' && c <= 'F')
+			v |= (unsigned)(c - 'A' + 10);
+		else
+			return false;
+	}
+	*out = v;
+	return true;
+}
+
+/* Parse a JSON string at *pp (must point at '"'); decode a sanitized value
+ * into out (null to skip) and advance past the closing quote. */
+static bool json_read_string(const char **pp, char *out, size_t cap) {
+	const char *p = *pp;
+	if (!p || *p != '"')
+		return false;
+	p++;
+	size_t len = 0;
+	while (*p && *p != '"') {
+		unsigned char c = (unsigned char)*p++;
+		unsigned cp = c;
+		if (c == '\\') {
+			char e = *p++;
+			switch (e) {
+			case '"': cp = '"'; break;
+			case '\\': cp = '\\'; break;
+			case '/': cp = '/'; break;
+			case 'b': cp = '\b'; break;
+			case 'f': cp = '\f'; break;
+			case 'n': cp = '\n'; break;
+			case 'r': cp = '\r'; break;
+			case 't': cp = '\t'; break;
+			case 'u': {
+				unsigned u = 0;
+				if (!json_hex4(p, &u))
+					return false;
+				p += 4;
+				if (u >= 0xD800 && u <= 0xDBFF && p[0] == '\\' && p[1] == 'u') {
+					unsigned lo = 0;
+					if (!json_hex4(p + 2, &lo))
+						return false;
+					if (lo >= 0xDC00 && lo <= 0xDFFF) {
+						u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+						p += 6;
+					}
+				}
+				cp = u;
+				break;
+			}
+			default: return false;
+			}
+		} else if (c < 0x20) {
+			return false;
+		}
+		char tmp[4];
+		int tn = 0;
+		if (cp < 0x80) {
+			tmp[tn++] = cp < 0x20 ? ' ' : (char)cp;
+		} else if (cp < 0x800) {
+			tmp[tn++] = (char)(0xC0 | (cp >> 6));
+			tmp[tn++] = (char)(0x80 | (cp & 0x3F));
+		} else if (cp < 0x10000) {
+			tmp[tn++] = (char)(0xE0 | (cp >> 12));
+			tmp[tn++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+			tmp[tn++] = (char)(0x80 | (cp & 0x3F));
+		} else if (cp <= 0x10FFFF) {
+			tmp[tn++] = (char)(0xF0 | (cp >> 18));
+			tmp[tn++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+			tmp[tn++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+			tmp[tn++] = (char)(0x80 | (cp & 0x3F));
+		}
+		for (int i = 0; i < tn; i++)
+			if (out && len + 1 < cap)
+				out[len++] = tmp[i];
+	}
+	if (*p != '"')
+		return false;
+	p++;
+	if (out && cap)
+		out[len] = 0;
+	*pp = p;
+	return true;
+}
+
+static const char *json_skip_value(const char *p) {
+	p = json_ws(p);
+	if (!p || !*p)
+		return NULL;
+	if (*p == '"') {
+		const char *q = p;
+		if (!json_read_string(&q, NULL, 0))
+			return NULL;
+		return q;
+	}
+	if (*p == '{' || *p == '[') {
+		char close = *p == '{' ? '}' : ']';
+		int depth = 0;
+		while (*p) {
+			if (*p == '"') {
+				if (!json_read_string(&p, NULL, 0))
+					return NULL;
+				continue;
+			}
+			if (*p == '{' || *p == '[')
+				depth++;
+			else if (*p == '}' || *p == ']') {
+				depth--;
+				if (depth == 0)
+					return *p == close ? p + 1 : NULL;
+			}
+			p++;
+		}
+		return NULL;
+	}
+	const char *start = p;
+	while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' &&
+			*p != '\n' && *p != '\t' && *p != '\r')
+		p++;
+	return p > start ? p : NULL;
+}
+
+static bool json_read_bool(const char *p, bool *out) {
+	p = json_ws(p);
+	if (strncmp(p, "true", 4) == 0) {
+		*out = true;
+		return true;
+	}
+	if (strncmp(p, "false", 5) == 0) {
+		*out = false;
+		return true;
+	}
+	return false;
+}
+
+typedef void (*json_field_cb)(void *ctx, const char *key, const char *val);
+
+/* Walk a flat JSON object, calling cb with the raw value start (which the
+ * callback may parse but must not assume NUL terminated past the value). */
+static bool json_object(const char *s, json_field_cb cb, void *ctx) {
+	const char *p = json_ws(s);
+	if (*p != '{')
+		return false;
+	p = json_ws(p + 1);
+	if (*p == '}')
+		return true;
+	while (*p) {
+		char key[48];
+		if (!json_read_string(&p, key, sizeof(key)))
+			return false;
+		p = json_ws(p);
+		if (*p != ':')
+			return false;
+		p = json_ws(p + 1);
+		if (!*p)
+			return false;
+		cb(ctx, key, p);
+		p = json_skip_value(p);
+		if (!p)
+			return false;
+		p = json_ws(p);
+		if (*p == ',') {
+			p = json_ws(p + 1);
+			continue;
+		}
+		return *p == '}';
+	}
+	return false;
+}
+
+static void media_field(void *ctx, const char *key, const char *val) {
+	struct bar_media *m = ctx;
+	if (strcmp(key, "active") == 0) {
+		bool b = false;
+		if (json_read_bool(val, &b))
+			m->active = b;
+	} else if (strcmp(key, "title") == 0) {
+		(void)!json_read_string(&val, m->title, sizeof(m->title));
+	} else if (strcmp(key, "artist") == 0) {
+		(void)!json_read_string(&val, m->artist, sizeof(m->artist));
+	} else if (strcmp(key, "status") == 0) {
+		(void)!json_read_string(&val, m->status, sizeof(m->status));
+	}
+}
+
+static void parse_media_json(const char *s, struct bar_media *m) {
+	memset(m, 0, sizeof(*m));
+	if (!s || !*s)
+		return;
+	if (!json_object(s, media_field, m) || !m->title[0])
+		memset(m, 0, sizeof(*m));
+}
+
+static void tray_field(void *ctx, const char *key, const char *val) {
+	struct bar_sni *it = ctx;
+	if (strcmp(key, "id") == 0) {
+		(void)!json_read_string(&val, it->id, sizeof(it->id));
+	} else if (strcmp(key, "title") == 0) {
+		(void)!json_read_string(&val, it->title, sizeof(it->title));
+	} else if (strcmp(key, "icon") == 0) {
+		(void)!json_read_string(&val, it->icon, sizeof(it->icon));
+	} else if (strcmp(key, "has_menu") == 0) {
+		bool b = false;
+		if (json_read_bool(val, &b))
+			it->has_menu = b;
+	} else if (strcmp(key, "needs_attention") == 0) {
+		bool b = false;
+		if (json_read_bool(val, &b))
+			it->attention = b;
+	}
+}
+
+static bool sni_id_safe(const char *id) {
+	if (!id || !id[0] || id[0] == '-')
+		return false;
+	for (const unsigned char *p = (const unsigned char *)id; *p; p++)
+		if (*p <= 0x20 || *p == 0x7f)
+			return false;
+	return true;
+}
+
+/* Parse the compositor's JSON array of SNI items into out (capped at max). */
+static void parse_tray_json(const char *s, struct bar_sni *out, int max, int *nout) {
+	*nout = 0;
+	if (!s || !*s || max <= 0)
+		return;
+	const char *p = json_ws(s);
+	if (*p != '[')
+		return;
+	p = json_ws(p + 1);
+	if (*p == ']')
+		return;
+	while (*p && *nout < max) {
+		if (*p != '{')
+			return;
+		struct bar_sni it;
+		memset(&it, 0, sizeof(it));
+		if (!json_object(p, tray_field, &it))
+			return;
+		p = json_skip_value(p);
+		if (!p)
+			return;
+		if (sni_id_safe(it.id)) {
+			if (!it.title[0])
+				snprintf(it.title, sizeof(it.title), "%s", it.id);
+			out[(*nout)++] = it;
+		}
+		p = json_ws(p);
+		if (*p != ',')
+			return;
+		p = json_ws(p + 1);
+	}
+}
+
 static void snapshot_commit(struct bar_state *st) {
 	memcpy(st->windows, st->pend_windows, sizeof(st->windows));
 	st->nwindows = st->npend_windows;
@@ -423,6 +721,9 @@ static void snapshot_commit(struct bar_state *st) {
 	snprintf(st->notif_title, sizeof(st->notif_title), "%s", st->pend_notif_title);
 	st->mesh_count = st->pend_mesh_count;
 	snprintf(st->mesh_labels, sizeof(st->mesh_labels), "%s", st->pend_mesh_labels);
+	memcpy(st->snis, st->pend_snis, sizeof(st->snis));
+	st->nsnis = st->npend_snis;
+	st->media = st->pend_media;
 	st->have_snapshot = true;
 	desktops_check(st);
 	if (st->app)
@@ -454,6 +755,8 @@ static void snapshot_line(struct bar_state *st, char *line) {
 		st->pend_notif_title[0] = 0;
 		st->pend_mesh_count = 0;
 		st->pend_mesh_labels[0] = 0;
+		st->npend_snis = 0;
+		memset(&st->pend_media, 0, sizeof(st->pend_media));
 		for (int i = 1; i < argc && st->npend_pins < BAR_MAX_PINS; i++) {
 			if (!argv[i][0] || strlen(argv[i]) >= BAR_ID_LEN)
 				continue;
@@ -512,6 +815,13 @@ static void snapshot_line(struct bar_state *st, char *line) {
 		}
 		if (st->app)
 			pui_app_request_redraw(st->app);
+	} else if (strcmp(argv[0], "media") == 0) {
+		const char *tail = ipc_tail(orig, 1);
+		parse_media_json(tail ? tail : "", &st->pend_media);
+	} else if (strcmp(argv[0], "tray") == 0) {
+		const char *tail = ipc_tail(orig, 1);
+		parse_tray_json(tail ? tail : "", st->pend_snis, BAR_MAX_SNI,
+			&st->npend_snis);
 	} else if (strcmp(argv[0], "end") == 0) {
 		snapshot_commit(st);
 	}
@@ -552,12 +862,12 @@ static void ipc_extra_cb(void *user) {
 		if (!nl)
 			break;
 		size_t linelen = (size_t)(nl - (st->ipc_buf + consumed));
-		if (linelen >= 4096) {
+		if (linelen >= 8192) {
 			/* Oversized line: drop the connection and resubscribe. */
 			ipc_sub_drop(st);
 			return;
 		}
-		char line[4096];
+		char line[8192];
 		memcpy(line, st->ipc_buf + consumed, linelen);
 		line[linelen] = 0;
 		if (linelen > 0 && line[linelen - 1] == '\r')
@@ -1199,7 +1509,18 @@ static void arrangement_serialize(const struct bar_arrangement *a, char *out, si
 
 static bool tray_any_visible(const struct bar_state *st) {
 	return st->config.bar_show_tray_volume || st->config.bar_show_tray_network ||
-		st->config.bar_show_tray_battery;
+		st->config.bar_show_tray_battery || st->nsnis > 0 || st->media.active;
+}
+
+/* Number of extra cells after the built-in status glyphs: visible SNI icons,
+ * an overflow chip when there are more, and the media pill when playing. */
+static int sni_chip_slots(const struct bar_state *st) {
+	int n = st->nsnis < BAR_SNI_VISIBLE ? st->nsnis : BAR_SNI_VISIBLE;
+	if (st->nsnis > BAR_SNI_VISIBLE)
+		n++;
+	if (st->media.active)
+		n++;
+	return n;
 }
 
 static bool bar_token_visible(const struct bar_state *st, int tok) {
@@ -2650,7 +2971,7 @@ static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 					seen++; rem_tokens--;
 					double th = 0;
 					if (tok == TOK_APPS) th = st->nitems > 0 ? st->nitems * (bw + 3.0 * d->sc) - 3.0 * d->sc : 0;
-					else if (tok == TOK_TRAY) { int cnt = 0; for (int k = 0; k < BAR_MAX_TRAY; k++) if (tray_idx_shown(d, k)) cnt++; th = cnt > 0 ? cnt * (bw + 3.0 * d->sc) - 3.0 * d->sc : 0; }
+					else if (tok == TOK_TRAY) { int cnt = 0; for (int k = 0; k < BAR_MAX_TRAY; k++) if (tray_idx_shown(d, k)) cnt++; cnt += sni_chip_slots(st); th = cnt > 0 ? cnt * (bw + 3.0 * d->sc) - 3.0 * d->sc : 0; }
 					else th = bw;
 					if (th <= 0) continue;
 					if (n) h += vgap;
@@ -2773,6 +3094,21 @@ static bool tray_idx_shown(struct bar_draw *d, int i) {
 	return true;
 }
 
+static int tray_total_slots(struct bar_draw *d) {
+	int n = 0;
+	for (int i = 0; i < BAR_MAX_TRAY; i++)
+		if (tray_idx_shown(d, i))
+			n++;
+	return n + sni_chip_slots(d->st);
+}
+
+static double bar_media_w(struct bar_draw *d) {
+	double w = 104.0 * d->sc;
+	if (w < 64.0 * d->sc)
+		w = 64.0 * d->sc;
+	return w;
+}
+
 static double bar_notif_measure(struct bar_draw *d, char *lbl, size_t lcap,
 		char *shortlbl, size_t scap) {
 	struct bar_state *st = d->st;
@@ -2820,13 +3156,13 @@ static double bar_token_measure(struct bar_draw *d, int tok) {
 		return w;
 	}
 	case TOK_TRAY: {
-		int n = 0;
-		for (int i = 0; i < BAR_MAX_TRAY; i++)
-			if (tray_idx_shown(d, i))
-				n++;
+		int n = tray_total_slots(d);
 		if (!n)
 			return 0;
-		return n * bar_tray_w(d) + (n - 1) * 2.0 * d->sc;
+		double w = n * bar_tray_w(d) + (n - 1) * 2.0 * d->sc;
+		if (st->media.active)
+			w += bar_media_w(d) - bar_tray_w(d);
+		return w;
 	}
 	case TOK_NOTIF:
 		return bar_notif_measure(d, NULL, 0, NULL, 0);
@@ -3029,6 +3365,90 @@ static double bar_draw_workspaces(struct bar_draw *d, double x, double limit) {
 	return w;
 }
 
+/* ------------------------------------------------- tray/media widget drawing */
+static void draw_media_note(cairo_t *cr, double cx, double cy, double sz, uint32_t col) {
+	set_rgba_alpha(cr, col, 1.0);
+	double hx = cx - sz * 0.22, hy = cy + sz * 0.34, r = sz * 0.30;
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, hx, hy, r, 0, 2.0 * BAR_PI);
+	cairo_fill(cr);
+	cairo_set_line_width(cr, fmax(1.2, sz * 0.18));
+	cairo_move_to(cr, hx + r, hy - 0.2 * r);
+	cairo_line_to(cr, hx + r, cy - sz * 0.52);
+	cairo_curve_to(cr, hx + r + sz * 0.38, cy - sz * 0.42,
+		cx + sz * 0.42, cy - sz * 0.28, cx + sz * 0.42, cy - sz * 0.04);
+	cairo_stroke(cr);
+}
+
+static void draw_sni_icon_at(struct bar_state *st, cairo_t *cr, double cx,
+		double cy, double size, const struct bar_sni *s, double ga) {
+	cairo_surface_t *icon = NULL;
+	if (st->icons && s->icon[0]) {
+		double want = size * pui_app_scale(st->app);
+		int px = (int)ceil(want - 0.5);
+		if (px < 8)
+			px = 8;
+		icon = pui_icon_cache_get(st->icons, s->icon, px);
+	}
+	if (icon) {
+		int iw = cairo_image_surface_get_width(icon);
+		int ih = cairo_image_surface_get_height(icon);
+		if (iw > 0 && ih > 0) {
+			double k = size / (double)(iw > ih ? iw : ih);
+			double dw = iw * k, dh = ih * k;
+			cairo_save(cr);
+			cairo_translate(cr, cx - dw / 2.0, cy - dh / 2.0);
+			cairo_scale(cr, k, k);
+			cairo_set_source_surface(cr, icon, 0, 0);
+			cairo_paint_with_alpha(cr, 0.72 + 0.28 * ga);
+			cairo_restore(cr);
+			if (s->attention) {
+				set_rgba_alpha(cr, st->theme.accent, 1.0);
+				cairo_set_line_width(cr, 1.5);
+				cairo_arc(cr, cx, cy, size * 0.62, 0, 2.0 * BAR_PI);
+				cairo_stroke(cr);
+			}
+			return;
+		}
+	}
+	/* Letter badge fallback when the icon theme lacks the requested name. */
+	double tile = fmin(size * 1.15, size + 6.0);
+	double tx = cx - tile / 2.0, ty = cy - tile / 2.0;
+	set_rgba_alpha(cr, mix_color(st->theme.border, st->theme.fg, ga), 1.0);
+	pui_rrect(cr, tx, ty, tile, tile, tile * 0.28);
+	cairo_fill(cr);
+	char ch[2] = { 0, 0 };
+	ch[0] = s->title[0] ? s->title[0] : '?';
+	if (ch[0] >= 'a' && ch[0] <= 'z')
+		ch[0] = (char)(ch[0] - 32);
+	pui_draw_text(cr, "Sans 8", 1.0, ch, tx, ty, tile, tile, st->theme.bg, 1, false);
+	if (s->attention) {
+		set_rgba_alpha(cr, st->theme.accent, 1.0);
+		cairo_set_line_width(cr, 1.5);
+		cairo_arc(cr, cx, cy, size * 0.66, 0, 2.0 * BAR_PI);
+		cairo_stroke(cr);
+	}
+}
+
+static void draw_media_pill(struct bar_draw *d, double x, double y, double w,
+		double h, double ga) {
+	struct bar_state *st = d->st;
+	cairo_t *cr = d->cr;
+	double sc = d->sc;
+	paint_hover_pill(cr, st->theme.fg, x, d->btn_y, w, d->btn_h, d->pill_r, ga, sc);
+	bool playing = strcmp(st->media.status, "Playing") == 0;
+	uint32_t ncol = playing ? st->theme.accent
+		: mix_color(st->theme.fg_dim, st->theme.fg, ga);
+	draw_media_note(cr, x + 12.0 * sc, y + h / 2.0, 10.0 * sc, ncol);
+	double tx = x + 21.0 * sc;
+	double tw = w - 26.0 * sc;
+	if (tw > 4.0) {
+		char tbuf[96];
+		pui_ellipsize(cr, d->font, sc, st->media.title, tw, tbuf, sizeof(tbuf));
+		pui_draw_text(cr, d->font, sc, tbuf, tx, y, tw, h, st->theme.fg, 0, false);
+	}
+}
+
 static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double limit) {
 	struct bar_state *st = d->st;
 	cairo_t *cr = d->cr;
@@ -3154,6 +3574,45 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 			add_hit(st, gx, y, tw, h, HIT_TRAY, i);
 			gx += tw + 2.0 * sc;
 			any = true;
+		}
+		int sni_shown = st->nsnis < BAR_SNI_VISIBLE ? st->nsnis : BAR_SNI_VISIBLE;
+		for (int i = 0; i < sni_shown; i++) {
+			if (gx + tw > limit + 0.5)
+				break;
+			struct bar_sni *sn = &st->snis[i];
+			int hi = HIT_TRAY_SNI_BASE + i;
+			double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
+			paint_hover_pill(cr, st->theme.fg, gx, btn_y, tw, btn_h, pill_r, ga, sc);
+			draw_sni_icon_at(st, cr, gx + tw / 2.0, cy, gs, sn, ga);
+			add_hit(st, gx, y, tw, h, HIT_TRAY, hi);
+			gx += tw + 2.0 * sc;
+			any = true;
+		}
+		if (st->nsnis > BAR_SNI_VISIBLE && gx + tw <= limit + 0.5) {
+			int hi = HIT_TRAY_OVERFLOW;
+			double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
+			paint_hover_pill(cr, st->theme.fg, gx, btn_y, tw, btn_h, pill_r, ga, sc);
+			set_rgba_alpha(cr, mix_color(st->theme.fg_dim, st->theme.fg, ga), 1.0);
+			double dot = fmax(1.4, gs * 0.13);
+			for (int k = -1; k <= 1; k++) {
+				cairo_new_sub_path(cr);
+				cairo_arc(cr, gx + tw / 2.0 + k * dot * 2.8, cy, dot, 0, 2.0 * BAR_PI);
+				cairo_fill(cr);
+			}
+			add_hit(st, gx, y, tw, h, HIT_TRAY, hi);
+			gx += tw + 2.0 * sc;
+			any = true;
+		}
+		if (st->media.active) {
+			double mw = bar_media_w(d);
+			if (gx + mw <= limit + 0.5) {
+				int hi = HIT_TRAY_MEDIA;
+				double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
+				draw_media_pill(d, gx, y, mw, h, ga);
+				add_hit(st, gx, y, mw, h, HIT_TRAY, hi);
+				gx += mw + 2.0 * sc;
+				any = true;
+			}
 		}
 		return any ? gx - x - 2.0 * sc : 0;
 	}
@@ -4021,6 +4480,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 				for (int k = 0; k < BAR_MAX_TRAY; k++)
 					if (tray_idx_shown(d, k))
 						cnt++;
+				cnt += sni_chip_slots(st);
 				th = cnt > 0 ? cnt * (bw + 3.0 * sc) - 3.0 * sc : 0;
 			} else
 				th = bw;
@@ -4206,6 +4666,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 				for (int k = 0; k < BAR_MAX_TRAY; k++)
 					if (tray_idx_shown(d, k))
 						cnt++;
+				cnt += sni_chip_slots(st);
 				if (cnt <= 0)
 					continue;
 				double tw = bw;
@@ -4262,6 +4723,43 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					} else
 						draw_volume_glyph(d->st, cr, gc, gy, gs, gcol, 1.0, pct, flag, known);
 					add_hit(st, bx, y, tw, tw, HIT_TRAY, k);
+					y += tw + 3.0 * sc;
+				}
+				int vsni = st->nsnis < BAR_SNI_VISIBLE ? st->nsnis : BAR_SNI_VISIBLE;
+				for (int k = 0; k < vsni; k++) {
+					if (y + tw > d->content_b + 0.5)
+						break;
+					int hi = HIT_TRAY_SNI_BASE + k;
+					double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
+					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga, sc);
+					draw_sni_icon_at(st, cr, bx + tw / 2.0, y + tw / 2.0, gs,
+						&st->snis[k], ga);
+					add_hit(st, bx, y, tw, tw, HIT_TRAY, hi);
+					y += tw + 3.0 * sc;
+				}
+				if (st->nsnis > BAR_SNI_VISIBLE && y + tw <= d->content_b + 0.5) {
+					int hi = HIT_TRAY_OVERFLOW;
+					double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
+					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga, sc);
+					set_rgba_alpha(cr, mix_color(st->theme.fg_dim, st->theme.fg, ga), 1.0);
+					double dot = fmax(1.4, gs * 0.13);
+					for (int k = -1; k <= 1; k++) {
+						cairo_new_sub_path(cr);
+						cairo_arc(cr, bx + tw / 2.0, y + tw / 2.0 + k * dot * 2.8,
+							dot, 0, 2.0 * BAR_PI);
+						cairo_fill(cr);
+					}
+					add_hit(st, bx, y, tw, tw, HIT_TRAY, hi);
+					y += tw + 3.0 * sc;
+				}
+				if (st->media.active && y + tw <= d->content_b + 0.5) {
+					int hi = HIT_TRAY_MEDIA;
+					double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
+					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga, sc);
+					uint32_t ncol = strcmp(st->media.status, "Playing") == 0
+						? st->theme.accent : mix_color(st->theme.fg_dim, st->theme.fg, ga);
+					draw_media_note(cr, bx + tw / 2.0, y + tw / 2.0, gs, ncol);
+					add_hit(st, bx, y, tw, tw, HIT_TRAY, hi);
 					y += tw + 3.0 * sc;
 				}
 				continue;
@@ -4478,10 +4976,28 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 				break;
 			case HIT_CLOCK: text = "Calendar"; break;
 			case HIT_TRAY:
-				if (h->index >= 0 && h->index < BAR_MAX_TRAY && st->tray_tip[h->index][0])
+				if (h->index >= HIT_TRAY_SNI_BASE &&
+						h->index < HIT_TRAY_SNI_BASE + BAR_SNI_VISIBLE) {
+					int si = h->index - HIT_TRAY_SNI_BASE;
+					if (si < st->nsnis && st->snis[si].title[0])
+						text = st->snis[si].title;
+					else
+						text = "Tray";
+				} else if (h->index == HIT_TRAY_OVERFLOW) {
+					snprintf(tbuf, sizeof(tbuf), "Tray (%d items)", st->nsnis);
+					text = tbuf;
+				} else if (h->index == HIT_TRAY_MEDIA) {
+					snprintf(tbuf, sizeof(tbuf), "%.60s%.3s%.56s",
+						st->media.title,
+						st->media.artist[0] ? " \xe2\x80\x94 " : "",
+						st->media.artist);
+					text = tbuf;
+				} else if (h->index >= 0 && h->index < BAR_MAX_TRAY &&
+						st->tray_tip[h->index][0]) {
 					text = st->tray_tip[h->index];
-				else
+				} else {
 					text = "Quick settings";
+				}
 				break;
 			case HIT_QUICK: text = "Quick settings"; break;
 			case HIT_NOTIF:
@@ -4780,6 +5296,27 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 		}
 		return;
 	}
+	if (h->type == HIT_TRAY && button != BTN_LEFT) {
+		int idx = h->index;
+		if (idx >= HIT_TRAY_SNI_BASE && idx < HIT_TRAY_SNI_BASE + BAR_SNI_VISIBLE) {
+			int si = idx - HIT_TRAY_SNI_BASE;
+			if (si < st->nsnis && st->snis[si].id[0]) {
+				if (button == BTN_RIGHT)
+					bar_ipc_cmd_fmt("tray context %s", st->snis[si].id);
+				else if (button == BTN_MIDDLE)
+					bar_ipc_cmd_fmt("tray activate %s", st->snis[si].id);
+			}
+			return;
+		}
+		if (idx == HIT_TRAY_OVERFLOW && button == BTN_RIGHT) {
+			bar_ipc_cmd("menu-sni");
+			return;
+		}
+		if (idx == HIT_TRAY_MEDIA && button == BTN_RIGHT) {
+			bar_ipc_cmd("menu-tray");
+			return;
+		}
+	}
 	if (button == BTN_RIGHT) {
 		switch (h->type) {
 		case HIT_CLOCK: bar_ipc_cmd("menu-clock"); break;
@@ -4797,6 +5334,19 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 	case HIT_START: bar_ipc_cmd("launcher menu"); break;
 	case HIT_CLOCK: bar_ipc_cmd("panel calendar"); break;
 	case HIT_TRAY:
+		if (h->index >= HIT_TRAY_SNI_BASE &&
+				h->index < HIT_TRAY_SNI_BASE + BAR_SNI_VISIBLE) {
+			int si = h->index - HIT_TRAY_SNI_BASE;
+			if (si < st->nsnis && st->snis[si].id[0])
+				bar_ipc_cmd_fmt("tray activate %s", st->snis[si].id);
+			break;
+		}
+		if (h->index == HIT_TRAY_OVERFLOW) {
+			bar_ipc_cmd("menu-sni");
+			break;
+		}
+		bar_ipc_cmd("panel quicksettings");
+		break;
 	case HIT_QUICK: bar_ipc_cmd("panel quicksettings"); break;
 	case HIT_NOTIF: bar_ipc_cmd("panel notifications"); break;
 	case HIT_MESH: bar_ipc_cmd("menu-tray"); break;

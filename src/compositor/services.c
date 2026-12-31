@@ -605,6 +605,68 @@ char *services_clipboard_text(struct polaris_server *s) {
 
 /* ------------------------------------------------------------------ idle */
 
+#define IDLE_SCREEN_OFF_MS 15000
+#define SUSPEND_LOCK_GRACE_MS 4000
+#define SUSPEND_LOCK_STEP_MS 250
+
+static struct wl_event_source *screen_off_timer;
+static bool outputs_blanked;
+static struct wl_event_source *suspend_timer;
+static struct polaris_server *suspend_server;
+static int suspend_grace_ms;
+
+static bool outputs_power(struct polaris_server *s, bool on) {
+	if (!s)
+		return false;
+	bool changed = false;
+	struct polaris_output *o;
+	wl_list_for_each(o, &s->outputs, link) {
+		if (!o->wlr_output)
+			continue;
+		struct wlr_output_state st;
+		wlr_output_state_init(&st);
+		wlr_output_state_set_enabled(&st, on);
+		if (wlr_output_commit_state(o->wlr_output, &st))
+			changed = true;
+		wlr_output_state_finish(&st);
+	}
+	return changed;
+}
+
+/* Re-enable displays after idle blanking or before unlocking. */
+void services_screen_wake(struct polaris_server *s) {
+	if (screen_off_timer) {
+		wl_event_source_remove(screen_off_timer);
+		screen_off_timer = NULL;
+	}
+	if (!outputs_blanked || !s)
+		return;
+	outputs_blanked = false;
+	outputs_power(s, true);
+	LOG_INFO("idle: displays on");
+}
+
+static int screen_off_cb(void *data) {
+	struct polaris_server *s = data;
+	screen_off_timer = NULL;
+	if (!s || !session_lock_active(s))
+		return 0;
+	if (outputs_power(s, false)) {
+		outputs_blanked = true;
+		LOG_INFO("idle: displays off (screen locked)");
+	}
+	return 0;
+}
+
+static void schedule_screen_off(struct polaris_server *s) {
+	if (!s || !s->loop || screen_off_timer || outputs_blanked)
+		return;
+	screen_off_timer = wl_event_loop_add_timer(s->loop, screen_off_cb, s);
+	if (!screen_off_timer)
+		return;
+	wl_event_source_timer_update(screen_off_timer, IDLE_SCREEN_OFF_MS);
+}
+
 static int idle_timer_cb(void *data) {
 	struct polaris_server *s = data;
 	if (!s || s->config.idle_timeout <= 0)
@@ -621,6 +683,10 @@ static int idle_timer_cb(void *data) {
 		LOG_INFO("idle: %d seconds without input", s->config.idle_timeout);
 		server_notify_changed(s);
 	}
+	/* Auto-lock first, then switch the displays off a little later. The
+	 * display-off timer only blanks while the session is actually locked. */
+	if (session_lock_active(s) || (session_lock_enabled(s) && session_lock_request(s)))
+		schedule_screen_off(s);
 	return 0;
 }
 
@@ -646,6 +712,8 @@ void server_activity(struct polaris_server *s) {
 	if (!s)
 		return;
 	s->idle_last_ms = mono_ms();
+	if (outputs_blanked)
+		services_screen_wake(s);
 	if (s->idle) {
 		s->idle = false;
 		LOG_INFO("idle: woke on input");
@@ -706,13 +774,54 @@ void services_handle_switch(struct polaris_server *s, struct wlr_input_device *d
 
 /* ------------------------------------------------------------------ power */
 
-bool services_run_power(struct polaris_server *s, const char *action) {
+static bool services_power_direct(struct polaris_server *s, const char *action) {
 	if (!s || !action)
 		return false;
 	if (strcmp(action, "logout") == 0) {
 		server_request_quit(s);
 		return true;
 	}
+	if (strcmp(action, "suspend") != 0 && strcmp(action, "reboot") != 0 &&
+		strcmp(action, "poweroff") != 0)
+		return false;
+	LOG_INFO("power: %s requested", action);
+	char *argv[] = { "systemctl", "--no-ask-password", (char *)action, NULL };
+	return server_spawn_argv(s, argv, NULL);
+}
+
+static int suspend_lock_cb(void *data) {
+	struct polaris_server *s = data;
+	suspend_timer = NULL;
+	suspend_server = NULL;
+	if (!s)
+		return 0;
+	if (session_lock_active(s)) {
+		LOG_INFO("secure suspend: lock engaged, suspending");
+		services_power_direct(s, "suspend");
+		return 0;
+	}
+	suspend_grace_ms -= SUSPEND_LOCK_STEP_MS;
+	if (suspend_grace_ms <= 0) {
+		LOG_ERR("secure suspend: lock did not engage; suspend cancelled");
+		return 0;
+	}
+	if (!session_lock_request(s) && !session_lock_active(s)) {
+		LOG_ERR("secure suspend: cannot lock; suspend cancelled");
+		return 0;
+	}
+	suspend_timer = wl_event_loop_add_timer(s->loop, suspend_lock_cb, s);
+	if (!suspend_timer)
+		return 0;
+	suspend_server = s;
+	wl_event_source_timer_update(suspend_timer, SUSPEND_LOCK_STEP_MS);
+	return 0;
+}
+
+bool services_run_power(struct polaris_server *s, const char *action) {
+	if (!s || !action)
+		return false;
+	if (strcmp(action, "logout") == 0)
+		return services_power_direct(s, action);
 	if (strcmp(action, "suspend") != 0 && strcmp(action, "reboot") != 0 &&
 		strcmp(action, "poweroff") != 0)
 		return false;
@@ -724,9 +833,32 @@ bool services_run_power(struct polaris_server *s, const char *action) {
 		LOG_INFO("power (test block): %s requested", action);
 		return true;
 	}
-	LOG_INFO("power: %s requested", action);
-	char *argv[] = { "systemctl", "--no-ask-password", (char *)action, NULL };
-	return server_spawn_argv(s, argv, NULL);
+	/* Never suspend an unlocked session: request the lock and let the timer
+	 * wait for it before handing control to logind. */
+	if (strcmp(action, "suspend") == 0 && session_lock_enabled(s) &&
+			!session_lock_active(s)) {
+		if (suspend_timer) {
+			wl_event_source_remove(suspend_timer);
+			suspend_timer = NULL;
+		}
+		suspend_server = s;
+		suspend_grace_ms = SUSPEND_LOCK_GRACE_MS;
+		if (!session_lock_request(s)) {
+			LOG_ERR("secure suspend: cannot start locker; suspend cancelled");
+			suspend_server = NULL;
+			return false;
+		}
+		LOG_INFO("secure suspend: waiting for screen lock");
+		suspend_timer = wl_event_loop_add_timer(s->loop, suspend_lock_cb, s);
+		if (!suspend_timer) {
+			LOG_ERR("secure suspend: timer unavailable; suspend cancelled");
+			suspend_server = NULL;
+			return false;
+		}
+		wl_event_source_timer_update(suspend_timer, SUSPEND_LOCK_STEP_MS);
+		return true;
+	}
+	return services_power_direct(s, action);
 }
 
 /* ------------------------------------------------------------------ state */
@@ -764,6 +896,12 @@ void services_fini(struct polaris_server *s) {
 	if (s->idle_timer) {
 		wl_event_source_remove(s->idle_timer);
 		s->idle_timer = NULL;
+	}
+	services_screen_wake(s);
+	if (suspend_timer && suspend_server == s) {
+		wl_event_source_remove(suspend_timer);
+		suspend_timer = NULL;
+		suspend_server = NULL;
 	}
 	while (!wl_list_empty(&s->switches)) {
 		struct polaris_switch *sw = wl_container_of(s->switches.next, sw, link);

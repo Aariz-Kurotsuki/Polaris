@@ -6,6 +6,8 @@
 #include "state.h"
 #include "wallpaper.h"
 #include "stall.h"
+#include "media.h"
+#include "tray.h"
 
 #include <cairo/cairo.h>
 #include <drm_fourcc.h>
@@ -236,6 +238,14 @@ char *ipc_state_json(struct polaris_server *s) {
 	osd_append_state_json(s, &sb);
 	mesh_append_state_json(s, &sb);
 	confirm_append_state_json(s, &sb);
+	char *mj = media_state_json(s);
+	strbuf_append(&sb, ",\"media\":");
+	strbuf_append(&sb, mj ? mj : "{}");
+	free(mj);
+	char *tj = tray_state_json(s);
+	strbuf_append(&sb, ",\"tray\":");
+	strbuf_append(&sb, tj ? tj : "[]");
+	free(tj);
 	strbuf_appendf(&sb, ",\"timestamp\":%lld}", (long long)time(NULL));
 	return sb.data;
 }
@@ -305,6 +315,18 @@ static char *ipc_snapshot_text(struct polaris_server *s) {
 		strbuf_append(&sb, "notif 0\n");
 	}
 	mesh_append_snapshot_line(s, &sb);
+	/* Media and tray state use JSON on their own lines; the bar buffers up
+	 * to 20 KiB per line. Both are empty/false when no session bus exists. */
+	char *mj = media_state_json(s);
+	if (mj) {
+		strbuf_appendf(&sb, "media %s\n", mj);
+		free(mj);
+	}
+	char *tj = tray_state_json(s);
+	if (tj) {
+		strbuf_appendf(&sb, "tray %s\n", tj);
+		free(tj);
+	}
 	strbuf_append(&sb, "end\n");
 	return sb.data;
 }
@@ -611,6 +633,16 @@ static bool ipc_allowed_while_locked(const struct polaris_server *s,
 			strcmp(argv[1], "poweroff") == 0 ||
 			strcmp(argv[1], "logout") == 0;
 	}
+	/* Media transport controls from the lock screen's media card. Only the
+	 * locker process may send them while locked; they touch MPRIS players
+	 * only and never expose window/clipboard/notification data. */
+	if (strcmp(cmd, "media") == 0 && argc == 2 && argv && argv[1] &&
+			(!s || !c || (c->pid > 0 && s->lock.locker_pid > 0 &&
+				c->pid == s->lock.locker_pid)))
+		return strcmp(argv[1], "prev") == 0 ||
+			strcmp(argv[1], "play") == 0 ||
+			strcmp(argv[1], "play-pause") == 0 ||
+			strcmp(argv[1], "next") == 0;
 	return false;
 }
 
@@ -873,6 +905,9 @@ static void handle_command(struct ipc_client *c, char *line) {
 		client_ok(c);
 	} else if (strcmp(cmd, "menu-tray") == 0) {
 		wm_menu_open_tray(s, false);
+		client_ok(c);
+	} else if (strcmp(cmd, "menu-sni") == 0) {
+		wm_menu_open_sni(s);
 		client_ok(c);
 	} else if (strcmp(cmd, "menu-clock") == 0) {
 		wm_menu_open_tray(s, true);
@@ -1542,6 +1577,47 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_ok(c);
 		} else {
 			client_err(c, "cannot run power action");
+		}
+	} else if (strcmp(cmd, "media") == 0) {
+		const char *act = argc > 1 ? argv[1] : NULL;
+		if (!act) {
+			client_err(c, "usage: media status|prev|play|play-pause|next");
+		} else if (strcmp(act, "status") == 0) {
+			char *j = media_state_json(s);
+			client_reply(c, "media %s\n", j ? j : "{}");
+			free(j);
+			client_ok(c);
+		} else if (strcmp(act, "prev") == 0 || strcmp(act, "play") == 0 ||
+				strcmp(act, "play-pause") == 0 || strcmp(act, "next") == 0) {
+			if (media_cmd(s, act))
+				client_ok(c);
+			else
+				client_err(c, "no media player");
+		} else {
+			client_err(c, "usage: media status|prev|play|play-pause|next");
+		}
+	} else if (strcmp(cmd, "tray") == 0) {
+		const char *act = argc > 1 ? argv[1] : NULL;
+		if (!act || strcmp(act, "list") == 0) {
+			char *j = tray_state_json(s);
+			client_reply(c, "tray %s\n", j ? j : "[]");
+			free(j);
+			client_ok(c);
+		} else if (strcmp(act, "activate") == 0 || strcmp(act, "context") == 0 ||
+				strcmp(act, "menu") == 0) {
+			const char *rest = ipc_tail(orig, 1);
+			bool ok = false;
+			if (rest) {
+				char *copy = xstrdup(rest);
+				ok = tray_cmd(s, copy);
+				free(copy);
+			}
+			if (ok)
+				client_ok(c);
+			else
+				client_err(c, "usage: tray activate|context <service> | menu <service> [item-id]");
+		} else {
+			client_err(c, "usage: tray list|activate|context|menu");
 		}
 	} else if (strcmp(cmd, "subscribe") == 0) {
 		c->subscribed = true;

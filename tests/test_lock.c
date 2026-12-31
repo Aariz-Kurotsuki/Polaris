@@ -2,6 +2,7 @@
 #include "config.h"
 #include "lockcore.h"
 #include "auth.h"
+#include "stats.h"
 #include "util.h"
 
 #include <math.h>
@@ -256,6 +257,24 @@ static void test_layout(void) {
 	CHECK(lock_hit_confirm(&z, 0, 0) == 1 - 1);
 }
 
+static void test_low_battery(void) {
+	struct lock_stats st;
+	memset(&st, 0, sizeof(st));
+	CHECK(!lock_stats_low_battery(NULL));
+	CHECK(!lock_stats_low_battery(&st)); /* no battery */
+	st.has_battery = true;
+	st.battery_pct = 10;
+	CHECK(lock_stats_low_battery(&st)); /* discharging */
+	st.ac = true;
+	CHECK(!lock_stats_low_battery(&st)); /* plugged in, flat pack */
+	st.ac = false;
+	st.charging = true;
+	CHECK(!lock_stats_low_battery(&st));
+	st.charging = false;
+	st.battery_pct = 16;
+	CHECK(!lock_stats_low_battery(&st));
+}
+
 static void test_formats(void) {
 	char buf[64];
 	lock_format_uptime(0, buf, sizeof(buf));
@@ -357,6 +376,7 @@ static void test_pam(void) {
 int main(void) {
 	test_config();
 	test_layout();
+	test_low_battery();
 	test_formats();
 	test_pam();
 	TEST_MAIN_END();

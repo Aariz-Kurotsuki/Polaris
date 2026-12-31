@@ -178,7 +178,12 @@ static void sample_power(struct lock_stats *st) {
 	st->has_battery = false;
 	st->charging = false;
 	st->ac = false;
-	DIR *d = opendir("/sys/class/power_supply");
+	const char *root = getenv("POLARIS_SYSFS");
+	if (!root || !*root)
+		root = "/sys";
+	char dirpath[512];
+	snprintf(dirpath, sizeof(dirpath), "%s/class/power_supply", root);
+	DIR *d = opendir(dirpath);
 	if (!d)
 		return;
 	struct dirent *de;
@@ -186,7 +191,7 @@ static void sample_power(struct lock_stats *st) {
 		if (de->d_name[0] == '.')
 			continue;
 		char base[512], path[600], type[32] = {0};
-		snprintf(base, sizeof(base), "/sys/class/power_supply/%s", de->d_name);
+		snprintf(base, sizeof(base), "%s/class/power_supply/%s", root, de->d_name);
 		snprintf(path, sizeof(path), "%s/type", base);
 		if (!read_trim(path, type, sizeof(type)))
 			continue;
@@ -231,6 +236,11 @@ static void sample_power(struct lock_stats *st) {
 }
 
 static void sample_uptime(struct lock_stats *st);
+
+bool lock_stats_low_battery(const struct lock_stats *st) {
+	return st && st->has_battery && !st->charging && !st->ac &&
+		st->battery_pct <= 15;
+}
 
 void lock_stats_sample(struct lock_stats *st) {
 	if (!st)
