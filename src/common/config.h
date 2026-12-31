@@ -88,7 +88,7 @@ struct pconfig {
 	char wallpaper_fit[16];     /* cover | contain | stretch | center | tile */
 	char pinned[1024];
 	char autostart[1024];
-	char keybinds[512];          /* optional action=key;... overrides */
+	char keybinds[4096];         /* optional action=key;... overrides */
 	double output_scale;
 	bool mouse_natural_scroll;
 	double pointer_speed;        /* -1.0..1.0, 0 = device default */

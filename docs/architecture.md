@@ -377,15 +377,16 @@ removes its keybinding/bar widget, with no background work attached.
   `malloc_trim(0)` on glibc so freed pages are returned to the OS; no persistent
   overlays, timers or polling exist. Card rectangles, snap zones and overview tiles are
   plain arrays in the server struct.
-- **Input.** `input.c` opens Alt+Tab previews on modifier+Tab (`alt_tab_previews`),
-  steps with Tab/Shift+Tab, cancels on Esc, commits on Enter, click or modifier release
-  (`keyboard_modifiers`), and routes pointer motion/click to card and zone hit tests.
+- **Input.** `input.c` opens preview cards on the `switch-windows` chord (default
+  `Alt+Tab`) when `alt_tab_previews` is on, steps with Tab/Shift+Tab, cancels on Esc,
+  commits on Enter, click or modifier release (`keyboard_modifiers`), and routes pointer
+  motion/click to card and zone hit tests.
   Pointer motion also checks the hot corners (`hot_corners`): top-left opens the
   overview and top-right opens the launcher, latched until the pointer moves about 56 px
   away. Touchpad swipe begin/update/end events on pointer devices drive
   `touchpad_gestures` (horizontal = workspace switch, upward = overview) when the
-  config key is on. The `overview` and `snap-picker` keybind actions (defaults `o` and
-  `p`) toggle their overlays.
+  config key is on. The `overview` and `snap-picker` keybind actions (defaults
+  `Super+Tab` (also `Super+O`) and `p`) toggle their overlays.
 - **Window operations.** Overview and Alt+Tab focus switches reuse `wm_focus` /
   workspace switching helpers; snap zones call `wm_toplevel_snap` with the existing
   halves/quarters constants. The bar gains the `workspaces` arrangement token
@@ -1196,14 +1197,23 @@ rejects malformed or truncated JSON without touching live state.
   clients can leave fullscreen/maximized again.
 - Keybindings match both the produced keysym and the unshifted keysym of the same keycode,
   so `Shift` combos (`Super+Shift+1..9`, `Super+Shift+R/E`, `Alt+Shift+Tab`) work.
-  Workspace digits use the unshifted sym; when `Super` is the primary modifier,
-  `Alt+1..9`/keypad `Alt+KP_1..9` are forwarded to applications (browser tab switching)
-  because the optional secondary workspace switcher is disabled behind
-  `POLARIS_ALT_DIGIT_WORKSPACES 0` in `input.c`; the code remains for easy re-enable
-  and is not duplicated in nested/`modifier = alt` runs where Alt is already primary.
-  `Print` and `Shift+Print` are matched as
-  global bindings (Super/Alt not required; Ctrl+Print is forwarded to the client), with
-  the unshifted-keysym fallback covering keycodes whose shifted level is `NoSymbol`.
+  `bind_parse_spec()` (`input.c`) parses full modifier chords (`Shift`, `Ctrl`/`Control`,
+  `Alt`, `Super`/`Logo`/`Win`/`Meta`) into a `BM_*` mask; specs without Ctrl/Alt/Super
+  are implicit and receive the primary modifier (`Super`, or `Alt` in nested /
+  `modifier = alt` runs), while explicit chords such as `Alt+Tab`, `Super+Tab` or
+  `Super+Alt+Left` match the exact active modifier set. `Print`/`Shift+Print` stay
+  global (Ctrl+Print is forwarded to the client) with an unshifted-keysym fallback.
+  Workspace digits use the unshifted sym and are built in: they fire only when the
+  primary modifier is active with optional Shift and no Ctrl/Alt, so with Super as
+  primary `Alt+1..9` and keypad `Alt+KP_1..9` always reach the focused application.
+  New default bindings: `switch-windows=Alt+Tab`, `same-app=Super+grave`
+  (`wm_focus_next_app()` cycles same-app windows on the current workspace),
+  `overview=Super+Tab`, `focus-*=Super+Alt+arrows`, and `taskbar-1..9=Super+Ctrl+1..9`
+  (`wm_taskbar_activate()` walks pinned apps then current-workspace windows grouped by
+  app id, minimizing the active item or focusing the next window; out-of-range indexes
+  are consumed). `switch-windows`/`same-app` accept an extra Shift (and the
+  `ISO_Left_Tab` fallback) for reverse cycling. `keybinds` overrides are parsed per
+  action; `scripts/test-keybinds.sh` covers these paths headlessly.
 - **Keyboard layouts** (`input.c`): `keyboard_layout` is validated/normalized in
   `config.c` (`pconfig_layout_count`/`pconfig_layout_at`, max 4 names of `[A-Za-z0-9_-]`,
   lowercased). The active index lives in `server->keyboard_layout_index` (0-based);

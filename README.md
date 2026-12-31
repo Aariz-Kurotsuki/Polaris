@@ -43,7 +43,7 @@ per-window rules (`window_rules`) match `app_id`/`title`/`role` globs and set
 float/tile, maximize, no-titlebar, opacity/transparency, blur, workspace and initial geometry. Blur
 can run live, cached against the wallpaper, or cached while dragging and live when still, with
 optional frame-time logging (`blur_passes`, `blur_radius`, `blur_mode`, `frame_log`).
-Optional extras — Alt+Tab preview cards, 3×3 workspace overview (`Super+O`), snap layout
+Optional extras — Alt+Tab preview cards, 3×3 workspace overview (`Super+Tab` / `Super+O`), snap layout
 picker (`Super+P`), bar workspace switcher dots, hot corners, touchpad gestures, session
 restore and a launcher calculator — load only when used, are individually switchable in
 their Settings pages (Layout, Taskbar, Windows, Mouse & Keyboard, Shortcuts, Apps, Power & Session), and cost zero idle RAM/CPU while closed (measurements in

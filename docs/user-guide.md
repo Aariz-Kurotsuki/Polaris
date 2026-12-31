@@ -342,11 +342,12 @@ Apps → Launcher calculator). Overlay buffers and screenshots are created only 
 overlay is open and released when it closes, and no timers run for them at idle. Turn
 one off when you do not want it — nothing else changes.
 
-- **Alt+Tab window previews** (`alt_tab_previews`): hold the modifier and press Tab to
-  open a card switcher with a screenshot of the workspace, window thumbnails and titles;
-  Tab/Shift+Tab moves the selection, Enter, a click or releasing the modifier commits,
-  Esc cancels. With it off, Alt+Tab is the plain focus cycle.
-- **Workspace overview** (`workspace_overview`, `Super+O` or top-left hot corner, or a
+- **Alt+Tab window previews** (`alt_tab_previews`): pressing `Alt+Tab` (or the bound
+  `switch-windows` chord) opens a card switcher with a screenshot of the workspace,
+  window thumbnails and titles; Tab/Shift+Tab moves the selection, Enter, a click or
+  releasing the modifier commits, Esc cancels. With it off, `Alt+Tab` switches windows
+  immediately. `Super+grave` cycles windows of the same application.
+- **Workspace overview** (`workspace_overview`, `Super+Tab`, `Super+O` or top-left hot corner, or a
   3-finger swipe up): a 3×3 grid showing each workspace with its windows and tiling
   layout; arrow keys select, Enter or a click switches workspace, Esc closes.
 - **Snap layout picker** (`snap_layout_picker`, `Super+P`): Columns, Rows and Quadrants
@@ -1143,9 +1144,9 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `keyboard_layout` | `us` | one layout or comma list (`us,de`, max 4); `Super+Space` cycles |
 | `pinned`, `autostart` | empty | comma-separated ids/commands |
 | `xwayland` | `auto` | lazy XWayland or `off` |
-| `alt_tab_previews` | `on` | Alt+Tab preview cards (`off` = plain focus cycle) |
+| `alt_tab_previews` | `on` | preview cards while cycling with `switch-windows` (default `Alt+Tab`; `off` = plain focus cycle) |
 | `snap_layout_picker` | `on` | `Super+P` snap layout picker |
-| `workspace_overview` | `on` | `Super+O` workspace overview |
+| `workspace_overview` | `on` | `Super+Tab` / `Super+O` workspace overview |
 | `workspace_switcher` | `on` | bar workspace switcher dots |
 | `hot_corners` | `on` | top-left overview / top-right launcher hot corners |
 | `touchpad_gestures` | `on` | 3-finger swipe workspace/overview gestures |

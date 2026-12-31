@@ -10,6 +10,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
@@ -20,11 +21,6 @@
  * so users can hold Super for a shortcut or while clicking without the launcher
  * popping up unexpectedly. */
 #define POLARIS_MOD_TAP_MS 250
-
-/* Secondary Alt+1..9 workspace shortcut. Disabled for now so Alt+1..9 reaches
- * applications (e.g. browser tab switching); set to 1 to re-enable the code in
- * keyboard_key() without restoring anything else. */
-#define POLARIS_ALT_DIGIT_WORKSPACES 0
 
 /* ------------------------------------------------------------------ modifier helpers */
 
@@ -39,20 +35,6 @@ bool server_shift_active(struct wlr_keyboard *kb) {
 	if (!kb || !kb->xkb_state)
 		return false;
 	return xkb_state_mod_name_is_active(kb->xkb_state, XKB_MOD_NAME_SHIFT,
-		XKB_STATE_MODS_EFFECTIVE) > 0;
-}
-
-static bool ctrl_active(struct wlr_keyboard *kb) {
-	if (!kb || !kb->xkb_state)
-		return false;
-	return xkb_state_mod_name_is_active(kb->xkb_state, XKB_MOD_NAME_CTRL,
-		XKB_STATE_MODS_EFFECTIVE) > 0;
-}
-
-static bool alt_active(struct wlr_keyboard *kb) {
-	if (!kb || !kb->xkb_state)
-		return false;
-	return xkb_state_mod_name_is_active(kb->xkb_state, XKB_MOD_NAME_ALT,
 		XKB_STATE_MODS_EFFECTIVE) > 0;
 }
 
@@ -735,35 +717,105 @@ enum bind_action {
 	BA_TERMINAL, BA_LAUNCHER, BA_CLOSE, BA_TILING, BA_FULLSCREEN, BA_RELOAD, BA_QUIT,
 	BA_LOCK, BA_SCREENSHOT, BA_SCREENSHOT_AREA, BA_CLIPBOARD, BA_KEYBOARD_LAYOUT,
 	BA_OVERVIEW, BA_SNAP_PICKER, BA_FOCUS_LEFT, BA_FOCUS_RIGHT, BA_FOCUS_UP,
-	BA_FOCUS_DOWN, BA_SWAP_LEFT, BA_SWAP_RIGHT, BA_SWAP_UP, BA_SWAP_DOWN, BA_COUNT
+	BA_FOCUS_DOWN, BA_SWAP_LEFT, BA_SWAP_RIGHT, BA_SWAP_UP, BA_SWAP_DOWN,
+	BA_SWITCH_WINDOWS, BA_SAME_APP, BA_TASKBAR_1, BA_TASKBAR_9 = BA_TASKBAR_1 + 8,
+	BA_COUNT
 };
 
 static const char *const bind_action_names[BA_COUNT] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
 	"lock", "screenshot", "screenshot-area", "clipboard", "keyboard-layout",
 	"overview", "snap-picker", "focus-left", "focus-right", "focus-up",
-	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down"
+	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down",
+	"switch-windows", "same-app",
+	"taskbar-1", "taskbar-2", "taskbar-3", "taskbar-4", "taskbar-5",
+	"taskbar-6", "taskbar-7", "taskbar-8", "taskbar-9"
 };
 static const char *const bind_action_defaults[BA_COUNT] = {
 	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "Shift+l", "Print", "Shift+Print", "v", "space",
-	"o", "p", "Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right",
-	"Shift+Up", "Shift+Down"
+	"Super+Tab", "p", "Super+Alt+Left", "Super+Alt+Right", "Super+Alt+Up",
+	"Super+Alt+Down", "Shift+Left", "Shift+Right", "Shift+Up", "Shift+Down",
+	"Alt+Tab", "Super+grave",
+	"Super+Ctrl+1", "Super+Ctrl+2", "Super+Ctrl+3", "Super+Ctrl+4", "Super+Ctrl+5",
+	"Super+Ctrl+6", "Super+Ctrl+7", "Super+Ctrl+8", "Super+Ctrl+9"
 };
 
-static bool bind_parse_spec(const char *spec, bool *shift, xkb_keysym_t *sym) {
-	if (!spec || !*spec)
+/* Modifier bits used by keybind specs. "Implicit" specs without Ctrl/Alt/Super
+ * (and non-Print keys) require the primary modifier: Super normally, Alt in
+ * nested / modifier = alt runs. Explicit chords are matched absolutely. */
+enum {
+	BM_SHIFT = 1u << 0,
+	BM_CTRL = 1u << 1,
+	BM_ALT = 1u << 2,
+	BM_SUPER = 1u << 3,
+};
+
+static bool bind_parse_spec(const char *spec, bool use_alt, uint32_t *mods,
+		xkb_keysym_t *sym) {
+	if (!spec || !*spec || !mods || !sym)
 		return false;
-	bool sh = false;
-	if (strncmp(spec, "Shift+", 6) == 0) {
-		sh = true;
-		spec += 6;
+	uint32_t m = 0;
+	const char *p = spec;
+	for (;;) {
+		const char *plus = strchr(p, '+');
+		if (!plus || plus == p)
+			break;
+		size_t n = (size_t)(plus - p);
+		uint32_t bit = 0;
+		if (n == 5 && strncasecmp(p, "Shift", n) == 0)
+			bit = BM_SHIFT;
+		else if ((n == 4 && strncasecmp(p, "Ctrl", n) == 0) ||
+				(n == 7 && strncasecmp(p, "Control", n) == 0))
+			bit = BM_CTRL;
+		else if (n == 3 && strncasecmp(p, "Alt", n) == 0)
+			bit = BM_ALT;
+		else if ((n == 5 && strncasecmp(p, "Super", n) == 0) ||
+				(n == 4 && strncasecmp(p, "Logo", n) == 0) ||
+				(n == 3 && strncasecmp(p, "Win", n) == 0) ||
+				(n == 4 && strncasecmp(p, "Meta", n) == 0))
+			bit = BM_SUPER;
+		else
+			break;
+		m |= bit;
+		p = plus + 1;
 	}
-	xkb_keysym_t ks = xkb_keysym_from_name(spec, XKB_KEYSYM_NO_FLAGS);
+	if (!*p)
+		return false;
+	xkb_keysym_t ks = xkb_keysym_from_name(p, XKB_KEYSYM_NO_FLAGS);
 	if (ks == XKB_KEY_NoSymbol)
 		return false;
-	*shift = sh;
+	/* PrintScreen bindings are global; implicit specs take the primary modifier
+	 * unless Ctrl/Alt/Super was written explicitly. */
+	bool is_print = ks == XKB_KEY_Print || ks == XKB_KEY_Sys_Req;
+	if (!is_print && (m & ~BM_SHIFT) == 0)
+		m |= use_alt ? BM_ALT : BM_SUPER;
+	*mods = m;
 	*sym = ks;
 	return true;
+}
+
+static bool bind_mod_active(struct wlr_keyboard *kb, const char *name) {
+	return kb && kb->xkb_state &&
+		xkb_state_mod_name_is_active(kb->xkb_state, name,
+			XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+static uint32_t bind_active_mods(struct wlr_keyboard *kb) {
+	uint32_t m = 0;
+	if (server_shift_active(kb))
+		m |= BM_SHIFT;
+	if (bind_mod_active(kb, XKB_MOD_NAME_CTRL))
+		m |= BM_CTRL;
+	if (bind_mod_active(kb, XKB_MOD_NAME_ALT))
+		m |= BM_ALT;
+	if (bind_mod_active(kb, XKB_MOD_NAME_LOGO))
+		m |= BM_SUPER;
+	return m;
+}
+
+/* Actions whose Shift variant reverses the cycle. */
+static bool bind_action_reverses(int act) {
+	return act == BA_SWITCH_WINDOWS || act == BA_SAME_APP;
 }
 
 /* Find one action's override in the compact "action=key;..." config string
@@ -802,20 +854,29 @@ static bool bind_config_lookup(const char *cfg, const char *action,
 	return false;
 }
 
-static int match_binding(struct polaris_server *s, bool shift, xkb_keysym_t sym) {
-	if (!s)
+static int match_binding(struct polaris_server *s, struct wlr_keyboard *kb,
+		xkb_keysym_t sym) {
+	if (!s || !kb)
 		return -1;
+	uint32_t have = bind_active_mods(kb);
 	for (int i = 0; i < BA_COUNT; i++) {
 		char override[64];
 		const char *spec = bind_action_defaults[i];
 		if (bind_config_lookup(s->config.keybinds, bind_action_names[i],
 				override, sizeof(override)))
 			spec = override;
-		bool bsh = false;
+		uint32_t bmods = 0;
 		xkb_keysym_t bsym = XKB_KEY_NoSymbol;
-		if (!bind_parse_spec(spec, &bsh, &bsym))
-			bind_parse_spec(bind_action_defaults[i], &bsh, &bsym);
-		if (bsh == shift && bsym == sym)
+		if (!bind_parse_spec(spec, s->use_alt, &bmods, &bsym))
+			bind_parse_spec(bind_action_defaults[i], s->use_alt, &bmods, &bsym);
+		if (bsym != sym)
+			continue;
+		uint32_t cmp = have;
+		/* Shift+Tab arrives as ISO_Left_Tab; the caller retries with the
+		 * unshifted keysym. Let cycling actions accept an extra Shift. */
+		if (bind_action_reverses(i) && (have & BM_SHIFT) && !(bmods & BM_SHIFT))
+			cmp &= ~BM_SHIFT;
+		if (bmods == cmp)
 			return i;
 	}
 	return -1;
@@ -865,7 +926,7 @@ static void run_direction_binding(struct polaris_server *s, int dir, bool swap) 
 	}
 }
 
-static bool run_binding(struct polaris_server *s, int act) {
+static bool run_binding(struct polaris_server *s, int act, bool reverse) {
 	struct polaris_toplevel *f = s->focused;
 	switch (act) {
 	case BA_TERMINAL: {
@@ -953,53 +1014,63 @@ static bool run_binding(struct polaris_server *s, int act) {
 	case BA_SWAP_DOWN:
 		run_direction_binding(s, POLARIS_DIR_DOWN, true);
 		return true;
+	case BA_SWITCH_WINDOWS:
+		if (s->config.alt_tab_previews)
+			extras_open_alt_tab(s, reverse);
+		else
+			wm_focus_next(s, reverse);
+		return true;
+	case BA_SAME_APP:
+		wm_focus_next_app(s, reverse);
+		return true;
 	default:
+		if (act >= BA_TASKBAR_1 && act <= BA_TASKBAR_9) {
+			wm_taskbar_activate(s, act - BA_TASKBAR_1);
+			return true;
+		}
 		return false;
 	}
 }
 
 static bool handle_binding(struct polaris_server *s, struct wlr_keyboard *kb, xkb_keysym_t sym,
-		xkb_keysym_t base_sym) {
+		xkb_keysym_t base_sym, bool *matched) {
 	bool shift = server_shift_active(kb);
 	struct polaris_toplevel *f = s->focused;
-	if (f && f->is_launcher && sym != XKB_KEY_Escape) {
-		/* While the launcher is open only window-independent bindings run. */
-		if (sym == XKB_KEY_d || sym == XKB_KEY_q || sym == XKB_KEY_e || sym == XKB_KEY_r) {
-			/* fallthrough for launcher-specific handling below */
-		}
-	}
-	int act = match_binding(s, shift, sym);
+	if (matched)
+		*matched = false;
+	int act = match_binding(s, kb, sym);
 	if (act < 0 && base_sym != sym)
-		act = match_binding(s, shift, base_sym);
-	if (act >= 0)
-		return run_binding(s, act);
-	switch (sym) {
-	case XKB_KEY_Tab:
-	case XKB_KEY_ISO_Left_Tab:
-		wm_focus_next(s, shift);
-		return true;
-	default:
-		break;
+		act = match_binding(s, kb, base_sym);
+	if (act >= 0) {
+		if (matched)
+			*matched = true;
+		return run_binding(s, act, shift);
 	}
-	if (base_sym >= XKB_KEY_1 && base_sym <= XKB_KEY_9) {
-		int ws = (int)(base_sym - XKB_KEY_1);
-		if (shift) {
-			if (f)
-				wm_toplevel_move_to_workspace(f, ws);
-		} else {
-			wm_workspace_switch(s, ws);
+	/* Workspace digits: primary modifier (Super normally) with optional Shift,
+	 * and no Ctrl/Alt so explicit chords never fall through here. */
+	uint32_t have = bind_active_mods(kb);
+	uint32_t primary = s->use_alt ? BM_ALT : BM_SUPER;
+	if ((have & primary) && (have & ~(primary | BM_SHIFT)) == 0) {
+		if (base_sym >= XKB_KEY_1 && base_sym <= XKB_KEY_9) {
+			int ws = (int)(base_sym - XKB_KEY_1);
+			if (shift) {
+				if (f)
+					wm_toplevel_move_to_workspace(f, ws);
+			} else {
+				wm_workspace_switch(s, ws);
+			}
+			return true;
 		}
-		return true;
-	}
-	if (sym >= XKB_KEY_KP_1 && sym <= XKB_KEY_KP_9) {
-		int ws = (int)(sym - XKB_KEY_KP_1);
-		if (shift) {
-			if (f)
-				wm_toplevel_move_to_workspace(f, ws);
-		} else {
-			wm_workspace_switch(s, ws);
+		if (sym >= XKB_KEY_KP_1 && sym <= XKB_KEY_KP_9) {
+			int ws = (int)(sym - XKB_KEY_KP_1);
+			if (shift) {
+				if (f)
+					wm_toplevel_move_to_workspace(f, ws);
+			} else {
+				wm_workspace_switch(s, ws);
+			}
+			return true;
 		}
-		return true;
 	}
 	return false;
 }
@@ -1180,13 +1251,6 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			consumed_add(s, ev->keycode);
 		return;
 	}
-	if (pressed && (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) &&
-			alt_active(kb) && s->config.alt_tab_previews && !ctrl_active(kb)) {
-		extras_open_alt_tab(s, sym == XKB_KEY_ISO_Left_Tab || server_shift_active(kb));
-		consumed_add(s, ev->keycode);
-		return;
-	}
-
 	if (pressed && osd_handle_media_key(s, (uint32_t)sym)) {
 		consumed_add(s, ev->keycode);
 		return;
@@ -1219,37 +1283,9 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 
 	if (pressed) {
 		bool handled = false;
-		if (ctrl_active(kb)) {
-			handled = false;
-		} else if (s->use_alt) {
-			if (server_mod_active(s, kb))
-				handled = handle_binding(s, kb, sym, base_sym);
-			else if (sym == XKB_KEY_Print || base_sym == XKB_KEY_Print)
-				handled = handle_binding(s, kb, sym, base_sym);
-		} else {
-			if (server_mod_active(s, kb)) {
-				s->super_combo = true;
-				handled = handle_binding(s, kb, sym, base_sym);
-			} else if (POLARIS_ALT_DIGIT_WORKSPACES && alt_active(kb) &&
-					!server_shift_active(kb) && base_sym >= XKB_KEY_1 &&
-					base_sym <= XKB_KEY_9) {
-				/* Optional secondary workspace shortcut: Super stays primary,
-				 * while Alt+1..9 switches too when Alt is not the primary
-				 * modifier. Off by default so Alt+1..9 reaches apps. */
-				wm_workspace_switch(s, (int)(base_sym - XKB_KEY_1));
-				handled = true;
-			} else if (POLARIS_ALT_DIGIT_WORKSPACES && alt_active(kb) &&
-					!server_shift_active(kb) && sym >= XKB_KEY_KP_1 &&
-					sym <= XKB_KEY_KP_9) {
-				wm_workspace_switch(s, (int)(sym - XKB_KEY_KP_1));
-				handled = true;
-			} else if (sym == XKB_KEY_Tab && alt_active(kb)) {
-				wm_focus_next(s, server_shift_active(kb));
-				handled = true;
-			} else if (sym == XKB_KEY_Print || base_sym == XKB_KEY_Print) {
-				handled = handle_binding(s, kb, sym, base_sym);
-			}
-		}
+		if (server_mod_active(s, kb))
+			s->super_combo = true;
+		handled = handle_binding(s, kb, sym, base_sym, NULL);
 		if (!handled && sym == XKB_KEY_Escape && s->focused && s->focused->is_panel) {
 			server_close_panel(s);
 			handled = true;

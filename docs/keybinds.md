@@ -10,15 +10,17 @@ key overrides this.
 | `Super+D` | toggle the launcher (type to find, Enter runs, Esc closes) |
 | `Super+Enter` | open the terminal (`terminal` config key, default `foot`) |
 | `Super+Q` | close the focused window |
-| `Super+Left/Right` | floating: snap left / right half; tiling: focus the tile to the left / right |
-| `Super+Up/Down` | floating: maximize (or restore) / minimize; tiling: focus the tile above / below |
+| `Super+Alt+Left/Right/Up/Down` | tiling: focus the nearest tile in that direction; floating: snap left/right, maximize (or restore), minimize/restore (actions `focus-left/right/up/down`) |
 | `Super+Shift+Arrows` | tiling: swap the focused tile with the nearest tile in that direction; floating: snap to the left / right / top / bottom half |
-| `Alt+Tab` | switch windows with preview cards (Shift reverses; `alt_tab_previews`) |
-| `Super+O` | toggle the 3×3 workspace overview (action `overview`) |
+| `Alt+Tab` | switch to the next window (`Shift` reverses; with `alt_tab_previews = on` preview cards open and commit when Alt is released; action `switch-windows`) |
+| `Super+`` (grave)` | cycle windows of the same application on this workspace (`super` + `` ` ``; action `same-app`) |
+| `Super+Tab` | open the 3×3 workspace overview (action `overview`) |
+| `Super+O` | toggle the 3×3 workspace overview (same as `Super+Tab`) |
 | `Super+P` | toggle the snap layout picker for the focused window (action `snap-picker`) |
 | `Super+T` | toggle tiling on the current workspace |
 | `Super+1..9` | go to workspace 1..9 |
 | `Super+Shift+1..9` | move focused window to workspace 1..9 |
+| `Super+Ctrl+1..9` | activate the 1st–9th taskbar item (actions `taskbar-1`..`taskbar-9`; pinned apps first, then other windows on this workspace, grouped like the bar when `bar_grouping = on`; active item minimizes, otherwise focuses, out-of-range chords are consumed) |
 | `Print` | take a screenshot (flash, then shrinks into a preview notification) |
 | `Shift+Print` | take an area screenshot (drag to select, Esc or right-click cancels) |
 | `Super+V` | open the clipboard history window (focus it if already open) |
@@ -28,9 +30,10 @@ key overrides this.
 | `Super+Shift+L` | lock the screen — starts the native `polaris-lock` (falls back to `gtklock -d`/`swaylock` only when it is missing); needs `lock_enabled = on` |
 | `Super+Shift+E` | exit Polaris |
 
-`Alt+1..9` (and keypad `Alt+KP_1..9`) are left to applications, e.g. for browser tab
-switching; the optional secondary workspace shortcut is disabled in `input.c`
-(`POLARIS_ALT_DIGIT_WORKSPACES 0`). Ctrl+Alt+F1..F12 are left alone for VT switching.
+`Alt+1..9` (and keypad `Alt+KP_1..9`) are delivered to the focused application (for
+example browser tab switching) and never switch workspaces; workspace digits use the
+primary modifier only (in nested / `modifier = alt` runs the primary modifier is Alt).
+Ctrl+Alt+F1..F12 are left alone for VT switching.
 Holding a printable/editing key repeats
 it into the focused application at `keyboard_repeat_rate` after `keyboard_repeat_delay`;
 synthetic repeats never re-trigger compositor shortcuts.
@@ -226,9 +229,9 @@ scheduled outside the `polaris-clock` process.
 | `keyboard_repeat_rate` | `25` | key repeat rate (Hz) |
 | `keyboard_repeat_delay` | `600` | key repeat delay (ms) |
 | `xwayland` | `auto` | `auto` (lazy start) or `off` |
-| `alt_tab_previews` | `on` | Alt+Tab screenshot preview cards (`off` = plain focus cycle) |
+| `alt_tab_previews` | `on` | screenshot preview cards while cycling with `switch-windows` (default `Alt+Tab`; `off` = plain focus cycle) |
 | `snap_layout_picker` | `on` | `Super+P` snap zone layout picker |
-| `workspace_overview` | `on` | `Super+O` 3×3 workspace overview |
+| `workspace_overview` | `on` | `Super+Tab` / `Super+O` 3×3 workspace overview |
 | `workspace_switcher` | `on` | workspace dot switcher in the bar (`workspaces` arrangement token) |
 | `hot_corners` | `on` | top-left corner opens the overview, top-right opens the launcher |
 | `touchpad_gestures` | `on` | 3-finger swipe: horizontal switches workspace, up opens the overview |
@@ -266,24 +269,56 @@ back to the `xdg-open` fallback; invalid values are rejected without changing an
 ## Configurable actions
 
 The `keybinds` key overrides the key for the configurable actions. Format:
-`action=key;action=key` with an optional `Shift+` prefix on the key. Supported actions
-are `terminal`, `launcher`, `close`, `tiling`, `fullscreen`, `reload`, `quit`,
-`lock`, `screenshot`, `screenshot-area`, `clipboard`, `keyboard-layout`, `overview`,
-`snap-picker`, `focus-left`, `focus-right`, `focus-up`, `focus-down`,
-`swap-left`, `swap-right`, `swap-up` and `swap-down` (defaults `Return`, `d`,
-`q`, `t`, `f`, `Shift+r`, `Shift+e`, `Shift+l`, `Print`, `Shift+Print`, `v`, `space`,
-`o`, `p`, `Left`, `Right`, `Up`, `Down`, `Shift+Left`, `Shift+Right`, `Shift+Up`,
-`Shift+Down`). `Print`/`Shift+Print` work globally without Super or Alt (only
-Ctrl+Print is passed through to the focused app), and shifted/no-level-1 keycodes fall
-back to the unshifted key symbol. The focus and swap actions only move tiles while the
-focused window is tiled; in floating mode they keep the snap, maximize and minimize behaviour described
-above. Example:
+`action=key;action=key`. A key is a key name (xkb keysym name such as `Return`, `grave`,
+`space`, `Left`, a letter or digit) optionally prefixed with modifiers
+`Super+`, `Ctrl+`, `Alt+` and `Shift+` (aliases `Logo`, `Win`, `Meta`,
+`Control`), in any order. Supported actions and their defaults:
 
-    keybinds = launcher=w;quit=Shift+x
+| Action | Default | Action | Default |
+| --- | --- | --- | --- |
+| `terminal` | `Return` | `launcher` | `d` |
+| `close` | `q` | `tiling` | `t` |
+| `fullscreen` | `f` | `reload` | `Shift+r` |
+| `quit` | `Shift+e` | `lock` | `Shift+l` |
+| `screenshot` | `Print` | `screenshot-area` | `Shift+Print` |
+| `clipboard` | `v` | `keyboard-layout` | `space` |
+| `overview` | `Super+Tab` | `snap-picker` | `p` |
+| `focus-left` | `Super+Alt+Left` | `focus-right` | `Super+Alt+Right` |
+| `focus-up` | `Super+Alt+Up` | `focus-down` | `Super+Alt+Down` |
+| `swap-left` | `Shift+Left` | `swap-right` | `Shift+Right` |
+| `swap-up` | `Shift+Up` | `swap-down` | `Shift+Down` |
+| `switch-windows` | `Alt+Tab` | `same-app` | `Super+grave` |
+| `taskbar-1`..`taskbar-9` | `Super+Ctrl+1`..`Super+Ctrl+9` | | |
 
-The active modifier (`Super` or `Alt`) still applies. Unknown actions or keys fall back
-to the default for that action. The Settings window (Shortcuts page) captures keys
-and writes this value through `set-config`.
+Rules:
+
+- A spec without Ctrl, Alt or Super (for example `d`, `Shift+r`, `Left`) is
+  **implicit**: the active primary modifier is added, which is `Super` normally and
+  `Alt` in nested / `modifier = alt` runs. An explicit chord such as `Alt+Tab`,
+  `Super+Tab` or `Super+Alt+Left` is absolute and keeps working the same way in nested
+  runs. `Print` and `Shift+Print` are global without any primary modifier (only
+  Ctrl+Print is passed through to the focused app).
+- Chords match the exact set of active modifiers, so `Alt+Tab` no longer collides
+  with `Super+Tab` and `Alt+1..9` is free for applications.
+- `switch-windows` and `same-app` accept an extra Shift (and `Shift+Tab` /
+  `ISO_Left_Tab`) to cycle in reverse.
+- `swap-*` only swaps tiles while the focused window is tiled; otherwise they keep the
+  floating snap behaviour. `focus-*` focuses the nearest tile while tiled; in floating
+  mode it keeps the older snap left/right and maximize/minimize behaviour.
+- `taskbar-1..9` follow taskbar order: pinned apps in `pinned` order first, then
+  the remaining windows on the current workspace in bar order (grouped by app id when
+  `bar_grouping = on`). Activating the focused item minimizes it, otherwise the next
+  window of that app is focused; an index with no item is consumed without effect.
+- Workspace digits (`Super+1..9`, `Super+Shift+1..9`, or `Alt+` digits when Alt is
+  the primary modifier) are built in and not part of the `keybinds` list.
+
+Unknown actions or keys fall back to the default for that action. Example:
+
+    keybinds = launcher=w;quit=Shift+x;switch-windows=Super+Tab;overview=Super+o
+
+The Settings window (Shortcuts page) captures full modifier chords and writes this
+value through `set-config`; assigning a chord that is already used moves the other
+action to the previous key of the edited one, so bindings stay conflict-free.
 
 ## Extras
 
@@ -294,10 +329,11 @@ Touchpad gestures, Power & Session → Restore session, Apps → Launcher calcul
 with `set-config <key> off`; while closed they allocate no buffers, run no timers and
 cost nothing at idle.
 
-- **Alt+Tab previews** — holding the modifier and pressing Tab opens preview cards with
-  thumbnails and titles; Tab/Shift+Tab steps, Enter or releasing the modifier commits,
-  Esc cancels, clicking a card focuses that window.
-- **Workspace overview** (`Super+O`, top-left hot corner, 3-finger swipe up) — 3×3 grid
+- **Alt+Tab previews** — with `alt_tab_previews = on`, `Alt+Tab` (or the bound
+  `switch-windows` chord) opens preview cards with thumbnails and titles; Tab/Shift+Tab
+  steps, Enter or releasing the modifier commits, Esc cancels, clicking a card focuses
+  that window. With previews off the same chord switches immediately.
+- **Workspace overview** (`Super+Tab`, `Super+O`, top-left hot corner, 3-finger swipe up) — 3×3 grid
   of windows with their workspace layouts; arrows move, Enter switches, click a tile to
   switch, Esc or the same shortcut closes it.
 - **Snap layout picker** (`Super+P`) — Columns, Rows and Quadrants zone cards; click a

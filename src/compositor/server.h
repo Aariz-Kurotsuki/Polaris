@@ -1202,6 +1202,8 @@ struct polaris_toplevel *wm_toplevel_at(struct polaris_server *s, double lx, dou
 struct polaris_toplevel *server_toplevel_by_id(struct polaris_server *s, int id);
 void wm_focus(struct polaris_server *s, struct polaris_toplevel *t);
 void wm_focus_next(struct polaris_server *s, bool reverse);
+void wm_focus_next_app(struct polaris_server *s, bool reverse);
+bool wm_taskbar_activate(struct polaris_server *s, int index);
 void wm_toplevel_close(struct polaris_toplevel *t);
 void wm_toplevel_minimize(struct polaris_toplevel *t, bool minimize);
 void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize);

@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <wlr/util/edges.h>
 #include <wlr/xwayland.h>
@@ -2430,6 +2431,199 @@ void wm_focus_next(struct polaris_server *s, bool reverse) {
 			return;
 		}
 	}
+}
+
+/* Cycles through windows of the same app_id on the current workspace. */
+void wm_focus_next_app(struct polaris_server *s, bool reverse) {
+	if (!s || !s->focused)
+		return;
+	struct polaris_toplevel *f = s->focused;
+	if (!f->in_ws_list || f->workspace != s->current_workspace)
+		return;
+	if (f->is_bar || f->is_launcher || f->is_panel || f->is_desktop)
+		return;
+	const char *app = wm_toplevel_app_id(f);
+	if (!app || !*app)
+		return;
+	struct polaris_workspace *ws = &s->workspaces[s->current_workspace];
+	int n = wl_list_length(&ws->windows);
+	if (n <= 1)
+		return;
+	struct polaris_toplevel *t = f;
+	for (int i = 0; i < n; i++) {
+		struct wl_list *node = reverse ? t->ws_link.prev : t->ws_link.next;
+		if (node == &ws->windows)
+			node = reverse ? ws->windows.prev : ws->windows.next;
+		t = wl_container_of(node, t, ws_link);
+		if (t == f)
+			return;
+		if (!t->mapped || t->minimized || !t->visible || t->is_bar ||
+				t->is_launcher || t->is_panel || t->is_desktop ||
+				t->override_redirect)
+			continue;
+		const char *ta = wm_toplevel_app_id(t);
+		if (!ta || !*ta || strcasecmp(ta, app) != 0)
+			continue;
+		wm_focus(s, t);
+		return;
+	}
+}
+
+/* Taskbar mirror: index counts pinned apps in pin order, then unpinned windows
+ * on the current workspace (grouped by app when bar_grouping is on). */
+static void taskbar_strip_ext(const char *id, char *out, size_t cap) {
+	out[0] = 0;
+	if (!id || cap == 0)
+		return;
+	const char *base = strrchr(id, '/');
+	base = base ? base + 1 : id;
+	size_t n = strlen(base);
+	if (n > 8 && strcasecmp(base + n - 8, ".desktop") == 0)
+		n -= 8;
+	if (n >= cap)
+		n = cap - 1;
+	memcpy(out, base, n);
+	out[n] = 0;
+}
+
+static bool taskbar_app_matches(const char *desktop_id, const char *app_id) {
+	if (!desktop_id || !app_id || !*app_id)
+		return false;
+	char base[128];
+	taskbar_strip_ext(desktop_id, base, sizeof(base));
+	if (!base[0])
+		return false;
+	if (strcasecmp(base, app_id) == 0)
+		return true;
+	const char *dot = strrchr(app_id, '.');
+	if (dot && dot[1] && strcasecmp(base, dot + 1) == 0)
+		return true;
+	char appbase[128];
+	taskbar_strip_ext(app_id, appbase, sizeof(appbase));
+	return strcasecmp(base, appbase) == 0;
+}
+
+static bool taskbar_window_ok(const struct polaris_toplevel *t) {
+	return t && t->mapped && !t->is_bar && !t->is_launcher && !t->is_panel &&
+		!t->is_desktop;
+}
+
+static bool taskbar_window_pinned(struct polaris_server *s, const struct polaris_toplevel *t) {
+	const char *app = wm_toplevel_app_id((struct polaris_toplevel *)t);
+	for (int i = 0; i < s->pinned.count; i++)
+		if (taskbar_app_matches(s->pinned.ids[i], app))
+			return true;
+	return false;
+}
+
+static void taskbar_focus_any(struct polaris_server *s, struct polaris_toplevel *t) {
+	if (!s || !t)
+		return;
+	if (t->workspace >= 0 && t->workspace != s->current_workspace)
+		wm_workspace_switch(s, t->workspace);
+	if (t->minimized)
+		wm_toplevel_minimize(t, false);
+	else
+		wm_focus(s, t);
+}
+
+static void taskbar_activate_pin(struct polaris_server *s, const char *id) {
+	struct polaris_toplevel *active = NULL, *first = NULL, *any = NULL;
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!taskbar_window_ok(t) || !taskbar_app_matches(id, wm_toplevel_app_id(t)))
+			continue;
+		if (!any)
+			any = t;
+		if (!first && !t->minimized)
+			first = t;
+		if (t == s->focused && !t->minimized)
+			active = t;
+	}
+	if (active)
+		wm_toplevel_minimize(active, true);
+	else if (first)
+		taskbar_focus_any(s, first);
+	else if (any)
+		taskbar_focus_any(s, any);
+	else
+		server_spawn_desktop(s, id);
+}
+
+bool wm_taskbar_activate(struct polaris_server *s, int index) {
+	if (!s || index < 0)
+		return false;
+	int cur = 0;
+	for (int p = 0; p < s->pinned.count; p++) {
+		const char *id = s->pinned.ids[p];
+		if (!id || !*id)
+			continue;
+		if (cur == index) {
+			taskbar_activate_pin(s, id);
+			return true;
+		}
+		cur++;
+	}
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!taskbar_window_ok(t) || t->workspace != s->current_workspace ||
+				taskbar_window_pinned(s, t))
+			continue;
+		const char *app = wm_toplevel_app_id(t);
+		bool grouped = s->config.bar_grouping && app && *app;
+		if (grouped) {
+			/* Skip windows that are not the first of their app group. */
+			bool seen = false;
+			struct polaris_toplevel *u;
+			wl_list_for_each(u, &s->toplevels, link) {
+				if (u == t)
+					break;
+				if (!taskbar_window_ok(u) || u->workspace != s->current_workspace ||
+						taskbar_window_pinned(s, u))
+					continue;
+				const char *ua = wm_toplevel_app_id(u);
+				if (ua && strcmp(ua, app) == 0) {
+					seen = true;
+					break;
+				}
+			}
+			if (seen)
+				continue;
+		}
+		if (cur == index) {
+			struct polaris_toplevel *active = NULL, *first = NULL, *any = NULL;
+			struct polaris_toplevel *m;
+			wl_list_for_each(m, &s->toplevels, link) {
+				if (!taskbar_window_ok(m) || m->workspace != s->current_workspace ||
+						taskbar_window_pinned(s, m))
+					continue;
+				if (grouped) {
+					const char *ma = wm_toplevel_app_id(m);
+					if (!ma || strcmp(ma, app) != 0)
+						continue;
+				} else if (m != t) {
+					continue;
+				}
+				if (!any)
+					any = m;
+				if (!first && !m->minimized)
+					first = m;
+				if (m == s->focused && !m->minimized)
+					active = m;
+			}
+			struct polaris_toplevel *rep = active ? active : (first ? first : any);
+			if (rep) {
+				if (rep == active && rep == s->focused)
+					wm_toplevel_minimize(rep, true);
+				else
+					taskbar_focus_any(s, rep);
+			}
+			return true;
+		}
+		cur++;
+	}
+	/* Index past the end of the taskbar: consume the shortcut without acting. */
+	return true;
 }
 
 /* ------------------------------------------------------------------ window actions */

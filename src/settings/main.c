@@ -27,7 +27,7 @@
 #include <xkbcommon/xkbcommon-compose.h>
 
 #define S_MAX_PELLETS 10
-#define S_MAX_BINDS 23
+#define S_MAX_BINDS 34
 #define S_MAX_RESULTS 48
 #define S_MAX_VROWS 64
 #define S_SEARCH_LEN 96
@@ -235,6 +235,17 @@ static const struct srow rows_shortcuts[] = {
 	{ "Next keyboard layout", "Press a key to rebind", "keyboard-layout", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Workspace overview", "Press a key to rebind", "overview", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Snap layout picker", "Press a key to rebind", "snap-picker", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Switch windows", "Cycle windows, with previews when enabled", "switch-windows", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Windows of same app", "Cycle windows of the focused app", "same-app", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 1", "Activate the first taskbar tile", "taskbar-1", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 2", "Activate the second taskbar tile", "taskbar-2", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 3", "Activate the third taskbar tile", "taskbar-3", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 4", "Activate the fourth taskbar tile", "taskbar-4", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 5", "Activate the fifth taskbar tile", "taskbar-5", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 6", "Activate the sixth taskbar tile", "taskbar-6", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 7", "Activate the seventh taskbar tile", "taskbar-7", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 8", "Activate the eighth taskbar tile", "taskbar-8", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Taskbar app 9", "Activate the ninth taskbar tile", "taskbar-9", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Focus left", "Press a key to rebind", "focus-left", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Focus right", "Press a key to rebind", "focus-right", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Focus up", "Press a key to rebind", "focus-up", K_KEYBIND, 0, 0, 0, NULL, 0, NULL, false },
@@ -324,12 +335,18 @@ static const char *const bind_actions[S_MAX_BINDS] = {
 	"terminal", "launcher", "close", "tiling", "fullscreen", "reload", "quit",
 	"lock", "screenshot", "screenshot-area", "clipboard", "keyboard-layout",
 	"overview", "snap-picker", "focus-left", "focus-right", "focus-up",
-	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down", NULL
+	"focus-down", "swap-left", "swap-right", "swap-up", "swap-down",
+	"switch-windows", "same-app",
+	"taskbar-1", "taskbar-2", "taskbar-3", "taskbar-4", "taskbar-5",
+	"taskbar-6", "taskbar-7", "taskbar-8", "taskbar-9", NULL
 };
 static const char *const bind_defaults[S_MAX_BINDS] = {
 	"Return", "d", "q", "t", "f", "Shift+r", "Shift+e", "Shift+l", "Print", "Shift+Print", "v", "space",
-	"o", "p", "Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right",
-	"Shift+Up", "Shift+Down", NULL
+	"Super+Tab", "p", "Super+Alt+Left", "Super+Alt+Right", "Super+Alt+Up",
+	"Super+Alt+Down", "Shift+Left", "Shift+Right", "Shift+Up", "Shift+Down",
+	"Alt+Tab", "Super+grave",
+	"Super+Ctrl+1", "Super+Ctrl+2", "Super+Ctrl+3", "Super+Ctrl+4", "Super+Ctrl+5",
+	"Super+Ctrl+6", "Super+Ctrl+7", "Super+Ctrl+8", "Super+Ctrl+9", NULL
 };
 
 /* Desktop layout presets; each one is a bundle of existing config keys. */
@@ -898,7 +915,7 @@ static bool apply_value_now(struct settings_state *st, const char *key, const ch
 		pui_app_request_redraw(st->app);
 		return false;
 	}
-	char formatted[1024];
+	char formatted[4096];
 	if (!pconfig_format_value(&next, key, formatted, sizeof(formatted))) {
 		set_message(st, "urgent", "Cannot store %s", row_label_for_key(key));
 		pui_app_request_redraw(st->app);
@@ -945,13 +962,13 @@ static bool apply_value(struct settings_state *st, const char *key, const char *
 		pui_app_request_redraw(st->app);
 		return false;
 	}
-	char formatted[1024];
+	char formatted[4096];
 	if (!pconfig_format_value(&next, key, formatted, sizeof(formatted))) {
 		set_message(st, "urgent", "Cannot store %s", row_label_for_key(key));
 		pui_app_request_redraw(st->app);
 		return false;
 	}
-	char cur[1024] = "";
+	char cur[4096] = "";
 	pconfig_format_value(&st->config, key, cur, sizeof(cur));
 	if (strcmp(cur, formatted) == 0) {
 		/* No-op adjustment: do not start or disturb a pending session. */
@@ -1201,7 +1218,7 @@ static void display_poll_remote(struct settings_state *st) {
 }
 
 static void apply_keybinds(struct settings_state *st) {
-	char out[512];
+	char out[4096];
 	binds_serialize(st, out, sizeof(out));
 	if (apply_value(st, "keybinds", out))
 		set_message(st, "ok", "Key binding updated");
@@ -1646,18 +1663,48 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 	}
 }
 
+static bool bind_spec_explicit(const char *spec) {
+	const char *p = spec;
+	while (p && *p) {
+		const char *plus = strchr(p, '+');
+		if (!plus || plus == p)
+			break;
+		size_t n = (size_t)(plus - p);
+		if ((n == 4 && strncasecmp(p, "Ctrl", n) == 0) ||
+				(n == 7 && strncasecmp(p, "Control", n) == 0) ||
+				(n == 3 && strncasecmp(p, "Alt", n) == 0) ||
+				(n == 5 && strncasecmp(p, "Super", n) == 0) ||
+				(n == 4 && strncasecmp(p, "Logo", n) == 0) ||
+				(n == 3 && strncasecmp(p, "Win", n) == 0) ||
+				(n == 4 && strncasecmp(p, "Meta", n) == 0))
+			return true;
+		if (!(n == 5 && strncasecmp(p, "Shift", n) == 0))
+			break;
+		p = plus + 1;
+	}
+	return false;
+}
+
 static void format_bind_display(const struct settings_state *st, const char *spec,
 		char *out, size_t cap) {
 	const char *mod = strcmp(st->config.modifier, "alt") == 0 ? "Alt" : "Super";
 	char key[64];
 	snprintf(key, sizeof(key), "%s", spec ? spec : "");
-	/* Uppercase only a single-letter key (for example d -> D) for readability. */
+	bool explicit_mods = bind_spec_explicit(key);
 	char *plus = strrchr(key, '+');
 	char *last = plus ? plus + 1 : key;
+	bool is_print = strcmp(last, "Print") == 0 || strcmp(last, "Sys_Req") == 0;
+	/* Friendly names for a few keys. */
+	if (strcmp(last, "grave") == 0)
+		strcpy(last, "`");
+	else if (strcmp(last, "space") == 0)
+		strcpy(last, "Space");
+	/* Uppercase only a single-letter key (for example d -> D) for readability. */
 	if (last[0] >= 'a' && last[0] <= 'z' && last[1] == 0)
 		last[0] = (char)(last[0] - 'a' + 'A');
-	/* PrintScreen bindings are global, without the Super/Alt modifier. */
-	if (strcmp(last, "Print") == 0 || strcmp(last, "Sys_Req") == 0)
+	/* Explicit chords and PrintScreen bindings are shown as written; implicit
+	 * specs get the primary modifier prepended. */
+	if (explicit_mods || is_print)
 		snprintf(out, cap, "%s", key);
 	else
 		snprintf(out, cap, "%s+%s", mod, key);
@@ -4688,11 +4735,29 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 		}
 		int ai = action_index(st->capturing_action);
 		if (ai >= 0) {
-			bool shift = (mods & (1u << 0)) != 0; /* Shift is modifier index 0 */
-			if (shift)
-				snprintf(st->binds[ai], sizeof(st->binds[ai]), "Shift+%.57s", name);
-			else
-				snprintf(st->binds[ai], sizeof(st->binds[ai]), "%s", name);
+			char old[64];
+			snprintf(old, sizeof(old), "%s", st->binds[ai]);
+			/* xkb modifier indices: Shift 0, Control 2, Mod1 (Alt) 3, Mod4 (Super) 6. */
+			char combo[96] = "";
+			if (mods & (1u << 6))
+				strncat(combo, "Super+", sizeof(combo) - strlen(combo) - 1);
+			if (mods & (1u << 2))
+				strncat(combo, "Ctrl+", sizeof(combo) - strlen(combo) - 1);
+			if (mods & (1u << 3))
+				strncat(combo, "Alt+", sizeof(combo) - strlen(combo) - 1);
+			if (mods & (1u << 0))
+				strncat(combo, "Shift+", sizeof(combo) - strlen(combo) - 1);
+			char new_spec[64];
+			snprintf(new_spec, sizeof(new_spec), "%s%.57s", combo, name);
+			/* Swap away an identical chord on another action so bindings stay
+			 * conflict-free. */
+			for (int j = 0; j < S_MAX_BINDS && bind_actions[j]; j++) {
+				if (j == ai || strcasecmp(st->binds[j], new_spec) != 0)
+					continue;
+				snprintf(st->binds[j], sizeof(st->binds[j]), "%s", old);
+				break;
+			}
+			snprintf(st->binds[ai], sizeof(st->binds[ai]), "%s", new_spec);
 		}
 		st->capturing_action[0] = 0;
 		apply_keybinds(st);

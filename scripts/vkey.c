@@ -21,7 +21,7 @@
 static struct zwp_virtual_keyboard_manager_v1 *mgr;
 static struct wl_seat *seat;
 static struct xkb_keymap *keymap;
-static uint32_t shift_mask, ctrl_mask;
+static uint32_t shift_mask, ctrl_mask, alt_mask, super_mask;
 
 static void reg_global(void *d, struct wl_registry *r, uint32_t name,
 		const char *iface, uint32_t ver) {
@@ -134,9 +134,74 @@ static xkb_keysym_t named_sym(const char *name) {
 		return XKB_KEY_End;
 	if (strcmp(name, "Delete") == 0)
 		return XKB_KEY_Delete;
+	if (strcmp(name, "Print") == 0)
+		return XKB_KEY_Print;
+	if (strcmp(name, "grave") == 0)
+		return XKB_KEY_grave;
 	if (strlen(name) == 1)
 		return (xkb_keysym_t)(unsigned char)name[0];
 	return XKB_KEY_NoSymbol;
+}
+
+/* Sends a real key press/release for a modifier keysym (Shift_L etc). */
+static void mod_key(struct wl_display *dp, struct zwp_virtual_keyboard_v1 *vk,
+		xkb_keysym_t sym, int down) {
+	int dummy = 0;
+	uint32_t kc = find_keycode(sym, &dummy);
+	if (!kc)
+		return;
+	zwp_virtual_keyboard_v1_key(vk, (uint32_t)now_ms(), kc, down ? 1u : 0u);
+	wl_display_roundtrip(dp);
+	sleep_ms(8);
+}
+
+/* combo MODS KEY: MODS is a comma or plus separated list of shift, ctrl,
+ * alt, super. Sends real modifier key events so overlays like Alt+Tab see
+ * the held modifier release. */
+static int do_combo(struct wl_display *dp, struct zwp_virtual_keyboard_v1 *vk,
+		const char *mods, const char *keyname) {
+	uint32_t mask = 0;
+	xkb_keysym_t modsyms[4];
+	int nmods = 0;
+	char buf[128];
+	snprintf(buf, sizeof(buf), "%s", mods);
+	char *save = NULL;
+	for (char *tok = strtok_r(buf, ",+", &save); tok; tok = strtok_r(NULL, ",+", &save)) {
+		xkb_keysym_t ms = XKB_KEY_NoSymbol;
+		uint32_t bit = 0;
+		if (strcasecmp(tok, "shift") == 0) {
+			ms = XKB_KEY_Shift_L; bit = shift_mask;
+		} else if (strcasecmp(tok, "ctrl") == 0 || strcasecmp(tok, "control") == 0) {
+			ms = XKB_KEY_Control_L; bit = ctrl_mask;
+		} else if (strcasecmp(tok, "alt") == 0) {
+			ms = XKB_KEY_Alt_L; bit = alt_mask;
+		} else if (strcasecmp(tok, "super") == 0 || strcasecmp(tok, "logo") == 0 ||
+				strcasecmp(tok, "meta") == 0 || strcasecmp(tok, "win") == 0) {
+			ms = XKB_KEY_Super_L; bit = super_mask;
+		} else {
+			fprintf(stderr, "vkey: unknown modifier '%s'\n", tok);
+			return -1;
+		}
+		if (nmods >= 4)
+			return -1;
+		modsyms[nmods++] = ms;
+		mask |= bit;
+	}
+	xkb_keysym_t sym = named_sym(keyname);
+	int shift = 0;
+	uint32_t key = find_keycode(sym, &shift);
+	if (!key) {
+		fprintf(stderr, "vkey: no keycode for '%s'\n", keyname);
+		return -1;
+	}
+	for (int i = 0; i < nmods; i++)
+		mod_key(dp, vk, modsyms[i], 1);
+	set_mods(dp, vk, mask);
+	tap(dp, vk, key);
+	set_mods(dp, vk, 0);
+	for (int i = nmods - 1; i >= 0; i--)
+		mod_key(dp, vk, modsyms[i], 0);
+	return 0;
 }
 
 int main(int argc, char **argv) {
@@ -165,8 +230,12 @@ int main(int argc, char **argv) {
 	}
 	int shift_idx = xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_SHIFT);
 	int ctrl_idx = xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_CTRL);
+	int alt_idx = xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_ALT);
+	int super_idx = xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_LOGO);
 	shift_mask = shift_idx >= 0 ? (1u << shift_idx) : 0;
 	ctrl_mask = ctrl_idx >= 0 ? (1u << ctrl_idx) : 0;
+	alt_mask = alt_idx >= 0 ? (1u << alt_idx) : 0;
+	super_mask = super_idx >= 0 ? (1u << super_idx) : 0;
 	char *map = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
 	if (!map)
 		return 1;
@@ -231,18 +300,7 @@ int main(int argc, char **argv) {
 		else
 			rc = tap_sym(dp, vk, sym, 0);
 	} else if (strcmp(argv[1], "combo") == 0 && argc >= 4) {
-		/* Only ctrl combos are needed by the tests (for example Ctrl+U). */
-		xkb_keysym_t sym = named_sym(argv[3]);
-		int shift = 0;
-		uint32_t key = find_keycode(sym, &shift);
-		if (!key || !ctrl_mask) {
-			fprintf(stderr, "vkey: unsupported combo\n");
-			rc = -1;
-		} else {
-			set_mods(dp, vk, ctrl_mask);
-			tap(dp, vk, key);
-			set_mods(dp, vk, 0);
-		}
+		rc = do_combo(dp, vk, argv[2], argv[3]);
 	} else {
 		fprintf(stderr, "vkey: bad command\n");
 		rc = 2;
