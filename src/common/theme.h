@@ -80,7 +80,11 @@ uint32_t ptheme_ink_on(uint32_t bg);
 /* Writes the system appearance hint ("light"|"dark") read by ptheme_system_base. */
 bool ptheme_set_system_appearance(const char *scheme);
 
-/* Writes ~/.local/state/polaris/appearance.json announcing theme/font/ui_scale. */
+/* Writes ~/.local/state/polaris/appearance.json for ATLAS apps: effective
+ * theme and palette names, light/dark appearance, accent, font, ui_scale and
+ * the full colours object (background, background_alt, foreground,
+ * foreground_dim, accent, urgent, border, selection as #rrggbbaa). Version 2;
+ * version 1 readers still find theme, font, ui_scale and colors.background. */
 bool appearance_write(const struct ptheme *t, const char *font, double ui_scale);
 char *appearance_path(void);
 

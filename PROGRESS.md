@@ -3535,3 +3535,64 @@ Combined list (nothing dropped; statuses updated as work lands):
 - U3 verification (remaining async conversions, this commit): `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED, `scripts/test-ui.sh` ALL UI CHECKS PASSED (includes full and area screenshot checks), `scripts/test-ipc-async.sh` 20/20. Tray async `ListNames` verified end-to-end with `/tmp/opencode/probe-tray.sh`. Media async art verified with `/tmp/opencode/probe-media.sh`. Wallpaper async decode verified with `/tmp/opencode/probe-look2.sh`: shell ready ~123 ms, initial wallpaper loads via worker, unchanged reload spawns no load, reload to a new image replies in ~9 ms then settles on the new image, corrupt image falls back to builtin with `wallpaper '...' could not be decoded`, missing image logs `missing or unreadable` + builtin, `fit=stretch` still applies, screenshot pixels correct. Screenshot async verified with `/tmp/opencode/probe-shot2.sh`: `ctl screenshot` returns only after the file exists, notification present (and stored under DND), concurrent screenshots both succeed, raw client disconnect during encode leaves the compositor alive and the file written, missing directory returns `write failed`, no `stall: ipc command` lines; benchmark showed real 1280x720 PNG encode ~222 ms (cairo) now in the worker, with main-loop remainder ~24-47 ms from `screenshot_fx_show` notification/thumbnail render (old sync stall 111-156 ms eliminated). Not exercised: real GPU/DRM hardware path, live session, and the software glass-publish branch inside the compositor (see row).
 - U3 verification (earlier core commit): `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED. New `scripts/test-ipc-async.sh` 20/20 (isolated headless, fake slow wpctl 350 ms/command): `volume up` IPC replies in ~100 ms while the backend takes ~700 ms and state lands asynchronously at 65; five rapid presses all reply in tens of ms, coalesce into one backend write of the final value 0.90 and state reaches 90; mute replies immediately and applies async; a subscribed client with a 4 KiB receive buffer floods 4000 `edit-taskbar toggle` lines without reading while status polls stay <20 ms and the compositor survives and keeps serving IPC; `launcher open` maps (checked via `.launcher_open`, shell surfaces are intentionally excluded from state `.windows[]`), a virtual-pointer click on row 0 launches the fake app through the async request path; `POLARIS_TEST_STALL_LOOP=1` logs "stall: still running: loop dispatch (... ms), still running" while the callback is still inside its 1.3 s sleep, then the completed "loop dispatch took" line; bloating the live log past 1 MiB and causing one log write rotates it mid-session (`polaris2.log.1` ~1.2 MB, current log small). Regression runs: `test-focus-popups.sh` 7/7, `test-lock.sh` all pass, `test-shutdown-input.sh` pass, `test-shell-startup.sh` 8/8 consecutive after hardening two pre-existing timing races in the test (wait for the old launcher process to exit before close->reopen; wait for the spawned fake apps to write restore.log before the stagger check). Earlier flake root cause confirmed from a kept log: reopen within 800 ms of close was dropped because `launcher_open` clears immediately while `launcher_pid` still points at the dying launcher. Remaining U3 items not yet converted: tray `ListNames` blocking `sd_bus_call` (500 ms timeout), compositor media album-art decode, pin-drag desktop rescans, config-reload wallpaper decode, screenshot PNG encode/fsync; live-but-unmapped launcher is already replaced by U2's 800 ms watchdog.
 
+
+## Checkpoint — Maintenance + feature round: KEYS, DODGE, ACCENT, FILE PICKER, SETTINGS/CLOCK, CLOCK, TERMINAL SYNC (2026-12-31)
+
+Commits on `main` (atlas-wm, origin `git@github.com:Aariz-Kurotsuki/Polaris.git`), all built and
+tested headless with no sudo and no live-session access:
+
+| Item | Commit | Summary | Verification |
+| --- | --- | --- | --- |
+| KEYS | `c3d1122` | Configurable chord keybinds; no Alt+1..9 grab; Alt+Tab, Super+`, Super+Tab, Super+Alt+arrows, Super+Ctrl+1..9, Super+1..9; same-app, overview and taskbar actions | `make -j1 test`; headless e2e keybind checks |
+| DODGE | `13216c5` | Bar arms its visibility timer for delayed dodge/autohide hides | unit + headless bar tests |
+| ACCENT | `4d8e6c9` | Accent drives controls and selection; contrast-based ink on accent, readable on light wallpapers | `make -j1 test`; theme/accent contrast assertions |
+| FILE PICKER | `57bca3d` | Compositor publishes session env (`server_publish_session_env()`) so ATEX/D-Bus-activated portals run under Polaris | headless portal env check |
+| SETTINGS/CLOCK | `72cfeba` | Polaris Settings and Clock resize, maximize, remember size and reflow | pixel/window tests |
+| CLOCK | `97d9289` | 300 ms changed-digit flips, optional seconds, reduced-motion respect, hidden clock uses zero CPU | `scripts/test-clock-effects.sh` |
+| TERMINAL SYNC | (this commit) | Polaris publishes appearance v2; ATLAS-Terminal "Follow Polaris" follows it live | see below |
+
+### TERMINAL SYNC details
+
+- Polaris `appearance_write()` (`src/common/theme.c`) writes version 2 of
+  `$XDG_STATE_HOME/polaris/appearance.json`, atomically, on startup and on every reload
+  after theme/palette/accent resolution: `theme` (effective name), `palette`, `appearance`
+  (`dark`/`light` from background luminance < 0.4), `accent`, `font`, `ui_scale`, and
+  `colors` with `background`, `background_alt`, `foreground`, `foreground_dim`, `accent`,
+  `urgent`, `border`, `selection` as `#rrggbbaa`. Version 1 keys are unchanged for older
+  readers. `tests/test_state.c` asserts the new fields; `make -j4` clean and
+  `make -j1 test` ALL TESTS PASSED.
+- Docs updated: `docs/user-guide.md` (file table + Integration), `docs/architecture.md`
+  (appearance.json entry), `README.md` (Integration bullet).
+- ATLAS-Terminal (`~/Projects/atlas-terminal`, origin
+  `git@github.com:Aariz-Kurotsuki/ATLAST-Terminal.git`): `follow_polaris` config key
+  (default true); `mt_config_load_polaris_theme()` derives a readable `MtTheme` from
+  Polaris colours (bg/fg/cursor=accent/selection, contrast-adjusted tab accent in
+  `palette[4]`, derived remaining ANSI palette, fg and brights ≥ 4.5:1); explicit config
+  colour overrides always win; menu → Theme → **Follow Polaris** toggles live and saves;
+  selecting a built-in theme turns following off; `--theme` is a one-shot override; the
+  existing Polaris state GFileMonitor applies changes live with no polling;
+  `ATLAS_TERMINAL_DUMP_THEME` writes the resolved theme JSON for tests. Build clean
+  (no warnings). Docs updated in `docs/CONFIGURATION.md`, `docs/ARCHITECTURE.md`,
+  `docs/KEYBINDINGS.md`, `docs/DEVELOPMENT.md`; `README.md` and `LICENSE` in that repo
+  had pre-existing user edits and were deliberately left untouched and uncommitted.
+- Tests (Xvfb with isolated HOME/XDG): follow on → `source=polaris, theme=deepred`, bg
+  `#110505`, cursor/accent `#d9363e`; missing/corrupt appearance → `source=theme`
+  fallback (atlas); `follow_polaris = off` + `theme = dracula` → dracula; `background`
+  override wins; version-1 appearance file still resolves; contrast checks passed
+  (dark: fg 17.18, cursor/on 4.62, selection 14.92; palette entries all ≥ 3.6; light cobalt:
+  fg 15.51, cursor/on 6.71, selection 12.50). Config unit test: default on, parse, save
+  `follow_polaris = off`, persists across reload, "CONFIG UNIT CHECKS PASSED".
+- End-to-end headless Polaris virtual desktop (`--headless --no-desktop`, headless WLR +
+  pixman, virtual input, fake `wpctl`): Polaris deepred → terminal resolved
+  `source=polaris, theme=deepred`, status `theme=deepred`, active tab `#d9363e`. Live
+  config rewrite to `theme = white`, `palette = cobalt`, `accent_color = #22cc88` →
+  Polaris background `#f7f9fd`, accent `#22cc88`, then terminal live-updated without
+  restart to `source=polaris, theme=cobalt`, bg `#f7f9fd`, cursor `#22cc88`, blue
+  `#1ba36d` (contrast-adjusted), active tab green, status `theme=cobalt`.
+  Screenshots: `/tmp/opencode/atlas-terminal-polaris-deepred.png`,
+  `/tmp/opencode/atlas-terminal-polaris-cobalt.png` (visually reviewed).
+- Known limits: menu click on Follow Polaris was verified by code path and the config
+  save/reload unit test, not by synthetic pointer injection; live updates were verified by
+  rewriting `appearance.json` as Polaris does. No sudo was used; installation into the
+  live system is left to the user.
+

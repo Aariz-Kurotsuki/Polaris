@@ -1351,7 +1351,7 @@ polaris-ctl quit                     # same as power logout --yes
 | `$XDG_STATE_HOME/polaris/system-appearance` | last light/dark hint sampled from the desktop portal (`light`/`dark`) |
 | `$XDG_STATE_HOME/polaris/pinned` | pinned desktop IDs (0600, atomic writes) |
 | `$XDG_STATE_HOME/polaris/desktop-icons.tsv` | desktop icon grid cells |
-| `$XDG_STATE_HOME/polaris/appearance.json` | published `theme`, `font`, `ui_scale` for ATLAS apps |
+| `$XDG_STATE_HOME/polaris/appearance.json` | published appearance for ATLAS apps (version 2): effective `theme` and `palette` names, `appearance` (`dark`/`light`), `accent`, `font`, `ui_scale` and `colors` (background, background_alt, foreground, foreground_dim, accent, urgent, border, selection) |
 | `$XDG_STATE_HOME/polaris/clock.state` | saved `polaris-clock` tab, alarms and timer duration (0600, atomic writes) |
 | `$XDG_STATE_HOME/polaris/clock.window`, `settings.window` | remembered normal window size (content pixels, 0600, atomic writes) |
 | `$XDG_CACHE_HOME/polaris/state.json` | versioned live state; readable while stopped |
@@ -1422,8 +1422,17 @@ nothing touches the real session. Keyboard shortcuts are listed in
 
 Polaris exposes:
 
-- `~/.local/state/polaris/appearance.json`: `theme`, `font`, `ui_scale` for apps that
-  want to match Polaris; optional.
+- `~/.local/state/polaris/appearance.json`: the effective Polaris appearance for apps
+  that want to match Polaris, optional and atomically rewritten on startup, reload or a
+  theme/palette/accent change. Version 2 carries `theme` (effective palette/base name),
+  `palette`, `appearance` (`dark` or `light` from the background luminance), `accent`,
+  `font`, `ui_scale`, and `colors` with `background`, `background_alt`, `foreground`,
+  `foreground_dim`, `accent`, `urgent`, `border` and `selection` as `#rrggbbaa`
+  (custom `accent_color` overrides are already applied). Version 1 fields are unchanged,
+  so older readers keep working. ATLAS-Terminal's **Follow Polaris** option (menu →
+  Theme, on by default) watches this file and applies background, tabs, cursor,
+  selection and accent live, falling back to its own theme when the file is missing,
+  corrupt or the option is off.
 - `~/.cache/polaris/state.json`: versioned live state (`workspace`, active window,
   windows, bar/panel/menu flags, config values, `idle`, `clipboard_count`,
   `keyboard_layout`/`keyboard_layout_index`/`keyboard_layout_count`/`keyboard_layouts`,

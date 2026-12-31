@@ -63,8 +63,18 @@ int main(void) {
 	CHECK(json != NULL);
 	if (json) {
 		CHECK(strstr(json, "\"theme\": \"custom\"") != NULL);
+		CHECK(strstr(json, "\"palette\": \"custom\"") != NULL);
+		CHECK(strstr(json, "\"appearance\": \"dark\"") != NULL);
+		CHECK(strstr(json, "\"accent\": \"#7aa2f7ff\"") != NULL);
 		CHECK(strstr(json, "\"font\": \"Sans 10\"") != NULL);
 		CHECK(strstr(json, "\"ui_scale\": 1.25") != NULL);
+		CHECK(strstr(json, "\"background\": \"#0e1014ff\"") != NULL);
+		CHECK(strstr(json, "\"background_alt\": \"#") != NULL);
+		CHECK(strstr(json, "\"foreground\": \"#") != NULL);
+		CHECK(strstr(json, "\"foreground_dim\": \"#") != NULL);
+		CHECK(strstr(json, "\"urgent\": \"#") != NULL);
+		CHECK(strstr(json, "\"border\": \"#") != NULL);
+		CHECK(strstr(json, "\"selection\": \"#") != NULL);
 		free(json);
 	}
 	free(ap);

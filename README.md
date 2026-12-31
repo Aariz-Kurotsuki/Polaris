@@ -365,8 +365,10 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
 
 Polaris publishes its state for the other ATLAS projects:
 
-- `~/.local/state/polaris/appearance.json` — `theme`, `font` and `ui_scale` for apps that
-  want to match Polaris. Optional: Polaris works normally if no one reads it.
+- `~/.local/state/polaris/appearance.json` — effective `theme`, `palette`, `appearance`,
+  `accent`, `colors`, `font` and `ui_scale` for apps that want to match Polaris (version 2,
+  rewritten on every theme/palette/accent change; ATLAS-Terminal follows it live). Optional:
+  Polaris works normally if no one reads it.
 - `~/.cache/polaris/state.json` — versioned live state (workspace, active window, windows,
   bar height, panel/menu state, config values, idle, lock_enabled/locked,
   clipboard_count, keyboard layout fields, night_light fields, notifications_dnd,

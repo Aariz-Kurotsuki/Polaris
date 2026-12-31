@@ -970,17 +970,27 @@ char *appearance_path(void) {
 bool appearance_write(const struct ptheme *t, const char *font, double ui_scale) {
 	if (!t)
 		return false;
+	double rr, gg, bb, aa;
+	ptheme_rgba(t->bg, &rr, &gg, &bb, &aa);
+	bool dark = wp_lum(rr, gg, bb) < 0.4;
 	struct strbuf sb;
 	strbuf_init(&sb);
-	strbuf_append(&sb, "{\n  \"version\": 1,\n  \"source\": \"polaris\",\n  \"theme\": ");
+	strbuf_append(&sb, "{\n  \"version\": 2,\n  \"source\": \"polaris\",\n  \"theme\": ");
 	strbuf_append_json_string(&sb, t->name);
-	strbuf_append(&sb, ",\n  \"font\": ");
+	strbuf_append(&sb, ",\n  \"palette\": ");
+	strbuf_append_json_string(&sb, t->name);
+	strbuf_appendf(&sb, ",\n  \"appearance\": \"%s\",\n  \"accent\": \"#%08x\",\n  \"font\": ",
+		dark ? "dark" : "light", t->accent);
 	strbuf_append_json_string(&sb, font ? font : "Sans 10");
 	strbuf_appendf(&sb, ",\n  \"ui_scale\": %.2f,\n  \"colors\": {\n", ui_scale);
-	strbuf_appendf(&sb, "    \"background\": \"#%08x\",\n    \"foreground\": \"#%08x\",\n",
-		t->bg, t->fg);
-	strbuf_appendf(&sb, "    \"accent\": \"#%08x\",\n    \"urgent\": \"#%08x\"\n  }\n}\n",
-		t->accent, t->urgent);
+	strbuf_appendf(&sb, "    \"background\": \"#%08x\",\n", t->bg);
+	strbuf_appendf(&sb, "    \"background_alt\": \"#%08x\",\n", t->bg_alt);
+	strbuf_appendf(&sb, "    \"foreground\": \"#%08x\",\n", t->fg);
+	strbuf_appendf(&sb, "    \"foreground_dim\": \"#%08x\",\n", t->fg_dim);
+	strbuf_appendf(&sb, "    \"accent\": \"#%08x\",\n", t->accent);
+	strbuf_appendf(&sb, "    \"urgent\": \"#%08x\",\n", t->urgent);
+	strbuf_appendf(&sb, "    \"border\": \"#%08x\",\n", t->border);
+	strbuf_appendf(&sb, "    \"selection\": \"#%08x\"\n  }\n}\n", t->selection);
 	char *path = appearance_path();
 	bool ok = write_file_atomic(path, sb.data ? sb.data : "", sb.len);
 	free(path);
