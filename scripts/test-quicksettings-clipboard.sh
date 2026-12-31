@@ -79,15 +79,27 @@ WD=$(sed -n 's/.*socket \([^)]*\)).*/\1/p' "$T/p.log" | tail -1)
 ctl() { env -i $ENVV WAYLAND_DISPLAY="$WD" timeout 3 "$CTL" "$@"; }
 vptr() { env -i $ENVV WAYLAND_DISPLAY="$WD" timeout 5 "$VPTR" "$@"; }
 panel_open() { ctl status 2>/dev/null | grep -q 'panel open mode quicksettings'; }
-wait_panel() {
+wait_panel() { # mode (default quicksettings)
+	local want="${1:-quicksettings}"
 	local i
-	for i in $(seq 1 40); do panel_open && return 0; sleep 0.1; done
+	for i in $(seq 1 40); do
+		ctl status 2>/dev/null | grep -q "panel open mode $want" && return 0
+		sleep 0.1
+	done
 	return 1
 }
 wait_no_panel() { # wait for this test's panel child to exit
 	local i
 	for i in $(seq 1 50); do
 		pgrep -P "$P" -x polaris-panel >/dev/null 2>&1 || return 0
+		sleep 0.1
+	done
+	return 1
+}
+wait_no_clip() { # wait for this test's clipboard panel child to exit
+	local i
+	for i in $(seq 1 50); do
+		pgrep -P "$P" -x polaris-clip >/dev/null 2>&1 || return 0
 		sleep 0.1
 	done
 	return 1
@@ -126,29 +138,54 @@ for _ in $(seq 1 30); do
 done
 [ "$PH2" = "624" ] && note "enabled panel height is 624 (extra Clipboard row)" || fail "enabled panel height expected 624, got $PH2"
 
-# 3. Click the Clipboard button (row 2, left column): should close panel and open
-#    the real polaris-clip history window.
+# 3. Click the Clipboard button (row 2, left column): should close the Quick
+#    Settings panel and open the docked clipboard panel in the same slot.
 if [ -n "$VPTR" ]; then
 	CX=$((PX + 18 + (380 - 36 - 8) / 4))
 	CY=$((PY + 308 + 42 + 8 + 21))
 	vptr click "$CX" "$CY" >/dev/null 2>&1 || true
 	wait_no_panel && note "clicking Clipboard closes the panel" || fail "panel stayed open after Clipboard click"
-	CLIP_OK=0
-	for _ in $(seq 1 40); do
-		if ctl windows 2>/dev/null | grep -q 'floating polaris-clip'; then CLIP_OK=1; break; fi
-		sleep 0.1
-	done
-	[ "$CLIP_OK" = "1" ] && note "clipboard history window opens from Quick Settings" || fail "polaris-clip window did not open"
-	ctl rect polaris-clip >/dev/null 2>&1 && note "clipboard window has real geometry" || fail "clipboard window rect unavailable"
-	# 4. IPC reuses the same window instead of stacking copies.
+	wait_panel clipboard || fail "docked clipboard panel did not open"
+	sleep 0.3
+	read CX2 CY2 CW CH < <(ctl rect polaris-clip 2>/dev/null | awk '$1=="x"{print $2, $4, $6, $8}')
+	[ -n "${CW:-}" ] && [ -n "${CH:-}" ] || fail "clipboard panel rect unavailable"
+	[ "${CW:-0}" = "420" ] && [ "${CH:-0}" = "480" ] \
+		&& note "clipboard panel keeps its 420x480 card size" \
+		|| fail "unexpected clipboard panel size ${CW:-?}x${CH:-?}"
+	if [ "$((CX2 + CW))" = "$((PX + PW))" ] && [ "$((CY2 + CH))" = "$((PY + PH2))" ]; then
+		note "clipboard panel is anchored bottom-right above the bar like Quick Settings"
+	else
+		fail "clipboard panel not anchored like Quick Settings (clip ${CX2},${CY2} ${CW}x${CH} vs panel ${PX},${PY} ${PW}x${PH2})"
+	fi
+	if ctl windows 2>/dev/null | grep -q 'polaris-clip'; then
+		fail "docked clipboard panel appears as a normal window"
+	else
+		note "docked clipboard panel is excluded from the window list"
+	fi
+	ctl status 2>/dev/null | grep -q 'panel open mode clipboard' \
+		&& note "status reports the clipboard panel mode" \
+		|| fail "status missing panel open mode clipboard"
+	# 4. IPC reuses the same panel/process instead of stacking copies.
+	CPIDS=$(pgrep -P "$P" -x polaris-clip 2>/dev/null | tr '\n' ' ')
 	ctl clipboard-show >/dev/null 2>&1
 	ctl clipboard-show >/dev/null 2>&1
 	sleep 0.3
-	CN=$(ctl windows 2>/dev/null | grep -c 'polaris-clip')
-	[ "$CN" = "1" ] && note "clipboard-show reuses the open window" || fail "expected 1 clipboard window, found ${CN:-0}"
+	CPIDS2=$(pgrep -P "$P" -x polaris-clip 2>/dev/null | tr '\n' ' ')
+	CPN=$(printf '%s\n' $CPIDS2 | grep -c .)
+	if [ -n "$CPIDS" ] && [ "$CPIDS" = "$CPIDS2" ] && [ "$CPN" = "1" ]; then
+		note "clipboard-show reuses the open panel"
+	else
+		fail "expected one unchanged clipboard process, found '${CPIDS}' -> '${CPIDS2}'"
+	fi
+	# 4b. Clicking outside the docked panel closes it.
+	vptr click 100 100 >/dev/null 2>&1 || true
+	wait_no_clip || fail "outside click did not close the docked clipboard panel"
+	ctl status 2>/dev/null | grep -q 'panel closed' \
+		&& note "outside click closes the docked clipboard panel" \
+		|| fail "panel not closed after outside click"
 fi
 
-# 5. Turn the option off again: panel returns to the compact height.
+# 6. Turn the option off again: panel returns to the compact height.
 ctl set-config quicksettings_clipboard off >/dev/null
 if panel_open; then ctl panel close >/dev/null 2>&1; wait_no_panel || true; fi
 ctl panel quicksettings >/dev/null

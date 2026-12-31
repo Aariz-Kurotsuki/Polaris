@@ -1098,6 +1098,7 @@ bool server_keyboard_layout_next(struct polaris_server *s);
 void server_apply_pointer_config(struct polaris_server *s);
 void server_cursor_reload(struct polaris_server *s);
 bool server_clipboard_open(struct polaris_server *s);
+bool server_clipboard_toggle(struct polaris_server *s);
 
 /* xdg.c */
 void server_xdg_init(struct polaris_server *s);

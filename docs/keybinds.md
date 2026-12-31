@@ -121,7 +121,8 @@ polaris-ctl clipboard [--json]      # oldest first, list or JSON array of string
 polaris-ctl clipboard-view          # newest first: <index>\t<length>\t<preview>
 polaris-ctl clipboard-set <index>   # make entry current selection + newest entry
 polaris-ctl clipboard-clear
-polaris-ctl clipboard-show          # open or focus the clipboard history window
+polaris-ctl clipboard-show          # open or focus the docked clipboard panel
+polaris-ctl clipboard-toggle        # open the docked clipboard panel, or close it
 ```
 
 Choosing an entry makes it the current Wayland selection through a compositor-owned

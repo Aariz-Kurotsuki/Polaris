@@ -228,7 +228,7 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
   automatically.
 - **Clipboard button**: a clipboard glyph between the mesh indicator and the clock (the
   `clipboard` `bar_arrangement` token; attached automatically to the right zone for older
-  saved arrangements). Left click opens the Clipboard history card; right click opens the
+  saved arrangements). Left click opens or closes the docked Clipboard history panel; right click opens the
   tray menu. It is also present on the right side in the Classic taskbar style.
 - **Tray items** (volume, network, battery, clock) -> click opens Quick Settings; clock
   opens the calendar. Sources that are missing are hidden rather than showing fake data.
@@ -687,12 +687,17 @@ Clipboard history is cleared when Polaris exits; Polaris does not install a clip
 manager daemon.
 
 `Super+V`, the bar's clipboard button, `polaris-ctl spawn polaris-clip`, the launcher or
-`polaris-ctl clipboard-show` opens the **Clipboard history** window: a small floating card listing the saved entries newest first, with a
+`polaris-ctl clipboard-show` shows **Clipboard history** as a docked panel, anchored
+bottom-right just above the taskbar in the same way as Quick Settings (not a floating
+window: it is excluded from tiling, Alt+Tab and the window list). It lists the saved
+entries newest first, with a
 preview, character count and live refresh while it is open. Selecting a row (`Up`/`Down`,
 `Home`/`End`, mouse wheel, then `Enter` or a click) copies it: the entry becomes the
 current Wayland selection (owned by the compositor, so it survives the original app
-closing) and moves to the top of the list. `Esc` closes the window; **Clear all** empties
-the history and keeps the window open.
+closing) and moves to the top of the list. `Esc`, clicking outside the panel, left-clicking
+the bar clipboard button again (which sends `clipboard-toggle`) or `polaris-ctl panel
+close` closes it and returns focus to the window you were using. **Clear all** empties
+the history and keeps the panel open.
 
 Over IPC: `polaris-ctl clipboard [--json]` lists entries oldest first, `clipboard-view`
 prints newest-first lines `<index>\t<length>\t<preview>`, `clipboard-set <index>` makes
@@ -1293,7 +1298,8 @@ polaris-ctl volume up|down|mute|set <0-100>
 polaris-ctl brightness up|down|set <0-100>
 polaris-ctl notify "Title" ["Body"] | notifications [--json] | notifications-clear
 polaris-ctl clipboard [--json] | clipboard-view | clipboard-set <index> | clipboard-clear
-polaris-ctl clipboard-show                # open or focus the clipboard history window
+polaris-ctl clipboard-show                # open or focus the docked clipboard panel
+polaris-ctl clipboard-toggle              # open the docked clipboard panel, or close it
 polaris-ctl keyboard-layout [next | set <index|name>]
 polaris-ctl extras [status|alt-tab|alt-tab-reverse|overview|overview-close|snap-picker|snap-close|close]
 polaris-ctl night-light [on|off|auto | temp <1500-6500>]

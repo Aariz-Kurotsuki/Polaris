@@ -1439,6 +1439,11 @@ static void handle_command(struct ipc_client *c, char *line) {
 			client_ok(c);
 		else
 			client_err(c, "clipboard window unavailable");
+	} else if (strcmp(cmd, "clipboard-toggle") == 0) {
+		if (server_clipboard_toggle(s))
+			client_ok(c);
+		else
+			client_err(c, "clipboard panel unavailable");
 	} else if (strcmp(cmd, "clipboard-clear") == 0) {
 		services_clipboard_clear(s);
 		client_ok(c);

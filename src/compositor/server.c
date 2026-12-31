@@ -1146,11 +1146,18 @@ void server_close_panel(struct polaris_server *s) {
 		return;
 	struct polaris_toplevel *t = s->panel_toplevel;
 	if (!t) {
-		if (s->panel_pid > 0) {
+		if (strcmp(s->panel_mode, "clipboard") == 0) {
+			if (s->clip_pid > 0) {
+				/* Clipboard panel spawned but not mapped yet: stop it. */
+				kill(s->clip_pid, SIGTERM);
+				s->clip_pid = 0;
+			}
+		} else if (s->panel_pid > 0) {
 			/* Panel process spawned but not mapped yet: stop it. */
 			kill(s->panel_pid, SIGTERM);
 			s->panel_pid = 0;
 		}
+		s->panel_prev_focus = NULL;
 		if (s->panel_open) {
 			s->panel_open = false;
 			server_notify_changed(s);

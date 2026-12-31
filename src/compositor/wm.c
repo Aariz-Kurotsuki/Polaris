@@ -564,8 +564,9 @@ static struct wlr_box launcher_geometry(struct polaris_server *s, struct wlr_box
 	};
 }
 
-/* Panels (quick settings, calendar) are anchored to the bottom-right corner of the
- * work area, just above the taskbar (or below a top taskbar). */
+/* Panels (quick settings, calendar, notifications, docked clipboard) are anchored
+ * to the bottom-right corner of the work area, just above the taskbar (or below a
+ * top taskbar). */
 static struct wlr_box panel_geometry(struct polaris_server *s, struct wlr_box from_client) {
 	double sc = s->config.ui_scale;
 	if (sc < 0.75)
@@ -1735,8 +1736,12 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			t->is_launcher = true;
 		else if (strcmp(app_id, "polaris-settings") == 0)
 			t->is_settings = true;
-		else if (strcmp(app_id, "polaris-clip") == 0)
+		else if (strcmp(app_id, "polaris-clip") == 0) {
+			/* Clipboard history is a docked panel: same overlay placement as
+			 * Quick Settings, anchored to the bar by panel_geometry(). */
 			t->is_clip = true;
+			t->is_panel = true;
+		}
 		else if (strcmp(app_id, "polaris-wallpaper") == 0)
 			t->is_picker = true;
 		else if (strcmp(app_id, "polaris-panel") == 0)
@@ -1832,6 +1837,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			s->panel_toplevel = NULL;
 			wm_toplevel_close(old_panel);
 		}
+		if (t->is_clip)
+			snprintf(s->panel_mode, sizeof(s->panel_mode), "clipboard");
 		s->panel_toplevel = t;
 		s->panel_open = true;
 		if (s->focused && s->focused != t && !s->focused->is_panel &&

@@ -670,24 +670,33 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 }
 
 
-/* Opens (or focuses) the clipboard history window. Shared by the keybind and
- * the `clipboard-show` IPC command used by the opt-in Quick Settings button. */
+/* Opens (or focuses) the clipboard history panel. Shared by the keybind, the
+ * `clipboard-show` IPC command used by the opt-in Quick Settings button and the
+ * `clipboard-toggle` command used by the bar button. The clipboard is docked
+ * through the same panel slot as Quick Settings, so it sits anchored above the
+ * bar in the overlay layer, closes on outside click/Escape and returns focus.
+ */
 bool server_clipboard_open(struct polaris_server *s) {
 	if (!s)
 		return false;
-	/* Reuse an open clipboard window on this workspace instead of stacking copies. */
-	struct polaris_toplevel *t;
-	wl_list_for_each(t, &s->toplevels, link) {
-		if (t->mapped && t->workspace == s->current_workspace &&
-			strcmp(wm_toplevel_app_id(t), "polaris-clip") == 0) {
+	bool clip_mode = strcmp(s->panel_mode, "clipboard") == 0;
+	if (clip_mode && s->panel_open) {
+		struct polaris_toplevel *t = s->panel_toplevel;
+		if (t && t->mapped) {
 			wm_focus(s, t);
 			return true;
 		}
+		/* A previous launch may still be starting up; do not stack copies. */
+		if (s->clip_pid > 0 && kill(s->clip_pid, 0) == 0)
+			return true;
 	}
-	/* A previous launch may still be starting up; do not stack copies. */
+	/* Opening clipboard replaces any other open panel. */
+	if (s->panel_open || s->panel_toplevel)
+		server_close_panel(s);
+	/* A stale/closing clip process must not block a fresh open. */
 	if (s->clip_pid > 0) {
 		if (kill(s->clip_pid, 0) == 0)
-			return true;
+			kill(s->clip_pid, SIGTERM);
 		s->clip_pid = 0;
 	}
 	if (!s->clip_path || access(s->clip_path, X_OK) != 0) {
@@ -695,12 +704,29 @@ bool server_clipboard_open(struct polaris_server *s) {
 			s->clip_path ? s->clip_path : "?");
 		return false;
 	}
+	snprintf(s->panel_mode, sizeof(s->panel_mode), "clipboard");
+	s->panel_open = true;
+	s->panel_toplevel = NULL;
+	s->panel_prev_focus = NULL;
 	char *argv[] = { s->clip_path, NULL };
 	if (!server_spawn_argv(s, argv, &s->clip_pid)) {
+		s->panel_open = false;
 		LOG_WARN("clipboard: failed to start polaris-clip");
+		server_notify_changed(s);
 		return false;
 	}
+	server_notify_changed(s);
 	return true;
+}
+
+bool server_clipboard_toggle(struct polaris_server *s) {
+	if (!s)
+		return false;
+	if (s->panel_open && strcmp(s->panel_mode, "clipboard") == 0) {
+		server_close_panel(s);
+		return true;
+	}
+	return server_clipboard_open(s);
 }
 
 /* ---------------------------------------------------------- configurable keybinds */

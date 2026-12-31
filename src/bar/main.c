@@ -5452,7 +5452,7 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 	case HIT_QUICK: bar_ipc_cmd("panel quicksettings"); break;
 	case HIT_NOTIF: bar_ipc_cmd("panel notifications"); break;
 	case HIT_MESH: bar_ipc_cmd("menu-tray"); break;
-	case HIT_CLIP: bar_ipc_cmd("clipboard-show"); break;
+	case HIT_CLIP: bar_ipc_cmd("clipboard-toggle"); break;
 	case HIT_SHOWDESK: bar_ipc_cmd("showdesktop"); break;
 	case HIT_WORKSPACES:
 		if (h->index >= 0 && h->index < BAR_WORKSPACES)

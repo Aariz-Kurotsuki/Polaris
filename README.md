@@ -267,7 +267,7 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
   no adapter or a failing command show `Unavailable` or an error message in the footer
   and never crash the panel; an enabled Wi-Fi card shows the connected SSID. An opt-in
   Clipboard quick action (`quicksettings_clipboard = on`, off by default) opens the
-  existing clipboard history window from the panel with no extra daemon or polling.
+  docked clipboard history panel from Quick Settings with no extra daemon or polling.
 - **Night light** — `night_light = off|on|auto` (default `off`), `night_light_temp`
   in Kelvin (1500–6500, default 3500) and `night_light_from` / `night_light_to`
   (`HH:MM` local time, defaults `19:00` / `07:00`; the window may wrap midnight and

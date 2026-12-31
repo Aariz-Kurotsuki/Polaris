@@ -389,17 +389,29 @@ if [ -n "$VPTR" ]; then
 		fail "quick settings button did not open panel"
 	fi
 	vptr click 1151 697
-	CLICK_CLIP=0
-	for _ in $(seq 1 30); do
-		if ctl windows 2>/dev/null | grep -q 'polaris-clip'; then CLICK_CLIP=1; break; fi
-		sleep 0.1
-	done
-	if [ "$CLICK_CLIP" = 1 ]; then
-		note "clipboard bar button opens clipboard card"
-		ctl close polaris-clip >/dev/null 2>&1
-		sleep 0.3
+	if wait_panel clipboard && ctl rect polaris-clip >/dev/null 2>&1; then
+		note "clipboard bar button opens the docked clipboard panel"
+		if ctl windows 2>/dev/null | grep -q 'polaris-clip'; then
+			fail "docked clipboard panel appears as a normal window"
+		else
+			note "docked clipboard panel is not listed as a window"
+		fi
+		vptr click 1151 697
+		CLOSED=0
+		for _ in $(seq 1 40); do
+			if ctl status 2>/dev/null | grep -q '^panel closed'; then CLOSED=1; break; fi
+			sleep 0.1
+		done
+		if [ "$CLOSED" = 1 ]; then
+			note "clipboard bar button toggles the docked panel closed"
+		else
+			fail "second clipboard bar click did not close the panel"
+			ctl panel close >/dev/null 2>&1
+		fi
+		sleep 0.2
 	else
-		fail "clipboard bar button did not open clipboard card"
+		fail "clipboard bar button did not open the docked clipboard panel"
+		ctl panel close >/dev/null 2>&1
 	fi
 fi
 

@@ -182,11 +182,15 @@ clients using reserved app_ids:
   the window list. It maps immediately; external probes run on the first loop pass.
 - `polaris-launcher`: centred overlay, sized by the compositor in proportion to the output,
   focused while open; `Esc` closes it.
-- `polaris-clip`: ordinary floating window (`420x480` before `ui_scale`, centred) opened by
-  the `clipboard` binding (`Super+V`), the opt-in Quick Settings Clipboard button or
-  `clipboard-show`; all paths share `server_clipboard_open()`, which focuses an existing
-  mapped window on the current workspace (or a just-launched pending one) instead of
-  opening a second copy. `src/clip/main.c` polls
+- `polaris-clip`: docked panel (`420x480` before `ui_scale`) sharing the panel slot with
+  Quick Settings: `is_clip` + `is_panel`, overlay layer, `panel_geometry()` anchored
+  bottom-right above the bar, no titlebar, excluded from tiling/Alt+Tab/window lists, closed
+  by outside click, `Esc`, `ctl panel close` or `clipboard-toggle` with focus returned
+  through `panel_prev_focus`. Opened by the `clipboard` binding (`Super+V`), the opt-in
+  Quick Settings Clipboard button, `clipboard-show` or the bar button (`clipboard-toggle`);
+  all paths share `server_clipboard_open()`, which focuses an existing open clipboard panel
+  (or a just-launched pending one) instead of opening a second copy and replaces any other
+  open panel. `src/clip/main.c` polls
   the IPC socket while open (no polling when closed), draws the newest-first list from
   `clipboard-view` and copies a row through `clipboard-set` before exiting; **Clear all**
   sends `clipboard-clear` and refreshes in place.
@@ -386,7 +390,7 @@ removes its keybinding/bar widget, with no background work attached.
   workspace switching helpers; snap zones call `wm_toplevel_snap` with the existing
   halves/quarters constants. The bar gains the `workspaces` arrangement token
   (`TOK_WORKSPACES`/`HIT_WORKSPACES`): nine dots that send `workspace <n>` over IPC and
-  disappear when `workspace_switcher` is off. The `clipboard` token (`TOK_CLIP`/`HIT_CLIP`) draws the bundled clipboard glyph and sends `clipboard-show` on left click; older arrangements missing it get it inserted before the clock in the right zone. The default `bar_arrangement` centers
+  disappear when `workspace_switcher` is off. The `clipboard` token (`TOK_CLIP`/`HIT_CLIP`) draws the bundled clipboard glyph and sends `clipboard-toggle` on left click to open or close the docked clipboard panel; older arrangements missing it get it inserted before the clock in the right zone. The default `bar_arrangement` centers
   them. `polaris-launcher` parses `+ - * / % ^` and parentheses into a `= result` strip
   when `launcher_calculator` is on; Enter copies the result to the clipboard through the
   existing wl-clipboard helper and closes the launcher.
@@ -439,7 +443,8 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `confirm-status`, `set-config <key> <value>`, `subscribe`,
 `notify <title>[<TAB>body]`, `notifications [--json]`, `notifications-clear`,
 `notifications-dismiss <id>`, `notifications-dnd` (replies `on`/`off`),
-`clipboard [--json]`, `clipboard-clear`, `clipboard-show` (open/focus clipboard history),
+`clipboard [--json]`, `clipboard-clear`, `clipboard-show` (open/focus docked clipboard panel),
+`clipboard-toggle` (open the docked clipboard panel or close it),
 `keyboard-layout [next|set <index|name>]`,
 `power <action> [--ask|--yes]`, `media [status|prev|play|play-pause|next]`,
 `tray [list|activate <service>|context <service>|popup <service>|menu <service> [item-id]]`.
