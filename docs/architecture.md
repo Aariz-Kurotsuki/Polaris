@@ -254,8 +254,11 @@ clients using reserved app_ids:
   `src/compositor/confirm.c` implements the compositor-owned prompt: it draws a modal
   centred card on the overlay scene tree in a physical-pixel CPU buffer mapped to an
   integer logical destination, keeping constant physical size (fit-clamped to the work
-  area) at every output scale from 0.5 to 4.0 with crisp cairo/pango text and the shared
-  glass backdrop. `confirm-display <timeout_ms> <key> <value> ...` accepts only
+  area) at every output scale from 0.5 to 4.0 with crisp cairo/pango text. The card is a
+  dense flat fill (0.94 opacity, Shell theme tint) with no SceneFX blur node, so a power
+  or display confirmation stays readable over any window or wallpaper and never blurs the
+  desktop behind it regardless of `shell_glass`/`shell_blur`; only the shadow and card
+  buffer are raised. `confirm-display <timeout_ms> <key> <value> ...` accepts only
   `output_scale`, `xwayland` and `modifier`; it merges into an active session while
   keeping the original backup values. While active the prompt is modal: it closes the
   menu/launcher/panel, cancels an area screenshot or interactive grab, clears pointer and
@@ -871,7 +874,8 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   Shell palette/accent/base through `ptheme_config_shell_dark()` (`white` = light,
   anything else = dark, never `system`). Each caller supplies its local base tint:
   modern bar 0.58 dark / 0.62 light, classic bar 0.68, launcher 0.74, panel 0.72,
-  menu/notifications/OSD their opacity keys, confirm card 0.90, Settings 0.78. In every
+  menu/notifications/OSD their opacity keys, Settings 0.78; the display-confirm card is
+  always a dense flat 0.94 fill that ignores Shell glass/blur. In every
   mode the effective opacity is `shell_opacity` (clamped 0..1), and the base tint is
   multiplied by it: `opaque` disables backdrop blur (so 100 is fully solid and lower
   values are a flat see-through tint); `translucent` additionally caps opacity at 0.55
@@ -881,8 +885,8 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   changes Shell surfaces. `pshell_style_fill()` paints the aligned backdrop with the
   strength-mapped tint when available, otherwise a flat theme tint at the effective
   opacity. It is shared by the bar (modern and classic), launcher, panel, clock, wallpaper
-  picker, Settings, menu.c, notify.c, osd.c, confirm.c and the other compositor Shell
-  overlays, so clients and overlays cannot drift apart.
+  picker, Settings, menu.c, notify.c, osd.c, confirm.c (flat fill only, no blur) and the
+  other compositor Shell overlays, so clients and overlays cannot drift apart.
 - **Compositor look state** (`src/compositor/look.c`): owns the wallpaper scene node and
   publishes/removes the cache on init, `look_reload` (config reload) and
   `server_look_layout` (output resize/layout, called after background updates).

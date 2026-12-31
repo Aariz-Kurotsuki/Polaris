@@ -202,8 +202,6 @@ static void confirm_hide_buffer(struct display_confirm *c) {
 	}
 	if (c->shadow)
 		wlr_scene_node_set_enabled(&c->shadow->node, false);
-	if (c->blur)
-		wlr_scene_node_set_enabled(&c->blur->node, false);
 }
 
 static void confirm_restore_focus(struct polaris_server *s) {
@@ -306,15 +304,19 @@ void confirm_redraw(struct polaris_server *s) {
 			cairo_fill(cr);
 		}
 
-		/* Polaris Shell confirm card with rounded clip: taskbar Look
-		 * background/opacity/blur and global glass settings apply too. */
+		/* Polaris Shell confirm card: a dense flat card with no backdrop
+		 * blur, so a modal power/display confirmation always stays readable
+		 * over any window or wallpaper and never blurs the desktop behind
+		 * it, whatever the Shell glass/blur settings are. */
 		rounded_rect(cr, CONF_PANEL_X, CONF_PANEL_Y, CONF_PANEL_W, CONF_PANEL_H, 16.0);
 		cairo_save(cr);
 		cairo_clip(cr);
 		struct pshell_style shell_style;
-		pshell_style_resolve_config(&shell_style, &s->config, 0.90);
-		pshell_style_fill(&shell_style, &s->look.glass, cr, box_x, box_y,
-			CONF_BASE_W / (double)lw, s->shell_theme.bg_alt, s->look.glass.ok);
+		pshell_style_resolve_config(&shell_style, &s->config, 0.94);
+		shell_style.glass = false;
+		shell_style.opacity = 0.94;
+		pshell_style_fill(&shell_style, NULL, cr, box_x, box_y,
+			CONF_BASE_W / (double)lw, s->shell_theme.bg_alt, false);
 		cairo_restore(cr);
 		rounded_rect(cr, CONF_PANEL_X + 0.75, CONF_PANEL_Y + 0.75,
 			CONF_PANEL_W - 1.5, CONF_PANEL_H - 1.5, 16.0);
@@ -399,7 +401,6 @@ void confirm_redraw(struct polaris_server *s) {
 		c->buffer = wlr_scene_buffer_create(s->layer_overlay, NULL);
 		if (c->buffer) {
 			c->shadow = fx_shadow_create(s->layer_overlay, 0.0f);
-			c->blur = fx_blur_create(s->layer_overlay, c->buffer);
 		}
 	}
 	if (!c->buffer) {
@@ -435,9 +436,7 @@ void confirm_redraw(struct polaris_server *s) {
 	fx_shadow_sync(c->shadow, px + (int)lround(pxs), py + (int)lround(pys),
 		psw, psh, prad, 0.0f);
 	wlr_scene_node_set_enabled(&c->shadow->node, true);
-	fx_blur_sync(c->blur, px, py, (int)lround(lw), (int)lround(lh), 0);
-	wlr_scene_node_set_enabled(&c->blur->node, pshell_config_blur(&s->config));
-	fx_raise(c->shadow, pshell_config_blur(&s->config) ? c->blur : NULL, c->buffer);
+	fx_raise(c->shadow, NULL, c->buffer);
 }
 
 static int confirm_timer_cb(void *data) {
@@ -500,7 +499,6 @@ bool power_confirm_start(struct polaris_server *s, const char *action,
 	memset(&next, 0, sizeof(next));
 	next.buffer = c->buffer;
 	next.shadow = c->shadow;
-	next.blur = c->blur;
 	next.timer = c->timer;
 	next.active = true;
 	next.mode = CONFIRM_MODE_POWER;
@@ -601,7 +599,6 @@ bool confirm_start(struct polaris_server *s, int timeout_ms, int argc, char **ar
 	memset(&next, 0, sizeof(next));
 	next.buffer = c->buffer;
 	next.shadow = c->shadow;
-	next.blur = c->blur;
 	next.timer = c->timer;
 	next.mode = CONFIRM_MODE_DISPLAY;
 	if (c->active && c->mode == CONFIRM_MODE_DISPLAY) {
@@ -826,10 +823,6 @@ void confirm_fini(struct polaris_server *s) {
 	if (c->buffer) {
 		wlr_scene_node_destroy(&c->buffer->node);
 		c->buffer = NULL;
-	}
-	if (c->blur) {
-		wlr_scene_node_destroy(&c->blur->node);
-		c->blur = NULL;
 	}
 	if (c->shadow) {
 		wlr_scene_node_destroy(&c->shadow->node);

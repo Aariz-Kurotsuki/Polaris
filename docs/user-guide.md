@@ -946,8 +946,9 @@ renderer and exits with a clear error if EGL is unavailable.
 
 **Polaris Shell** is the name of Polaris's own desktop UI: the taskbar, multi-monitor
 panels, Start menu, launcher, Quick Settings and calendar panels, context menus,
-notification cards, OSD, display confirm card, power screens, wallpaper picker and
-Settings. It is not `$SHELL`. Its look is completely independent of the system/window
+notification cards, OSD, power screens, wallpaper picker and Settings. The display
+confirm card uses the Shell palette but is always a dense flat card (never blurred). It
+is not `$SHELL`. Its look is completely independent of the system/window
 theme and window glass: it never follows `theme = system` and changing the window
 theme, palette, glass, blur or transparency never changes a Shell surface. Configure it
 under **Settings → Appearance → Shell** (the **Shell** tab) or with these keys:
@@ -973,7 +974,8 @@ under **Settings → Appearance → Shell** (the **Shell** tab) or with these ke
 - **Shell opacity** (`shell_opacity`, 0–100, default 78) — effective background opacity
   in every background mode, scaling each surface's local tint base (modern taskbar
   0.58 dark / 0.62 light, classic taskbar 0.68, launcher 0.74, panel 0.72, menus /
-  notifications / OSD their opacity keys, confirm card 0.90, Settings 0.78).
+  notifications / OSD their opacity keys, Settings 0.78; the display-confirm card is a
+  dense flat 0.94 card that ignores these controls).
 - **Shell background** (`shell_background`) — `default` (theme tint), `opaque` (flat
   theme tint, no backdrop blur; Shell opacity still applies, so 100 is fully solid) or
   `translucent` (opacity capped at 55% and glass tint at 0.42). Icons, text and controls
@@ -992,9 +994,9 @@ legacy window theme/palette keys are migrated once into `shell_*` in an existing
   windows included). Shadows and blur nodes are
   disabled or destroyed when a surface hides, so idle rendering is zero.
 - **Live settings** — changing any `shell_*` key or reloading the config updates open
-  menus, notification cards, OSD and the display-confirm card immediately: turning
-  `shell_glass` or `shell_blur` off redraws them as flat tinted cards at the Shell
-  opacity and hides their blur nodes. The bar, launcher and Settings pick the change up
+  menus, notification cards and OSD immediately: turning `shell_glass` or `shell_blur`
+  off redraws them as flat tinted cards at the Shell opacity and hides their blur nodes.
+  The display-confirm card stays a dense flat card regardless of Shell glass/blur. The bar, launcher and Settings pick the change up
   on their next reload/config check.
 - **Animations** are short and calm: the context menu fades in over 120 ms, a new
   notification card slides 22 px into place while fading over 150 ms, and the volume or
@@ -1061,7 +1063,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `shell_theme` | `black` | independent Polaris Shell base: `white`, `black` or `wallpaper` (derived from the wallpaper, cached, readable; never follows the system theme); migrated from `theme` for existing configs |
 | `shell_palette` | `default` | Shell palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme file name in `~/.config/polaris/themes/`; migrated from `palette` |
 | `shell_accent_color` | empty | Shell accent override (`#rrggbb`); empty = palette accent; migrated from `accent_color` |
-| `shell_glass` | `on` | glass backgrounds for Polaris Shell surfaces (taskbar, panels, launcher, menus, notifications, OSD, confirm card, Settings); never changes window glass |
+| `shell_glass` | `on` | glass backgrounds for Polaris Shell surfaces (taskbar, panels, launcher, menus, notifications, OSD, Settings); never changes window glass or the dense flat confirm card |
 | `shell_glass_strength` | `50` | Shell glass tint strength 0–100 (0 opaque, 50 classic, 100 half base tint alpha) |
 | `shell_blur` | `on` | backdrop blur behind Shell surfaces; requires `shell_glass = on` and is off for `shell_background = opaque`; never changes window blur |
 | `shell_opacity` | `78` | effective Shell surface background opacity 0–100 in every background mode (translucent capped at 55%; `opaque` at 100 is fully solid); scales the Shell glass tint |

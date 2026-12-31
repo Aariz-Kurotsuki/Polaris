@@ -514,7 +514,6 @@ struct display_confirm {
 	double revert_x, revert_y, revert_w, revert_h;
 	struct wlr_scene_buffer *buffer;
 	struct wlr_scene_shadow *shadow;
-	struct wlr_scene_blur *blur;
 	struct wl_event_source *timer;
 };
 

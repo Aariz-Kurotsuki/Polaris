@@ -2055,11 +2055,8 @@ static void wm_apply_shell_glass(struct polaris_server *s) {
 		fx_raise(o->shadow, on ? o->blur : NULL, o->buffer);
 	}
 	struct display_confirm *c = &s->confirm;
-	if (c->active && c->buffer) {
-		if (c->blur)
-			wlr_scene_node_set_enabled(&c->blur->node, on);
-		fx_raise(c->shadow, on ? c->blur : NULL, c->buffer);
-	}
+	if (c->active && c->buffer)
+		fx_raise(c->shadow, NULL, c->buffer);
 }
 
 void wm_apply_window_transparency(struct polaris_server *s) {
