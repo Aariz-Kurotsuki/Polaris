@@ -283,6 +283,22 @@ static void mark_ambient(struct lock_app *app) {
 			out->ambient_due = true;
 }
 
+/* True when some output can accept a frame right now. A buffer still held by
+ * the compositor means that surface is not being consumed (for example a
+ * blanked output), so ambient animation must not wake the process for it. */
+static bool any_output_ready(struct lock_app *app) {
+	if (!app)
+		return false;
+	struct lock_output *out;
+	wl_list_for_each(out, &app->outputs, link) {
+		if (!out->configured || !out->surface)
+			continue;
+		if (!out->buf || !out->buf->busy)
+			return true;
+	}
+	return false;
+}
+
 /* Requests a SYSTEM-card-only frame after a stats sample. */
 static void mark_stats(struct lock_app *app) {
 	if (!app)
@@ -1938,7 +1954,8 @@ static int compute_timeout_ms(struct lock_app *app) {
 	 * on the sealed screen (the prompt hides the seal; PAM checking does
 	 * not need animation frames either). */
 	if (!app->low_battery && app->popup == LOCK_POPUP_NONE &&
-			app->phase == LOCK_PHASE_SEAL && app->next_anim < deadline)
+			app->phase == LOCK_PHASE_SEAL && app->next_anim < deadline &&
+			any_output_ready(app))
 		deadline = app->next_anim;
 	double ms = (deadline - now) * 1000.0;
 	if (ms < 0.0)
@@ -1946,6 +1963,19 @@ static int compute_timeout_ms(struct lock_app *app) {
 	if (ms > 60000.0)
 		ms = 60000.0;
 	return (int)ms + 1;
+}
+
+/* True when a visible custom card of this type needs the stats tick. */
+static bool custom_card_live(const char *type) {
+	const struct locklayout *l = lock_layout_config();
+	if (!l || !type)
+		return false;
+	for (int i = 0; i < l->custom_count; i++) {
+		const struct locklayout_custom_card *c = &l->custom[i];
+		if (c->visible && strcmp(c->type, type) == 0)
+			return true;
+	}
+	return false;
 }
 
 static void tick_timers(struct lock_app *app) {
@@ -2006,6 +2036,8 @@ static void tick_timers(struct lock_app *app) {
 			mark_ambient(app);
 	}
 	if (now >= app->next_stats) {
+		lock_stats_want_notifications(&app->stats,
+			custom_card_live("notifications"));
 		lock_stats_sample(&app->stats);
 		app->next_stats = now + STATS_INTERVAL;
 		lock_media_refresh(app, false);
@@ -2021,15 +2053,23 @@ static void tick_timers(struct lock_app *app) {
 			LOG_INFO("low battery mode %s", low ? "enabled (animations paused)" : "cleared");
 			mark_all_dirty(app);
 		}
-		/* Only the SYSTEM card shows sampled values, so repaint just that
-		 * small region instead of the whole screen twice a second. Skip it
-		 * while the monitor card is hidden, blurred behind the prompt or
-		 * dimmed under the confirmation dialog; leaving focus or closing
-		 * the dialog does a full redraw with the latest sample. */
+		/* The fixed SYSTEM card shows sampled values in its own region, so it
+		 * is repainted alone twice a second. Custom stat, notification,
+		 * countdown and clock cards also change with each sample; while one
+		 * is visible the whole still layer is refreshed instead (the custom
+		 * image cache keeps that cheap). Skip both while the prompt is
+		 * focused or the confirmation dialog is open; leaving focus or
+		 * closing the dialog does a full redraw with the latest sample. */
 		if (!app_prompt_focused(app) &&
-				app->popup != LOCK_POPUP_CONFIRM &&
-				app->cfg.lock_show_monitor)
-			mark_stats(app);
+				app->popup != LOCK_POPUP_CONFIRM) {
+			if (custom_card_live("stat") ||
+					custom_card_live("notifications") ||
+					custom_card_live("countdown") ||
+					custom_card_live("clock"))
+				mark_all_dirty(app);
+			else if (app->cfg.lock_show_monitor)
+				mark_stats(app);
+		}
 	}
 	update_clock(app, false);
 }

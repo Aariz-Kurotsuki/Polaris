@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <pango/pangocairo.h>
 #include <stdlib.h>
 #include <string.h>
@@ -927,7 +928,7 @@ static bool custom_card_text(const struct lock_view *v,
 	} else if (strcmp(cc->type, "quote") == 0) {
 		snprintf(body, bodycap, "%s", v->quote ? v->quote : "");
 	} else if (strcmp(cc->type, "notes") == 0) {
-		snprintf(body, bodycap, "Double-click to write a note");
+		snprintf(body, bodycap, "No note set - edit in Settings");
 	} else {
 		snprintf(body, bodycap, "Empty card");
 	}
@@ -940,6 +941,50 @@ static bool custom_card_text(const struct lock_view *v,
 			snprintf(head, headcap, "NOTE");
 	}
 	return true;
+}
+
+/* Small decode cache for custom image cards: four slots keyed by path, mtime
+ * and size. Full redraws (stats ticks, focus changes) reuse the decoded
+ * surface instead of reading and scaling the file again; a changed file is
+ * reloaded on the next draw. An empty slot records a failed load too, so a
+ * broken path is not retried on every frame. */
+#define CUSTOM_IMG_SLOTS 4
+struct custom_img_slot {
+	bool used;
+	char path[512];
+	time_t mtime;
+	long long size;
+	cairo_surface_t *surface;
+};
+static struct custom_img_slot g_custom_img[CUSTOM_IMG_SLOTS];
+
+static cairo_surface_t *custom_image_get(const char *path) {
+	if (!path || !*path)
+		return NULL;
+	struct stat st;
+	bool ok = stat(path, &st) == 0 && S_ISREG(st.st_mode);
+	unsigned hash = 2166136261u;
+	for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
+		hash ^= *p;
+		hash *= 16777619u;
+	}
+	struct custom_img_slot *slot = &g_custom_img[hash % CUSTOM_IMG_SLOTS];
+	if (slot->used && strcmp(slot->path, path) == 0 &&
+			slot->mtime == (ok ? st.st_mtime : 0) &&
+			slot->size == (ok ? (long long)st.st_size : 0))
+		return slot->surface;
+	if (slot->surface) {
+		cairo_surface_destroy(slot->surface);
+		slot->surface = NULL;
+	}
+	slot->used = true;
+	snprintf(slot->path, sizeof(slot->path), "%s", path);
+	slot->mtime = ok ? st.st_mtime : 0;
+	slot->size = ok ? (long long)st.st_size : 0;
+	if (ok)
+		slot->surface = pwall_load_image_bounded(path, 640,
+			16u * 1024u * 1024u, 4096);
+	return slot->surface;
 }
 
 static void draw_custom_image(cairo_t *cr, const struct lock_layout *l,
@@ -962,12 +1007,9 @@ static void draw_custom_image(cairo_t *cr, const struct lock_layout *l,
 			true);
 		return;
 	}
-	cairo_surface_t *img = pwall_load_image_bounded(cc->content, 640,
-		16u * 1024u * 1024u, 8192);
+	cairo_surface_t *img = custom_image_get(cc->content);
 	if (!img || cairo_image_surface_get_width(img) <= 0 ||
 			cairo_image_surface_get_height(img) <= 0) {
-		if (img)
-			cairo_surface_destroy(img);
 		draw_text(cr, "Image unavailable", fam, 13.0 * s, 500, false,
 			v->theme->fg_dim, 0.85, tx, ty, tw, th, TA_LEFT, true, true);
 		return;
@@ -988,7 +1030,6 @@ static void draw_custom_image(cairo_t *cr, const struct lock_layout *l,
 		cairo_pattern_set_filter(pat, CAIRO_FILTER_GOOD);
 	cairo_paint(cr);
 	cairo_restore(cr);
-	cairo_surface_destroy(img);
 	(void)fg;
 }
 

@@ -317,3 +317,16 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
   of seconds and shows "Unavailable" when it cannot.
 - Headless screenshots verified all card types and the Settings editor; live session
   untouched; binaries not yet reinstalled.
+
+
+## Latest: item 10 audit
+
+- Audited every earlier request in PROGRESS.md/MORNING.md against the code; all
+  numbered items and the lock cards are implemented. Two honest limits remain:
+  GIF image cards show their first (static) frame, and notes are edited in
+  Settings rather than on the lock screen. Weather is a manual note with no
+  network access; there was no earlier request for live weather.
+- Custom stat/clock/countdown/notifications cards now refresh on the stats tick,
+  the notification counter only reads state.json while such a card is shown, and
+  image cards are decoded once per file version. Ambient animation no longer
+  wakes the locker while an output holds a compositor buffer (blanked screen).

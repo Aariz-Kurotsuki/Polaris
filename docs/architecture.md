@@ -79,8 +79,11 @@ weather, notifications; max 8; plain-text content sanitized on load; coordinates
 normalized like the fixed cards; colour empty or #rrggbb; opacity/radius/font scale
 clamped) and are drawn above the fixed cards by `draw_scene()` in
 `src/lock/draw.c`. Image cards decode local files through
-`pwall_load_image_bounded()` (max 640 px, 16 MiB, 8192 px side limit; GIF = first
-frame only) and skip the decode with a paused placeholder on low battery. The
+`pwall_load_image_bounded()` (max 640 px, 16 MiB, 4096 px side limit, decoded once
+per path/mtime/size into a 4-slot cache; GIF = first frame only) and skip the decode
+with a paused placeholder on low battery. While the prompt is focused or a
+confirmation dialog is open, or while an output still holds a compositor buffer
+(blanked screen), ambient animation frames are not scheduled. The
 notifications card counts the entries in the cached `state.json` `notifications`
 array at most once every 2 s; weather is manual text and never opens a network
 connection. The locker reads the wallpaper, clock, weather-free stats and active

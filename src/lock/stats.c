@@ -241,6 +241,8 @@ static void sample_uptime(struct lock_stats *st);
 /* Counts entries in the top-level "notifications" array of the cached
  * compositor state. Reads at most once every two seconds. */
 static void sample_notifications(struct lock_stats *st, double now) {
+	if (!st->want_notifications)
+		return;
 	if (st->prev_notif_time > 0.0 && now - st->prev_notif_time < 2.0)
 		return;
 	st->prev_notif_time = now;
@@ -280,6 +282,11 @@ static void sample_notifications(struct lock_stats *st, double now) {
 		st->notification_valid = true;
 	}
 	free(json);
+}
+
+void lock_stats_want_notifications(struct lock_stats *st, bool want) {
+	if (st)
+		st->want_notifications = want;
 }
 
 bool lock_stats_low_battery(const struct lock_stats *st) {

@@ -3426,3 +3426,39 @@ Screenshot inspected: `/tmp/opencode/e2e/shots/lock-media-02-brightness.png`. Do
   Text card and Save persists 3 custom cards, no crash; screenshots
   `custom-custom.png`, `custui-01-open.png`, `custui-02-2-add-text.png` inspected.
   Live session untouched.
+
+
+## Item 10 — Missing-request audit
+
+Every request recorded earlier in PROGRESS.md/MORNING.md was checked against the
+code at f9adf56:
+
+| Request | Status | Evidence |
+|---|---|---|
+| 1 Shell appearance | done | shellstyle.c, theme.c, 90fcf91 |
+| 2 Power confirmation | done | confirm.c, ipc.c, b7bbafc, f5ac93b |
+| 3 Tray dropdowns/icons | done | tray.c, bar/main.c, 479cbad |
+| 4 Album art (local only) | done | media.c, 93433bb, 28d1272 |
+| 5 Power page screenshot/fixes | done | cf22c09 |
+| 6 Lock PAM service | done | lock/auth.c, lock/main.c, 0655191 |
+| 7 Custom lock cards | done | locklayout.c, lock/draw.c, settings/main.c, f9adf56 |
+| 8 Lock background | done | lock/main.c, config.c, 2c179f1 |
+| 9 Wallpaper-derived colours | done | theme.c, lock/main.c, 6c495a2 |
+| Fixed SYSTEM / SESSION / quote / media cards | done | lock/draw.c, lockcore.c |
+| Custom stat / countdown / clock / notifications refresh | done | stats tick now does a full still-layer redraw while such a card is visible |
+| Weather card: off by default, no network unless enabled | done (manual) | no weather card exists by default; the custom weather card is manual text only and no lock code opens a network connection. No earlier live/networked weather request exists in PROGRESS.md/MORNING.md |
+| Notification count card | done | lock/stats.c reads cached state.json at most every 2 s, only while a notifications card is visible; shows count / All clear / Unavailable |
+| Bounded large images and GIFs | done (bounds) | pwall_load_image_bounded via lock/draw.c: 640 px output, 16 MiB file, 4096 px source side, regular files only |
+| Pause images on low battery | done | placeholder instead of decoding while low_battery |
+| Pause animations when screen off | done (code path) | ambient timer is no longer scheduled while every output holds a compositor buffer; stats ticks drop to 0.5 s. Not exercised with real DPMS in headless tests |
+| GIF animation | not implemented | GIF cards render the first frame (static); nothing animates, so there is no animation to pause. Documented in the user guide |
+| Notes card inline editing | not implemented | notes are edited in Settings; the old "Double-click to write a note" placeholder now reads "No note set - edit in Settings" |
+
+- Changes made for this audit: custom cards that depend on sampled values
+  (stat, notifications, countdown, clock) refresh on the 0.5 s stats tick; the
+  notification sampler is skipped unless a notifications card is visible; custom
+  image cards are decoded into a 4-slot path/mtime/size cache (and capped at
+  4096 px) so full redraws are cheap; ambient animation frames are not scheduled
+  while an output still holds a compositor buffer (blanked screen).
+- Verified: make -j1 clean (Werror), make -j1 test ALL TESTS PASSED, isolated
+  headless e2e_custom.sh 8/8 again after these changes; draw.c remains ASCII.
