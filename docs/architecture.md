@@ -633,10 +633,13 @@ block the event loop.
 - **Idle**: `idle_timeout` (seconds, 0 = off) arms a timer; on expiry `idle` becomes true
   in state and `state.json`. When the lock screen is enabled (`lock_enabled = on`) it
   first requests a lock (`session_lock_request()`); once the lock is active the display
-  power is switched off 15 s later (`IDLE_SCREEN_OFF_MS`). Pointer/keyboard activity
-  resets the timer, wakes blanked outputs (`services_screen_wake()`) and clears idle.
-  Reloading config re-arms or disarms the timer. A suspend-after idle delay is also
-  supported (see `suspend_timeout` in `docs/user-guide.md`).
+  power is switched off 15 s later (`IDLE_SCREEN_OFF_MS`). A separate
+  `auto_suspend_timer` (`suspend_timeout`, seconds, 0 = off) runs off the same
+  `idle_last_ms` clock; on expiry it logs, restarts the idle window and calls
+  `services_run_power("suspend")`, so it uses the same lock-first, wait-up-to-4-s
+  secure suspend path as the power menu. Pointer/keyboard activity resets both timers,
+  wakes blanked outputs (`services_screen_wake()`) and clears idle. Reloading config
+  re-arms or disarms both timers, and shutdown removes them.
 - **Lid switch**: `WLR_INPUT_DEVICE_SWITCH` devices are tracked; `WLR_SWITCH_TYPE_LID` in
   the closed state runs `lid_action`: `ignore` (default) nothing, `suspend` runs
   `systemctl --no-ask-password suspend`, `lock` calls `session_lock_request()` (spawns

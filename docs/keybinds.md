@@ -226,6 +226,7 @@ scheduled outside the `polaris-clock` process.
 | `launcher_calculator` | `on` | inline arithmetic with Enter-to-copy in the launcher |
 | `lock_enabled` | `off` | lock screen service (`ext-session-lock-v1`: `Super+Shift+L` / `polaris-ctl lock` / idle timeout spawn the native `polaris-lock`, with `gtklock -d`/`swaylock` fallbacks only when it is missing); only applied at startup |
 | `idle_timeout` | `0` | idle seconds before auto-lock and before `state.json` reports `"idle": true`; any input resets it (0 = off). With locking enabled, displays switch off 15 s after the lock engages |
+| `suspend_timeout` | `0` | idle seconds before secure suspend (locks first when `lock_enabled = on`); any input resets it; 0 = off |
 | `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (locks when `lock_enabled = on`, otherwise logs that the lock screen is disabled) when the lid closes |
 | `quicksettings_clipboard` | `off` | opt-in Clipboard button in Quick Settings that opens clipboard history |
 | `notifications_dnd` | `off` | do not disturb: new notifications stay in history but show no popup; turning it on also hides open popups |

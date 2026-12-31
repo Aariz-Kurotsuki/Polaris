@@ -313,6 +313,19 @@ benchmarks in `docs/benchmarks.md` Round 7 (lock engage 260.7 ms median, prompt 
 frame draw 0.59 ms ambient at 720p; media updates only on change). Screenshots under
 `/tmp/opencode/e2e/shots/`.
 
+**Follow-up (Settings lock/suspend times):** `suspend_timeout` added to common
+config (default 0, 0..86400, parsed/formatted, `test_config` checks); compositor
+`services.c` gained an independent `auto_suspend_timer` off `idle_last_ms`
+(armed/disarmed by `server_apply_idle_config` and reset by `server_activity`, removed
+in `services_fini`); expiry logs `idle: N seconds without input, suspending`, restarts
+the idle window and calls `services_run_power("suspend")` (secure lock-first path).
+Settings **Power & Session** rows are now **Lock after** (`idle_timeout`, description
+notes it needs Lock screen), **Suspend after** (`suspend_timeout`), **Lid action**,
+**Lock screen**. Headless isolated verification: `/tmp/opencode/e2e/e2e_suspend.sh`
+8/8 (timer fire, live disable via `set-config`, activity reset, full timeout after
+input) and `e2e_suspend_lock.sh` 5/5 (auto-suspend locks first then fake
+`systemctl suspend`); workspace left clean with no stray test processes.
+
 **Do not touch:** live Polaris compositor PID 1438364 (bar 1851190, desktop 1438592,
 settings 2022581) and never lock the real session in tests.
 

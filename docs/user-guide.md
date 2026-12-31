@@ -509,7 +509,8 @@ clipped above the footer, so no row or card can draw over the footer strip.
   compositor (`Clear notifications`, `Show clipboard history`, `Clear clipboard history`,
   `Take screenshot`, `Screenshot area`); the footer reports the result.
 - **Lock screen** — Power & Session has a `Lock screen` switch (`lock_enabled`, off by
-  default), the `Idle timeout` row (lock-after seconds, key `idle_timeout`), a
+  default), the `Lock after` row (seconds idle before locking, key `idle_timeout`),
+  the `Suspend after` row (seconds idle before suspending, key `suspend_timeout`), a
   `Lock quote` text row and switches for the lock screen's system monitor card, session
   card and power menu (`lock_quote`, `lock_show_monitor`, `lock_show_session`,
   `lock_show_power`); Shortcuts has a `Lock screen` row (default `Shift+L`, i.e.

@@ -277,29 +277,40 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
 - **Lock screen** — opt-in `ext-session-lock-v1` support, off unless
   `lock_enabled = on` (default `off`; the global is advertised only when Polaris starts
   with it on, and changing it later logs that it takes effect after a restart). Once
-  locked, an opaque black backdrop and the locker's per-output surfaces cover every
-  layer, compositor shortcuts and menus are bypassed, pointer and keyboard input goes
-  only to the locker, and `polaris-ctl` accepts just read-only queries plus bare
-  `keyboard-layout`/`night-light` (everything else answers `err session is locked`;
-  screenshots are refused too). A second locker is rejected with `finished`. If the
-  locker dies or is killed the session stays locked on a dark red backdrop until a
-  replacement locker unlocks it. `Super+Shift+L` (action `lock`), `polaris-ctl lock` or
-  `lid_action = lock` spawns `gtklock -d` (fallback `swaylock`); a missing locker
-  returns `cannot start locker` and a disabled one `screen lock is disabled`.
+  locked, an opaque backdrop and the locker's per-output surfaces cover every layer,
+  compositor shortcuts and menus are bypassed, pointer and keyboard input goes only to
+  the locker, and `polaris-ctl` accepts only harmless probes plus the locker process's
+  confirmed `power ... --yes` and `media prev|play|play-pause|next` commands (other
+  commands answer `err session is locked`; screenshots are refused too). A second
+  locker is rejected with `finished`. If the locker dies or is killed the session
+  stays locked on a dark red backdrop until a replacement locker unlocks it.
+  `Super+Shift+L` (action `lock`), `polaris-ctl lock`, idle expiry or
+  `lid_action = lock` starts the native `polaris-lock` (falling back to
+  `gtklock -d`/`swaylock` only when it is absent); a missing locker returns
+  `cannot start locker` and a disabled one `screen lock is disabled`.
   `polaris-ctl status` reports `lock locked|unlocked|disabled`, and state JSON adds
-  `lock_enabled` and `locked`. Unlocking restores the previous layer visibility,
-  night light, focus and cursor.
-- **Idle** — `idle_timeout = seconds` (0 = off). After that many seconds without input
-  the compositor sets `"idle": true` in `state.json` (and `false` again on activity or
-  when disabled with `idle_timeout = 0`).
+  `lock_enabled` and `locked`. The lock screen layout, cards (including media),
+  colours and indicators are edited on the **Lock Screen** Settings page and stored in
+  `$XDG_CONFIG_HOME/polaris/lock-layout.json`. Unlocking restores the previous layer
+  visibility, night light, focus and cursor.
+- **Idle** — `idle_timeout = seconds` (0 = off) after which `"idle": true` is set in
+  `state.json`; with `lock_enabled = on` the same timer locks the session first and
+  switches displays off 15 s after the lock engages. `suspend_timeout = seconds`
+  (0 = off) suspends after idle time, locking first through the secure suspend path
+  when locking is enabled. Any input resets both timers.
 - **Lid** — the lid switch is read through wlroots; `lid_action = ignore|suspend|lock`
-  (default `ignore`). `suspend` runs `systemctl --no-ask-password suspend` on close;
-  `lock` locks the session when `lock_enabled = on` and logs that the lock screen is
-  disabled otherwise.
+  (default `ignore`). `suspend` requests suspend on close (locking first when locking
+  is enabled); `lock` locks the session when `lock_enabled = on` and logs that the
+  lock screen is disabled otherwise.
 - **Power** — `polaris-ctl power logout|suspend|reboot|poweroff --yes`. Without
   `--yes` the request is refused with a confirmation message. `logout` quits the
   compositor; the other actions run `systemctl --no-ask-password <action>` directly
-  (no shell, no sudo).
+  (no shell, no sudo). Suspend from the menu, lid, `suspend_timeout` or IPC locks first
+  when locking is enabled and cancels itself if the lock does not engage.
+- **Media and tray** — the compositor bridges MPRIS players (natively, event-driven)
+  for the bar media pill, Quick Settings media card, lock screen media card and
+  `polaris-ctl media status|prev|play|play-pause|next`, and hosts a built-in
+  StatusNotifierItem tray watcher for the bar chips (`polaris-ctl tray ...`).
 - **Screenshots** — `Print` or `polaris-ctl screenshot [path]` captures the whole
   output. `Shift+Print` or `polaris-ctl screenshot-area [path]` dims the screen and lets
   you drag a rectangle; the selection is cropped at full resolution (a size badge and

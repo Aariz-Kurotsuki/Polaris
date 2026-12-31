@@ -3121,8 +3121,16 @@ Earlier E2E runs passed 40/40 (`e2e.sh`) and 12/12 (`e2e_idle.sh`); final rerun 
 the low-battery change is in the final report. E2E screenshots:
 `/tmp/opencode/e2e/shots/`.
 
-**Next:** implement the user's follow-up Settings request (lock-after time and
-suspend-after time in Settings, `suspend_timeout`), verify, commit/push logical groups.
+**Follow-up implemented (Settings lock/suspend times):** `suspend_timeout`
+config key (0..86400, default 0) with `test_config` coverage; independent
+`auto_suspend_timer` in `services.c` (armed/disarmed on config apply, reset on
+activity, removed at shutdown) that logs, restarts the idle window and calls
+`services_run_power("suspend")` so it takes the secure lock-first path; Settings
+**Power & Session** now shows **Lock after** (`idle_timeout`, needs Lock screen),
+**Suspend after** (`suspend_timeout`), **Lid action**, **Lock screen**.
+Verified headless isolated: `e2e_suspend.sh` 8/8 (fire, live `set-config` disable,
+activity reset, fire after full timeout) and `e2e_suspend_lock.sh` 5/5 (locked first,
+then fake `systemctl suspend`). `make -j1` clean and `make -j1 test` 14/14 pass.
 
 **Process hygiene:** orphan headless test trees killed; benchmark/E2E scripts now use
 process groups; live Polaris PIDs untouched.
