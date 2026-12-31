@@ -12,6 +12,7 @@
 | `polaris-desktop` | Desktop icon layer over the work area (auto-started by the compositor) | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-settings` | Settings window | xdg-shell client, cairo + pango + wl_shm |
 | `polaris-wallpaper` | Wallpaper picker (built-in default, Mira library, fit chips; started on demand) | xdg-shell client, cairo + pango + wl_shm, gdk-pixbuf thumbnails |
+| `polaris-lock` | Native session lock screen (`ext-session-lock-v1`, PAM in a worker; started on lock request) | wl_shm client, cairo + pango, software render |
 | `polaris-ctl` | Command-line control client | none |
 
 ## Scene layers (bottom to top)
@@ -69,6 +70,38 @@ stats ticks pause while focused, and the prompt stays focused through the PAM
 `Checking` phase. A vertical pointer-axis event in the seal phase opens the prompt
 like a seal click.
 `lock --print-layout W H` prints the computed geometry for tests and layout checks.
+The persistent layout/card geometry and lock style come from
+`~/.config/polaris/lock-layout.json` (`src/common/locklayout.c`, validated, atomic
+0600 write, missing/corrupt/symlink falls back to defaults); the Settings **Lock
+Screen** page edits it and saves on every change. The locker reads the wallpaper,
+clock, weather-free stats and active media card (from `media.state` below).
+
+**MPRIS media (`src/compositor/media.c`)** — the compositor owns an sd-bus
+connection on the session bus (event-loop fd, no polling; optional retry timer only
+when the bus is absent/restarted) that watches `org.mpris.MediaPlayer2.*` names,
+`PropertiesChanged` and `NameOwnerChanged`. It selects the best player (Playing beats
+Paused; Stopped is hidden but still a Play target), bounds every string, validates
+cover-art URLs to `http(s)/file` only, and keeps the current title/artist/album/status
+in memory plus a tiny `$XDG_CACHE_HOME/polaris/media.state` snapshot for the locker.
+State changes call `server_notify_changed()` so the bar's `media` line updates once;
+unchanged metadata causes no redraw or polling. `media status` returns the JSON
+snapshot; `media prev|play|play-pause|next` calls the player over MPRIS (no shell).
+Headless/nested runs skip the bus unless `POLARIS_TEST_MEDIA=1`.
+
+**StatusNotifierItem tray (`src/compositor/tray.c`)** — the compositor also owns a
+second session-bus connection and, when the name is available, serves
+`org.kde.StatusNotifierWatcher` plus a host with `RegisterStatusNotifierItem`,
+`RegisteredStatusNotifierItems`, `IsStatusNotifierHostRegistered` and the registered/
+unregistered signals. Registered items are queried with `GetAll` for bounded properties
+(id, title, status, icon name, menu path, attention flag), watched for
+`NewIcon`/`NewStatus`/`NewTitle`/`PropertiesChanged`, and exposed as the tray JSON array.
+The bar draws SNI chips (with an overflow chip past the visible slots) and the media
+pill; clicks send `tray activate|context <service>` and `tray menu <service> [item-id]`.
+`menu <service>` calls `AboutToShow` then `GetLayout` and sends `Event` for the chosen
+item id. No icon-theme-path/pixmap icons or dropdown rendering are implemented: the
+bar/menu uses icon names through the shared icon cache, and a dbusmenu dropdown is not
+built — only the activation/context/menu-event IPC paths are provided. When no
+session bus exists the tray stays empty and quiet.
 `xdg-decoration` sets `toplevel->csd`, which hides Polaris's title bar buffer
 (title offset 0) so CSD browsers/header-bar apps show a single header. An explicit
 SERVER_SIDE request always keeps the Polaris title bar; an explicit CLIENT_SIDE request
@@ -358,7 +391,8 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `notifications-dismiss <id>`, `notifications-dnd` (replies `on`/`off`),
 `clipboard [--json]`, `clipboard-clear`, `clipboard-show` (open/focus clipboard history),
 `keyboard-layout [next|set <index|name>]`,
-`power <action> --yes`.
+`power <action> --yes`, `media [status|prev|play|play-pause|next]`,
+`tray [list|activate <service>|context <service>|menu <service> [item-id]]`.
 
 With `subscribe`, the server pushes a full snapshot whenever windows/workspaces/focus change:
 
@@ -368,20 +402,25 @@ workspace <current> <tiling 0|1>
 window <id> <workspace> <flags> <app_id> <title>
 active <id|-1>
 notif <count> [latest title]
+mesh ...
+media {"active":...}
+tray [{"id":...,...}]
 end
 ```
 
 `flags` is a comma list of `tiled`, `floating`, `minimized`, `maximized`, `fullscreen`,
 `active`. Titles have tabs and newlines replaced by spaces.
 
-While a session lock is active, the dispatcher allows only read-only queries (`status`,
-`--json status`, `version`, `windows`, `pinned`, `notifications`, `clipboard`,
-`keyboard-layout` without arguments, `night-light` without arguments, `mesh`,
-`blur-status`, `frame-times`, `subscribe`, and the bar's `launcher-anchor` report) and
-rejects everything else — including
-`lock`, `set-config`, `reload`, `focus`, workspace/window mutations and
-`screenshot`/`screenshot-area` — with `err session is locked`. JSON status adds
-`lock_enabled` and `locked`; text `status` adds `lock locked|unlocked|disabled`.
+While a session lock is active, the dispatcher allows only harmless probes (`version`,
+`status`, `--json status`, `blur-status`, `frame-times`, `confirm-status`, bare
+`keyboard-layout`/`night-light` and the bar's `launcher-anchor` report) plus, only when
+the IPC peer PID matches the active locker PID, confirmed
+`power <suspend|reboot|poweroff|logout> --yes` and
+`media prev|play|play-pause|next`. Everything else — including `windows`, `pinned`,
+`notifications`, `clipboard`, `subscribe`, `mesh`, `tray`, `media status`, `lock`,
+`set-config`, `reload`, `focus`, workspace/window mutations and
+`screenshot`/`screenshot-area` — is rejected with `err session is locked`. JSON status
+adds `lock_enabled` and `locked`; text `status` adds `lock locked|unlocked|disabled`.
 
 ## Bar status
 
@@ -446,7 +485,11 @@ app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge
 
 - left-to-right in the strip: aligned app cluster, flexible space, tray items
   (`bat 88%`, `eth`/`wifi`/`net down`, `vol 42%`, hidden when unavailable; clicked opens
-  quick settings), a dedicated **Quick Settings** sliders button (`quick` token,
+  quick settings), StatusNotifierItem chips (real SNI icons from the icon theme, first
+  `BAR_SNI_VISIBLE` plus an overflow chip that opens the tray menu; left click
+  `activate`, right click `context`/menu) and the media pill (note glyph, ellipsized
+  title/artist, play-pause state; clicking toggles play/pause), a dedicated **Quick
+  Settings** sliders button (`quick` token,
   appended to the right zone when loading older saved arrangements), the always-visible
   **notification bell** with a red dot when unread notifications exist, clock (`HH:MM`,
   clicked opens the calendar), and a slim show-desktop strip at the far right edge.
@@ -588,15 +631,24 @@ block the event loop.
   that writes the text and closes the pipe, so the selection outlives the original client;
   selected entries are not re-captured.
 - **Idle**: `idle_timeout` (seconds, 0 = off) arms a timer; on expiry `idle` becomes true
-  in state and `state.json`. Pointer/keyboard activity resets the timer and clears idle.
-  Reloading config re-arms or disarms the timer.
+  in state and `state.json`. When the lock screen is enabled (`lock_enabled = on`) it
+  first requests a lock (`session_lock_request()`); once the lock is active the display
+  power is switched off 15 s later (`IDLE_SCREEN_OFF_MS`). Pointer/keyboard activity
+  resets the timer, wakes blanked outputs (`services_screen_wake()`) and clears idle.
+  Reloading config re-arms or disarms the timer. A suspend-after idle delay is also
+  supported (see `suspend_timeout` in `docs/user-guide.md`).
 - **Lid switch**: `WLR_INPUT_DEVICE_SWITCH` devices are tracked; `WLR_SWITCH_TYPE_LID` in
   the closed state runs `lid_action`: `ignore` (default) nothing, `suspend` runs
   `systemctl --no-ask-password suspend`, `lock` calls `session_lock_request()` (spawns
   the locker when `lock_enabled = on`, otherwise logs that the lock screen is disabled).
 - **Power**: `power <logout|suspend|reboot|poweroff> --yes`. The trailing `--yes` is
   mandatory; `logout` quits the compositor, the others fork/exec
-  `systemctl --no-ask-password <action>` without a shell or sudo.
+  `systemctl --no-ask-password <action>` without a shell or sudo. Suspend is secure:
+  when locking is enabled and the session is unlocked, `services_run_power()` first
+  starts the locker and only runs `systemctl suspend` once the lock is active; it polls
+  in 250 ms steps for up to 4 s and cancels suspend with a log error if the lock does
+  not engage. `POLARIS_TEST_POWER_BLOCK=1` (headless only) still logs instead of
+  running `systemctl` before this path.
 - **Screenshot default path**: without an explicit path, `screenshot` and `screenshot-area`
   write to `$HOME/Pictures/Screenshots`, creating missing directories recursively
   (`ensure_dir_p`). If that cannot be created it falls back to `$HOME/Pictures`, then
@@ -651,9 +703,10 @@ builds a disabled black `lock.bg` scene rect inside the topmost `layer_lock` tre
 `lock_fini()` removes the manager. `server_reload()` never creates the manager: it logs
 once that `lock_enabled = %s takes effect after Polaris is restarted`.
 
-- **Engaging** — `server_lock_request()` spawns the locker (`gtklock -d`, falling back to
-  `swaylock` without `-d` when `gtklock` is not found on `PATH`; the executable is
-  pre-checked and checked after fork; failure returns `cannot start locker`). The real
+- **Engaging** — `server_lock_request()` spawns the native `polaris-lock` (next to the
+  other Polaris binaries / on `PATH`), falling back to `gtklock -d` and then `swaylock`
+  without `-d` only when `polaris-lock` is not found; the executable is pre-checked and
+  checked after fork; failure returns `cannot start locker`. The real
   lock starts when a client binds the manager and issues `lock`. `lock_engage()` closes
   compositor menus/popups, cancels area selection, screenshot feedback and drag-pin,
   clears consumed/Super state, hides `layer_bg`..`layer_overlay` and the night light
@@ -677,15 +730,22 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
 - **IPC** — `lock` calls `server_lock_request()`; `ipc_allowed_while_locked()` gates the
   dispatcher and `ipc_screenshot()`/`area_capture()` refuse while locked; status JSON
   gains `lock_enabled`/`locked` and text status gains `lock ...`.
-- **Settings/ctl** — Settings → Power & Session has a `Lock screen` toggle (`lock_enabled`)
-  and Shortcuts has a `Lock screen` row (action `lock`, default `Shift+L`); `S_MAX_BINDS` is
-  23; `polaris-ctl` lists `lock` in usage.
+- **Settings/ctl** — Settings → Power & Session has a `Lock screen` toggle (`lock_enabled`),
+  an `Idle`/lock-after timeout, lock card toggles and quote; Settings → Lock Screen is a
+  layout editor (drag/resize cards on the snap grid, visibility toggles, style colors,
+  opacity, radius, font scale, media/caps/stats switches, Save/Undo/Reset, saved
+  atomically to `~/.config/polaris/lock-layout.json`); Shortcuts has a `Lock screen` row
+  (action `lock`, default `Shift+L`); `S_MAX_BINDS` is 23; `polaris-ctl` lists `lock` in
+  usage. The locked IPC allow-list and locker-PID check are in `ipc.c`; the optional PAM
+  service sample is `contrib/polaris-lock.pam`; low-battery animation pause requires a
+  real battery, not charging, no AC and <=15% (`lock_stats_low_battery()`).
 - **Tests** — `scripts/locktest.c` (probe + minimal locker using the installed
   `ext-session-lock-v1` XML: `get_lock_surface` per bound output after `locked`, solid
   colour buffers, pointer event log, SIGUSR1 unlock) and `scripts/test-lock.sh`
   (headless, isolated HOME/XDG, timeout): disabled manager absent/status/refusal/no
   spawn; reload with `lock_enabled on` warns without enabling; enabled manager/status;
-  fake `gtklock -d` preference and `swaylock` fallback; lock surface coverage pixel;
+  native `polaris-lock` preference and `gtklock`/`swaylock` fallback only when it is
+  absent; lock surface coverage pixel;
   second locker rejected with `finished`; read-only IPC allowed and mutations/`lock`/
   screenshots rejected while locked; pointer routed to lock surface; unlock restores
   desktop and IPC; locker SIGKILL stays locked with dark red backdrop (56,8,8) and IPC

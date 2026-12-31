@@ -228,6 +228,19 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
   automatically.
 - **Tray items** (volume, network, battery, clock) -> click opens Quick Settings; clock
   opens the calendar. Sources that are missing are hidden rather than showing fake data.
+- **StatusNotifierItem tray** — running apps that export a StatusNotifierItem (Electron,
+  Qt, GTK indicator apps) register with the compositor's built-in watcher/host
+  (`org.kde.StatusNotifierWatcher`); the bar draws each item's theme icon, up to
+  `BAR_SNI_VISIBLE` (4) chips plus an overflow chip that opens the tray menu. Left click
+  activates the item, right click opens its context menu; a menu entry with a dbusmenu
+  can be triggered through IPC (`polaris-ctl tray menu <service> <item-id>`), while a
+  full dropdown menu is not rendered in the bar. Icon theme paths and pixmap icons are
+  not requested — only the theme icon name is resolved through the shared icon cache.
+  Without a session D-Bus the tray simply stays empty.
+- **Media pill** — while an MPRIS player is Playing or Paused, a pill left of the tray
+  shows the track title and artist with a play/pause note glyph; clicking it toggles
+  play/pause. Metadata is pushed from the compositor's event-driven MPRIS bridge (no
+  polling) and can be inspected with `polaris-ctl media status`.
 - **Show-desktop strip** at the right edge: minimize/restore all windows.
 - Hover tooltips work on icon/tile labels. The bar polls config mtime every 2 seconds and
   updates the clock/status every few seconds.
@@ -349,7 +362,10 @@ Overlays can also be driven over IPC:
 Opened from the taskbar Quick Settings button, tray items, clock, notification bell or the
 context menu:
 
-- **Quick settings** (`polaris-panel --mode quicksettings`): date/time, Volume/Network/
+- **Quick settings** (`polaris-panel --mode quicksettings`): a **media card** at the top
+  (hidden when no track is active) with a glyph placeholder cover, title/artist and
+  previous / play-pause / next buttons that send `media prev|play-pause|next` (disabled
+  when the player reports it cannot do them); then date/time, Volume/Network/
   Battery tiles (refreshed every 5 seconds, showing unknown/unavailable cleanly), two real
   **Volume** and **Brightness** sliders (click or drag the track; values come from IPC
   status first, volume falls back to `wpctl`/`pactl`, brightness to sysfs) that send
@@ -414,7 +430,8 @@ clipped above the footer, so no row or card can draw over the footer strip.
 | Notifications | `notifications_dnd`, `notifications_timeout`, `notifications_position`, `notifications_style`, `notifications_urgency`, Clear notifications; Advanced `notifications_opacity`, `notifications_width`, `notifications_radius`, `notifications_shadow` |
 | Quick Settings & OSD | `quicksettings_clipboard`, clipboard history view/clear, screenshot, screenshot area; Advanced `osd`, `osd_opacity`, `osd_radius` |
 | Apps | `default_browser`, `default_file_manager`, `default_editor`, `terminal`, `autostart`, `launcher_calculator`, `pinned` |
-| Power & Session | `idle_timeout`, `lid_action`, `lock_enabled`, `lock_quote`, `lock_show_monitor`, `lock_show_session`, `lock_show_power`, `session_restore`, Log out, Suspend, Reboot, Power off |
+| Power & Session | `idle_timeout`, `suspend_timeout`, `lid_action`, `lock_enabled`, `lock_quote`, `lock_show_monitor`, `lock_show_session`, `lock_show_power`, `session_restore`, Log out, Suspend, Reboot, Power off |
+| Lock Screen | layout editor: preview with drag/resize cards on a snap grid, show/hide Monitor, Session, Quote and Media cards, background/foreground/accent colours, opacity, corner radius, font scale, grid snap, Show media / Show caps / Show stats switches, Save, Undo and Reset |
 | System | Advanced only: `xwayland`, `frame_log`, About |
 
 - **Editing rows** — click a row to select it. `Left`/`Right` (or clicking the left/right
@@ -492,12 +509,25 @@ clipped above the footer, so no row or card can draw over the footer strip.
   compositor (`Clear notifications`, `Show clipboard history`, `Clear clipboard history`,
   `Take screenshot`, `Screenshot area`); the footer reports the result.
 - **Lock screen** — Power & Session has a `Lock screen` switch (`lock_enabled`, off by
-  default), a `Lock quote` text row and switches for the lock screen's system monitor
-  card, session card and power menu (`lock_quote`, `lock_show_monitor`,
-  `lock_show_session`, `lock_show_power`); Shortcuts has a `Lock screen` row (default
-  `Shift+L`, i.e. `Super+Shift+L`). Changing `lock_enabled` in the running session only
-  logs that it takes effect after Polaris is restarted; see
+  default), the `Idle timeout` row (lock-after seconds, key `idle_timeout`), a
+  `Lock quote` text row and switches for the lock screen's system monitor card, session
+  card and power menu (`lock_quote`, `lock_show_monitor`, `lock_show_session`,
+  `lock_show_power`); Shortcuts has a `Lock screen` row (default `Shift+L`, i.e.
+  `Super+Shift+L`). Changing `lock_enabled` in the running session only logs that it
+  takes effect after Polaris is restarted; see
   [Idle, lid and power](#idle-lid-and-power).
+- **Lock Screen page** — a visual editor for the lock screen layout. The preview shows
+  the lock seal and the four cards (Monitor, Session, Quote, Media); click a card to
+  select it, drag to move it or drag the corner handle to resize it (snapped to the
+  grid; arrow keys nudge by one step), and use the visibility buttons to show or hide
+  cards. The style controls set background, foreground and accent colours, card
+  opacity (0.4–1.0), corner radius (0–40), font scale (0.75–1.5), grid snap, and the
+  Show media / Show caps / Show stats switches. **Save** writes
+  `~/.config/polaris/lock-layout.json` atomically (0600) and reports the result in the
+  footer; **Undo** steps back through edits since the last save; **Reset** restores the
+  defaults. The lock screen reads this file when it starts, so changes apply at the
+  next lock; a missing, unreadable or corrupt file falls back to the built-in layout
+  without breaking unlock.
 - **System power rows** — Log out, Suspend, Reboot and Power off arm on the first
   `Enter`/click and run only on a second one; any other key or click disarms them. The
   footer shows "Press Enter again to confirm: ...".
@@ -728,6 +758,11 @@ line under 256 characters; invalid values are rejected and leave the old value i
   `lid_action = lock` starts the native `polaris-lock` client (searched on `PATH`,
   next to the other Polaris binaries). Only when `polaris-lock` is absent does Polaris
   fall back to `gtklock -d` and then `swaylock` without `-d`.
+- **PAM** — the password is verified through PAM, default service `login` (no extra
+  file needed). An optional dedicated service is provided at `contrib/polaris-lock.pam`;
+  install it yourself as administrator with
+  `sudo install -Dm644 contrib/polaris-lock.pam /etc/pam.d/polaris-lock` and run the
+  locker with `--pam-service polaris-lock` (the build and tests never install it).
 - **What the lock screen shows** — the active wallpaper/theme with a layout borrowed
   from the Starlit reference (artwork not copied): brand mark top-left, a large clock,
   date and the tagline "Beyond the desktop" with thin side rules top-centre, and the
@@ -748,20 +783,29 @@ line under 256 characters; invalid values are rejected and leave the old value i
   seal region (or the `SYSTEM` card when stats change) is repainted on those ticks,
   the animation pauses whenever the prompt is open, and the blurred prompt backdrop
   is cached for the whole focus session with only the prompt region repainted for
-  typing/retry, so the animation stays smooth while idle cost stays low. Unavailable data sources hide their rows; `lock_show_monitor`,
-  `lock_show_session` and `lock_show_power` hide the cards/power button. When shown,
+  typing/retry, so the animation stays smooth while idle cost stays low. On a real low
+  battery (battery present, discharging, no AC, at most 15%) the seal animation pauses
+  and only the 0.5 s stats tick repaints; AC power or charging never pauses it. The
+  media card (hidden by default; enable `Show media` in the Lock Screen page) shows
+  the current title/artist with previous / play-pause / next buttons, and Caps Lock and
+  the active keyboard layout are indicated while typing. Unavailable data sources hide
+  their rows; `lock_show_monitor`, `lock_show_session` and `lock_show_power` hide the
+  cards/power button. The card positions, visibility and style come from
+  `~/.config/polaris/lock-layout.json` (see the Lock Screen settings page). When shown,
   the power button opens a menu with Suspend, Restart, Power off and Log out; each asks
   for confirmation first (`Enter`/`Esc` cancel, only clicking the confirm button
-  acts). Confirmed actions are the only mutating IPC accepted while locked.
+  acts). Confirmed power actions and the media transport buttons from the locker
+  process are the only mutating IPC accepted while locked.
 - **Lock security boundary** — while locked, an opaque backdrop and the locker's
   per-output surfaces cover every layer; compositor shortcuts, menus and OSD are
   bypassed, client seat grabs are cancelled, stale key repeat is stopped, pointer and
   keyboard input go to the locker, and `polaris-ctl` accepts only harmless probes
   (`version`, `status`, `blur-status`, `frame-times`, `confirm-status`, bare
-  `keyboard-layout`/`night-light`) plus the exact confirmed
-  `power <suspend|reboot|poweroff|logout> --yes` form from the locker process itself
-  (clipboard, notifications, window lists, subscriptions, other mutations, `lock` and
-  screenshots return `err session is locked`). A second locker is rejected with
+  `keyboard-layout`/`night-light`, `launcher-anchor`) plus the exact confirmed
+  `power <suspend|reboot|poweroff|logout> --yes` and
+  `media prev|play|play-pause|next` forms from the locker process itself (clipboard,
+  notifications, window lists, subscriptions, `tray`, `media status`, other mutations,
+  `lock` and screenshots return `err session is locked`). A second locker is rejected with
   `finished`. If the locker exits or is killed, the session stays locked on a dark red
   backdrop until another locker takes over and unlocks. `polaris-ctl status` prints
   `lock locked|unlocked|disabled`; state JSON adds `lock_enabled` and `locked`. If the
@@ -769,16 +813,26 @@ line under 256 characters; invalid values are rejected and leave the old value i
   locking disabled it returns `screen lock is disabled`. Unlocking restores layer
   visibility, night light, focus and cursor.
 - `idle_timeout = seconds` (0, the default, = off): after that many seconds with no input,
-  Polaris sets `"idle": true` in `state.json`; input or disabling resets it to false. It
-  does **not** blank, dim or lock the screen.
-- `lid_action = ignore|suspend|lock` (default `ignore`): `suspend` runs `systemctl
-  --no-ask-password suspend` on lid close; `lock` requests the lock screen (which needs
+  Polaris sets `"idle": true` in `state.json`. If `lock_enabled = on`, the same timer
+  first locks the session; once the lock has engaged, displays are switched off 15 s
+  later and wake again on input. Input or disabling resets the timer. Without locking
+  enabled the timeout only sets the idle flag (no blanking or locking).
+- `suspend_timeout = seconds` (0, the default, = off): after that many seconds with no
+  input, Polaris suspends the computer through the same secure-suspend path as the
+  power menu: with `lock_enabled = on` it locks first and only calls
+  `systemctl --no-ask-password suspend` once the lock is active (cancelling suspend if
+  the lock cannot engage). Any input resets the timer. Independent of `idle_timeout`,
+  so you can lock before suspending by choosing a shorter `idle_timeout`.
+- `lid_action = ignore|suspend|lock` (default `ignore`): `suspend` requests suspend on
+  lid close (through the secure lock-first path when locking is enabled); `lock` requests the lock screen (which needs
   `lock_enabled = on`, otherwise Polaris logs that the lock screen is disabled). Real
   lid events are hardware-dependent.
 - `polaris-ctl power logout|suspend|reboot|poweroff --yes`: without `--yes` the request
   is refused with a confirmation message. `logout` quits Polaris; the other three run
   `systemctl --no-ask-password <action>` directly (no shell, no sudo). The Settings and
-  start-menu power buttons send `--yes` only after their two-step confirmation.
+  start-menu power buttons send `--yes` only after their two-step confirmation. Suspend
+  (from the menu, lid, `suspend_timeout` or IPC) locks first when locking is enabled
+  and cancels itself if the lock does not engage.
 
 ### Autostart, pinned apps and default apps
 
@@ -971,12 +1025,13 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `night_light` | `off` | `off`, `on` or `auto` (scheduled warm tint) |
 | `night_light_temp` | `3500` | Kelvin 1500–6500 (lower is warmer; 6500 neutral) |
 | `night_light_from` / `night_light_to` | `19:00` / `07:00` | `HH:MM` `auto` window; may wrap midnight |
-| `lock_enabled` | `off` | enable the `ext-session-lock-v1` lock screen (`Super+Shift+L` / `polaris-ctl lock` start the native `polaris-lock`, falling back to `gtklock -d`/`swaylock` only when it is absent); only applied at Polaris startup |
+| `lock_enabled` | `off` | enable the `ext-session-lock-v1` lock screen (`Super+Shift+L` / `polaris-ctl lock` / idle timeout start the native `polaris-lock`, falling back to `gtklock -d`/`swaylock` only when it is absent); only applied at Polaris startup |
 | `lock_quote` | (built-in) | quote shown above the lock seal; empty uses the built-in line |
 | `lock_show_monitor` | `on` | show the system monitor card on the lock screen (rows hide when a source is missing) |
 | `lock_show_session` | `on` | show the session card (user, uptime, power source) on the lock screen |
 | `lock_show_power` | `on` | show the lock screen power button and confirmed Suspend/Restart/Power off/Log out menu |
-| `idle_timeout` | `0` | seconds, 0 = off |
+| `idle_timeout` | `0` | idle seconds before locking (with `lock_enabled = on`) and setting `idle`; displays go off 15 s after the lock engages; 0 = off |
+| `suspend_timeout` | `0` | idle seconds before secure suspend (locks first when `lock_enabled = on`); any input resets it; 0 = off |
 | `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (needs `lock_enabled = on`; otherwise logged as disabled) |
 | `keybinds` | defaults | override actions: `action=key;...` |
 | `pointer_speed` | `0.00` | libinput pointer speed −1.0–1.0 (0 = device default) |
@@ -1148,6 +1203,8 @@ polaris-ctl mesh [--json]                # detected ATLAS constellation peers
 polaris-ctl blur-status [--json]         # global blur mode, cache state, passes and radius
 polaris-ctl frame-times [--json]         # frame interval/CPU/present timings for the last 2 s window
 polaris-ctl screenshot [path] | screenshot-area [path]
+polaris-ctl media [status|prev|play|play-pause|next]   # MPRIS player snapshot / transport
+polaris-ctl tray [list|activate|context|menu] ...      # StatusNotifierItem tray IPC
 polaris-ctl lock                      # lock the screen (needs lock_enabled = on)
 polaris-ctl set-config <key> <value> | reload   (empty value clears default_* keys)
 polaris-ctl confirm-display <ms> <key> <value> ... | confirm-keep | confirm-revert | confirm-status
@@ -1166,6 +1223,7 @@ polaris-ctl quit                     # same as power logout --yes
 | `$XDG_CONFIG_HOME/polaris/config` | `key = value` config |
 | `$XDG_CONFIG_HOME/polaris/themes/` | custom palette colour files (built-in palettes are compiled in) |
 | `$XDG_CONFIG_HOME/polaris/appearance/` | appearance folder (created 0700); put `app-icon.svg` or `app-icon.png` here to replace the Start button icon |
+| `$XDG_CONFIG_HOME/polaris/lock-layout.json` | lock screen card layout and style (0600, atomic writes; defaults when missing or corrupt) |
 | `$XDG_STATE_HOME/polaris/system-appearance` | last light/dark hint sampled from the desktop portal (`light`/`dark`) |
 | `$XDG_STATE_HOME/polaris/pinned` | pinned desktop IDs (0600, atomic writes) |
 | `$XDG_STATE_HOME/polaris/desktop-icons.tsv` | desktop icon grid cells |
@@ -1173,6 +1231,7 @@ polaris-ctl quit                     # same as power logout --yes
 | `$XDG_STATE_HOME/polaris/clock.state` | saved `polaris-clock` tab, alarms and timer duration (0600, atomic writes) |
 | `$XDG_CACHE_HOME/polaris/state.json` | versioned live state; readable while stopped |
 | `$XDG_CACHE_HOME/polaris/clock.json` | clock/alarm state published by `polaris-clock` |
+| `$XDG_CACHE_HOME/polaris/media.state` | active media title/artist/status snapshot read by the lock screen |
 | `$XDG_CACHE_HOME/polaris/frame-times.txt` | latest 2 s frame-timing JSON snapshot (written with `frame_log = on`) |
 | `$XDG_RUNTIME_DIR/polaris/ipc.sock` | control/event socket (dir 0700) |
 | `$XDG_RUNTIME_DIR/polaris/instance.lock` | single-instance flock (PID text, 0600) |
@@ -1298,12 +1357,20 @@ absent.
   startup) and needs `polaris-lock` (built by `make` and installed with the other
   Polaris binaries) or a fallback locker (`gtklock`/`swaylock`) on `PATH`;
   otherwise a lock request returns `cannot start locker`. Fingerprint unlock is not
-  supported (password via PAM only). Screen blanking is not implemented (only the idle
-  state flag is). Real lid events are hardware-dependent.
-- While locked, only read-only IPC and bare `keyboard-layout`/`night-light` queries are
-  accepted; `lid_action = lock` starts the same locker on lid close.
-- No multi-monitor configuration UI, cell-placement beyond one output layout, or tray
-  protocol (the taskbar has its own small tray area, not StatusNotifierItem/AppIndicator).
+  supported (password via PAM only). The locker is not auto-respawned after a crash:
+  the session stays locked on the dark red backdrop until a replacement `polaris-lock`
+  is started manually. Screen blanking happens only after the session locks (15 s after
+  the lock engages); there is no separate blank timeout. Real lid events are
+  hardware-dependent.
+- While locked, only the harmless probes and the locker's confirmed power/media
+  commands listed above are accepted; `lid_action = lock` starts the same locker on lid
+  close.
+- No multi-monitor configuration UI or cell-placement beyond one output layout. The
+  StatusNotifierItem tray shows icons and supports activate/context/dbusmenu Event over
+  IPC, but the bar does not render a dbusmenu dropdown, ignores IconThemePath/pixmap
+  icons, and does not fetch cover art (the Quick Settings media card shows a glyph
+  placeholder); the lock screen layout editor is controlled with the mouse and keyboard
+  and saves on **Save**, not on every drag.
 - Hardware verification on real keyboard/pointer/touchpad, real Wi-Fi/battery changes,
   multi-output and real GPU performance is still listed in `MORNING.md` as unverified.
 - Remaining planned phases (G clock rebuild, H constellation mesh) are tracked in

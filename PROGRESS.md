@@ -3077,3 +3077,52 @@ change.
 Verified: make -j1 clean, make -j1 test ALL TESTS PASSED. Headless Orion/Lyra float
 with single header (screenshots inspected), plain client keeps SSD, synthetic margin
 client passes all four modes (server/client/none/nodeco).
+
+
+## Checkpoint — Round 7: media, SNI tray, lock layout/security, idle and lock lag fix (2026-12-31)
+
+**Goal:** finish the 7-item Polaris list (MEDIA, TRAY, STUTTER, LOCK SETTINGS,
+SECURITY, ALSO, BENCHMARK) and fix the reported laggy lock animation.
+
+**Lag root cause/fix:** the laptop battery reports `capacity=0` / `Not charging` while
+`ADP0 online=1`; the old low-battery pause ignored AC and paused the seal while plugged
+in. `lock_stats_low_battery()` now requires `has_battery && !charging && !ac &&
+battery_pct <= 15`. `sample_power()` honours `POLARIS_SYSFS` for fake-battery tests;
+`tests/test_lock.c::test_low_battery()` covers the cases. Headless cadence active =
+97 commits/2.972 s (median 31.27 ms, p95 32.49 ms), low battery = 6 stats-only
+commits/3 s. Rebuilt `build/polaris-lock` (07:38) has the fix; live binary/session not
+replaced/restarted.
+
+**Implemented:**
+- `src/compositor/media.c`: event-driven MPRIS bridge (no polling), `media.status`,
+  `media.state` cache, state/subscribe `media {...}`, IPC transport; bar pill, panel
+  Quick Settings media card, lock media card. `POLARIS_TEST_MEDIA=1` for headless.
+- `src/compositor/tray.c`: built-in StatusNotifierWatcher/host, SNI props/menus,
+  `tray list|activate|context|menu`; bar SNI chips + overflow. No dbusmenu dropdown
+  rendering, no IconThemePath/pixmap icons.
+- `src/common/locklayout.c`: validated JSON layout at
+  `$XDG_CONFIG_HOME/polaris/lock-layout.json`, atomic 0600 save, symlink refusal, corrupt
+  fallback; Settings **Lock Screen** editor (drag/resize, visibility, colours, opacity,
+  radius, font scale, grid snap, media/caps/stats, Save/Undo/Reset). Locker loads layout,
+  shows media card + Caps/layout indicators, low-battery pause AC-aware.
+- Idle: `idle_timeout` now auto-locks when `lock_enabled = on`; displays switch off
+  15 s after lock engages; input wakes. Secure suspend: lock first (250 ms steps, up to
+  4 s), cancel if lock fails. Locked IPC allow-list narrowed; locker-PID-only power and
+  media transport. `contrib/polaris-lock.pam` optional sample.
+- Docs: SECURITY.md session-lock section, HANDOFF.md, user-guide.md, keybinds.md,
+  architecture.md, benchmarks.md Round 7.
+
+**Verification:** `make -j1` clean; `make -j1 test` 14/14 binaries pass. Benchmarks
+(headless, isolated): lock engage 260.7 ms median, prompt reveal 223.2 ms, unlock
+193.4 ms; idle unlocked 0.00% CPU / 120 372 kB RSS / 46 044 kB PSS; locked active 4.14%
+total CPU / 75 296 kB PSS; low-battery paused 0.59%; draw ambient 0.59 ms @720p,
+1.62 ms @2428x1365; media steady = stats-only commits, change = one full redraw.
+Earlier E2E runs passed 40/40 (`e2e.sh`) and 12/12 (`e2e_idle.sh`); final rerun after
+the low-battery change is in the final report. E2E screenshots:
+`/tmp/opencode/e2e/shots/`.
+
+**Next:** implement the user's follow-up Settings request (lock-after time and
+suspend-after time in Settings, `suspend_timeout`), verify, commit/push logical groups.
+
+**Process hygiene:** orphan headless test trees killed; benchmark/E2E scripts now use
+process groups; live Polaris PIDs untouched.

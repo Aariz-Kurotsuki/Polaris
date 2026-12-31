@@ -25,7 +25,7 @@ key overrides this.
 | `Super+Space` | switch to the next keyboard layout (when more than one is configured) |
 | `Super+F` | toggle fullscreen |
 | `Super+Shift+R` | reload configuration, theme and pins |
-| `Super+Shift+L` | lock the screen — starts `gtklock -d` (falls back to `swaylock`); needs `lock_enabled = on` |
+| `Super+Shift+L` | lock the screen — starts the native `polaris-lock` (falls back to `gtklock -d`/`swaylock` only when it is missing); needs `lock_enabled = on` |
 | `Super+Shift+E` | exit Polaris |
 
 `Alt+1..9` (and keypad `Alt+KP_1..9`) are left to applications, e.g. for browser tab
@@ -79,18 +79,29 @@ session D-Bus notification service (off by default); normal sessions do not need
 Locking uses the standard `ext-session-lock-v1` protocol and is **off by default**: set
 `lock_enabled = on` and start a fresh Polaris session (the global is only advertised at
 startup; changing it while running just logs that it takes effect after a restart).
-`Super+Shift+L` (action `lock`), `polaris-ctl lock` or closing the lid with
-`lid_action = lock` spawns `gtklock -d`, or `swaylock` when `gtklock` is not on `PATH`
-(no package is installed by Polaris). While locked, an opaque backdrop plus the locker's
-per-output surfaces cover every layer, compositor shortcuts and menus are bypassed,
-pointer/keyboard input goes to the locker, and `polaris-ctl` allows only read-only
-queries plus bare `keyboard-layout`/`night-light`; anything else (including
-`screenshot`/`screenshot-area` and `lock`) answers `err session is locked`. A second
-locker is rejected with `finished`. If the locker exits or is killed, the session stays
-locked on a dark red backdrop until a replacement locker takes over and unlocks it.
-`polaris-ctl status` shows `lock locked|unlocked|disabled` and state JSON carries
-`lock_enabled` and `locked`. Unlocking restores the previous layer visibility, night
-light, focus and cursor.
+`Super+Shift+L` (action `lock`), `polaris-ctl lock`, an idle timeout
+(`idle_timeout`) or closing the lid with `lid_action = lock` starts the native
+`polaris-lock` client (built by `make`, searched on `PATH`); `gtklock -d`/`swaylock`
+are fallbacks only when `polaris-lock` is absent. `polaris-lock` authenticates through
+PAM (default system service `login`; an optional service file is at
+`contrib/polaris-lock.pam`, installed with
+`sudo install -Dm644 contrib/polaris-lock.pam /etc/pam.d/polaris-lock`). The lock
+layout/cards/quote are kept in `~/.config/polaris/lock-layout.json` and edited on the
+Settings **Lock Screen** page; a missing or corrupt file falls back to the defaults.
+While locked, an opaque backdrop plus the locker's per-output surfaces cover every
+layer, compositor shortcuts and menus are bypassed, pointer/keyboard input goes to the
+locker, and `polaris-ctl` allows only harmless probes (`version`, `status`,
+`blur-status`, `frame-times`, `confirm-status`, bare `keyboard-layout`/`night-light`,
+`launcher-anchor`) plus the confirmed `power <action> --yes` and
+`media prev|play|play-pause|next` commands from the locker process itself; anything
+else (including `screenshot`/`screenshot-area`, `tray`, `media status` and `lock`)
+answers `err session is locked`. A second locker is rejected with `finished`. If the
+locker exits or is killed, the session stays locked on a dark red backdrop until a
+replacement locker takes over and unlocks it. `polaris-ctl status` shows
+`lock locked|unlocked|disabled` and state JSON carries `lock_enabled` and `locked`.
+Unlocking restores the previous layer visibility, night light, focus and cursor. The
+seal animation pauses while the prompt is open and on a real low battery (not charging,
+no AC, at most 15%); AC or charging never pauses it.
 
 ## Clipboard history
 
@@ -213,8 +224,8 @@ scheduled outside the `polaris-clock` process.
 | `touchpad_gestures` | `on` | 3-finger swipe: horizontal switches workspace, up opens the overview |
 | `session_restore` | `on` | reopen eligible windows on the next Polaris start |
 | `launcher_calculator` | `on` | inline arithmetic with Enter-to-copy in the launcher |
-| `lock_enabled` | `off` | lock screen service (`ext-session-lock-v1`: `Super+Shift+L` / `polaris-ctl lock` spawn `gtklock -d` or `swaylock`); only applied at startup |
-| `idle_timeout` | `0` | idle seconds before `state.json` reports `"idle": true`; any input clears it (0 = off) |
+| `lock_enabled` | `off` | lock screen service (`ext-session-lock-v1`: `Super+Shift+L` / `polaris-ctl lock` / idle timeout spawn the native `polaris-lock`, with `gtklock -d`/`swaylock` fallbacks only when it is missing); only applied at startup |
+| `idle_timeout` | `0` | idle seconds before auto-lock and before `state.json` reports `"idle": true`; any input resets it (0 = off). With locking enabled, displays switch off 15 s after the lock engages |
 | `lid_action` | `ignore` | `ignore`, `suspend` (systemctl) or `lock` (locks when `lock_enabled = on`, otherwise logs that the lock screen is disabled) when the lid closes |
 | `quicksettings_clipboard` | `off` | opt-in Clipboard button in Quick Settings that opens clipboard history |
 | `notifications_dnd` | `off` | do not disturb: new notifications stay in history but show no popup; turning it on also hides open popups |

@@ -362,3 +362,94 @@ calculator adds no measurable RAM or CPU while open.
 
 All measurements are headless/software-rendered; real-GPU feel and real touchpad
 gestures remain **UNVERIFIED** in a live session.
+
+### Round 7 — media, tray, lock layout/security, idle and animation (2026-12-31)
+
+Isolated headless session: one 1280×720 output, `WLR_BACKENDS=headless`,
+`WLR_RENDERER=pixman`, isolated `HOME`/`XDG_*` under `/tmp/opencode`, test-only
+PAM service, fake power supply below `POLARIS_SYSFS`, CPU from `/proc/PID/stat`
+(100 ticks/s, so one tick in a 5 s sample is 0.2%), RSS from `VmRSS`, PSS from
+`smaps_rollup`. Harnesses and raw outputs: `/tmp/opencode/lock-bench/`
+(`live_bench.py`, `live_bench.out`, `frame_bench.c/.out`, `cadence.sh`,
+`media_updates.sh`). Nothing here was measured on the live compositor or a real GPU.
+
+**A. Lock engage, prompt reveal and unlock** (5 runs, wall clock, median / min / max):
+
+| Step | Measurement | Median | Min | Max |
+| --- | --- | --- | --- | --- |
+| Lock engaged | `polaris-ctl lock` sent → `status --json` reports `"locked":true` | 260.7 ms | 251.4 ms | 323.8 ms |
+| Prompt revealed | click seal (helper start) → locker logs `password prompt revealed` | 223.2 ms | 222.8 ms | 229.2 ms |
+| Unlock | Return-key helper start → `"locked":false` (4 ms status poll) | 193.4 ms | 190.8 ms | 195.6 ms |
+
+These include the `polaris-ctl`/`vptr`/`vkey` helper process time plus a 4 ms status
+poll, so they are upper bounds for the UI path. The test PAM module accepts immediately;
+real PAM (pam_unix, hashing) will add verification time.
+
+**B. Idle CPU and RAM** (compositor + bar + desktop; locker when locked; 5 s samples):
+
+| State | Processes | CPU | RSS | PSS |
+| --- | --- | --- | --- | --- |
+| Unlocked idle, no media | compositor / bar / desktop | 0.00% / 0.00% / 0.00% (total 0.00%) | 120 372 kB | 46 044 kB |
+| Locked, seal animation active | compositor / locker / desktop | 0.99% / 2.96% / 0.20% (total 4.14%) | 170 488 kB | 75 296 kB |
+| Locked, low battery (animation paused) | compositor / locker | 0.00% / 0.59% (total 0.59%) | 170 504 kB | 75 312 kB |
+| Locked, animation active again | compositor / locker | 0.79% / 2.76% (total 3.55%) | 170 520 kB | 75 328 kB |
+
+CPU is quantised to 10 ms ticks: 0.00% means no tick in 5 s, 0.20% is one tick. The
+locker adds about 25.8 MB PSS while locked (44 MB RSS, mostly the cached background and
+still/prompt surfaces); the compositor gains about 3 MB PSS for lock surfaces. Media
+metadata and tray state did not add measurable idle CPU in the compositor when idle.
+
+**C. Live frame cadence** (WAYLAND_DEBUG timeline of the locker's single output):
+
+| State | Window | Surface commits | Interpretation |
+| --- | --- | --- | --- |
+| Sealed, fake 80% discharging battery (animation active) | 2.972 s | 97 | 90 ambient frames + 6 stats ticks + 1 initial; ~32 commits/s, ambient median interval 31.27 ms, p95 32.49 ms, max 36.8 ms (one 45.4 ms gap includes the 0.5 s stats frame) |
+| Same session, fake battery changed to 10% (low battery) | 3.0 s | 6 | ~2 commits/s: the 0.5 s stats partial frames only; ambient motion paused |
+
+The commit-to-commit interval in headless is `period − lead + draw` (about 31 ms);
+the compositor presents each commit on the next vblank, giving the intended 30 fps
+presentation cadence (two 60 Hz vblanks). The earlier lag report on the live laptop was
+traced to low-battery mode pausing the seal while plugged in: `BAT0` reported 0% /
+`Not charging` with AC online, and the old condition ignored `ac`. The pause now
+requires `has_battery && !charging && !ac && battery_pct <= 15` (unit test
+`test_low_battery` in `tests/test_lock.c`).
+
+**D. Lock draw frame times** (`frame_bench`, software cairo on the build host, 30
+iterations after warm-up, wall time per call, no Wayland commit/display):
+
+| Draw operation | 1280×720 avg (min–max) | 2428×1365 avg (min–max) |
+| --- | --- | --- |
+| Full still layer, sealed, no media | 6.00 ms (4.96–8.17) | 15.26 ms (13.85–18.07) |
+| Full frame, sealed, media card | 7.27 ms (6.31–9.37) | 19.39 ms (17.59–22.16) |
+| Ambient seal partial frame (clip + still copy + motion) | 0.59 ms (0.51–0.87) | 1.62 ms (1.52–1.91) |
+| Stats partial frame | 0.93 ms (0.63–1.57) | 1.78 ms (1.23–2.35) |
+| Focus base build (blur + dim, once per prompt) | 10.57 ms (5.86–108.36) | 22.59 ms (17.57–124.33) |
+| Focus prompt frame (full copy) | 1.58 ms (1.20–2.72) | 3.87 ms (3.20–4.95) |
+| Focus prompt partial (prompt rect) | 0.61 ms (0.36–0.94) | 0.76 ms (0.58–1.15) |
+
+The median ambient frame is under 1 ms at 720p and about 1.6 ms at the 2428×1365
+panel size, well inside the 33.3 ms budget. The media card adds about 1.3 ms (720p) /
+4.1 ms (2428×1365) when a full frame is drawn; it costs nothing between changes because
+ambient/stats frames reuse the cached still layer. Focus-base outliers are first-use
+allocation/font-cache costs; later builds stay near the average.
+
+**E. Updates only on change (media)** — locked with low battery (ambient paused) so
+extra full redraws are unambiguous; WAYLAND_DEBUG counts of the 1280×720 lock surface:
+
+| Window | Commits | Full damage (1280×720) | Partial damage | Cause |
+| --- | --- | --- | --- | --- |
+| No media, 2.0 s steady | 4 | 0 | 4 | stats only |
+| MPRIS player spawns, 1.2 s | 3 | 1 | 2 | one full redraw for the media card, then stats |
+| Media playing, 2.0 s steady | 4 | 0 | 4 | stats only |
+| Track metadata changes, 1.2 s | 2 | 1 | 1 | one full redraw, then stats |
+| New track steady, 2.0 s | 4 | 0 | 4 | stats only |
+| All players exit, 1.2 s | 2 | 1 | 1 | one full redraw to hide the card |
+| No media again, 2.0 s | 4 | 0 | 4 | stats only |
+
+Media/MPRIS itself does no polling: state arrives over the session D-Bus, and the
+locker reads the compositor's `media.state` snapshot on its existing 0.5 s stats tick.
+A change marks the screen dirty once; unchanged metadata produces no extra frames.
+
+**UNVERIFIED in a live session:** real-GPU presentation cadence, real PAM latency,
+real battery/AC transitions, tray/dbusmenu rendering in the real panel, and interactive
+use of the Settings lock editor and Quick Settings media buttons.

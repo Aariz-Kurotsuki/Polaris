@@ -1,7 +1,7 @@
 # HANDOFF — polaris-lock: reference layout, animations, 0.5 s stats, focus blur
 
 Last updated: 2026-12-31. Repo: `/home/artix/Projects/atlas-wm`, branch `main`.
-Code commit: `db561cc` (feat(lock): reference layout, light animations, 0.5 s stats,
+Latest checkpoint: Round 7 (see below). Earlier code commit: `db561cc` (feat(lock): reference layout, light animations, 0.5 s stats,
 scroll-to-open focus blur). Earlier lock commits: `4ab080b`, `6565746`.
 
 ## What the lock screen is now
@@ -251,6 +251,70 @@ header); Lyra 900x600 single header; plain edgeclient keeps SSD (800x600 -> 800x
 synthetic margin client outer min: explicit SERVER_SIDE 800x624, CLIENT_SIDE 800x600,
 mode-unset 800x600, no-decoration 800x600. `make -j1 test` ALL TESTS PASSED. Live
 session compositor still runs the old binary; takes effect next session.
+
+
+## Round 7 — media, SNI tray, lock layout/security, idle and lag fix (2026-12-31)
+
+**Lag report ("polaris animation in the lock screen is laggy").** Live laptop had
+`BAT0 capacity=0`, `status=Not charging`, `ADP0 online=1`. The old low-battery pause
+condition checked only `has_battery && !charging && pct <= 15`, so it paused the seal
+while plugged in. Fixed: `lock_stats_low_battery()` in `src/lock/stats.c` requires
+`has_battery && !charging && !ac && battery_pct <= 15`; `sample_power()` honours the
+existing `POLARIS_SYSFS` override so tests/benchmarks can use a fake battery, and
+`tests/test_lock.c` adds `test_low_battery()` (NULL, no battery, discharging, AC,
+charging, 16%). Headless cadence: active fake 80% battery = 97 commits / 2.972 s
+(median 31.27 ms, p95 32.49 ms); fake 10% discharging = 6 stats-only commits / 3 s.
+The rebuilt `build/polaris-lock` has the fix; `/usr/local/bin/polaris-lock` and the live
+session were NOT restarted/installed by this work.
+
+**Features added on top of the previous lock screen:**
+- MPRIS media bridge in the compositor (`src/compositor/media.c`) over the session
+  D-Bus event loop (no polling; optional reconnect timer), best-player selection
+  (Playing > Paused, Stopped hidden but still a Play target), bounded metadata,
+  `http(s)/file`-only art URLs, and `$XDG_CACHE_HOME/polaris/media.state` snapshot for
+  the locker. IPC `media status|prev|play|play-pause|next`; state JSON/subscribe
+  `media {...}` line. Bar media pill, Quick Settings media card
+  (`src/panel/main.c`), lock media card (`src/lock/*`), and locked-session transport
+  restricted to the locker PID. `POLARIS_TEST_MEDIA=1` enables the bus in headless.
+- StatusNotifierItem tray (`src/compositor/tray.c`): built-in
+  `org.kde.StatusNotifierWatcher` + host, SNI property/menu handling, bounded JSON
+  (`tray list`), IPC `tray activate|context <service>` / `tray menu <service> [item-id]`,
+  per-bar-instance state on a second session-bus connection. Bar draws SNI chips and an
+  overflow chip. Limitations: no dbusmenu dropdown rendering, no IconThemePath/pixmap
+  icons, no session-bus retry storm.
+- Lock layout store (`src/common/locklayout.c`) with validated JSON at
+  `~/.config/polaris/lock-layout.json`, atomic mode-0600 write, symlink refusal, corrupt
+  fallback, and Settings **Lock Screen** layout editor (drag/resize on snap grid,
+  visibility, colours, opacity/radius/font scale, media/caps/stats switches,
+  Save/Undo/Reset). Locker loads it at startup and adds media card, Caps Lock and
+  keyboard-layout indicators, and low-battery animation pause (AC-aware).
+- Idle auto-lock + delayed screen-off: `idle_timer_cb` requests the lock when
+  `lock_enabled = on`, then switches outputs off 15 s after the session locks; activity
+  wakes outputs and resets the timer. `suspend_timeout` is added in the follow-up
+  Settings change (see PROGRESS).
+- Lock-before-suspend: `services_run_power("suspend")` starts the locker, waits in
+  250 ms steps up to 4 s, and only then runs `systemctl suspend`; cancels with a log
+  error if the lock does not engage. `POLARIS_TEST_POWER_BLOCK=1` still bypasses
+  `systemctl` headless before this path.
+- Locked IPC allow-list narrowed to harmless probes plus locker-PID `power ... --yes`
+  and `media prev|play|play-pause|next`; `tray`, `media status`, window/clipboard/
+  notification lists, subscribe, mesh and mutations are denied. Cooldown on failed PAM
+  remains a UI gate (0.5/1/2/4 s). `contrib/polaris-lock.pam` is an optional sample
+  service file (install command in SECURITY.md/user-guide; never installed by build/tests).
+- Tests: `tests/test_locklayout.c`, `tests/test_mediameta.c`; `make -j1 test` runs 14
+  test binaries. Docs updated: SECURITY.md (new session-lock/privacy section), this file,
+  PROGRESS.md, docs/user-guide.md, docs/keybinds.md, docs/architecture.md,
+  docs/benchmarks.md (Round 7).
+
+**Verification:** `make -j1` clean, `make -j1 test` ALL TESTS PASSED; headless isolated
+E2E (`/tmp/opencode/e2e/e2e.sh`, `e2e_idle.sh`) — see PROGRESS for final counts;
+benchmarks in `docs/benchmarks.md` Round 7 (lock engage 260.7 ms median, prompt reveal
+223.2 ms, unlock 193.4 ms; idle unlocked 0.00% CPU / 46 MB PSS; locked active 4.14% total;
+frame draw 0.59 ms ambient at 720p; media updates only on change). Screenshots under
+`/tmp/opencode/e2e/shots/`.
+
+**Do not touch:** live Polaris compositor PID 1438364 (bar 1851190, desktop 1438592,
+settings 2022581) and never lock the real session in tests.
 
 ## Gotchas
 

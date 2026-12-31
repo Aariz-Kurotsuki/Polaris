@@ -8,7 +8,7 @@ control: IPC, config and `.desktop` parsing, D-Bus services, clipboard and
 notifications, image decoding, temporary/cache files, spawning, and install/session
 scripts.
 
-Last audit: 2026-12-30 (Round 6 step 4). Tests: `make -j1 test`.
+Last audit: 2026-12-31 (Round 7: media, tray, lock layout/security). Tests: `make -j1 test`.
 
 ## Trust model
 
@@ -108,6 +108,58 @@ Last audit: 2026-12-30 (Round 6 step 4). Tests: `make -j1 test`.
   post-install scripts. Install as the user or as root only for system paths chosen by
   the administrator.
 
+### Session lock and screen privacy (`src/lock`, `src/compositor/lock.c`,
+`src/compositor/ipc.c`, `src/common/locklayout.c`, `src/common/mediameta.c`)
+
+- **Protocol.** Polaris advertises `ext-session-lock-v1` only when started with
+  `lock_enabled = on`. The compositor covers every output with a lock surface and
+  rejects a second locker; input goes to the locker, compositor shortcuts/menus/OSD are
+  bypassed, and stale key repeat is stopped. The password is verified by
+  `polaris-lock` through libpam in a forked worker; the compositor never sees it.
+- **Crash keeps the session locked.** If the locker crashes or is killed while locked,
+  the compositor keeps the abandoned lock and paints a dark red backdrop; it does not
+  unlock and does not auto-respawn a locker. A newly started `polaris-lock` can replace
+  the abandoned lock (`lock: replaced abandoned session lock`) and unlock normally after
+  PAM authentication. This was tested headless with SIGKILL and a replacement locker.
+- **Password handling.** The input buffer is bounded and never drawn in clear; only a
+  character count is passed to the renderer. The buffer is wiped after submit, on
+  cancel/clear, after PAM returns, and at exit; the forked job's copy and the result
+  struct are wiped too. PAM conversation replies are never logged, and PAM error/info
+  text is not echoed to the UI or logs. Failed authentication shows a generic message
+  and never includes the typed password.
+- **Failure delay.** After a failed attempt the UI enters a progressive cooldown
+  (0.5 s, 1 s, 2 s, capped at 4 s) implemented as a UI gate, not a blocking sleep in
+  the PAM worker. Submits during the cooldown are ignored; the hint shows the remaining
+  wait and resets to "Incorrect password. Try again." when it expires. `Ctrl+U`/Esc
+  wipe the input.
+- **Private data is hidden.** Lock layout cards only display local/system values,
+  quote text and a media title/artist snapshot; no clipboard, notification, window
+  list, file contents or arbitrary command output is rendered. A broken/missing card
+  or corrupt `~/.config/polaris/lock-layout.json` falls back to built-in defaults and
+  cannot break unlock or PAM. The layout store validates bounds/visibility, is written
+  atomically with mode 0600, and refuses symlinks; hidden cards get zero rectangles and
+  cannot be hit-tested. Cards cannot execute commands; only the fixed power-menu
+  actions (each behind explicit confirmation) and the fixed media transport buttons
+  (prev/play-pause/next) send anything.
+- **IPC while locked.** Only harmless probes (`version`, `status`, `blur-status`,
+  `frame-times`, `confirm-status`, bare `keyboard-layout`/`night-light`,
+  `launcher-anchor`) are accepted. `power <act> --yes` and
+  `media prev|play|play-pause|next` are accepted only when the IPC peer PID matches the
+  active locker PID; `media status`, `tray`, clipboard, notifications, window lists,
+  subscriptions, screenshots, config changes and `lock` return `err session is locked`.
+  A locker that has been replaced loses that PID privilege.
+- **Unlock restores state.** Unlocking re-enables outputs, layers, night light, focus
+  and cursor. Keymap Caps Lock and the active layout name are shown only as indicators.
+- **PAM service.** The default PAM service is the system's existing `login`; no extra
+  file is required on a normal system. A dedicated optional service can be installed
+  by the user (not done by the build or tests) with:
+  `sudo install -Dm644 contrib/polaris-lock.pam /etc/pam.d/polaris-lock`
+  and used with `polaris-lock --pam-service polaris-lock` (or by changing the service
+  argument in the launcher); the test suite uses only a temporary service directory.
+- **Low-battery/AC rule.** The lock animation pause is a UI/battery optimisation, not a
+  security control. It requires an actual battery, not charging, no AC online and
+  `battery_pct <= 15`; AC power or a charging battery never pauses it.
+
 ## Tests added
 
 - `tests/test_util.c`: `polaris_ensure_private_dir` creates/tightens to 0700, rejects
@@ -118,6 +170,10 @@ Last audit: 2026-12-30 (Round 6 step 4). Tests: `make -j1 test`.
 - `tests/test_wallpaper.c`: PNG IHDR checks accept a sane header, reject huge
   dimensions (65536 px), zero dimensions, non-PNG/short files, missing paths and
   symlinked PNGs.
+- `tests/test_lock.c`: low-battery pause decision (discharging low battery vs AC,
+  charging and normal charge), plus existing PAM/view/layout checks.
+- `tests/test_locklayout.c` and `tests/test_mediameta.c`: layout store atomic write,
+  validation/symlink/corrupt fallback and bounded media snapshot parsing.
 
 ## Residual risks and UNVERIFIED items
 
