@@ -933,7 +933,7 @@ static bool custom_card_text(const struct lock_view *v,
 	} else if (strcmp(cc->type, "quote") == 0) {
 		snprintf(body, bodycap, "%s", v->quote ? v->quote : "");
 	} else if (strcmp(cc->type, "notes") == 0) {
-		snprintf(body, bodycap, "No note set - edit in Settings");
+		snprintf(body, bodycap, "Double-click to write a note");
 	} else {
 		snprintf(body, bodycap, "Empty card");
 	}
@@ -1535,9 +1535,95 @@ static void draw_custom_image(cairo_t *cr, const struct lock_layout *l,
 	(void)fg;
 }
 
+/* Inline editor for a notes custom card: title, key hint or save error, the
+ * editable text with a caret at v->edit_cursor, and an accent border. */
+static void draw_note_editor(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v, const struct locklayout_custom_card *cc,
+		struct lock_rect c, uint32_t fg, double tx, double ty, double tw,
+		double thgt, double fs) {
+	double s = l->s;
+	const struct ptheme *th = v->theme;
+	const char *fam = v->cfg->font;
+	double head_h = 23.0 * s * fs;
+	const char *head = cc->title[0] ? cc->title : "NOTES";
+	draw_text(cr, head, fam, 12.0 * s * fs, 600, false, fg, 0.88, tx, ty,
+		tw, 17.0 * s * fs, TA_LEFT, true, false);
+	if (v->edit_error && *v->edit_error) {
+		draw_text(cr, v->edit_error, fam, 10.5 * s * fs, 600, false,
+			th->urgent, 0.95, tx, ty, tw, 17.0 * s * fs, TA_RIGHT, true,
+			false);
+	} else if (tw > 170.0 * s) {
+		draw_text(cr, "Ctrl+Enter saves - Esc cancels", fam,
+			10.0 * s * fs, 500, false, th->fg_dim, 0.80, tx, ty, tw,
+			17.0 * s * fs, TA_RIGHT, true, false);
+	}
+	ty += head_h;
+	thgt -= head_h;
+	if (thgt < 8.0 * s)
+		return;
+	double bsize = 14.5 * s * fs;
+	if (g_lock_font_scale > 0.0 && g_lock_font_scale != 1.0)
+		bsize *= g_lock_font_scale;
+	const char *text = v->edit_text ? v->edit_text : "";
+	size_t len = strlen(text);
+	size_t cur = v->edit_cursor;
+	if (cur > len)
+		cur = len;
+	cairo_save(cr);
+	cairo_rectangle(cr, tx - 2.0 * s, ty - 2.0 * s, tw + 4.0 * s,
+		thgt + 4.0 * s);
+	cairo_clip(cr);
+	PangoLayout *layout = pango_cairo_create_layout(cr);
+	if (layout) {
+		PangoFontDescription *desc = pango_font_description_new();
+		pango_font_description_set_family(desc,
+			fam && *fam ? fam : "Sans");
+		pango_font_description_set_absolute_size(desc,
+			bsize * PANGO_SCALE);
+		pango_font_description_set_weight(desc, PANGO_WEIGHT_MEDIUM);
+		pango_layout_set_font_description(layout, desc);
+		pango_font_description_free(desc);
+		pango_layout_set_width(layout, (int)(tw * PANGO_SCALE));
+		pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+		if (text[0]) {
+			pango_layout_set_text(layout, text, -1);
+			set_source(fg, 0.95, cr);
+			cairo_move_to(cr, tx, ty);
+			pango_cairo_show_layout(cr, layout);
+		} else {
+			draw_text(cr, "Type a note...", fam, 14.5 * s * fs, 500,
+				true, th->fg_dim, 0.75, tx, ty, tw, thgt,
+				TA_LEFT, true, true);
+			pango_layout_set_text(layout, " ", -1);
+		}
+		PangoRectangle strong;
+		memset(&strong, 0, sizeof(strong));
+		pango_layout_get_cursor_pos(layout, (int)cur, &strong, NULL);
+		double cx = tx + (double)strong.x / PANGO_SCALE;
+		double cy = ty + (double)strong.y / PANGO_SCALE;
+		double ch = (double)strong.height / PANGO_SCALE;
+		if (ch < bsize * 0.8)
+			ch = bsize * 1.2;
+		set_source(th->accent, 0.98, cr);
+		cairo_rectangle(cr, floor(cx), floor(cy),
+			fmax(1.5, 2.0 * s), ceil(ch));
+		cairo_fill(cr);
+		g_object_unref(layout);
+	}
+	cairo_restore(cr);
+	cairo_save(cr);
+	rounded_rect(cr, c.x + 0.5, c.y + 0.5, c.w - 1.0, c.h - 1.0,
+		cc->radius * s);
+	set_source(th->accent, 0.85, cr);
+	cairo_set_line_width(cr, 1.5 * s);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
 static void draw_custom_card(cairo_t *cr, const struct lock_layout *l,
 		const struct lock_view *v, const struct lock_bg *bg,
-		const struct locklayout_custom_card *cc, struct lock_rect c) {
+		const struct locklayout_custom_card *cc, struct lock_rect c,
+		int idx) {
 	double s = l->s;
 	const struct ptheme *th = v->theme;
 	const char *fam = v->cfg->font;
@@ -1558,6 +1644,11 @@ static void draw_custom_card(cairo_t *cr, const struct lock_layout *l,
 	if (tw < 8.0 * s || thgt < 8.0 * s)
 		return;
 	double fs = cc->font_scale > 0.0 ? cc->font_scale : 1.0;
+
+	if (v->edit_card == idx && strcmp(cc->type, "notes") == 0) {
+		draw_note_editor(cr, l, v, cc, c, fg, tx, ty, tw, thgt, fs);
+		return;
+	}
 
 	if (strcmp(cc->type, "image") == 0) {
 		if (cc->title[0]) {
@@ -1607,7 +1698,7 @@ static void draw_custom_cards(cairo_t *cr, const struct lock_layout *l,
 		struct lock_rect c = l->custom[i];
 		if (!cc->visible || c.w < 24.0 * l->s || c.h < 16.0 * l->s)
 			continue;
-		draw_custom_card(cr, l, v, bg, cc, c);
+		draw_custom_card(cr, l, v, bg, cc, c, i);
 	}
 }
 

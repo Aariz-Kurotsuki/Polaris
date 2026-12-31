@@ -206,6 +206,16 @@ struct lock_app {
 	char layout[24];
 	bool low_battery;
 
+	/* Inline notes editor: double-click a notes custom card to edit it. */
+	bool note_editing;
+	int note_index;
+	char note_text[LOCKLAYOUT_CUSTOM_CONTENT_MAX];
+	size_t note_len;
+	size_t note_cursor;
+	char note_error[64];
+	double last_card_click;
+	int last_card_click_idx;
+
 	/* Optional user lock layout (cards, style) and media snapshot. */
 	struct locklayout llayout;
 	bool has_llayout;
@@ -494,6 +504,10 @@ static void fill_view(struct lock_app *app, struct lock_view *v) {
 	snprintf(v->media_title, sizeof(v->media_title), "%s", app->media_title);
 	snprintf(v->media_artist, sizeof(v->media_artist), "%s", app->media_artist);
 	snprintf(v->media_status, sizeof(v->media_status), "%s", app->media_status);
+	v->edit_card = app->note_editing ? app->note_index : -1;
+	v->edit_text = app->note_text;
+	v->edit_cursor = app->note_cursor;
+	v->edit_error = app->note_error;
 	/* Shared Polaris Shell styling (taskbar Look + global glass). Side cards
 	 * are quiet glass; menus and confirmation dialogs are denser so their
 	 * text always stays readable over any wallpaper. */
@@ -1077,6 +1091,265 @@ static const struct wl_output_listener output_listener = {
 	.scale = output_handle_scale,
 };
 
+/* ---- inline notes editor ---------------------------------------------- */
+
+static void note_editor_close(struct lock_app *app) {
+	if (!app)
+		return;
+	app->note_editing = false;
+	app->note_index = -1;
+	app->note_len = 0;
+	app->note_cursor = 0;
+	app->note_text[0] = 0;
+	app->note_error[0] = 0;
+}
+
+/* Topmost visible notes card under the pointer, or -1. */
+static int note_card_at(struct lock_app *app, struct lock_output *out,
+		double x, double y) {
+	const struct locklayout *cfg = lock_layout_config();
+	if (!app || !out || !cfg)
+		return -1;
+	struct lock_layout l;
+	lock_layout_compute((double)out->w, (double)out->h, app->cfg.ui_scale, &l);
+	int n = l.custom_count < cfg->custom_count ? l.custom_count :
+		cfg->custom_count;
+	if (n > LOCKLAYOUT_MAX_CUSTOM)
+		n = LOCKLAYOUT_MAX_CUSTOM;
+	for (int i = n - 1; i >= 0; i--) {
+		const struct locklayout_custom_card *cc = &cfg->custom[i];
+		struct lock_rect c = l.custom[i];
+		if (!cc->visible || strcmp(cc->type, "notes") != 0)
+			continue;
+		if (c.w < 24.0 * l.s || c.h < 16.0 * l.s)
+			continue;
+		if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h)
+			return i;
+	}
+	return -1;
+}
+
+static void note_editor_open(struct lock_app *app, int idx) {
+	const struct locklayout *cfg = lock_layout_config();
+	if (!app || !cfg || idx < 0 || idx >= cfg->custom_count)
+		return;
+	const struct locklayout_custom_card *cc = &cfg->custom[idx];
+	if (strcmp(cc->type, "notes") != 0)
+		return;
+	snprintf(app->note_text, sizeof(app->note_text), "%s", cc->content);
+	app->note_len = strlen(app->note_text);
+	app->note_cursor = app->note_len;
+	app->note_index = idx;
+	app->note_editing = true;
+	app->note_error[0] = 0;
+	LOG_INFO("lock note: editing card %d", idx);
+	mark_all_dirty(app);
+}
+
+/* Commits the working buffer to lock-layout.json. Keeps the editor open and
+ * reports the failure when the atomic save does not succeed. */
+static void note_editor_save(struct lock_app *app) {
+	if (!app || !app->note_editing)
+		return;
+	int i = app->note_index;
+	if (i < 0 || i >= app->llayout.custom_count) {
+		note_editor_close(app);
+		mark_all_dirty(app);
+		return;
+	}
+	struct locklayout_custom_card *cc = &app->llayout.custom[i];
+	if (strcmp(cc->content, app->note_text) != 0) {
+		char old[LOCKLAYOUT_CUSTOM_CONTENT_MAX];
+		memcpy(old, cc->content, sizeof(old));
+		snprintf(cc->content, sizeof(cc->content), "%s", app->note_text);
+		app->llayout.dirty = true;
+		if (!locklayout_save(&app->llayout)) {
+			memcpy(cc->content, old, sizeof(old));
+			snprintf(app->note_error, sizeof(app->note_error),
+				"Could not save note");
+			LOG_WARN("lock note: saving card %d failed", i);
+			mark_all_dirty(app);
+			return;
+		}
+		app->llayout.dirty = false;
+		lock_layout_set_config(&app->llayout);
+		LOG_INFO("lock note: saved card %d", i);
+	}
+	note_editor_close(app);
+	mark_all_dirty(app);
+}
+
+static size_t note_prev_char(const char *t, size_t pos) {
+	if (pos == 0)
+		return 0;
+	pos--;
+	while (pos > 0 && ((unsigned char)t[pos] & 0xC0) == 0x80)
+		pos--;
+	return pos;
+}
+
+static size_t note_next_char(const char *t, size_t len, size_t pos) {
+	if (pos >= len)
+		return len;
+	pos++;
+	while (pos < len && ((unsigned char)t[pos] & 0xC0) == 0x80)
+		pos++;
+	return pos;
+}
+
+static bool note_insert(struct lock_app *app, const char *s, size_t n) {
+	if (!n || app->note_len + n >= sizeof(app->note_text))
+		return false;
+	if (app->note_cursor > app->note_len)
+		app->note_cursor = app->note_len;
+	memmove(app->note_text + app->note_cursor + n,
+		app->note_text + app->note_cursor,
+		app->note_len - app->note_cursor + 1);
+	memcpy(app->note_text + app->note_cursor, s, n);
+	app->note_cursor += n;
+	app->note_len += n;
+	app->note_error[0] = 0;
+	return true;
+}
+
+static bool note_delete_back(struct lock_app *app) {
+	if (app->note_cursor == 0)
+		return false;
+	size_t prev = note_prev_char(app->note_text, app->note_cursor);
+	size_t span = app->note_cursor - prev;
+	memmove(app->note_text + prev, app->note_text + app->note_cursor,
+		app->note_len - app->note_cursor + 1);
+	app->note_cursor = prev;
+	app->note_len -= span;
+	app->note_error[0] = 0;
+	return true;
+}
+
+static bool note_delete_fwd(struct lock_app *app) {
+	if (app->note_cursor >= app->note_len)
+		return false;
+	size_t next = note_next_char(app->note_text, app->note_len,
+		app->note_cursor);
+	size_t span = next - app->note_cursor;
+	memmove(app->note_text + app->note_cursor,
+		app->note_text + next, app->note_len - next + 1);
+	app->note_len -= span;
+	app->note_error[0] = 0;
+	return true;
+}
+
+/* Moves the caret one visual line up or down, keeping the character column. */
+static void note_move_line(struct lock_app *app, int dir) {
+	const char *t = app->note_text;
+	size_t len = app->note_len;
+	size_t cur_start = app->note_cursor;
+	while (cur_start > 0 && t[cur_start - 1] != '\n')
+		cur_start--;
+	size_t col = 0;
+	for (size_t p = cur_start; p < app->note_cursor;
+			p = note_next_char(t, len, p))
+		col++;
+	size_t tstart, tend;
+	if (dir < 0) {
+		if (cur_start == 0)
+			return;
+		tend = cur_start - 1;
+		tstart = tend;
+		while (tstart > 0 && t[tstart - 1] != '\n')
+			tstart--;
+	} else {
+		size_t cur_end = app->note_cursor;
+		while (cur_end < len && t[cur_end] != '\n')
+			cur_end++;
+		if (cur_end >= len)
+			return;
+		tstart = cur_end + 1;
+		tend = tstart;
+		while (tend < len && t[tend] != '\n')
+			tend++;
+	}
+	size_t p = tstart;
+	for (size_t c = 0; c < col && p < tend; c++)
+		p = note_next_char(t, tend, p);
+	app->note_cursor = p;
+}
+
+static void note_editor_key(struct lock_app *app, xkb_keycode_t keycode,
+		xkb_keysym_t sym, bool ctrl, bool alt, bool super, bool repeat) {
+	(void)alt;
+	(void)repeat;
+	if (ctrl && !super && (sym == XKB_KEY_Return ||
+			sym == XKB_KEY_KP_Enter)) {
+		note_editor_save(app);
+		return;
+	}
+	if (super)
+		return;
+	if (ctrl) {
+		if (sym == XKB_KEY_u || sym == XKB_KEY_U) {
+			app->note_text[0] = 0;
+			app->note_len = 0;
+			app->note_cursor = 0;
+			app->note_error[0] = 0;
+			mark_all_dirty(app);
+		}
+		return;
+	}
+	bool changed = false;
+	if (sym == XKB_KEY_Escape) {
+		LOG_INFO("lock note: edit cancelled card %d", app->note_index);
+		note_editor_close(app);
+		mark_all_dirty(app);
+		return;
+	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+		changed = note_insert(app, "\n", 1);
+	} else if (sym == XKB_KEY_BackSpace) {
+		changed = note_delete_back(app);
+	} else if (sym == XKB_KEY_Delete) {
+		changed = note_delete_fwd(app);
+	} else if (sym == XKB_KEY_Left) {
+		app->note_cursor = note_prev_char(app->note_text,
+			app->note_cursor);
+		changed = true;
+	} else if (sym == XKB_KEY_Right) {
+		app->note_cursor = note_next_char(app->note_text,
+			app->note_len, app->note_cursor);
+		changed = true;
+	} else if (sym == XKB_KEY_Home) {
+		while (app->note_cursor > 0 &&
+				app->note_text[app->note_cursor - 1] != '\n')
+			app->note_cursor = note_prev_char(app->note_text,
+				app->note_cursor);
+		changed = true;
+	} else if (sym == XKB_KEY_End) {
+		while (app->note_cursor < app->note_len &&
+				app->note_text[app->note_cursor] != '\n')
+			app->note_cursor = note_next_char(app->note_text,
+				app->note_len, app->note_cursor);
+		changed = true;
+	} else if (sym == XKB_KEY_Up) {
+		note_move_line(app, -1);
+		changed = true;
+	} else if (sym == XKB_KEY_Down) {
+		note_move_line(app, 1);
+		changed = true;
+	} else {
+		char buf[32];
+		int n = xkb_state_key_get_utf8(app->xkb_state, keycode, buf,
+			sizeof(buf));
+		if (n <= 0 || n >= (int)sizeof(buf))
+			return;
+		for (int i = 0; i < n; i++) {
+			unsigned char c = (unsigned char)buf[i];
+			if ((c < 0x20 && c != '\n' && c != '\t') || c == 0x7f)
+				return;
+		}
+		changed = note_insert(app, buf, (size_t)n);
+	}
+	if (changed)
+		mark_all_dirty(app);
+}
+
 /* ---- seat, pointer and keyboard --------------------------------------- */
 
 static void pointer_handle_enter(void *data, struct wl_pointer *pointer,
@@ -1166,6 +1439,21 @@ static void pointer_handle_button(void *data, struct wl_pointer *pointer,
 	lock_layout_compute((double)out->w, (double)out->h, app->cfg.ui_scale, &l);
 	double x = app->ptr_x, y = app->ptr_y;
 
+	if (app->note_editing) {
+		int hit = note_card_at(app, out, x, y);
+		if (hit == app->note_index) {
+			/* Clicking inside the edited card keeps editing and puts
+			 * the caret at the end of the note. */
+			app->note_cursor = app->note_len;
+			mark_all_dirty(app);
+			return;
+		}
+		/* Clicking anywhere else saves and closes the editor; the click
+		 * is consumed so it cannot trigger another control. */
+		note_editor_save(app);
+		return;
+	}
+
 	if (app->popup == LOCK_POPUP_CONFIRM) {
 		int hit = lock_hit_confirm(&l, x, y);
 		if (hit == 2) {
@@ -1218,6 +1506,19 @@ static void pointer_handle_button(void *data, struct wl_pointer *pointer,
 			return;
 		}
 	}
+	if (app->phase == LOCK_PHASE_SEAL) {
+		int card = note_card_at(app, out, x, y);
+		double now = mono_now();
+		if (card >= 0 && app->last_card_click_idx == card &&
+				now - app->last_card_click >= 0.0 &&
+				now - app->last_card_click <= 0.48) {
+			app->last_card_click_idx = -1;
+			note_editor_open(app, card);
+			return;
+		}
+		app->last_card_click_idx = card;
+		app->last_card_click = now;
+	}
 	if (lock_hit_seal(&l, x, y) && app->phase == LOCK_PHASE_SEAL)
 		begin_reveal(app);
 }
@@ -1227,6 +1528,8 @@ static void pointer_handle_axis(void *data, struct wl_pointer *pointer,
 	(void)pointer; (void)time;
 	struct lock_app *app = data;
 	if (!app || !app->locked || axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
+		return;
+	if (app->note_editing)
 		return;
 	if (value == 0 || app->phase != LOCK_PHASE_SEAL ||
 			app->popup != LOCK_POPUP_NONE)
@@ -1584,6 +1887,11 @@ static void press_key(struct lock_app *app, xkb_keycode_t keycode, bool is_repea
 	bool ctrl = mod_active(app, XKB_MOD_NAME_CTRL);
 	bool alt = mod_active(app, XKB_MOD_NAME_ALT);
 	bool super = mod_active(app, XKB_MOD_NAME_LOGO);
+
+	if (app->note_editing) {
+		note_editor_key(app, keycode, sym, ctrl, alt, super, is_repeat);
+		return;
+	}
 
 	if (is_repeat) {
 		/* Repeat events come from the compositor's keyboard repeat. Only
@@ -2458,6 +2766,7 @@ int main(int argc, char **argv) {
 	app.phase = LOCK_PHASE_SEAL;
 	app.popup = LOCK_POPUP_NONE;
 	app.hover_item = -1;
+	app.last_card_click_idx = -1;
 	app.auth_rfd = -1;
 	app.minute_key = -1;
 	app.refresh_hz = DEFAULT_REFRESH_HZ;

@@ -120,6 +120,20 @@ static xkb_keysym_t named_sym(const char *name) {
 		return XKB_KEY_Tab;
 	if (strcmp(name, "space") == 0)
 		return XKB_KEY_space;
+	if (strcmp(name, "Left") == 0)
+		return XKB_KEY_Left;
+	if (strcmp(name, "Right") == 0)
+		return XKB_KEY_Right;
+	if (strcmp(name, "Up") == 0)
+		return XKB_KEY_Up;
+	if (strcmp(name, "Down") == 0)
+		return XKB_KEY_Down;
+	if (strcmp(name, "Home") == 0)
+		return XKB_KEY_Home;
+	if (strcmp(name, "End") == 0)
+		return XKB_KEY_End;
+	if (strcmp(name, "Delete") == 0)
+		return XKB_KEY_Delete;
 	if (strlen(name) == 1)
 		return (xkb_keysym_t)(unsigned char)name[0];
 	return XKB_KEY_NoSymbol;

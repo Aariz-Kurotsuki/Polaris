@@ -86,8 +86,15 @@ confirmation dialog is open, or while an output still holds a compositor buffer
 (blanked screen), ambient animation frames are not scheduled. The
 notifications card counts the entries in the cached `state.json` `notifications`
 array at most once every 2 s; weather is manual text and never opens a network
-connection. The locker reads the wallpaper, clock, weather-free stats and active
-media card (from `media.state` below).
+connection. Notes custom cards have an inline editor: double-clicking one in the
+sealed state loads its content into a bounded editing buffer with a caret and accent
+border (`draw_note_editor()`, Pango caret placement); while editing, key events go to
+the simple UTF-8 editor (insert, BackSpace/Delete, arrows, Home/End, Ctrl+U clear,
+Enter newline, Ctrl+Enter save, Esc cancel) instead of the unlock prompt, and the
+scroll/pointer handlers treat an outside click as save. Saving writes the whole
+layout atomically through `locklayout_save()`; a failed save keeps the editor open
+with a "Could not save note" hint. The locker reads the wallpaper, clock,
+weather-free stats and active media card (from `media.state` below).
 
 **MPRIS media (`src/compositor/media.c`)** — the compositor owns an sd-bus
 connection on the session bus (event-loop fd, no polling; optional retry timer only

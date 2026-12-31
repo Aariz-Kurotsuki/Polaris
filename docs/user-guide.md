@@ -832,9 +832,14 @@ line under 256 characters; invalid values are rejected and leave the old value i
   cards/power button. The card positions, visibility and style come from
   `~/.config/polaris/lock-layout.json` (see the Lock Screen settings page), as do any
   custom cards you added there: text, quote, notes, image, clock, stat, countdown,
-  manual weather note and notification count. Custom image cards load local files
-  with a bounded loader (a GIF shows its first frame) and show a paused placeholder
-  on low battery instead of decoding. When shown,
+  manual weather note and notification count. A **notes** custom card is edited right on
+  the lock screen: double-click it to open the inline editor, type (Enter adds a line,
+  BackSpace/Delete/arrows/Home/End/Up/Down edit, Ctrl+U clears), `Ctrl+Enter` or clicking
+  outside the card saves it to `lock-layout.json`, and `Esc` cancels without changing the
+  stored note. While the editor is open, keyboard input edits the note instead of opening
+  the unlock prompt. Custom image cards load local files
+  with a bounded loader (animated GIFs cycle; oversized or static GIFs show their first
+  frame) and show a paused placeholder on low battery instead of decoding. When shown,
   the power button opens a menu with Suspend, Restart, Power off and Log out; each opens
   a confirmation dialog with a 15-second countdown (`Cancels in N s`). **Confirm**
   runs the action; **Cancel**, `Enter`/`Esc`, or letting the countdown reach zero

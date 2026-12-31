@@ -2,6 +2,7 @@
 #define POLARIS_LOCK_DRAW_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <cairo.h>
 
@@ -72,6 +73,12 @@ struct lock_view {
 	char media_title[256];
 	char media_artist[256];
 	char media_status[16];
+	/* Inline notes editor: index of the notes custom card being edited (-1
+	 * when none), the working text, caret byte offset and a save error. */
+	int edit_card;
+	const char *edit_text;
+	size_t edit_cursor;
+	const char *edit_error;
 };
 
 /* Builds bg and blur from the wallpaper (or the built-in sky when wall is

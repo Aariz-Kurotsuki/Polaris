@@ -54,7 +54,7 @@ static void abs_move(struct zwlr_virtual_pointer_v1 *p, int x, int y) {
 
 int main(int argc, char **argv) {
 	if (argc < 4) {
-		fprintf(stderr, "usage: vptr move X Y | click X Y [button] | drag X1 Y1 X2 Y2\n");
+		fprintf(stderr, "usage: vptr move X Y | click X Y [button] | dblclick X Y [button] | drag X1 Y1 X2 Y2\n");
 		return 2;
 	}
 	if (getenv("VP_IN_W")) out_w = (uint32_t)atoi(getenv("VP_IN_W"));
@@ -89,6 +89,22 @@ int main(int argc, char **argv) {
 		sleep_ms(40);
 		zwlr_virtual_pointer_v1_button(ptr, now_ms(), btn, 0);
 		zwlr_virtual_pointer_v1_frame(ptr);
+	} else if (strcmp(argv[1], "dblclick") == 0) {
+		uint32_t btn = argc > 4 ? (uint32_t)atoi(argv[4]) : BTN_LEFT;
+		abs_move(ptr, x, y);
+		wl_display_roundtrip(dp);
+		sleep_ms(30);
+		for (int i = 0; i < 2; i++) {
+			zwlr_virtual_pointer_v1_button(ptr, now_ms(), btn, 1);
+			zwlr_virtual_pointer_v1_frame(ptr);
+			wl_display_roundtrip(dp);
+			sleep_ms(30);
+			zwlr_virtual_pointer_v1_button(ptr, now_ms(), btn, 0);
+			zwlr_virtual_pointer_v1_frame(ptr);
+			wl_display_roundtrip(dp);
+			if (i == 0)
+				sleep_ms(50);
+		}
 	} else if (strcmp(argv[1], "scroll") == 0 && argc >= 5) {
 		double steps = atof(argv[4]);
 		abs_move(ptr, x, y);
