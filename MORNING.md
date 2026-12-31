@@ -236,3 +236,14 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
   `tray popup <service>` opens the same dropdown from IPC.
 - Verified headlessly in an isolated session (component/unit tests all pass,
   `e2e_tray.sh` 72/72); live session untouched, installed binaries not yet updated.
+
+## Latest fix (volume/brightness keys on the lock screen)
+
+- Media keys (`XF86AudioRaiseVolume`/`LowerVolume`/`Mute`, `XF86MonBrightnessUp`/`Down`)
+  now work while the session is locked. The compositor handles them itself and consumes
+  them, so they never reach the password prompt.
+- The volume/brightness OSD now has its own scene layer and is shown above the lock
+  screen for 1.5 s, then hidden automatically.
+- Verified headlessly in an isolated session: unit tests all pass, `e2e_lockmedia.sh`
+  27/27 (fake `wpctl` and fake backlight tree; password unlock still works afterwards).
+  Live session untouched; installed binaries not yet updated.

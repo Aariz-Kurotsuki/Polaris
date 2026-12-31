@@ -281,6 +281,9 @@ static void lock_engage(struct polaris_server *s) {
 		wlr_scene_node_raise_to_top(&s->layer_lock->node);
 		wlr_scene_node_set_enabled(&s->layer_lock->node, true);
 	}
+	/* Hide any OSD left over from before the lock; media keys re-show it. */
+	if (s->layer_osd)
+		wlr_scene_node_set_enabled(&s->layer_osd->node, false);
 	lock_set_bg(s, 0.0f, 0.0f, 0.0f);
 	lock_update_geometry(s);
 	if (s->seat) {
@@ -313,6 +316,11 @@ static void lock_unlock_session(struct polaris_server *s) {
 	}
 	if (s->layer_lock)
 		wlr_scene_node_set_enabled(&s->layer_lock->node, false);
+	if (s->layer_osd)
+		wlr_scene_node_set_enabled(&s->layer_osd->node, false);
+	/* An OSD raised above the lock layer returns below night light now. */
+	if (s->night_rect)
+		wlr_scene_node_raise_to_top(&s->night_rect->node);
 	if (s->lock.saved_layers_valid) {
 		lock_update_layers(s, false);
 		s->lock.saved_layers_valid = false;

@@ -561,7 +561,9 @@ All of these are handled by the running `polaris` process; nothing is a separate
 
 ### Volume and brightness (Phase C3)
 
-The hardware media keys are consumed by the compositor while Polaris is running:
+The hardware media keys are consumed by the compositor while Polaris is running,
+including while the session is locked (the keys are not sent to the lock screen, so they
+never touch the password prompt, and the OSD card is drawn above the lock surface):
 
 | Key | Action |
 | --- | --- |

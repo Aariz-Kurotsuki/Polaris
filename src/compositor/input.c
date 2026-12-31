@@ -1090,6 +1090,15 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	}
 
 	if (session_lock_active(s)) {
+		/* Volume and brightness media keys stay live while locked: the
+		 * compositor handles them itself (no shell or locker commands),
+		 * and consuming them keeps them out of the password prompt. */
+		if (pressed && osd_handle_media_key(s, (uint32_t)sym)) {
+			consumed_add(s, ev->keycode);
+			return;
+		}
+		if (!pressed && consumed_remove(s, ev->keycode))
+			return;
 		keyboard_forward_key(pk, s, ev);
 		return;
 	}

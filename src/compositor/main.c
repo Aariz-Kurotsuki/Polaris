@@ -424,6 +424,7 @@ int main(int argc, char **argv) {
 	s->layer_top = wlr_scene_tree_create(root);
 	s->layer_fullscreen = wlr_scene_tree_create(root);
 	s->layer_overlay = wlr_scene_tree_create(root);
+	s->layer_osd = wlr_scene_tree_create(root);
 
 	s->output_layout = wlr_output_layout_create(s->display);
 	s->scene_output_layout = wlr_scene_attach_output_layout(s->scene, s->output_layout);

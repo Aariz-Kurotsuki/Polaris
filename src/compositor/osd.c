@@ -1386,11 +1386,19 @@ static void osd_render(struct polaris_server *s) {
 	cairo_destroy(cr);
 	cairo_surface_destroy(surf);
 
+	struct wlr_scene_tree *osd_parent = s->layer_osd ? s->layer_osd : s->layer_overlay;
+	if (s->layer_osd) {
+		/* The lock screen disables the normal layers; the OSD keeps its own
+		 * tree and is raised above the lock surface while locked. */
+		wlr_scene_node_set_enabled(&s->layer_osd->node, true);
+		if (session_lock_active(s))
+			wlr_scene_node_raise_to_top(&s->layer_osd->node);
+	}
 	if (!o->buffer) {
-		o->buffer = wlr_scene_buffer_create(s->layer_overlay, NULL);
+		o->buffer = wlr_scene_buffer_create(osd_parent, NULL);
 		if (o->buffer) {
-			o->shadow = fx_shadow_create(s->layer_overlay, 0.0f);
-			o->blur = fx_blur_create(s->layer_overlay, o->buffer);
+			o->shadow = fx_shadow_create(osd_parent, 0.0f);
+			o->blur = fx_blur_create(osd_parent, o->buffer);
 		}
 	}
 	if (!o->buffer) {

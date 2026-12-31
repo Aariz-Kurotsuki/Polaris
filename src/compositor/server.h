@@ -645,6 +645,9 @@ struct polaris_server {
 	struct wlr_scene_tree *layer_top;
 	struct wlr_scene_tree *layer_fullscreen;
 	struct wlr_scene_tree *layer_overlay;
+	/* Compositor-owned volume/brightness OSD: independent of the session-lock
+	 * layer so media keys still show feedback above the lock screen. */
+	struct wlr_scene_tree *layer_osd;
 	struct wlr_scene_tree *layer_lock;
 	struct wlr_scene_rect *bg_rect;
 

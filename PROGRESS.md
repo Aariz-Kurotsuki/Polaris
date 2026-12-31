@@ -3237,3 +3237,27 @@ are Linux `BTN_RIGHT` 273, not 3; fake helper returned 0 from
 `sd_bus_message_append_array` so it must test `< 0`; popups in the navigation test now
 open under the same pointer position). Screenshots inspected under
 `/tmp/opencode/e2e/shots/tray-*.png`. Live session untouched; live binaries still old.
+
+**Fixed (reported: "volume/brightness control dont work in lockscreen"):** while the
+session was locked, `keyboard_key()` in `src/compositor/input.c` forwarded every key to
+the lock client before the compositor's media-key handler ran, so XF86 volume/mute/
+brightness keys never reached `osd_handle_media_key()`. The lock branch now handles those
+five keysyms on press, marks the keycode consumed, and drops the matching release;
+everything else still goes to the lock surface exactly as before. The OSD also used to
+be parented under `layer_overlay`, which the lock disables, so even a handled key would
+have changed volume invisibly. Added a compositor-only `layer_osd` scene tree
+(`src/compositor/server.h`, `main.c`, `osd.c`): it is left enabled by the lock, raised
+above the lock surface only while the OSD is visible during a lock, hidden on lock
+engage/unlock, and restored below night light after unlock. No shell or locker commands
+are involved and the key never reaches the password prompt.
+Verified: `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED (`test_lock`,
+`test_config`, etc.), isolated headless `e2e_lockmedia.sh` 27/27
+(`POLARIS_TEST_POWER_BLOCK=1`, fake `wpctl` state file, fake `POLARIS_SYSFS` backlight at
+40/100): locked volume-up changes the fake sink 50% -> 55% and logs `volume 55%`, OSD
+region paints 5098 pixels above the lock; down/mute/unmute update the sink; brightness
+down/up writes the fake sysfs 40 -> 35 -> 40 -> 45 and logs `brightness N%`; OSD status
+fields report `osd_visible/osd_kind/osd_value`; OSD auto-hides after 1.5 s while still
+locked; typing the correct password afterwards unlocks on the first attempt with no
+`authentication failed`; unlocked volume keys and OSD still work; no crash markers.
+Screenshot inspected: `/tmp/opencode/e2e/shots/lock-media-02-brightness.png`. Docs:
+`docs/user-guide.md`, `README.md`.
