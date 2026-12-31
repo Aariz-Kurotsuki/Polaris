@@ -3328,3 +3328,27 @@ Screenshot inspected: `/tmp/opencode/e2e/shots/lock-media-02-brightness.png`. Do
   (fixed its stale expected PAM log substring; all checks pass) and a headless
   compositor-spawned locker without a wrapper logs `lock: PAM service polaris-lock`
   and engages the lock. Live session untouched; no sudo/PAM file changes.
+
+## Item 8 — Separate lock-screen background with fit, dim and blur
+
+- New config keys: `lock_background` (path; empty keeps the desktop wallpaper),
+  `lock_background_fit` (`cover|contain|stretch|center|tile`, validated and
+  lowercase like `wallpaper_fit`), `lock_background_dim` (0..90 percent) and
+  `lock_background_blur` (bool). Defaults preserve the existing look. Exposed as
+  four rows on Settings > Power & Session (Lock background, fit, dim, blur).
+- `polaris-lock` loads the lock image with `pwall_load_image_bounded()` (same
+  regular-file, size and dimension limits as wallpapers; `~/` expanded) and only
+  overrides the fit when that image loads. A missing/invalid/oversized image logs
+  a warning and falls back to the desktop wallpaper (or built-in sky).
+- `lock_bg_build()` (signature gained `lock_fit_override`; only caller updated)
+  uses the lock fit when the custom image loaded, softens the background by
+  bilinearly upscaling the existing 1/8-resolution backdrop over the full one,
+  then applies dim to both the crisp and softened backdrop copies. Lock-backdrop
+  style stays pure ASCII.
+- Verified: `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED (new
+  defaults/parse/invalid-fit/clamp/format/round-trip tests in `tests/test_lock.c`).
+  Isolated headless lock E2E `/tmp/opencode/e2e/e2e_lockbg.sh` 17/17: default uses
+  desktop wallpaper, custom red image replaces it, dim lowers sampled luminance
+  (32.6 -> 13.0), split white/black image blurs (edge contrast 130.5 -> 97.0),
+  missing path falls back to wallpaper with warning, no crashes; screenshots
+  `lockbg-base/red/dim/split/blur/bad.png` inspected. Live session untouched.

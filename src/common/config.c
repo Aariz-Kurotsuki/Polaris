@@ -105,6 +105,10 @@ void pconfig_defaults(struct pconfig *c) {
 	c->lock_show_monitor = true;
 	c->lock_show_session = true;
 	c->lock_show_power = true;
+	c->lock_background[0] = 0;
+	copy_str(c->lock_background_fit, sizeof(c->lock_background_fit), "cover");
+	c->lock_background_dim = 0;
+	c->lock_background_blur = false;
 	c->idle_timeout = 0;
 	c->blank_timeout = 0;
 	c->suspend_timeout = 0;
@@ -622,6 +626,24 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->lock_show_session = parse_bool(value, c->lock_show_session);
 	} else if (strcmp(key, "lock_show_power") == 0) {
 		c->lock_show_power = parse_bool(value, c->lock_show_power);
+	} else if (strcmp(key, "lock_background") == 0) {
+		copy_str(c->lock_background, sizeof(c->lock_background), value);
+	} else if (strcmp(key, "lock_background_fit") == 0) {
+		if (pwall_fit_from_name(value) >= 0) {
+			char low[16];
+			snprintf(low, sizeof(low), "%s", value);
+			for (char *q = low; *q; q++)
+				*q = (char)tolower((unsigned char)*q);
+			copy_str(c->lock_background_fit,
+				sizeof(c->lock_background_fit), low);
+		} else {
+			LOG_WARN("config: invalid lock_background_fit '%s' (cover|contain|stretch|center|tile)", value);
+			return false;
+		}
+	} else if (strcmp(key, "lock_background_dim") == 0) {
+		c->lock_background_dim = parse_int(value, c->lock_background_dim, 0, 90);
+	} else if (strcmp(key, "lock_background_blur") == 0) {
+		c->lock_background_blur = parse_bool(value, c->lock_background_blur);
 	} else if (strcmp(key, "idle_timeout") == 0) {
 		c->idle_timeout = parse_int(value, c->idle_timeout, 0, 86400);
 	} else if (strcmp(key, "blank_timeout") == 0) {
@@ -1091,6 +1113,10 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "lock_show_monitor") == 0) copy_str(out, cap, c->lock_show_monitor ? "on" : "off");
 	else if (strcmp(key, "lock_show_session") == 0) copy_str(out, cap, c->lock_show_session ? "on" : "off");
 	else if (strcmp(key, "lock_show_power") == 0) copy_str(out, cap, c->lock_show_power ? "on" : "off");
+	else if (strcmp(key, "lock_background") == 0) copy_str(out, cap, c->lock_background);
+	else if (strcmp(key, "lock_background_fit") == 0) copy_str(out, cap, c->lock_background_fit);
+	else if (strcmp(key, "lock_background_dim") == 0) snprintf(out, cap, "%d", c->lock_background_dim);
+	else if (strcmp(key, "lock_background_blur") == 0) copy_str(out, cap, c->lock_background_blur ? "on" : "off");
 	else if (strcmp(key, "idle_timeout") == 0) snprintf(out, cap, "%d", c->idle_timeout);
 	else if (strcmp(key, "blank_timeout") == 0) snprintf(out, cap, "%d", c->blank_timeout);
 	else if (strcmp(key, "suspend_timeout") == 0) snprintf(out, cap, "%d", c->suspend_timeout);

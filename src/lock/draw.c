@@ -110,7 +110,8 @@ static cairo_surface_t *new_surface(int w, int h) {
 }
 
 bool lock_bg_build(struct lock_bg *b, int w, int h, cairo_surface_t *wall,
-		int wall_w, int wall_h, const struct pconfig *cfg, const struct ptheme *th) {
+		int wall_w, int wall_h, const struct pconfig *cfg, const struct ptheme *th,
+		bool lock_fit_override) {
 	if (!b || w < 1 || h < 1 || !cfg || !th)
 		return false;
 	memset(b, 0, sizeof(*b));
@@ -134,7 +135,8 @@ bool lock_bg_build(struct lock_bg *b, int w, int h, cairo_surface_t *wall,
 	double s = fmin(w / 1920.0, h / 1080.0) * ui;
 	if (s < 0.1)
 		s = 0.1;
-	int fit = pwall_fit_from_name(cfg->wallpaper_fit);
+	int fit = pwall_fit_from_name(lock_fit_override ? cfg->lock_background_fit
+		: cfg->wallpaper_fit);
 	if (fit < 0)
 		fit = PWALL_FIT_COVER;
 
@@ -150,6 +152,46 @@ bool lock_bg_build(struct lock_bg *b, int w, int h, cairo_surface_t *wall,
 		paint_backdrop(cr, w, h, wall, wall_w, wall_h, fit, th, s, false);
 	}
 	cairo_destroy(cr);
+
+	/* Optional lock-background softening: the low-resolution backdrop is a
+	 * cheap blur; upscaling it bilinearly over the full background blurs the
+	 * whole lock screen without extra per-pixel passes. */
+	if (cfg->lock_background_blur) {
+		cairo_surface_flush(b->blur);
+		cr = cairo_create(b->bg);
+		if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
+			cairo_save(cr);
+			cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+			cairo_scale(cr, (double)w / (double)b->bw,
+				(double)h / (double)b->bh);
+			cairo_set_source_surface(cr, b->blur, 0, 0);
+			cairo_pattern_set_filter(cairo_get_source(cr),
+				CAIRO_FILTER_BILINEAR);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		}
+		cairo_destroy(cr);
+	}
+
+	/* Optional darkening applied to both the crisp and the softened copies. */
+	int dim = cfg->lock_background_dim;
+	if (dim > 0) {
+		if (dim > 90)
+			dim = 90;
+		double a = (double)dim / 100.0;
+		cr = cairo_create(b->bg);
+		if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
+			cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, a);
+			cairo_paint(cr);
+		}
+		cairo_destroy(cr);
+		cr = cairo_create(b->blur);
+		if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
+			cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, a);
+			cairo_paint(cr);
+		}
+		cairo_destroy(cr);
+	}
 	cairo_surface_flush(b->bg);
 	cairo_surface_flush(b->blur);
 	return true;

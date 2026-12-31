@@ -275,3 +275,15 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
   (expect `polaris-lock` here, or `login` if the dedicated file is absent). The locker
   also logs `lock: PAM service <name>` when it starts. No PAM files were installed or
   changed; full isolated lock regression passes.
+
+## Latest feature (separate lock background — item 8)
+
+- The lock screen can now use its own background image, independent of the desktop
+  wallpaper. On Settings > Power & Session set `Lock background` to an image path
+  (leave empty to keep using the wallpaper), then optionally `Lock background fit`
+  (cover/contain/stretch/center/tile), `Lock background dim` (0-90) and
+  `Lock background blur`. Config keys: `lock_background`, `lock_background_fit`,
+  `lock_background_dim`, `lock_background_blur`.
+- Bad or oversized paths warn and fall back to the desktop wallpaper; the image is
+  decoded with the same bounded loader as wallpapers. Headless lock screenshots
+  confirmed the custom image, dim, blur and fallback. Live session untouched.

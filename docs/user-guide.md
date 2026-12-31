@@ -525,7 +525,10 @@ clipped above the footer, so no row or card can draw over the footer strip.
   key `suspend_timeout`), a
   `Lock quote` text row and switches for the lock screen's system monitor card, session
   card and power menu (`lock_quote`, `lock_show_monitor`, `lock_show_session`,
-  `lock_show_power`); Shortcuts has a `Lock screen` row (default `Shift+L`, i.e.
+  `lock_show_power`); `Lock background` picks a separate lock-screen image
+  (`lock_background`, empty = desktop wallpaper) with `lock_background_fit`
+  (`cover`/`contain`/`stretch`/`center`/`tile`), `lock_background_dim` (0-90 percent)
+  and `lock_background_blur`; Shortcuts has a `Lock screen` row (default `Shift+L`, i.e.
   `Super+Shift+L`). Changing `lock_enabled` in the running session only logs that it
   takes effect after Polaris is restarted; see
   [Idle, lid and power](#idle-lid-and-power).

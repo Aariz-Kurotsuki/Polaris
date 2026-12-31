@@ -185,6 +185,7 @@ struct lock_app {
 	char pam_confdir[512];
 	cairo_surface_t *wall;
 	int wall_w, wall_h;
+	bool lock_bg_custom;    /* separate lock background loaded successfully */
 
 	/* session/clock/stats */
 	char clock[16];
@@ -598,7 +599,8 @@ static void render_output(struct lock_output *out) {
 	if (!out->bg_valid || out->bg.w != iw || out->bg.h != ih) {
 		lock_bg_free(&out->bg);
 		if (!lock_bg_build(&out->bg, iw, ih, app->wall, app->wall_w,
-				app->wall_h, &app->cfg, &app->theme)) {
+				app->wall_h, &app->cfg, &app->theme,
+				app->lock_bg_custom)) {
 			LOG_WARN("could not build lock background (%dx%d)", iw, ih);
 			out->bg_valid = false;
 		} else {
@@ -2072,6 +2074,40 @@ static void load_wallpaper(struct lock_app *app) {
 		if (app->wall) {
 			app->wall_w = cairo_image_surface_get_width(app->wall);
 			app->wall_h = cairo_image_surface_get_height(app->wall);
+		}
+	}
+	/* A separate lock-screen background is optional. It is read with the same
+	 * bounded image loader as wallpapers; any failure keeps the desktop
+	 * wallpaper (or built-in sky) instead of leaving the lock screen blank. */
+	app->lock_bg_custom = false;
+	const char *lb = app->cfg.lock_background;
+	if (lb && *lb) {
+		char lbpath[1024] = {0};
+		if (lb[0] == '~' && lb[1] == '/') {
+			const char *home = getenv("HOME");
+			if (home && *home)
+				snprintf(lbpath, sizeof(lbpath), "%s/%s", home, lb + 2);
+			else
+				snprintf(lbpath, sizeof(lbpath), "%s", lb);
+		} else {
+			snprintf(lbpath, sizeof(lbpath), "%s", lb);
+		}
+		struct stat st;
+		if (stat(lbpath, &st) == 0 && S_ISREG(st.st_mode)) {
+			cairo_surface_t *custom =
+				pwall_load_image_bounded(lbpath, 2560, 0, 0);
+			if (custom) {
+				if (app->wall)
+					cairo_surface_destroy(app->wall);
+				app->wall = custom;
+				app->wall_w = cairo_image_surface_get_width(custom);
+				app->wall_h = cairo_image_surface_get_height(custom);
+				app->lock_bg_custom = true;
+			} else {
+				LOG_WARN("could not load lock background %s; using desktop wallpaper", lbpath);
+			}
+		} else {
+			LOG_WARN("lock background %s is not a readable regular file; using desktop wallpaper", lbpath);
 		}
 	}
 }

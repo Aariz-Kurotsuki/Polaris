@@ -77,7 +77,8 @@ struct lock_view {
 /* Builds bg and blur from the wallpaper (or the built-in sky when wall is
  * NULL) and the active theme. Returns false when allocation fails. */
 bool lock_bg_build(struct lock_bg *b, int w, int h, cairo_surface_t *wall,
-	int wall_w, int wall_h, const struct pconfig *cfg, const struct ptheme *th);
+	int wall_w, int wall_h, const struct pconfig *cfg, const struct ptheme *th,
+	bool lock_fit_override);
 void lock_bg_free(struct lock_bg *b);
 
 /* Draws the complete lock screen in logical surface coordinates (static

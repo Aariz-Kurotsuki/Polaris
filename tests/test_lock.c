@@ -62,6 +62,35 @@ static void test_config(void) {
 	CHECK(pconfig_format_value(&c, "lock_show_power", buf, sizeof(buf)));
 	CHECK_STR(buf, "on");
 
+	/* Separate lock background: defaults preserve the current look, fit is
+	 * validated, dim clamps to 0..90 and values format for the settings UI. */
+	CHECK_STR(c.lock_background, "");
+	CHECK_STR(c.lock_background_fit, "cover");
+	CHECK(c.lock_background_dim == 0);
+	CHECK(!c.lock_background_blur);
+	CHECK(pconfig_apply_kv(&c, "lock_background", "/tmp/night.png"));
+	CHECK_STR(c.lock_background, "/tmp/night.png");
+	CHECK(pconfig_apply_kv(&c, "lock_background_fit", "CONTAIN"));
+	CHECK_STR(c.lock_background_fit, "contain");
+	CHECK(pconfig_apply_kv(&c, "lock_background_fit", "bogus") == false);
+	CHECK_STR(c.lock_background_fit, "contain");
+	CHECK(pconfig_apply_kv(&c, "lock_background_dim", "120"));
+	CHECK(c.lock_background_dim == 90);
+	CHECK(pconfig_apply_kv(&c, "lock_background_dim", "-4"));
+	CHECK(c.lock_background_dim == 0);
+	CHECK(pconfig_apply_kv(&c, "lock_background_dim", "35"));
+	CHECK(c.lock_background_dim == 35);
+	CHECK(pconfig_apply_kv(&c, "lock_background_blur", "on"));
+	CHECK(c.lock_background_blur);
+	CHECK(pconfig_format_value(&c, "lock_background", buf, sizeof(buf)));
+	CHECK_STR(buf, "/tmp/night.png");
+	CHECK(pconfig_format_value(&c, "lock_background_fit", buf, sizeof(buf)));
+	CHECK_STR(buf, "contain");
+	CHECK(pconfig_format_value(&c, "lock_background_dim", buf, sizeof(buf)));
+	CHECK_STR(buf, "35");
+	CHECK(pconfig_format_value(&c, "lock_background_blur", buf, sizeof(buf)));
+	CHECK_STR(buf, "on");
+
 	/* Lock keys round-trip through an isolated config file. */
 	char tmpl[] = "/tmp/polaris-lockcfg-XXXXXX";
 	char *dir = mkdtemp(tmpl);
@@ -74,7 +103,11 @@ static void test_config(void) {
 		"lock_quote = Midnight, keep the stars close.\n"
 		"lock_show_monitor = off\n"
 		"lock_show_session = off\n"
-		"lock_show_power = off\n"));
+		"lock_show_power = off\n"
+		"lock_background = /tmp/nebula.png\n"
+		"lock_background_fit = tile\n"
+		"lock_background_dim = 40\n"
+		"lock_background_blur = on\n"));
 	struct pconfig loaded;
 	pconfig_defaults(&loaded);
 	CHECK(pconfig_load(&loaded, path));
@@ -82,6 +115,10 @@ static void test_config(void) {
 	CHECK(!loaded.lock_show_monitor);
 	CHECK(!loaded.lock_show_session);
 	CHECK(!loaded.lock_show_power);
+	CHECK_STR(loaded.lock_background, "/tmp/nebula.png");
+	CHECK_STR(loaded.lock_background_fit, "tile");
+	CHECK(loaded.lock_background_dim == 40);
+	CHECK(loaded.lock_background_blur);
 	unlink(path);
 	rmdir(dir);
 }

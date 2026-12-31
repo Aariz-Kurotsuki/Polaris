@@ -108,6 +108,12 @@ struct pconfig {
 	bool lock_show_monitor;      /* system monitor card on the left */
 	bool lock_show_session;      /* session card on the right */
 	bool lock_show_power;        /* power button and confirmed power menu */
+	/* Separate lock-screen background image and presentation. Empty path uses
+	 * the desktop wallpaper; fit applies only when the image loads. */
+	char lock_background[512];
+	char lock_background_fit[16]; /* cover | contain | stretch | center | tile */
+	int lock_background_dim;       /* 0..90 percent darkening */
+	bool lock_background_blur;     /* soften the lock background */
 	int idle_timeout;
 	int blank_timeout;            /* idle seconds before display blanking, 0 = lock fallback */
 	int suspend_timeout;          /* idle seconds before suspend, 0 = never */
