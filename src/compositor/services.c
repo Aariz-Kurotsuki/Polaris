@@ -614,6 +614,7 @@ static bool outputs_blanked;
 static struct wl_event_source *suspend_timer;
 static struct polaris_server *suspend_server;
 static int suspend_grace_ms;
+static struct wl_event_source *auto_suspend_timer;
 
 static bool outputs_power(struct polaris_server *s, bool on) {
 	if (!s)
@@ -667,6 +668,44 @@ static void schedule_screen_off(struct polaris_server *s) {
 	wl_event_source_timer_update(screen_off_timer, IDLE_SCREEN_OFF_MS);
 }
 
+static int auto_suspend_cb(void *data);
+
+static void arm_auto_suspend(struct polaris_server *s, int delay_ms) {
+	if (!s)
+		return;
+	if (s->config.suspend_timeout <= 0) {
+		if (auto_suspend_timer)
+			wl_event_source_timer_update(auto_suspend_timer, 0);
+		return;
+	}
+	if (!s->loop)
+		return;
+	if (!auto_suspend_timer)
+		auto_suspend_timer = wl_event_loop_add_timer(s->loop, auto_suspend_cb, s);
+	if (!auto_suspend_timer)
+		return;
+	wl_event_source_timer_update(auto_suspend_timer, delay_ms > 0 ? delay_ms : 1);
+}
+
+static int auto_suspend_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || s->config.suspend_timeout <= 0)
+		return 0;
+	int64_t need = (int64_t)s->config.suspend_timeout * 1000;
+	int64_t elapsed = mono_ms() - s->idle_last_ms;
+	if (elapsed < need) {
+		arm_auto_suspend(s, (int)(need - elapsed));
+		return 0;
+	}
+	LOG_INFO("idle: %d seconds without input, suspending", s->config.suspend_timeout);
+	/* Restart the idle window so a failed or cancelled suspend retries only
+	 * after another full timeout, and a resume waits for inactivity again. */
+	s->idle_last_ms = mono_ms();
+	arm_auto_suspend(s, s->config.suspend_timeout * 1000);
+	services_run_power(s, "suspend");
+	return 0;
+}
+
 static int idle_timer_cb(void *data) {
 	struct polaris_server *s = data;
 	if (!s || s->config.idle_timeout <= 0)
@@ -704,6 +743,10 @@ void server_apply_idle_config(struct polaris_server *s) {
 	} else if (s->idle_timer) {
 		wl_event_source_timer_update(s->idle_timer, 0);
 	}
+	if (s->config.suspend_timeout > 0)
+		arm_auto_suspend(s, s->config.suspend_timeout * 1000);
+	else
+		arm_auto_suspend(s, 0);
 	if (was_idle)
 		server_notify_changed(s);
 }
@@ -712,6 +755,8 @@ void server_activity(struct polaris_server *s) {
 	if (!s)
 		return;
 	s->idle_last_ms = mono_ms();
+	if (s->config.suspend_timeout > 0)
+		arm_auto_suspend(s, s->config.suspend_timeout * 1000);
 	if (outputs_blanked)
 		services_screen_wake(s);
 	if (s->idle) {
@@ -896,6 +941,10 @@ void services_fini(struct polaris_server *s) {
 	if (s->idle_timer) {
 		wl_event_source_remove(s->idle_timer);
 		s->idle_timer = NULL;
+	}
+	if (auto_suspend_timer) {
+		wl_event_source_remove(auto_suspend_timer);
+		auto_suspend_timer = NULL;
 	}
 	services_screen_wake(s);
 	if (suspend_timer && suspend_server == s) {
