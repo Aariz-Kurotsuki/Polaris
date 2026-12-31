@@ -359,12 +359,14 @@ int main(int argc, char **argv) {
 	plog_set_prog("polaris");
 	plog_set_level_from_env();
 	plog_open_file("polaris");
+	stall_watchdog_init();
 
 	bool headless = false;
 	bool nested = false;
 	int delayed_output_ms = 0;
 	bool want_status = false;
 	bool want_json = false;
+	bool test_stall_done = false;
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--status") == 0) {
 			want_status = true;
@@ -698,7 +700,16 @@ int main(int argc, char **argv) {
 			break;
 		}
 		uint64_t dispatch_t0 = STALL_BEGIN();
+		stall_watchdog_arm("loop dispatch", dispatch_t0);
+		/* Test-only hook: simulate one long callback so the in-progress
+		 * watchdog can be exercised deterministically. */
+		if (!test_stall_done && getenv("POLARIS_TEST_STALL_LOOP")) {
+			test_stall_done = true;
+			struct timespec ts = { .tv_sec = 1, .tv_nsec = 300000000L };
+			nanosleep(&ts, NULL);
+		}
 		int dispatch_rc = wl_event_loop_dispatch(s->loop, 0);
+		stall_watchdog_disarm();
 		STALL_END(dispatch_t0, "loop dispatch");
 		if (dispatch_rc < 0)
 			break;
@@ -809,5 +820,6 @@ int main(int argc, char **argv) {
 		wl_display_destroy(s->display);
 	}
 	close(instance_fd);
+	stall_watchdog_fini();
 	return 0;
 }

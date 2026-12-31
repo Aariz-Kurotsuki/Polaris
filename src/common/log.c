@@ -15,6 +15,8 @@
 static enum plog_level g_level = PLOG_INFO;
 static const char *g_prog = "polaris";
 static bool g_file_open = false;
+static char g_log_path[1024];
+static time_t g_rotate_checked;
 
 void plog_set_prog(const char *name) {
 	if (name && *name) {
@@ -103,6 +105,7 @@ void plog_open_file(const char *name) {
 		if (!ok)
 			return;
 	}
+	snprintf(g_log_path, sizeof(g_log_path), "%s", path);
 	struct stat st;
 	if (stat(path, &st) == 0 && st.st_size > LOG_FILE_MAX) {
 		char old[1040];
@@ -111,6 +114,37 @@ void plog_open_file(const char *name) {
 		(void)rename(path, old);
 	}
 	int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return;
+	if (fd != STDERR_FILENO) {
+		if (dup2(fd, STDERR_FILENO) < 0) {
+			close(fd);
+			return;
+		}
+		close(fd);
+	}
+	g_rotate_checked = time(NULL);
+}
+
+/* Rotate a long-running session's persistent log without restarting: checked
+ * at most once every few seconds, only while something is actually logged, so
+ * an idle compositor does no extra work. Children keep their inherited fd to
+ * the old inode; the compositor continues in a fresh file. */
+static void log_rotate_if_due(time_t now) {
+	if (!g_log_path[0])
+		return;
+	if (g_rotate_checked != 0 && now - g_rotate_checked < 5)
+		return;
+	g_rotate_checked = now;
+	struct stat st;
+	if (stat(g_log_path, &st) != 0 || st.st_size <= LOG_FILE_MAX)
+		return;
+	char old[1040];
+	snprintf(old, sizeof(old), "%s.1", g_log_path);
+	unlink(old);
+	if (rename(g_log_path, old) != 0)
+		return;
+	int fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return;
 	if (fd != STDERR_FILENO) {
@@ -131,7 +165,10 @@ void plog_write(enum plog_level level, const char *file, int line,
 	struct timespec ts;
 	struct tm tm;
 	char stamp[40] = "--:--:--";
-	if (clock_gettime(CLOCK_REALTIME, &ts) == 0 && localtime_r(&ts.tv_sec, &tm)) {
+	bool have_ts = clock_gettime(CLOCK_REALTIME, &ts) == 0;
+	if (have_ts)
+		log_rotate_if_due(ts.tv_sec);
+	if (have_ts && localtime_r(&ts.tv_sec, &tm)) {
 		char date[24];
 		if (strftime(date, sizeof(date), "%m-%d %H:%M:%S", &tm) > 0)
 			snprintf(stamp, sizeof(stamp), "%s.%03d", date,

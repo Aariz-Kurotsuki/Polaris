@@ -124,105 +124,6 @@ static void rounded_rect(cairo_t *cr, double x, double y, double w, double h, do
 	cairo_close_path(cr);
 }
 
-/* ------------------------------------------------------------------ command capture */
-
-static bool run_capture(char *const argv[], char *out, size_t cap, int timeout_ms) {
-	if (out && cap > 0)
-		out[0] = 0;
-	if (!argv || !argv[0] || !out || cap == 0)
-		return false;
-	int pipefd[2];
-	if (pipe(pipefd) < 0)
-		return false;
-	pid_t pid = fork();
-	if (pid < 0) {
-		close(pipefd[0]);
-		close(pipefd[1]);
-		return false;
-	}
-	if (pid == 0) {
-		close(pipefd[0]);
-		int devnull = open("/dev/null", O_RDWR);
-		if (devnull >= 0) {
-			dup2(devnull, STDIN_FILENO);
-			dup2(devnull, STDERR_FILENO);
-			if (devnull > 2)
-				close(devnull);
-		}
-		dup2(pipefd[1], STDOUT_FILENO);
-		if (pipefd[1] > 2)
-			close(pipefd[1]);
-		server_close_extra_fds();
-		/* Do not leak the event loop's signal mask/dispositions into the helper. */
-		signal(SIGPIPE, SIG_DFL);
-		signal(SIGCHLD, SIG_DFL);
-		signal(SIGTERM, SIG_DFL);
-		signal(SIGINT, SIG_DFL);
-		sigset_t empty;
-		sigemptyset(&empty);
-		sigprocmask(SIG_SETMASK, &empty, NULL);
-		execvp(argv[0], argv);
-		_exit(127);
-	}
-	close(pipefd[1]);
-	size_t len = 0;
-	int64_t deadline = mono_ms() + (timeout_ms < 0 ? 0 : timeout_ms);
-	struct pollfd pfd = { .fd = pipefd[0], .events = POLLIN, .revents = 0 };
-	for (;;) {
-		int64_t remain = deadline - mono_ms();
-		if (remain <= 0)
-			break;
-		int pr = poll(&pfd, 1, (int)remain);
-		if (pr < 0) {
-			if (errno == EINTR)
-				continue;
-			break;
-		}
-		if (pr == 0)
-			break;
-		if (pfd.revents & (POLLIN | POLLHUP)) {
-			char chunk[512];
-			ssize_t n = read(pipefd[0], chunk, sizeof(chunk));
-			if (n <= 0)
-				break;
-			if (len + 1 < cap) {
-				size_t take = (size_t)n;
-				if (len + take >= cap)
-					take = cap - 1 - len;
-				memcpy(out + len, chunk, take);
-				len += take;
-			}
-			if (len + 1 >= cap)
-				break;
-		} else {
-			break;
-		}
-	}
-	close(pipefd[0]);
-	int status = 0;
-	bool exited = false;
-	for (int i = 0; i < 20; i++) {
-		pid_t w = waitpid(pid, &status, WNOHANG);
-		if (w == pid) {
-			exited = true;
-			break;
-		}
-		if (w < 0)
-			break;
-		struct timespec ts = { .tv_sec = 0, .tv_nsec = 1000000L };
-		nanosleep(&ts, NULL);
-	}
-	if (!exited) {
-		kill(pid, SIGKILL);
-		waitpid(pid, &status, 0);
-		return false;
-	}
-	while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r' || out[len - 1] == ' '))
-		len--;
-	out[len] = 0;
-	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
-}
-
 /* ------------------------------------------------------------------ audio */
 
 enum audio_backend {
@@ -237,76 +138,6 @@ static int clamp_int(int v, int lo, int hi) {
 	if (v > hi)
 		return hi;
 	return v;
-}
-
-static bool volume_read(int *pct, bool *muted, enum audio_backend *backend) {
-	char out[512];
-	char *argv_wp[] = { "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", NULL };
-	if (run_capture(argv_wp, out, sizeof(out), 400)) {
-		char *vp = strstr(out, "Volume:");
-		if (vp) {
-			double v = strtod(vp + 7, NULL);
-			if (v < 0)
-				v = 0;
-			if (v > 1)
-				v = 1;
-			*pct = clamp_int((int)lround(v * 100.0), 0, 100);
-			*muted = strstr(out, "MUTED") != NULL;
-			*backend = AUDIO_WPCTL;
-			return true;
-		}
-	}
-	char *argv_pa[] = { "pactl", "get-sink-volume", "@DEFAULT_SINK@", NULL };
-	if (run_capture(argv_pa, out, sizeof(out), 400)) {
-		char *pctp = strchr(out, '%');
-		if (pctp) {
-			char *d = pctp;
-			while (d > out && d[-1] >= '0' && d[-1] <= '9')
-				d--;
-			int pv = atoi(d);
-			*pct = clamp_int(pv, 0, 100);
-			bool m = false;
-			char out2[128];
-			char *argv_mute[] = { "pactl", "get-sink-mute", "@DEFAULT_SINK@", NULL };
-			if (run_capture(argv_mute, out2, sizeof(out2), 400))
-				m = strstr(out2, "yes") != NULL;
-			*muted = m;
-			*backend = AUDIO_PACTL;
-			return true;
-		}
-	}
-	*backend = AUDIO_NONE;
-	return false;
-}
-
-static bool volume_write_level(enum audio_backend backend, int pct) {
-	char out[128];
-	if (backend == AUDIO_WPCTL) {
-		char val[32];
-		snprintf(val, sizeof(val), "%.2f", pct / 100.0);
-		char *argv[] = { "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", val, NULL };
-		return run_capture(argv, out, sizeof(out), 400);
-	}
-	if (backend == AUDIO_PACTL) {
-		char val[32];
-		snprintf(val, sizeof(val), "%d%%", pct);
-		char *argv[] = { "pactl", "set-sink-volume", "@DEFAULT_SINK@", val, NULL };
-		return run_capture(argv, out, sizeof(out), 400);
-	}
-	return false;
-}
-
-static bool volume_write_mute(enum audio_backend backend, bool muted) {
-	char out[128];
-	if (backend == AUDIO_WPCTL) {
-		char *argv[] = { "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", muted ? "1" : "0", NULL };
-		return run_capture(argv, out, sizeof(out), 400);
-	}
-	if (backend == AUDIO_PACTL) {
-		char *argv[] = { "pactl", "set-sink-mute", "@DEFAULT_SINK@", muted ? "1" : "0", NULL };
-		return run_capture(argv, out, sizeof(out), 400);
-	}
-	return false;
 }
 
 /* ------------------------------------------------------------------ async audio */
@@ -688,13 +519,22 @@ static void audio_request(struct polaris_server *s, int delta, bool have_set, in
 		audio_start_read(s);
 }
 
-static void volume_step_async(struct polaris_server *s, int delta) {
+/* Non-blocking volume entry points shared by media keys and IPC. They only
+ * queue the request (coalescing rapid key presses) and never wait for the
+ * audio backend; the OSD updates immediately from the cached state. */
+void osd_volume_request_step(struct polaris_server *s, int delta) {
 	if (!s || delta == 0)
 		return;
 	audio_request(s, delta, false, 0, false);
 }
 
-static void volume_mute_async(struct polaris_server *s) {
+void osd_volume_request_set(struct polaris_server *s, int percent) {
+	if (!s || percent < 0 || percent > 100)
+		return;
+	audio_request(s, 0, true, percent, false);
+}
+
+void osd_volume_request_mute(struct polaris_server *s) {
 	if (!s)
 		return;
 	audio_request(s, 0, false, 0, true);
@@ -706,70 +546,6 @@ static void show_volume(struct polaris_server *s, int pct, bool muted) {
 	s->osd.volume_muted = muted;
 	LOG_INFO("volume %d%%%s", pct, muted ? " muted" : "");
 	osd_show_volume(s, pct, muted);
-}
-
-bool osd_volume_step(struct polaris_server *s, int delta) {
-	if (!s || delta == 0)
-		return false;
-	int pct = 0;
-	bool muted = false;
-	enum audio_backend backend = AUDIO_NONE;
-	if (!volume_read(&pct, &muted, &backend)) {
-		LOG_DEBUG("volume: no audio backend available");
-		return false;
-	}
-	int target = clamp_int(pct + (delta > 0 ? OSD_VOLUME_STEP : -OSD_VOLUME_STEP), 0, 100);
-	bool ok = true;
-	if (target != pct)
-		ok = volume_write_level(backend, target);
-	if (ok && muted)
-		ok = volume_write_mute(backend, false);
-	if (!ok) {
-		LOG_DEBUG("volume: backend command failed");
-		return false;
-	}
-	show_volume(s, target, false);
-	return true;
-}
-
-bool osd_volume_set(struct polaris_server *s, int percent) {
-	if (!s || percent < 0 || percent > 100)
-		return false;
-	int pct = 0;
-	bool muted = false;
-	enum audio_backend backend = AUDIO_NONE;
-	if (!volume_read(&pct, &muted, &backend)) {
-		LOG_DEBUG("volume: no audio backend available");
-		return false;
-	}
-	bool ok = true;
-	if (percent != pct)
-		ok = volume_write_level(backend, percent);
-	if (!ok) {
-		LOG_DEBUG("volume: backend command failed");
-		return false;
-	}
-	show_volume(s, percent, muted);
-	return true;
-}
-
-bool osd_volume_mute(struct polaris_server *s) {
-	if (!s)
-		return false;
-	int pct = 0;
-	bool muted = false;
-	enum audio_backend backend = AUDIO_NONE;
-	if (!volume_read(&pct, &muted, &backend)) {
-		LOG_DEBUG("volume: no audio backend available");
-		return false;
-	}
-	bool target_muted = !muted;
-	if (!volume_write_mute(backend, target_muted)) {
-		LOG_DEBUG("volume: mute command failed");
-		return false;
-	}
-	show_volume(s, pct, target_muted);
-	return true;
 }
 
 /* ------------------------------------------------------------------ brightness */
@@ -1621,13 +1397,13 @@ bool osd_handle_media_key(struct polaris_server *s, uint32_t keysym) {
 		return false;
 	switch (keysym) {
 	case XKB_KEY_XF86AudioRaiseVolume:
-		volume_step_async(s, 1);
+		osd_volume_request_step(s, 1);
 		return true;
 	case XKB_KEY_XF86AudioLowerVolume:
-		volume_step_async(s, -1);
+		osd_volume_request_step(s, -1);
 		return true;
 	case XKB_KEY_XF86AudioMute:
-		volume_mute_async(s);
+		osd_volume_request_mute(s);
 		return true;
 	case XKB_KEY_XF86MonBrightnessUp:
 		(void)osd_brightness_step(s, 1);

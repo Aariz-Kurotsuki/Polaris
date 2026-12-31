@@ -36,13 +36,17 @@
 static void client_update_events(struct ipc_client *c) {
 	if (!c || !c->source)
 		return;
-	uint32_t mask = 0;
-	if (!c->closing)
-		mask |= WL_EVENT_READABLE;
-	if (c->outlen > 0)
-		mask |= WL_EVENT_WRITABLE;
-	if (mask == 0)
+	uint32_t mask;
+	if (c->closing) {
+		/* A closing client only waits for its own callback to flush any
+		 * pending reply and reap it. It is never freed from another
+		 * client's callback (see ipc_broadcast_snapshot). */
+		mask = WL_EVENT_WRITABLE;
+	} else {
 		mask = WL_EVENT_READABLE;
+		if (c->outlen > 0)
+			mask |= WL_EVENT_WRITABLE;
+	}
 	wl_event_source_fd_update(c->source, mask);
 }
 
@@ -61,24 +65,14 @@ void ipc_client_close(struct ipc_client *c) {
 	free(c);
 }
 
-static void client_write_raw(struct ipc_client *c, const char *data, size_t len) {
-	if (!c || c->closing)
-		return;
-	while (len > 0) {
-		size_t space = sizeof(c->outbuf) - c->outlen;
-		if (space == 0) {
-			/* Client is not reading; drop it to protect the compositor. */
+static void client_flush_out(struct ipc_client *c) {
+	if (!c || c->fd < 0) {
+		if (c) {
 			c->closing = true;
 			c->outlen = 0;
-			return;
 		}
-		size_t n = len < space ? len : space;
-		memcpy(c->outbuf + c->outlen, data, n);
-		c->outlen += n;
-		data += n;
-		len -= n;
+		return;
 	}
-	/* Try an immediate write; anything left is flushed on WL_EVENT_WRITABLE. */
 	while (c->outlen > 0) {
 		ssize_t n = send(c->fd, c->outbuf, c->outlen, MSG_NOSIGNAL);
 		if (n > 0) {
@@ -95,6 +89,29 @@ static void client_write_raw(struct ipc_client *c, const char *data, size_t len)
 		break;
 	}
 	client_update_events(c);
+}
+
+static void client_write_raw(struct ipc_client *c, const char *data, size_t len) {
+	if (!c || c->closing)
+		return;
+	while (len > 0) {
+		size_t space = sizeof(c->outbuf) - c->outlen;
+		if (space == 0) {
+			/* Client is not reading; drop it to protect the compositor.
+			 * The client is only marked closing here: the callback that
+			 * owns it reaps it, so callers never hold a freed pointer. */
+			c->closing = true;
+			c->outlen = 0;
+			client_update_events(c);
+			return;
+		}
+		size_t n = len < space ? len : space;
+		memcpy(c->outbuf + c->outlen, data, n);
+		c->outlen += n;
+		data += n;
+		len -= n;
+	}
+	client_flush_out(c);
 }
 
 static void client_reply(struct ipc_client *c, const char *fmt, ...) {
@@ -337,13 +354,15 @@ void ipc_broadcast_snapshot(struct polaris_server *s) {
 	char *snap = ipc_snapshot_text(s);
 	if (!snap)
 		return;
-	struct ipc_client *c, *tmp;
-	wl_list_for_each_safe(c, tmp, &s->ipc_clients, link) {
+	/* Broadcasts run inside other clients' command handling (and inside
+	 * server_notify_flush), so a slow subscriber must never be freed here:
+	 * client_write_raw only marks it closing and its own event callback
+	 * reaps it on the next loop iteration. */
+	struct ipc_client *c;
+	wl_list_for_each(c, &s->ipc_clients, link) {
 		if (!c->subscribed)
 			continue;
 		client_write_raw(c, snap, strlen(snap));
-		if (c->closing && c->outlen == 0)
-			ipc_client_close(c);
 	}
 	free(snap);
 }
@@ -1521,20 +1540,16 @@ static void handle_command(struct ipc_client *c, char *line) {
 		if (!sub) {
 			client_err(c, "usage: volume up|down|mute|set <0-100>");
 		} else if (strcmp(sub, "up") == 0 || strcmp(sub, "down") == 0) {
-			if (osd_volume_step(s, strcmp(sub, "up") == 0 ? 1 : -1))
-				client_ok(c);
-			else
-				client_err(c, "volume unavailable");
+			/* Queued like media keys: never run wpctl/pactl in the event
+			 * loop, so a burst of panel slider lines cannot stall frames. */
+			osd_volume_request_step(s, strcmp(sub, "up") == 0 ? 1 : -1);
+			client_ok(c);
 		} else if (strcmp(sub, "mute") == 0) {
-			if (osd_volume_mute(s))
-				client_ok(c);
-			else
-				client_err(c, "volume unavailable");
+			osd_volume_request_mute(s);
+			client_ok(c);
 		} else if (strcmp(sub, "set") == 0 && argc > 2 && parse_percent(argv[2], &pct)) {
-			if (osd_volume_set(s, pct))
-				client_ok(c);
-			else
-				client_err(c, "volume unavailable");
+			osd_volume_request_set(s, pct);
+			client_ok(c);
 		} else {
 			client_err(c, "usage: volume up|down|mute|set <0-100>");
 		}
@@ -1655,7 +1670,14 @@ static int client_readable_cb(int fd, uint32_t mask, void *data) {
 	if (!c)
 		return 0;
 	if (mask & WL_EVENT_WRITABLE) {
-		client_write_raw(c, NULL, 0);
+		if (c->closing) {
+			/* Flush any reply still pending from before EOF; a failed
+			 * write clears outlen and the client is reaped below. */
+			if (c->outlen > 0)
+				client_flush_out(c);
+		} else {
+			client_write_raw(c, NULL, 0);
+		}
 		if (c->closing && c->outlen == 0) {
 			ipc_client_close(c);
 			return 0;

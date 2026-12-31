@@ -226,6 +226,12 @@ else
 	bad "not all restored apps were reopened"
 fi
 # Stagger: the three launches must be spaced (120 ms target; accept >= 80 ms).
+# The compositor logs "reopening <app>" before the spawned app writes its
+# timing line, so wait briefly for the fake apps to finish recording.
+for i in $(seq 1 40); do
+	[ "$(wc -l <"$T/restore.log" 2>/dev/null || echo 0)" -ge 3 ] && break
+	sleep 0.1
+done
 stagger_ok=0
 if [ "$(wc -l <"$T/restore.log" 2>/dev/null || echo 0)" -ge 3 ]; then
 	read -r a1 t1 < <(sed -n '1p' "$T/restore.log")
@@ -269,6 +275,18 @@ if wait_state '.launcher_open' false 30; then
 else
 	bad "launcher did not close on request"
 fi
+# launcher_open flips false as soon as close is requested, while the old
+# launcher process may still be tearing down; a reopen during that teardown is
+# (correctly) treated as the same launcher not yet mapped, so wait for the old
+# process to exit before asking for a fresh one.
+old_lpid=$(grep -oE 'started launcher apps \(pid [0-9]+\)' "$LOG" | tail -1 | grep -oE '[0-9]+')
+if [ -n "$old_lpid" ]; then
+	for i in $(seq 1 40); do
+		kill -0 "$old_lpid" 2>/dev/null || break
+		sleep 0.1
+	done
+fi
+sleep 0.2
 launch_lines=$(count_of 'started launcher apps \(pid')
 : >"$T/stuck"
 run_ctl launcher open >/dev/null 2>&1

@@ -13,9 +13,10 @@
 #include <errno.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
-#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +52,15 @@ struct recent_hit {
 struct ctx_hit {
 	double x, y, w, h;
 	int action;
+};
+
+enum l_req_kind {
+	L_REQ_NONE = 0,
+	L_REQ_PINS,
+	L_REQ_LAUNCH,
+	L_REQ_PIN,
+	L_REQ_DRAG_ARM,
+	L_REQ_POWER,
 };
 
 struct launcher_state {
@@ -127,6 +137,21 @@ struct launcher_state {
 	/* Synthetic "Settings" entry added when no desktop file provides one. */
 	bool settings_synthetic;
 	char settings_exec[512];
+
+	/* Asynchronous compositor IPC: at most one request is in flight, watched
+	 * by the UI event loop through pui_app_set_extra_fd. Clicking, redrawing
+	 * and typing never wait for a reply or a timeout. */
+	int req_fd;
+	struct ipc_reader req_reader;
+	int req_kind;
+	int64_t req_deadline_ms;
+	bool req_pin_want;
+	char req_id[L_ID_LEN];
+	char req_name[96];
+	double req_press_x, req_press_y;
+	/* Left button was released while a drag-arm request was still in flight;
+	 * treat it as a click once the reply arrives. */
+	bool drag_released;
 };
 
 static bool cfg_stat(const char *path, struct stat *st) {
@@ -425,53 +450,213 @@ static void refresh_results(struct launcher_state *st, bool reset_selection) {
 	st->hover = -1;
 }
 
-static void fetch_pins(struct launcher_state *st) {
-	st->npins = 0;
-	if (!st->menu)
+/* ------------------------------------------------------------------ async IPC */
+
+/* Pending compositor requests time out instead of hanging the UI. Replies are
+ * normally immediate (the compositor no longer blocks in its own IPC), so this
+ * only covers a wedged or vanished compositor. */
+#define L_REQ_TIMEOUT_MS 1500
+
+static void launch_desktop(struct launcher_state *st, const char *id);
+
+static int64_t l_now_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void req_drop(struct launcher_state *st) {
+	if (!st)
 		return;
+	if (st->req_fd >= 0)
+		close(st->req_fd);
+	st->req_fd = -1;
+	st->req_kind = L_REQ_NONE;
+	st->req_deadline_ms = 0;
+	if (st->app)
+		pui_app_set_extra_fd(st->app, -1, NULL, NULL);
+}
+
+static bool action_busy(const struct launcher_state *st) {
+	return st && st->req_kind != L_REQ_NONE && st->req_kind != L_REQ_PINS;
+}
+
+static void req_extra_cb(void *user);
+
+static bool req_send(struct launcher_state *st, int kind, const char *fmt, ...)
+	__attribute__((format(printf, 3, 4)));
+static bool req_send(struct launcher_state *st, int kind, const char *fmt, ...) {
+	if (!st || !st->app)
+		return false;
+	if (st->req_fd >= 0)
+		req_drop(st);
 	int fd = ipc_connect();
 	if (fd < 0)
-		return;
-	if (!ipc_send_line(fd, "pinned")) {
+		return false;
+	va_list ap;
+	va_start(ap, fmt);
+	char *body = xvasprintf(fmt, ap);
+	va_end(ap);
+	bool sent = body && ipc_send_line(fd, "%s", body);
+	free(body);
+	if (!sent || !set_nonblock(fd)) {
 		close(fd);
-		return;
+		return false;
 	}
-	struct pollfd pfd = { .fd = fd, .events = POLLIN };
-	if (poll(&pfd, 1, 500) <= 0) {
-		close(fd);
+	st->req_fd = fd;
+	ipc_reader_init(&st->req_reader, fd);
+	st->req_kind = kind;
+	st->req_deadline_ms = l_now_ms() + L_REQ_TIMEOUT_MS;
+	pui_app_set_extra_fd(st->app, fd, req_extra_cb, st);
+	return true;
+}
+
+static void fetch_pins(struct launcher_state *st);
+
+static void req_complete(struct launcher_state *st, bool ok, const char *err) {
+	int kind = st ? st->req_kind : L_REQ_NONE;
+	if (!st || kind == L_REQ_NONE)
 		return;
+	char id[L_ID_LEN];
+	snprintf(id, sizeof(id), "%s", st->req_id);
+	char name[96];
+	snprintf(name, sizeof(name), "%s", st->req_name);
+	bool pin_want = st->req_pin_want;
+	double px = st->req_press_x, py = st->req_press_y;
+	bool was_released = st->drag_released;
+	req_drop(st);
+	switch (kind) {
+	case L_REQ_PINS:
+		/* Pins were parsed line by line as they arrived. */
+		refresh_results(st, false);
+		if (st->app)
+			pui_app_request_redraw(st->app);
+		break;
+	case L_REQ_LAUNCH:
+		if (ok) {
+			if (st->app)
+				pui_app_quit(st->app);
+		} else {
+			snprintf(st->message, sizeof(st->message), "%.150s",
+				err && *err ? err : "Could not launch");
+			st->message_ok = false;
+			if (st->app)
+				pui_app_request_redraw(st->app);
+		}
+		break;
+	case L_REQ_PIN:
+		if (ok) {
+			if (pin_want)
+				snprintf(st->message, sizeof(st->message), "Pinned %.80s to taskbar", name);
+			else
+				snprintf(st->message, sizeof(st->message), "Unpinned %.80s", name);
+			st->message_ok = true;
+			/* Refresh the pin list in the background. */
+			if (st->menu)
+				fetch_pins(st);
+		} else {
+			snprintf(st->message, sizeof(st->message), "%.120s",
+				err && *err ? err : (pin_want ? "Could not pin" : "Could not unpin"));
+			st->message_ok = false;
+		}
+		if (st->app)
+			pui_app_request_redraw(st->app);
+		break;
+	case L_REQ_DRAG_ARM:
+		st->drag_released = false;
+		if (!ok || was_released) {
+			/* Cannot arm a drag, or the button was released before the
+			 * reply arrived: treat the press as a plain click launch. */
+			launch_desktop(st, id);
+		} else {
+			st->drag_pending = true;
+			snprintf(st->drag_id, sizeof(st->drag_id), "%s", id);
+			st->drag_press_x = px;
+			st->drag_press_y = py;
+			if (st->app)
+				pui_app_request_redraw(st->app);
+		}
+		break;
+	case L_REQ_POWER:
+		if (ok) {
+			if (st->app)
+				pui_app_quit(st->app);
+		} else {
+			snprintf(st->message, sizeof(st->message), "%.150s",
+				err && *err ? err : "Could not run power action");
+			st->message_ok = false;
+			if (st->app)
+				pui_app_request_redraw(st->app);
+		}
+		break;
+	default:
+		break;
 	}
-	struct ipc_reader r;
-	ipc_reader_init(&r, fd);
-	char line[8192];
+}
+
+/* Parses one "pins id,id,..." reply line into st->pins. */
+static void parse_pins_line(struct launcher_state *st, char *p) {
+	while (*p == ' ')
+		p++;
+	while (*p && st->npins < L_MAX_PINS) {
+		char *comma = strchr(p, ',');
+		if (comma)
+			*comma = 0;
+		while (*p == ' ')
+			p++;
+		size_t len = strlen(p);
+		while (len > 0 && p[len - 1] == ' ')
+			p[--len] = 0;
+		if (len > 0 && len < L_ID_LEN)
+			snprintf(st->pins[st->npins++], L_ID_LEN, "%.*s", L_ID_LEN - 1, p);
+		if (!comma)
+			break;
+		p = comma + 1;
+	}
+}
+
+static void req_extra_cb(void *user) {
+	struct launcher_state *st = user;
+	if (!st || st->req_fd < 0)
+		return;
+	char line[4096];
 	for (;;) {
-		int n = ipc_reader_line(&r, line, sizeof(line));
-		if (n <= 0)
-			break;
-		if (strcmp(line, "ok") == 0)
-			break;
-		if (strncmp(line, "pins", 4) == 0 && (line[4] == ' ' || line[4] == 0)) {
-			char *p = line + 4;
-			while (*p == ' ')
-				p++;
-			while (*p && st->npins < L_MAX_PINS) {
-				char *comma = strchr(p, ',');
-				if (comma)
-					*comma = 0;
-				while (*p == ' ')
-					p++;
-				size_t len = strlen(p);
-				while (len > 0 && p[len - 1] == ' ')
-					p[--len] = 0;
-				if (len > 0 && len < L_ID_LEN)
-					snprintf(st->pins[st->npins++], L_ID_LEN, "%.*s", L_ID_LEN - 1, p);
-				if (!comma)
-					break;
-				p = comma + 1;
-			}
+		int n = ipc_reader_line(&st->req_reader, line, sizeof(line));
+		if (n == -1) {
+			req_complete(st, false, "no reply from Polaris");
+			return;
+		}
+		if (n == -2) {
+			req_complete(st, false, "reply too long");
+			return;
+		}
+		if (n == 0)
+			return; /* partial line; wait for more data */
+		if (st->req_kind == L_REQ_PINS && strncmp(line, "pins", 4) == 0 &&
+				(line[4] == ' ' || line[4] == 0)) {
+			parse_pins_line(st, line + 4);
+			continue;
+		}
+		if (strcmp(line, "ok") == 0) {
+			req_complete(st, true, NULL);
+			return;
+		}
+		if (strncmp(line, "err", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
+			req_complete(st, false, line[4] ? line + 4 : NULL);
+			return;
 		}
 	}
-	close(fd);
+}
+
+/* Asks the compositor for the pin list without blocking; the reply fills
+ * st->pins in req_extra_cb and the list repaints when it is complete. */
+static void fetch_pins(struct launcher_state *st) {
+	if (!st || !st->menu || !st->app)
+		return;
+	if (action_busy(st))
+		return;
+	st->npins = 0;
+	(void)req_send(st, L_REQ_PINS, "pinned");
 }
 
 static void fetch_recent(struct launcher_state *st) {
@@ -493,52 +678,23 @@ static void fetch_recent(struct launcher_state *st) {
 static void launch_desktop(struct launcher_state *st, const char *id) {
 	if (!st || !id || !*id)
 		return;
-	st->message[0] = 0;
-	int fd = ipc_connect();
-	if (fd < 0) {
-		snprintf(st->message, sizeof(st->message), "Cannot reach Polaris");
-		pui_app_request_redraw(st->app);
+	if (action_busy(st))
 		return;
-	}
-	bool ok = false;
+	st->message[0] = 0;
 	/* The synthetic Settings entry has no .desktop file for the compositor to
 	 * resolve, so start its executable directly; everything else keeps using
 	 * the regular desktop-entry path. */
 	bool synthetic = st->settings_synthetic && st->settings_exec[0] &&
 		strcmp(id, L_SETTINGS_ID) == 0;
-	bool sent = synthetic ? ipc_send_line(fd, "spawn %s", st->settings_exec)
-		: ipc_send_line(fd, "spawn-desktop %s", id);
-	if (sent) {
-		struct pollfd pfd = { .fd = fd, .events = POLLIN };
-		int pr = poll(&pfd, 1, 800);
-		if (pr > 0) {
-			struct ipc_reader r;
-			ipc_reader_init(&r, fd);
-			char line[1024];
-			for (;;) {
-				int n = ipc_reader_line(&r, line, sizeof(line));
-				if (n <= 0)
-					break;
-				if (strcmp(line, "ok") == 0) {
-					ok = true;
-					break;
-				}
-				if (strncmp(line, "err", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
-					const char *m = line[4] ? line + 4 : "launch failed";
-					snprintf(st->message, sizeof(st->message), "%.150s", m);
-					break;
-				}
-			}
-		}
+	bool sent = synthetic
+		? req_send(st, L_REQ_LAUNCH, "spawn %s", st->settings_exec)
+		: req_send(st, L_REQ_LAUNCH, "spawn-desktop %s", id);
+	if (!sent) {
+		snprintf(st->message, sizeof(st->message), "Cannot reach Polaris");
+		st->message_ok = false;
+		if (st->app)
+			pui_app_request_redraw(st->app);
 	}
-	close(fd);
-	if (ok) {
-		pui_app_quit(st->app);
-		return;
-	}
-	if (!st->message[0])
-		snprintf(st->message, sizeof(st->message), "Could not launch");
-	pui_app_request_redraw(st->app);
 }
 
 /* Whether the desktop id matches an entry in the pinned list, tolerating a
@@ -578,72 +734,6 @@ static void app_display_name(struct launcher_state *st, const char *id,
 	snprintf(out, cap, "%.*s", (int)cap - 1, buf);
 }
 
-/* Sends "pin"/"unpin" to the compositor and waits briefly for the reply. */
-static bool ipc_pin_cmd(const char *id, bool pin, char *err, size_t errcap) {
-	int fd = ipc_connect();
-	if (fd < 0) {
-		snprintf(err, errcap, "Cannot reach Polaris");
-		return false;
-	}
-	bool ok = false;
-	if (ipc_send_line(fd, pin ? "pin %s" : "unpin %s", id)) {
-		struct pollfd pfd = { .fd = fd, .events = POLLIN };
-		if (poll(&pfd, 1, 500) > 0) {
-			struct ipc_reader r;
-			ipc_reader_init(&r, fd);
-			char line[1024];
-			for (;;) {
-				int n = ipc_reader_line(&r, line, sizeof(line));
-				if (n <= 0)
-					break;
-				if (strcmp(line, "ok") == 0) {
-					ok = true;
-					break;
-				}
-				if (strncmp(line, "err", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
-					if (errcap > 0)
-						snprintf(err, errcap, "%.*s",
-							(int)errcap - 1, line[4] ? line + 4 : "pin failed");
-					break;
-				}
-			}
-		}
-	}
-	close(fd);
-	if (!ok && !err[0])
-		snprintf(err, errcap, pin ? "Could not pin" : "Could not unpin");
-	return ok;
-}
-
-/* Arms a compositor-side drag-to-pin for the pressed application item. */
-static bool ipc_drag_arm(const char *id) {
-	int fd = ipc_connect();
-	if (fd < 0)
-		return false;
-	bool ok = false;
-	if (ipc_send_line(fd, "drag-arm %s", id)) {
-		struct pollfd pfd = { .fd = fd, .events = POLLIN };
-		if (poll(&pfd, 1, 300) > 0) {
-			struct ipc_reader r;
-			ipc_reader_init(&r, fd);
-			char line[512];
-			for (;;) {
-				int n = ipc_reader_line(&r, line, sizeof(line));
-				if (n <= 0)
-					break;
-				if (strcmp(line, "ok") == 0) {
-					ok = true;
-					break;
-				}
-				if (strncmp(line, "err", 3) == 0)
-					break;
-			}
-		}
-	}
-	close(fd);
-	return ok;
-}
-
 /* ------------------------------------------------------------------ power footer */
 
 static bool entry_is_settings(const struct desktop_entry *e);
@@ -654,47 +744,17 @@ static const char *const power_action_labels[4] = { "Log out", "Suspend", "Reboo
 static void run_power(struct launcher_state *st, int action) {
 	if (!st || action < 0 || action >= 4)
 		return;
-	st->message[0] = 0;
-	int fd = ipc_connect();
-	if (fd < 0) {
-		snprintf(st->message, sizeof(st->message), "Cannot reach Polaris");
-		pui_app_request_redraw(st->app);
+	if (action_busy(st))
 		return;
-	}
-	bool ok = false;
+	st->message[0] = 0;
 	/* Ask the compositor to show its centred power confirmation card; the
 	 * action only runs when the user activates Confirm there. */
-	if (ipc_send_line(fd, "power %s --ask", power_action_ids[action])) {
-		struct pollfd pfd = { .fd = fd, .events = POLLIN };
-		int pr = poll(&pfd, 1, 800);
-		if (pr > 0) {
-			struct ipc_reader r;
-			ipc_reader_init(&r, fd);
-			char line[1024];
-			for (;;) {
-				int n = ipc_reader_line(&r, line, sizeof(line));
-				if (n <= 0)
-					break;
-				if (strcmp(line, "ok") == 0) {
-					ok = true;
-					break;
-				}
-				if (strncmp(line, "err", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
-					const char *m = line[4] ? line + 4 : "power action failed";
-					snprintf(st->message, sizeof(st->message), "%.150s", m);
-					break;
-				}
-			}
-		}
+	if (!req_send(st, L_REQ_POWER, "power %s --ask", power_action_ids[action])) {
+		snprintf(st->message, sizeof(st->message), "Cannot reach Polaris");
+		st->message_ok = false;
+		if (st->app)
+			pui_app_request_redraw(st->app);
 	}
-	close(fd);
-	if (ok) {
-		pui_app_quit(st->app);
-		return;
-	}
-	if (!st->message[0])
-		snprintf(st->message, sizeof(st->message), "Could not run power action");
-	pui_app_request_redraw(st->app);
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -1608,20 +1668,17 @@ static void ctx_perform(struct pui_app *app, struct launcher_state *st, int acti
 		return;
 	}
 	bool want_pin = !pinned;
-	char err[128] = "";
-	if (ipc_pin_cmd(id, want_pin, err, sizeof(err))) {
-		fetch_pins(st);
-		if (want_pin)
-			snprintf(st->message, sizeof(st->message), "Pinned %.80s to taskbar", name);
-		else
-			snprintf(st->message, sizeof(st->message), "Unpinned %.80s", name);
-		st->message_ok = true;
-	} else {
-		snprintf(st->message, sizeof(st->message), "%.120s",
-			err[0] ? err : "Could not pin");
+	if (action_busy(st))
+		return;
+	st->message[0] = 0;
+	st->req_pin_want = want_pin;
+	snprintf(st->req_name, sizeof(st->req_name), "%s", name);
+	if (!req_send(st, L_REQ_PIN, "%s %s", want_pin ? "pin" : "unpin", id)) {
+		snprintf(st->message, sizeof(st->message), "Cannot reach Polaris");
 		st->message_ok = false;
+		if (app)
+			pui_app_request_redraw(app);
 	}
-	pui_app_request_redraw(app);
 }
 
 static void pointer_motion_cb(struct pui_app *app, double x, double y, void *user) {
@@ -1658,6 +1715,10 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			st->drag_pending = false;
 			st->drag_id[0] = 0;
 			launch_desktop(st, id);
+		} else if (button == BTN_LEFT && st->req_kind == L_REQ_DRAG_ARM) {
+			/* Released before the drag-arm reply arrived: remember it so the
+			 * reply completes this press as a plain click launch. */
+			st->drag_released = true;
 		}
 		return;
 	}
@@ -1724,15 +1785,13 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 				int ridx = hit_row(st, x, y);
 				if (ridx >= 0)
 					st->selected = ridx;
-				if (ipc_drag_arm(id)) {
-					st->drag_pending = true;
-					snprintf(st->drag_id, sizeof(st->drag_id), "%s", id);
-					st->drag_press_x = x;
-					st->drag_press_y = y;
-					pui_app_request_redraw(app);
-				} else {
+				st->drag_pending = false;
+				st->drag_released = false;
+				st->req_press_x = x;
+				st->req_press_y = y;
+				snprintf(st->req_id, sizeof(st->req_id), "%s", id);
+				if (!req_send(st, L_REQ_DRAG_ARM, "drag-arm %s", id))
 					launch_desktop(st, id);
-				}
 				return;
 			}
 		}
@@ -1935,6 +1994,19 @@ int main(int argc, char **argv) {
 			pui_app_request_redraw(st->app);
 		}
 		int timeout = -1;
+		/* Expire (or wake up in time for) the in-flight compositor request so a
+		 * wedged compositor can never leave the launcher waiting forever. */
+		if (st->req_kind != L_REQ_NONE) {
+			int64_t now = l_now_ms();
+			if (now >= st->req_deadline_ms) {
+				req_complete(st, false, "no reply from Polaris");
+			}
+			if (st->req_kind != L_REQ_NONE) {
+				int64_t remain = st->req_deadline_ms - l_now_ms();
+				int wait_ms = remain <= 0 ? 0 : (remain > 60000 ? 60000 : (int)remain);
+				timeout = wait_ms;
+			}
+		}
 		/* While the glass backdrop is still missing, poll until the compositor
 		 * reports our rect (forced, short interval) and the blur cache is loaded,
 		 * then let the draw callback take over. */
@@ -1951,6 +2023,7 @@ int main(int argc, char **argv) {
 		if (pui_app_iterate(st->app, timeout) < 0)
 			break;
 	}
+	req_drop(st);
 	pui_app_destroy(st->app);
 	pui_glass_free(&st->glass);
 	pui_icon_cache_destroy(st->icons);

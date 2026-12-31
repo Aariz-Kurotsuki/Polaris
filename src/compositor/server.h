@@ -1253,9 +1253,11 @@ void osd_append_state_json(struct polaris_server *s, struct strbuf *sb);
 bool osd_handle_media_key(struct polaris_server *s, uint32_t keysym);
 void osd_show_volume(struct polaris_server *s, int pct, bool muted);
 void osd_show_brightness(struct polaris_server *s, int pct);
-bool osd_volume_step(struct polaris_server *s, int delta);
-bool osd_volume_set(struct polaris_server *s, int percent);
-bool osd_volume_mute(struct polaris_server *s);
+/* Asynchronous (never block the event loop): queue a volume change and let
+ * the event-loop child watcher talk to wpctl/pactl. */
+void osd_volume_request_step(struct polaris_server *s, int delta);
+void osd_volume_request_set(struct polaris_server *s, int percent);
+void osd_volume_request_mute(struct polaris_server *s);
 bool osd_brightness_step(struct polaris_server *s, int delta);
 bool osd_brightness_set(struct polaris_server *s, int percent);
 
