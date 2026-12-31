@@ -236,14 +236,22 @@ clients using reserved app_ids:
   Custom) with the same wrap and hit-test scheme. Up/Down/Left/Right and the mouse wheel
   still drive the row table.
 
-  Fit-to-window scaling: `ui_scale(st)` returns the minimum of the configured
-  `ui_scale` (clamped 0.75–2.0), `win_w/760` and `win_h/560`, with a 0.55 floor;
+  Fit-to-window scaling: `ui_scale(st)` is `min(win_w/760, win_h/560)` clamped to
+  0.55–2.0 once the window has a size (the configured `ui_scale`, clamped 0.75–2.0,
+  sizes the preferred window), so the whole layout grows on large or maximized windows
+  and shrinks on small ones instead of letting content run under the footer.
   `draw_settings()` records `win_w`/`win_h` before calling it, and hit tests read the
-  same stored values. At the preferred size or larger the configured scale is used;
-  smaller windows shrink the whole layout instead of letting content run under the
-  footer. Sidebar item height is clamped so all 13 entries fit, and the page body
-  between header and footer is clipped with cairo, so no row or card can draw over the
-  footer strip even below the floor.
+  same stored values. Sidebar item height is clamped so all 13 entries fit, and the
+  page body between header and footer is clipped with cairo, so no row or card can draw
+  over the footer strip even below the floor. The window asks for a 418×308 minimum
+  through `pui_app_set_min_size()`; the normal (non-maximized, non-fullscreen) content
+  size is saved debounced to `settings.window` and loaded as the preferred size at
+  startup. `polaris-clock` uses the same scheme (`clock_scale()`, 264×259 minimum,
+  `clock.window`). At map time the compositor now treats the client's initial buffer /
+  xdg window geometry as content size and adds the server-side title bar
+  (`have_client_size` passed to `cascade_geom()`, and the `is_settings` branch), so a
+  restored preferred size is exact instead of drifting by the title bar height each
+  restart; other geometry paths still pass an already-outer box.
 
   Display scaling (`output_scale`) on the Display page uses a staged model instead of
   immediate `set-config`: `apply_value` writes into a local copy of the config and the

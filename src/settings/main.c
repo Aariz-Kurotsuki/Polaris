@@ -26,6 +26,10 @@
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
 
+#define SETTINGS_WIN_W 760.0
+#define SETTINGS_WIN_H 560.0
+#define SETTINGS_MIN_W 418 /* 0.55 scale floor of the 760x560 layout */
+#define SETTINGS_MIN_H 308
 #define S_MAX_PELLETS 10
 #define S_MAX_BINDS 34
 #define S_MAX_RESULTS 48
@@ -479,8 +483,13 @@ struct settings_state {
 	double picker_x, picker_y, picker_w, picker_h, picker_row_h;
 	struct desktop_list *picker_list;
 
-	/* Last drawn surface size; ui_scale() shrinks the layout to fit it. */
+	/* Last drawn surface size; ui_scale() fits the layout to it. */
 	int win_w, win_h;
+	/* Remembered normal (non-maximized) window size, saved debounced. */
+	int save_w, save_h;
+	bool win_save_pending;
+	int win_save_w, win_save_h;
+	int64_t win_save_at;
 
 	/* Layout from the last draw, used for pointer hit testing */
 	double side_w;
@@ -634,22 +643,73 @@ static int mode_hit(const struct settings_state *st, double x, double y) {
 }
 
 /* Effective UI scale. The configured interface scale sizes the preferred
- * window (760x560 logical units). When the window is smaller than that, the
- * whole layout shrinks to fit instead of running under the footer or off the
- * bottom edge; 0.55 is the legibility floor. Hit tests call this too, so
- * pointer input always uses the scale of the last draw. */
+ * window (760x560 logical units); every layout coordinate is multiplied by
+ * this scale. Once the window has a size, the whole layout scales to fit it,
+ * growing on large windows and shrinking on small ones instead of running
+ * under the footer or off the bottom edge. 0.55 is the legibility floor and
+ * 2.0 the ceiling. Hit tests call this too, so pointer input always uses the
+ * scale of the last draw. */
 static double ui_scale(const struct settings_state *st) {
 	double sc = st->config.ui_scale;
 	if (sc < 0.75) sc = 0.75;
 	if (sc > 2.0) sc = 2.0;
 	if (st->win_w > 0 && st->win_h > 0) {
-		double fit_w = (double)st->win_w / 760.0;
-		double fit_h = (double)st->win_h / 560.0;
-		double fit = fit_w < fit_h ? fit_w : fit_h;
-		if (fit < sc) sc = fit;
+		double fit_w = (double)st->win_w / SETTINGS_WIN_W;
+		double fit_h = (double)st->win_h / SETTINGS_WIN_H;
+		sc = fit_w < fit_h ? fit_w : fit_h;
 	}
 	if (sc < 0.55) sc = 0.55;
+	if (sc > 2.0) sc = 2.0;
 	return sc;
+}
+
+/* ------------------------------------------------------- window geometry */
+
+static char *settings_window_path(void) {
+	char *dir = polaris_state_dir();
+	if (!dir)
+		return NULL;
+	char *p = path_join(dir, "settings.window");
+	free(dir);
+	return p;
+}
+
+/* Load the remembered normal window size (logical pixels). Clamped to the
+ * layout's minimum and a generous maximum; corrupt or missing files are
+ * ignored and the default 760x560*ui_scale window is used. */
+static void load_window_size(int *w, int *h) {
+	*w = 0;
+	*h = 0;
+	char *p = settings_window_path();
+	if (!p)
+		return;
+	char *text = read_file(p, 128, NULL);
+	free(p);
+	if (!text)
+		return;
+	int ww = 0, hh = 0;
+	if (sscanf(text, "%d %d", &ww, &hh) == 2 && ww > 0 && hh > 0) {
+		if (ww < SETTINGS_MIN_W) ww = SETTINGS_MIN_W;
+		if (hh < SETTINGS_MIN_H) hh = SETTINGS_MIN_H;
+		if (ww > 16384) ww = 16384;
+		if (hh > 16384) hh = 16384;
+		*w = ww;
+		*h = hh;
+	}
+	free(text);
+}
+
+static void save_window_size(int w, int h) {
+	if (w < SETTINGS_MIN_W) w = SETTINGS_MIN_W;
+	if (h < SETTINGS_MIN_H) h = SETTINGS_MIN_H;
+	char *p = settings_window_path();
+	if (!p)
+		return;
+	char buf[64];
+	snprintf(buf, sizeof(buf), "%d %d\n", w, h);
+	if (!write_file_atomic_str(p, buf))
+		LOG_WARN("settings: cannot save window size to %s", p);
+	free(p);
 }
 
 static char *config_path(void) {
@@ -5467,6 +5527,24 @@ static void quit_signal_cb(int sig) {
 	g_quit_signal = 1;
 }
 
+static void configure_cb(struct pui_app *app, int width, int height, void *user) {
+	struct settings_state *st = user;
+	st->win_w = width;
+	st->win_h = height;
+	/* Remember the normal size only; maximizing or fullscreening must not
+	 * overwrite the size to restore later. Saves are debounced by the loop. */
+	if (!pui_app_maximized(app) && !pui_app_fullscreen(app) &&
+			(width != st->save_w || height != st->save_h)) {
+		st->save_w = width;
+		st->save_h = height;
+		st->win_save_w = width;
+		st->win_save_h = height;
+		st->win_save_at = mono_ms() + 350;
+		st->win_save_pending = true;
+	}
+	pui_app_request_redraw(app);
+}
+
 static void closed_cb(struct pui_app *app, void *user) {
 	struct settings_state *st = user;
 	/* Closing the window without pressing Keep reverts applied display changes. */
@@ -5481,6 +5559,7 @@ static const struct pui_callbacks settings_callbacks = {
 	.pointer_button = pointer_button_cb,
 	.pointer_motion = pointer_motion_cb,
 	.pointer_axis = pointer_axis_cb,
+	.configure = configure_cb,
 	.closed = closed_cb,
 };
 
@@ -5604,9 +5683,13 @@ int main(int argc, char **argv) {
 		return print_values(st);
 
 	refresh_night_status(st);
+	int saved_w = 0, saved_h = 0;
+	load_window_size(&saved_w, &saved_h);
 	double sc = ui_scale(st);
-	int pref_w = (int)lround(760.0 * sc);
-	int pref_h = (int)lround(560.0 * sc);
+	int pref_w = saved_w > 0 ? saved_w : (int)lround(SETTINGS_WIN_W * sc);
+	int pref_h = saved_h > 0 ? saved_h : (int)lround(SETTINGS_WIN_H * sc);
+	st->save_w = pref_w;
+	st->save_h = pref_h;
 	st->icons = pui_icon_cache_create();
 	st->app = pui_app_create("polaris-settings", "Polaris Settings", pref_w, pref_h,
 		&settings_callbacks, st);
@@ -5616,6 +5699,7 @@ int main(int argc, char **argv) {
 		free(st);
 		return 1;
 	}
+	pui_app_set_min_size(st->app, SETTINGS_MIN_W, SETTINGS_MIN_H);
 	/* SIGTERM/SIGINT/SIGHUP (session end, kill) break the loop so an applied
 	 * but unconfirmed Display change is reverted before exiting. */
 	struct sigaction sa;
@@ -5669,6 +5753,17 @@ int main(int argc, char **argv) {
 			if (timeout < 0 || timeout > wait_ms)
 				timeout = wait_ms;
 		}
+		if (st->win_save_pending) {
+			int64_t left = st->win_save_at - mono_ms();
+			if (left <= 0) {
+				save_window_size(st->win_save_w, st->win_save_h);
+				st->win_save_pending = false;
+			} else {
+				int wait_ms = left > 1000 ? 1000 : (int)left;
+				if (timeout < 0 || timeout > wait_ms)
+					timeout = wait_ms;
+			}
+		}
 		if (pui_app_iterate(st->app, timeout) < 0)
 			break;
 		if (g_quit_signal)
@@ -5694,6 +5789,8 @@ int main(int argc, char **argv) {
 	 * reverts an applied display change. */
 	if (st->display_armed)
 		display_revert(st);
+	if (st->win_save_pending)
+		save_window_size(st->win_save_w, st->win_save_h);
 	app_picker_close(st);
 	pui_glass_free(&st->glass);
 	pui_icon_cache_destroy(st->icons);

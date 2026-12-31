@@ -191,7 +191,8 @@ search box and a Reset page button; large pages use tabs. Press `/`, type words 
 Layout has one-click layout cards (Nova, Orbit, Custom) that rewrite the bar and window
 options below them. Arrows select and adjust, Enter edits text or captures a keybinding,
 clicking the left/right side of a row adjusts it, Tab switches pages and Esc closes. The
-window scales its whole layout down when it is made smaller than 760×560. Changes are sent
+window is resizable and maximizable, scales its whole layout to fit any size (0.55–2.0)
+and remembers its normal size across restarts. Changes are sent
 through the compositor's `set-config` IPC and written to the config file (with no
 compositor running the file is written directly). `polaris-settings --print` prints every
 setting and binding; `--section Keybinds` opens Shortcuts directly (aliases: `Bar` =

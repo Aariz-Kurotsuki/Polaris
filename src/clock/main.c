@@ -28,6 +28,8 @@
 #define CLOCK_RING_MAX_SECONDS 600
 #define CLOCK_WINDOW_W 480.0
 #define CLOCK_WINDOW_H 470.0
+#define CLOCK_MIN_W 264 /* 0.55 scale floor of the 480x470 layout */
+#define CLOCK_MIN_H 259
 #define CLOCK_PI 3.14159265358979323846
 #define FLIP_DURATION_MS 400
 #define FLIP_FRAME_MS 16
@@ -62,8 +64,15 @@ struct clock_state {
 	struct ptheme theme;
 	struct pui_glass glass;
 	bool no_window;
-	double sc;
+	double sc;      /* effective scale of the current window */
+	double base_sc; /* configured interface scale (preferred window size) */
+	int win_w, win_h;
 	int pref_w, pref_h;
+	/* Remembered normal (non-maximized) window size, saved debounced. */
+	int save_w, save_h;
+	bool win_save_pending;
+	int win_save_w, win_save_h;
+	int64_t win_save_at;
 	char family[96];
 	double base_size;
 
@@ -137,6 +146,24 @@ static double clamp_scale(double sc) {
 		return 0.75;
 	if (sc > 2.0)
 		return 2.0;
+	return sc;
+}
+
+/* Effective UI scale: the configured scale sizes the preferred 480x470
+ * logical-unit layout; once the window has a size the whole layout scales to
+ * fit it (growing on large windows, shrinking on small ones) within the same
+ * 0.55 legibility floor and 2.0 ceiling. */
+static double clock_scale(const struct clock_state *st) {
+	double sc = st->base_sc > 0.0 ? st->base_sc : clamp_scale(st->config.ui_scale);
+	if (st->win_w > 0 && st->win_h > 0) {
+		double fit_w = (double)st->win_w / CLOCK_WINDOW_W;
+		double fit_h = (double)st->win_h / CLOCK_WINDOW_H;
+		sc = fit_w < fit_h ? fit_w : fit_h;
+	}
+	if (sc < 0.55)
+		sc = 0.55;
+	if (sc > 2.0)
+		sc = 2.0;
 	return sc;
 }
 
@@ -517,6 +544,53 @@ static char *clock_state_path(void) {
 	char *path = path_join(dir, "clock.state");
 	free(dir);
 	return path;
+}
+
+static char *clock_window_path(void) {
+	char *dir = polaris_state_dir();
+	if (!dir)
+		return NULL;
+	char *path = path_join(dir, "clock.window");
+	free(dir);
+	return path;
+}
+
+/* Remembered normal window size (logical pixels); missing or invalid files
+ * fall back to the configured default. Kept separate from clock.state so the
+ * alarm/timer text format stays unchanged. */
+static void load_window_size(int *w, int *h) {
+	*w = 0;
+	*h = 0;
+	char *path = clock_window_path();
+	if (!path)
+		return;
+	char *text = read_file(path, 128, NULL);
+	free(path);
+	if (!text)
+		return;
+	int ww = 0, hh = 0;
+	if (sscanf(text, "%d %d", &ww, &hh) == 2 && ww > 0 && hh > 0) {
+		if (ww < CLOCK_MIN_W) ww = CLOCK_MIN_W;
+		if (hh < CLOCK_MIN_H) hh = CLOCK_MIN_H;
+		if (ww > 16384) ww = 16384;
+		if (hh > 16384) hh = 16384;
+		*w = ww;
+		*h = hh;
+	}
+	free(text);
+}
+
+static void save_window_size(int w, int h) {
+	if (w < CLOCK_MIN_W) w = CLOCK_MIN_W;
+	if (h < CLOCK_MIN_H) h = CLOCK_MIN_H;
+	char *path = clock_window_path();
+	if (!path)
+		return;
+	char buf[64];
+	snprintf(buf, sizeof(buf), "%d %d\n", w, h);
+	if (!write_file_atomic_str(path, buf))
+		LOG_WARN("clock: cannot save window size to %s", path);
+	free(path);
 }
 
 static void save_state(struct clock_state *st) {
@@ -1346,6 +1420,9 @@ static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, 
 	struct clock_state *st = user;
 	if (width <= 0 || height <= 0)
 		return;
+	st->win_w = width;
+	st->win_h = height;
+	st->sc = clock_scale(st);
 	st->nhits = 0;
 	double sc = st->sc;
 	double w = width, h = height;
@@ -1799,9 +1876,21 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 }
 
 static void configure_cb(struct pui_app *app, int width, int height, void *user) {
-	(void)width;
-	(void)height;
-	(void)user;
+	struct clock_state *st = user;
+	st->win_w = width;
+	st->win_h = height;
+	st->sc = clock_scale(st);
+	/* Remember the normal size only; maximizing or fullscreening must not
+	 * overwrite the size to restore later. Saves are debounced by the loop. */
+	if (!pui_app_maximized(app) && !pui_app_fullscreen(app) &&
+			(width != st->save_w || height != st->save_h)) {
+		st->save_w = width;
+		st->save_h = height;
+		st->win_save_w = width;
+		st->win_save_h = height;
+		st->win_save_at = now_ms() + 350;
+		st->win_save_pending = true;
+	}
 	pui_app_request_redraw(app);
 }
 
@@ -1924,6 +2013,7 @@ int main(int argc, char **argv) {
 	free(cdir);
 	ptheme_load_shell_config(&st->theme, &st->config);
 	st->sc = clamp_scale(st->config.ui_scale);
+	st->base_sc = st->sc;
 	pconfig_parse_font(st->config.font, st->family, sizeof(st->family), &st->base_size);
 
 	load_state(st);
@@ -1951,8 +2041,12 @@ int main(int argc, char **argv) {
 	}
 
 	if (!st->no_window) {
-		st->pref_w = (int)lround(CLOCK_WINDOW_W * st->sc);
-		st->pref_h = (int)lround(CLOCK_WINDOW_H * st->sc);
+		int saved_w = 0, saved_h = 0;
+		load_window_size(&saved_w, &saved_h);
+		st->pref_w = saved_w > 0 ? saved_w : (int)lround(CLOCK_WINDOW_W * st->base_sc);
+		st->pref_h = saved_h > 0 ? saved_h : (int)lround(CLOCK_WINDOW_H * st->base_sc);
+		st->save_w = st->pref_w;
+		st->save_h = st->pref_h;
 		st->app = pui_app_create("polaris-clock", "Polaris Clock", st->pref_w,
 			st->pref_h, &clock_callbacks, st);
 		if (!st->app) {
@@ -1960,6 +2054,7 @@ int main(int argc, char **argv) {
 			free(st);
 			return 1;
 		}
+		pui_app_set_min_size(st->app, CLOCK_MIN_W, CLOCK_MIN_H);
 		pui_app_request_redraw(st->app);
 	}
 	if (ring_now) {
@@ -2044,12 +2139,27 @@ int main(int argc, char **argv) {
 			if (timeout > 1000)
 				timeout = 1000;
 		}
+		if (st->win_save_pending) {
+			int64_t left = st->win_save_at - nowm;
+			if (left <= 0) {
+				save_window_size(st->win_save_w, st->win_save_h);
+				st->win_save_pending = false;
+			} else {
+				int wait_ms = left > 1000 ? 1000 : (int)left;
+				if (timeout > wait_ms)
+					timeout = wait_ms;
+			}
+		}
 		if (st->app) {
 			if (pui_app_iterate(st->app, timeout) < 0)
 				break;
 		} else {
 			sleep_ms(timeout > 200 ? 200 : timeout);
 		}
+	}
+	if (st->win_save_pending) {
+		save_window_size(st->win_save_w, st->win_save_h);
+		st->win_save_pending = false;
 	}
 	dismiss_ring(st);
 	publish_state(st);

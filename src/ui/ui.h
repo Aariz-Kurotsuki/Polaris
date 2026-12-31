@@ -46,11 +46,16 @@ void pui_app_quit(struct pui_app *app);
 bool pui_app_should_quit(const struct pui_app *app);
 bool pui_app_closed(const struct pui_app *app);
 bool pui_app_configured(const struct pui_app *app);
+bool pui_app_maximized(const struct pui_app *app);
+bool pui_app_fullscreen(const struct pui_app *app);
 int pui_app_width(const struct pui_app *app);
 int pui_app_height(const struct pui_app *app);
 double pui_app_scale(const struct pui_app *app);
 void pui_app_request_redraw(struct pui_app *app);
 void pui_app_set_title(struct pui_app *app, const char *title);
+/* Ask the compositor not to shrink the window below w x h logical pixels.
+ * Pass 0 to clear a bound. */
+void pui_app_set_min_size(struct pui_app *app, int w, int h);
 /* Optional extra fd polled alongside the Wayland connection (for example an IPC
  * socket). cb is called with user_data when the fd is readable or hung up. Pass
  * fd < 0 to remove it. */

@@ -388,10 +388,20 @@ struct polaris_toplevel *wm_toplevel_frame_at(struct polaris_server *s, double l
 	return t;
 }
 
-static void cascade_geom(struct polaris_server *s, struct polaris_toplevel *t) {
+/* client_content is true when t->geom still holds the size the client asked
+ * for (its initial buffer / xdg window geometry), which excludes the
+ * server-side title bar added to the frame here. Other callers pass an
+ * already-outer geometry. */
+static void cascade_geom(struct polaris_server *s, struct polaris_toplevel *t,
+		bool client_content) {
 	struct polaris_output *po = server_primary_output(s);
 	struct wlr_box wa = po ? server_work_area(s, po->wlr_output)
 		: (struct wlr_box){0, 0, 1280, 800};
+	if (client_content) {
+		int th = toplevel_title_height_for(t, t->geom.width);
+		if (th > 0)
+			t->geom.height += th;
+	}
 	int n = 0;
 	struct polaris_toplevel *o;
 	wl_list_for_each(o, &s->toplevels, link) {
@@ -1515,7 +1525,7 @@ static void handle_set_parent(struct wl_listener *listener, void *data) {
 			t->tiled = false;
 			if (t->mapped) {
 				t->tile_geom = (struct wlr_box){0};
-				cascade_geom(t->server, t);
+				cascade_geom(t->server, t, false);
 				wm_arrange(t->server);
 				wm_apply_geometry(t);
 			}
@@ -1727,6 +1737,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 	struct polaris_server *s = t->server;
 	t->mapped = true;
 	struct wlr_box g = {0};
+	bool have_client_size = false;
 	if (t->xdg) {
 		const char *app_id = t->xdg->app_id ? t->xdg->app_id : "";
 		if (strncmp(app_id, "polaris-bar", 11) == 0 && (app_id[11] == 0 || app_id[11] == ':')) {
@@ -1766,6 +1777,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		if (g.width > 0 && g.height > 0) {
 			t->geom.width = g.width;
 			t->geom.height = g.height;
+			have_client_size = true;
 		}
 	} else if (t->is_x11 && t->xsurface) {
 		const char *title = t->xsurface->title;
@@ -1776,6 +1788,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		if (t->xsurface->width >= 100 && t->xsurface->height >= 80) {
 			t->geom.width = t->xsurface->width;
 			t->geom.height = t->xsurface->height;
+			have_client_size = true;
 		}
 		if (t->override_redirect) {
 			t->workspace = -1;
@@ -1914,8 +1927,17 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 				sc = 0.75;
 			if (sc > 2.0)
 				sc = 2.0;
-			int w = (int)lround((t->is_picker ? 820.0 : (t->is_clip ? 420.0 : 760.0)) * sc);
-			int h = (int)lround((t->is_picker ? 560.0 : (t->is_clip ? 480.0 : 560.0)) * sc);
+			int w, h;
+			if (t->is_settings && have_client_size &&
+					t->geom.width > 1 && t->geom.height > 1) {
+				/* Settings remembers its size, so honor the client's
+				 * preferred content size instead of the default. */
+				w = t->geom.width;
+				h = t->geom.height + toplevel_title_height_for(t, w);
+			} else {
+				w = (int)lround((t->is_picker ? 820.0 : (t->is_clip ? 420.0 : 760.0)) * sc);
+				h = (int)lround((t->is_picker ? 560.0 : (t->is_clip ? 480.0 : 560.0)) * sc);
+			}
 			if (w > wa.width - 20)
 				w = wa.width - 20;
 			if (h > wa.height - 20)
@@ -1924,6 +1946,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 				w = 200;
 			if (h < 120)
 				h = 120;
+			if (t->is_settings)
+				toplevel_clamp_outer(t, &w, &h);
 			t->geom = (struct wlr_box){
 				.x = wa.x + (wa.width - w) / 2,
 				.y = wa.y + (wa.height - h) / 2,
@@ -1931,7 +1955,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 				.height = h,
 			};
 		} else {
-			cascade_geom(s, t);
+			cascade_geom(s, t, have_client_size);
 			if (rule_ok && has_rule_geom && rd.floating != 0 && rd.maximize != 1) {
 				struct polaris_output *po = server_primary_output(s);
 				struct wlr_box wa = po ? server_work_area(s, po->wlr_output)
@@ -2841,7 +2865,7 @@ void wm_toplevel_set_floating(struct polaris_toplevel *t, bool floating) {
 			t->geom = prev;
 			if (t->geom.width > 400 && t->geom.height > 300)
 				t->geom.height -= th;
-			cascade_geom(s, t);
+			cascade_geom(s, t, false);
 		}
 	} else {
 		t->floating = false;
@@ -3046,7 +3070,7 @@ void wm_toggle_tiling(struct polaris_server *s) {
 				struct wlr_box tb = t->tile_geom;
 				if (tb.width > 0 && tb.height > 0)
 					t->geom = tb;
-				cascade_geom(s, t);
+				cascade_geom(s, t, false);
 				if (t->xdg)
 					toplevel_set_tiled_g(t, 0);
 				t->last_tiled_edges = 0;

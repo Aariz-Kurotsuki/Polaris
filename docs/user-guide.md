@@ -436,10 +436,14 @@ name or description. The `Normal` / `Advanced` switch in the content header (key
 common options, while Advanced adds the `[Adv]` rows (and shows the System page). Search
 only matches rows visible in the current mode.
 
-The window opens at 760×560 (times `ui_scale`). If it is made smaller, the whole layout
-(sidebar, controls and text) scales down to fit, down to a legibility floor of 0.55; at
-the preferred size or larger it uses the configured interface scale. The page body is
-clipped above the footer, so no row or card can draw over the footer strip.
+The window opens at 760×560 logical content units (times `ui_scale`) and is resizable
+and maximizable like any normal window. The whole layout (sidebar, controls and text)
+scales to fit the window: it shrinks down to a legibility floor of 0.55 and grows up to
+2.0 on large or maximized windows, so the content always fills the frame. The normal
+(non-maximized) size is remembered in `$XDG_STATE_HOME/polaris/settings.window` and
+restored next time; maximizing never overwrites it, and the window cannot be shrunk
+below its 418×308 minimum. The page body is clipped above the footer, so no row or card
+can draw over the footer strip.
 
 | Page | Tabs and what it changes |
 | --- | --- |
@@ -1347,6 +1351,7 @@ polaris-ctl quit                     # same as power logout --yes
 | `$XDG_STATE_HOME/polaris/desktop-icons.tsv` | desktop icon grid cells |
 | `$XDG_STATE_HOME/polaris/appearance.json` | published `theme`, `font`, `ui_scale` for ATLAS apps |
 | `$XDG_STATE_HOME/polaris/clock.state` | saved `polaris-clock` tab, alarms and timer duration (0600, atomic writes) |
+| `$XDG_STATE_HOME/polaris/clock.window`, `settings.window` | remembered normal window size (content pixels, 0600, atomic writes) |
 | `$XDG_CACHE_HOME/polaris/state.json` | versioned live state; readable while stopped |
 | `$XDG_CACHE_HOME/polaris/clock.json` | clock/alarm state published by `polaris-clock` |
 | `$XDG_CACHE_HOME/polaris/media.state` | active media title/artist/status snapshot read by the lock screen |
@@ -1378,6 +1383,12 @@ When an alarm or a timer finishes, `polaris-clock` plays a synthesized 4-second 
 (`$XDG_CACHE_HOME/polaris/alarm.wav`) looped through `pw-play`/`paplay`/`aplay` (auto-stops
 after 10 minutes), sends a desktop notification (`Alarm · HH:MM` or `Timer finished`) and
 shows a pulsing urgent banner; `Space`, `Return`, `Esc` or any click dismisses it.
+
+The clock window is resizable and maximizable; its layout (flip cards, tabs, rows and
+controls) scales to fit the window from the 0.55 legibility floor up to 2.0, with the
+same 264×259 minimum size. Its normal size is remembered in
+`$XDG_STATE_HOME/polaris/clock.window` across restarts (maximizing does not overwrite
+it).
 
 Saved state lives in `$XDG_STATE_HOME/polaris/clock.state` (tab, alarm list, timer
 duration; 0600, atomic; corrupt files are ignored with a warning and defaults used).

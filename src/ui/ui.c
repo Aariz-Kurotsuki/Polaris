@@ -59,6 +59,8 @@ struct pui_app {
 
 	int pref_w, pref_h;
 	int pending_w, pending_h;
+	bool pending_maximized, pending_fullscreen;
+	bool maximized, fullscreen;
 	int width, height;
 	int scale;
 	bool configured;
@@ -149,6 +151,14 @@ bool pui_app_configured(const struct pui_app *app) {
 	return app && app->configured;
 }
 
+bool pui_app_maximized(const struct pui_app *app) {
+	return app && app->maximized;
+}
+
+bool pui_app_fullscreen(const struct pui_app *app) {
+	return app && app->fullscreen;
+}
+
 int pui_app_width(const struct pui_app *app) {
 	return app ? app->width : 0;
 }
@@ -167,6 +177,12 @@ void pui_app_set_extra_fd(struct pui_app *app, int fd, void (*cb)(void *user), v
 	app->extra_fd = fd;
 	app->extra_cb = cb;
 	app->extra_user = user_data;
+}
+
+void pui_app_set_min_size(struct pui_app *app, int w, int h) {
+	if (!app || !app->toplevel)
+		return;
+	xdg_toplevel_set_min_size(app->toplevel, w > 0 ? w : 0, h > 0 ? h : 0);
 }
 
 void pui_app_set_title(struct pui_app *app, const char *title) {
@@ -313,10 +329,21 @@ static const struct xdg_wm_base_listener wm_listener = {
 static void tl_configure_cb(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h,
 		struct wl_array *states) {
 	(void)tl;
-	(void)states;
 	struct pui_app *app = data;
 	app->pending_w = w;
 	app->pending_h = h;
+	app->pending_maximized = false;
+	app->pending_fullscreen = false;
+	if (states && states->data) {
+		size_t n = states->size / sizeof(uint32_t);
+		const uint32_t *st = states->data;
+		for (size_t i = 0; i < n; i++) {
+			if (st[i] == XDG_TOPLEVEL_STATE_MAXIMIZED)
+				app->pending_maximized = true;
+			else if (st[i] == XDG_TOPLEVEL_STATE_FULLSCREEN)
+				app->pending_fullscreen = true;
+		}
+	}
 }
 
 static void tl_close_cb(void *data, struct xdg_toplevel *tl) {
@@ -355,6 +382,8 @@ static void xs_configure_cb(void *data, struct xdg_surface *xs, uint32_t serial)
 	bool changed = (nw != app->width || nh != app->height);
 	app->width = nw;
 	app->height = nh;
+	app->maximized = app->pending_maximized;
+	app->fullscreen = app->pending_fullscreen;
 	app->configured = true;
 	app->dirty = true;
 	if (changed && app->cb && app->cb->configure)
