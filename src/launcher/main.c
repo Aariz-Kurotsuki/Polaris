@@ -1029,8 +1029,9 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, width, height, radius);
 	cairo_clip(cr);
-	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-		st->theme.bg, st->glass.have_rect);
+	pshell_style_fill_water(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect, &st->config, &st->theme,
+		pshell_flow_time(&st->config));
 	cairo_restore(cr);
 	pui_rgba(cr, st->theme.border);
 	cairo_set_line_width(cr, 1.0 * sc);
@@ -2019,6 +2020,11 @@ int main(int argc, char **argv) {
 			int wait_ms = st->glass.have_rect ? 200 : 16;
 			if (timeout < 0 || timeout > wait_ms)
 				timeout = wait_ms;
+		}
+		if (pshell_flow_animating(&st->config) && !pui_app_suspended(st->app)) {
+			pui_app_request_redraw(st->app);
+			if (timeout < 0 || timeout > PSHELL_FLOW_FRAME_MS)
+				timeout = PSHELL_FLOW_FRAME_MS;
 		}
 		if (pui_app_iterate(st->app, timeout) < 0)
 			break;

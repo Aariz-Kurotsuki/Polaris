@@ -6,6 +6,7 @@
 #include "glass.h"
 
 struct pconfig;
+struct ptheme;
 
 /* Polaris Shell surface styling. The taskbar, launcher, Quick Settings and
  * calendar panels, context menus, notification cards, OSD, display confirm card
@@ -54,5 +55,24 @@ bool pshell_config_blur(const struct pconfig *cfg);
 bool pshell_style_fill(const struct pshell_style *st, struct pglass *backdrop,
 	cairo_t *cr, double gx, double gy, double local_scale, uint32_t tint,
 	bool backdrop_ok);
+
+/* Deep-water flow look (shell_flow). Flow is on by default, animates only when
+ * animations are enabled and reduced motion is off, and freezes to a static
+ * water fill otherwise. */
+#define PSHELL_FLOW_FRAME_MS 80
+bool pshell_flow_active(const struct pconfig *cfg);
+bool pshell_flow_animating(const struct pconfig *cfg);
+/* Monotonic seconds while the flow animates, 0.0 when static. */
+double pshell_flow_time(const struct pconfig *cfg);
+
+/* Same as pshell_style_fill, but when shell_flow is on and theme is non-NULL the
+ * flat tint is replaced by the deep-water fill at exactly the same alpha budget
+ * (glass_alpha with glass, style->opacity without), so default, opaque and
+ * translucent background modes keep their rules. time_sec should come from
+ * pshell_flow_time(). */
+bool pshell_style_fill_water(const struct pshell_style *st, struct pglass *backdrop,
+	cairo_t *cr, double gx, double gy, double local_scale, uint32_t tint,
+	bool backdrop_ok, const struct pconfig *cfg, const struct ptheme *theme,
+	double time_sec);
 
 #endif

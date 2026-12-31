@@ -1522,8 +1522,9 @@ static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, 
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, w, h, radius);
 	cairo_clip(cr);
-	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-		st->theme.bg, st->glass.have_rect);
+	pshell_style_fill_water(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect, &st->config, &st->theme,
+		pshell_flow_time(&st->config));
 	cairo_restore(cr);
 	pui_rgba(cr, st->ringing ? blend_color(st->theme.border, st->theme.urgent, 0.4 + 0.6 * pulse)
 		: st->theme.border);
@@ -2211,6 +2212,9 @@ int main(int argc, char **argv) {
 			redraw = true;
 		if (st->ringing && nowm - last_frame_ms >= 80)
 			redraw = true;
+		if (visible && pshell_flow_animating(&st->config) &&
+				nowm - last_frame_ms >= PSHELL_FLOW_FRAME_MS)
+			redraw = true;
 		if (redraw && st->app) {
 			pui_app_request_redraw(st->app);
 			last_frame_ms = nowm;
@@ -2250,6 +2254,9 @@ int main(int argc, char **argv) {
 			if (timeout > 60000)
 				timeout = 60000;
 		}
+		if (visible && pshell_flow_animating(&st->config) &&
+				timeout > PSHELL_FLOW_FRAME_MS)
+			timeout = PSHELL_FLOW_FRAME_MS;
 		if (st->win_save_pending) {
 			int64_t left = st->win_save_at - nowm;
 			if (left <= 0) {

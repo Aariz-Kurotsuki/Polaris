@@ -100,6 +100,7 @@ COMMON_SRCS := \
 	src/common/state.c \
 	src/common/glass.c \
 	src/common/shellstyle.c \
+	src/common/water.c \
 	src/common/wallpaper.c \
 	src/common/atlas_mesh.c \
 	src/common/clockcore.c \

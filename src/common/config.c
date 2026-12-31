@@ -192,6 +192,7 @@ void pconfig_defaults(struct pconfig *c) {
 	c->shell_glass_strength = 50;
 	c->shell_opacity = 78;
 	copy_str(c->shell_background, sizeof(c->shell_background), "default");
+	c->shell_flow = true;
 	c->menu_radius = 9;
 	c->menu_opacity = 84;
 	c->desktop_icons = true;
@@ -925,6 +926,8 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		}
 	} else if (strcmp(key, "shell_glass") == 0) {
 		c->shell_glass = parse_bool(value, c->shell_glass);
+	} else if (strcmp(key, "shell_flow") == 0) {
+		c->shell_flow = parse_bool(value, c->shell_flow);
 	} else if (strcmp(key, "shell_blur") == 0) {
 		c->shell_blur = parse_bool(value, c->shell_blur);
 	} else if (strcmp(key, "shell_glass_strength") == 0) {
@@ -1219,6 +1222,7 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "shell_glass_strength") == 0) snprintf(out, cap, "%d", c->shell_glass_strength);
 	else if (strcmp(key, "shell_opacity") == 0) snprintf(out, cap, "%d", c->shell_opacity);
 	else if (strcmp(key, "shell_background") == 0) copy_str(out, cap, c->shell_background);
+	else if (strcmp(key, "shell_flow") == 0) copy_str(out, cap, c->shell_flow ? "on" : "off");
 	else if (strcmp(key, "menu_radius") == 0) snprintf(out, cap, "%d", c->menu_radius);
 	else if (strcmp(key, "menu_opacity") == 0) snprintf(out, cap, "%d", c->menu_opacity);
 	else if (strcmp(key, "desktop_icons") == 0) copy_str(out, cap, c->desktop_icons ? "on" : "off");

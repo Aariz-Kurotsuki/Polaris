@@ -138,6 +138,7 @@ static const struct srow rows_appearance[] = {
 	{ "Shell backdrop blur", "Blur the wallpaper behind Shell surfaces (window blur is separate)", "shell_blur", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
 	{ "Shell opacity", "Opacity of the Shell surfaces", "shell_opacity", K_INT, 0, 100, 5, NULL, 0, "Shell", false },
 	{ "Shell background", "Default, opaque (flat, no blur) or translucent (capped at 55%)", "shell_background", K_ENUM, 0, 0, 1, enum_bar_bg, 3, "Shell", false },
+	{ "Shell water flow", "Deep-water colour flow on Shell surfaces (motion follows Animations and Reduced motion)", "shell_flow", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
 };
 static const struct srow rows_wallpaper[] = {
 	{ "Wallpaper", "Image file, or empty for the built-in wallpaper", "wallpaper", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
@@ -4334,8 +4335,9 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 	cairo_save(cr);
 	pui_rrect(cr, 0.0, 0.0, w, h, frame_radius);
 	cairo_clip(cr);
-	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-		st->theme.bg, st->glass.have_rect);
+	pshell_style_fill_water(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect, &st->config, &st->theme,
+		pshell_flow_time(&st->config));
 	cairo_restore(cr);
 	pui_rgba(cr, st->theme.border);
 	cairo_set_line_width(cr, 1.0);
@@ -5765,6 +5767,11 @@ int main(int argc, char **argv) {
 				if (timeout < 0 || timeout > wait_ms)
 					timeout = wait_ms;
 			}
+		}
+		if (pshell_flow_animating(&st->config) && !pui_app_suspended(st->app)) {
+			pui_app_request_redraw(st->app);
+			if (timeout < 0 || timeout > PSHELL_FLOW_FRAME_MS)
+				timeout = PSHELL_FLOW_FRAME_MS;
 		}
 		if (pui_app_iterate(st->app, timeout) < 0)
 			break;

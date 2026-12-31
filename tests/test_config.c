@@ -782,6 +782,10 @@ int main(void) {
 	CHECK(sh.shell_glass && sh.shell_blur);
 	CHECK(sh.shell_glass_strength == 50 && sh.shell_opacity == 78);
 	CHECK_STR(sh.shell_background, "default");
+	CHECK(sh.shell_flow == true);
+	CHECK(pconfig_apply_kv(&sh, "shell_flow", "off") == true && sh.shell_flow == false);
+	CHECK(pconfig_apply_kv(&sh, "shell_flow", "bogus") == true && sh.shell_flow == false);
+	CHECK(pconfig_apply_kv(&sh, "shell_flow", "on") == true && sh.shell_flow == true);
 	CHECK(pconfig_apply_kv(&sh, "shell_theme", "White") == true);
 	CHECK_STR(sh.shell_theme, "white");
 	CHECK(pconfig_apply_kv(&sh, "shell_theme", "system") == false);
@@ -815,6 +819,10 @@ int main(void) {
 	CHECK(pconfig_format_value(&sh, "shell_glass_strength", shbuf, sizeof(shbuf)) && strcmp(shbuf, "0") == 0);
 	CHECK(pconfig_format_value(&sh, "shell_opacity", shbuf, sizeof(shbuf)) && strcmp(shbuf, "100") == 0);
 	CHECK(pconfig_format_value(&sh, "shell_background", shbuf, sizeof(shbuf)) && strcmp(shbuf, "opaque") == 0);
+	CHECK(pconfig_apply_kv(&sh, "shell_flow", "off") == true);
+	CHECK(pconfig_format_value(&sh, "shell_flow", shbuf, sizeof(shbuf)) && strcmp(shbuf, "off") == 0);
+	CHECK(pconfig_apply_kv(&sh, "shell_flow", "on") == true);
+	CHECK(pconfig_format_value(&sh, "shell_flow", shbuf, sizeof(shbuf)) && strcmp(shbuf, "on") == 0);
 
 	/* Migration: a pre-Shell config keeps its look in the shell_* keys and the
 	 * migrated values are persisted for later loads. A legacy system theme is

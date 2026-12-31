@@ -2155,8 +2155,9 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 	cairo_save(cr);
 	cairo_rectangle(cr, 0, strip_top, width, bar_h);
 	cairo_clip(cr);
-	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-		st->theme.bg, st->glass.have_rect);
+	pshell_style_fill_water(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect, &st->config, &st->theme,
+		pshell_flow_time(&st->config));
 	cairo_restore(cr);
 	double border = 1.0 * sc;
 	pui_rgba(cr, st->theme.border);
@@ -3092,8 +3093,9 @@ static void bar_paint_body(struct bar_draw *d) {
 	cairo_save(cr);
 	pui_rrect(cr, d->px, d->py, d->pw, d->ph, d->pr);
 	cairo_clip(cr);
-	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-		st->theme.bg, st->glass.have_rect);
+	pshell_style_fill_water(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect, &st->config, &st->theme,
+		pshell_flow_time(&st->config));
 	cairo_pattern_t *sheen = cairo_pattern_create_linear(0, d->py, 0, d->py + d->ph);
 	if (sheen && cairo_pattern_status(sheen) == CAIRO_STATUS_SUCCESS) {
 		double sa = (d->dark ? 0.075 : 0.14) * op;
@@ -5697,6 +5699,11 @@ int main(int argc, char **argv) {
 		}
 		if (st->probe_stage != PROBE_NONE && timeout > 15)
 			timeout = 15;
+		if (st->visible && pshell_flow_animating(&st->config)) {
+			pui_app_request_redraw(st->app);
+			if (timeout > PSHELL_FLOW_FRAME_MS)
+				timeout = PSHELL_FLOW_FRAME_MS;
+		}
 		if (pui_app_iterate(st->app, (int)timeout) < 0)
 			break;
 	}

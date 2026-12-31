@@ -1,6 +1,8 @@
 #include "test.h"
 #include "shellstyle.h"
 #include "config.h"
+#include "theme.h"
+#include "water.h"
 
 #include <math.h>
 #include <cairo.h>
@@ -22,6 +24,33 @@ static int pixel_alpha(const struct pshell_style *st, uint32_t tint) {
 	int alpha = px[3];
 	cairo_surface_destroy(surf);
 	return alpha;
+}
+
+struct wimg {
+	int w, h;
+	unsigned char *px;
+};
+
+static struct wimg render_water(const struct pshell_style *st, uint32_t tint,
+		const struct pconfig *cfg, const struct ptheme *theme, double t, int w, int h) {
+	struct wimg img;
+	img.w = w;
+	img.h = h;
+	img.px = NULL;
+	cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	cairo_t *cr = cairo_create(surf);
+	pshell_style_fill_water(st, NULL, cr, 0, 0, 1.0, tint, false, cfg, theme, t);
+	cairo_destroy(cr);
+	cairo_surface_flush(surf);
+	int stride = cairo_image_surface_get_stride(surf);
+	unsigned char *src = cairo_image_surface_get_data(surf);
+	if (src) {
+		img.px = malloc((size_t)stride * (size_t)h);
+		if (img.px)
+			memcpy(img.px, src, (size_t)stride * (size_t)h);
+	}
+	cairo_surface_destroy(surf);
+	return img;
 }
 
 int main(void) {
@@ -162,6 +191,78 @@ int main(void) {
 	CHECK(st.glass);
 	check_near(st.opacity, 0.78, 1e-9);
 	CHECK(!pshell_config_blur(NULL));
+
+	/* ---- water flow -------------------------------------------------- */
+	struct ptheme th;
+	ptheme_defaults(&th);
+	th.accent = 0x3d8bfdff;
+	pconfig_defaults(&cfg);
+	CHECK(pshell_flow_active(&cfg) && pshell_flow_animating(&cfg));
+	CHECK(pshell_flow_time(&cfg) != 0.0);
+	CHECK(!pshell_flow_active(NULL) && !pshell_flow_animating(NULL));
+	CHECK(pshell_flow_time(NULL) == 0.0);
+	cfg.shell_flow = false;
+	CHECK(!pshell_flow_active(&cfg) && !pshell_flow_animating(&cfg));
+	CHECK(pshell_flow_time(&cfg) == 0.0);
+	cfg.shell_flow = true;
+	cfg.animations = false;
+	CHECK(pshell_flow_active(&cfg) && !pshell_flow_animating(&cfg));
+	CHECK(pshell_flow_time(&cfg) == 0.0);
+	cfg.animations = true;
+	cfg.reduced_motion = true;
+	CHECK(!pshell_flow_animating(&cfg) && pshell_flow_time(&cfg) == 0.0);
+	cfg.reduced_motion = false;
+
+	/* Flow off must paint exactly the old flat tint. */
+	cfg.shell_flow = false;
+	pshell_style_resolve(&st, "default", 78, false, false, 50, 0.74);
+	struct wimg flat = render_water(&st, 0x112233ff, &cfg, &th, 0.0, 48, 24);
+	struct wimg off = render_water(&st, 0x112233ff, &cfg, &th, 12.0, 48, 24);
+	CHECK(flat.px && off.px);
+	if (flat.px && off.px) {
+		CHECK(memcmp(flat.px, off.px, (size_t)48 * 24 * 4) == 0);
+		CHECK(flat.px[3] >= 198 && flat.px[3] <= 200);
+	}
+	free(flat.px);
+	free(off.px);
+
+	/* Flow on: static at t=0, moves with time, keeps the alpha budget in
+	 * every background mode (opaque at 100 = fully solid, translucent <= 55%). */
+	cfg.shell_flow = true;
+	pshell_style_resolve(&st, "default", 50, false, false, 50, 0.74);
+	struct wimg w0 = render_water(&st, 0x112233ff, &cfg, &th, 0.0, 64, 32);
+	struct wimg w0b = render_water(&st, 0x112233ff, &cfg, &th, 0.0, 64, 32);
+	struct wimg w4 = render_water(&st, 0x112233ff, &cfg, &th, 4.0, 64, 32);
+	CHECK(w0.px && w0b.px && w4.px);
+	if (w0.px && w0b.px && w4.px) {
+		CHECK(memcmp(w0.px, w0b.px, (size_t)64 * 32 * 4) == 0);
+		CHECK(memcmp(w0.px, w4.px, (size_t)64 * 32 * 4) != 0);
+		CHECK(w0.px[3] >= 127 && w0.px[3] <= 128);
+	}
+	free(w0.px);
+	free(w0b.px);
+	free(w4.px);
+
+	struct wimg wo = render_water(&st, 0x112233ff, &cfg, &th, 0.0, 16, 16);
+	free(wo.px);
+	pshell_style_resolve(&st, "opaque", 100, true, true, 50, 0.74);
+	wo = render_water(&st, 0x112233ff, &cfg, &th, 0.0, 16, 16);
+	CHECK(wo.px && wo.px[3] == 255);
+	free(wo.px);
+	pshell_style_resolve(&st, "translucent", 100, false, false, 50, 0.74);
+	wo = render_water(&st, 0x112233ff, &cfg, &th, 0.0, 16, 16);
+	CHECK(wo.px && wo.px[3] >= 139 && wo.px[3] <= 141);
+	free(wo.px);
+
+	/* Direct renderer sanity: degenerate inputs are refused, alpha respected. */
+	cairo_surface_t *s2 = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 8, 8);
+	cairo_t *cr2 = cairo_create(s2);
+	CHECK(!pwater_paint(NULL, 0x112233ff, 0x3d8bfdff, 0.5, 0.0, true));
+	CHECK(!pwater_paint(cr2, 0x112233ff, 0x3d8bfdff, 0.0, 0.0, true));
+	CHECK(!pwater_paint(cr2, 0x112233ff, 0x3d8bfdff, NAN, 0.0, true));
+	CHECK(pwater_paint(cr2, 0x112233ff, 0x3d8bfdff, 0.5, 1.0, false));
+	cairo_destroy(cr2);
+	cairo_surface_destroy(s2);
 
 	TEST_MAIN_END();
 }

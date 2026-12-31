@@ -188,6 +188,7 @@ struct pconfig {
 	int shell_glass_strength;    /* 0..100, 0 opaque .. 100 clear */
 	int shell_opacity;           /* 0..100 shell surface opacity */
 	char shell_background[16];   /* default | opaque | translucent */
+	bool shell_flow;             /* deep-water flow look on shell surfaces */
 	int menu_radius;             /* 0..24 logical corner radius */
 	int menu_opacity;            /* 30..100 percent menu surface opacity */
 	/* Opt-in desktop extras; all allocate only while in use. */
