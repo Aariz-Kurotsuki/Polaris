@@ -217,7 +217,7 @@ clients using reserved app_ids:
   once on `Enter`/click to open the compositor confirmation card. Theme
   lookup is config-driven: `ptheme_load_config` resolves the base (`theme` =
   `system|white|black`) then the palette (`palette` = `default`, built-in
-  `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a file in `~/.config/polaris/themes/`).
+  `cobalt`/`bloom`/`ember`/`moss`/`deepblack`/`deepred`, or a file in `~/.config/polaris/themes/`).
   Appearance → Theme draws fixed-size theme cards (168×92 logical) and palette tiles
   (152×36) that wrap onto new rows in narrow windows using cached per-card Y arrays;
   clicking calls `apply_value("theme"|"palette", ...)`, reloads `ptheme_load_config` and
@@ -1078,7 +1078,7 @@ immediately. `contrib/polaris-clock.desktop` installs the **Polaris Clock** entr
   files larger than 256 KiB are read only up to the limit and lines longer than 1 KiB are ignored.
   `tiling` sets the startup mode of workspaces; runtime per-workspace toggles are not written back.
 - `~/.config/polaris/themes/<name>` — custom palette colours, `key = #rrggbb[aa]` lines;
-  White/Black bases and the `default`/`cobalt`/`bloom`/`ember`/`moss`/`deepblack` palettes live in
+  White/Black bases and the `default`/`cobalt`/`bloom`/`ember`/`moss`/`deepblack`/`deepred` palettes live in
   `src/common/theme.c`. Built-in palette names win in the config path; low-level
   `ptheme_load` prefers a same-named user file, then the built-in dark variant.
   `ptheme_write_file` writes atomically (used by tests and helpers).

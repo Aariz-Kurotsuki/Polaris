@@ -166,7 +166,7 @@ scheduled outside the `polaris-clock` process.
 | `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area in `always` mode, and reveals/hides independently under `autohide`/`dodge` |
 | `bar_length_mode` | `fill` | panel length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length`); also in Settings → Taskbar (right-click taskbar → Taskbar Settings…) |
 | `shell_theme` | `black` | independent Polaris Shell base: `white`, `black` or `wallpaper` (derived from the wallpaper, cached and readable; also used by the lock unless lock colours override it); never follows the system theme or `theme = system`; in Settings → Appearance → Shell |
-| `shell_palette` | `default` | Shell palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a user theme file; in Settings → Appearance → Shell |
+| `shell_palette` | `default` | Shell palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`/`deepred`, or a user theme file; in Settings → Appearance → Shell |
 | `shell_accent_color` | (empty) | Shell accent override (`#rrggbb`); empty inherits the Shell palette accent; in Settings → Appearance → Shell |
 | `shell_glass` | `on` | glass backgrounds for Shell surfaces (bar, launcher, panels, menus, notifications, OSD, confirm card, Settings, power screens); independent of window `glass` |
 | `shell_glass_strength` | `50` | Shell glass tint strength 0–100: 0 opaque, 50 classic, 100 half base tint alpha; independent of `glass_strength` |
@@ -186,7 +186,7 @@ scheduled outside the `polaris-clock` process.
 | `desktop_icon_size` | `48` | desktop icon tile size in logical pixels, clamped to 24–128 (scaled with `ui_scale`; cells grow from 96×104 at 48) |
 | `desktop_auto_arrange` | `on` | keep icons in sorted auto-arranged cells (`off` honours dragged positions saved in `desktop-icons.tsv`) |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` -> `system`) |
-| `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a user theme file name in `~/.config/polaris/themes/` |
+| `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`/`deepred`, or a user theme file name in `~/.config/polaris/themes/` |
 | `wallpaper` | (empty) | background image path, or `default` for the built-in image (empty = Mira active wallpaper, then built-in) |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
 | `glass` | `on` | window glass: blurred backdrop for normal app windows (legacy fallback used only when migrating a pre-Shell config); does not change Shell surfaces |

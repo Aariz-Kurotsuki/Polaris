@@ -46,14 +46,14 @@ static bool write_wall_png(const char *path, double r, double g, double b,
 
 int main(void) {
 	/* Built-in palettes ("pellets") in display order. */
-	CHECK(ptheme_palette_count() == 6);
+	CHECK(ptheme_palette_count() == 7);
 	CHECK(ptheme_palette_name(-1) == NULL);
 	CHECK(ptheme_palette_name(999) == NULL);
 	CHECK(ptheme_palette_label(-1) == NULL);
 	CHECK(ptheme_palette_label(999) == NULL);
-	static const char *const pnames[] = { "default", "cobalt", "bloom", "ember", "moss", "deepblack" };
-	static const char *const plabels[] = { "Default", "Cobalt", "Bloom", "Ember", "Moss", "Deep Black" };
-	for (int i = 0; i < 6; i++) {
+	static const char *const pnames[] = { "default", "cobalt", "bloom", "ember", "moss", "deepblack", "deepred" };
+	static const char *const plabels[] = { "Default", "Cobalt", "Bloom", "Ember", "Moss", "Deep Black", "Deep Red" };
+	for (int i = 0; i < 7; i++) {
 		CHECK_STR(ptheme_palette_name(i), pnames[i]);
 		CHECK_STR(ptheme_palette_label(i), plabels[i]);
 	}
@@ -156,6 +156,15 @@ int main(void) {
 	      b.border == 0x1e1e1eff && b.selection == 0x242424ff);
 	CHECK(ptheme_palette_apply(&b, "deepblack", false));
 	CHECK(b.bg == 0xf2f2f2ff && b.fg == 0x0a0a0aff && b.accent == 0x111111ff);
+	CHECK(ptheme_palette_apply(&b, "deepred", true));
+	CHECK(b.bg == 0x110505ff && b.bg_alt == 0x1a0808ff && b.fg == 0xf6ebebff &&
+	      b.fg_dim == 0xb59a9aff && b.accent == 0xd9363eff && b.urgent == 0xff7a7aff &&
+	      b.border == 0x3d1414ff && b.selection == 0x380808ff);
+	CHECK(ptheme_palette_apply(&b, "deepred", false));
+	CHECK(b.bg == 0xfdf6f6ff && b.bg_alt == 0xf5e4e4ff && b.fg == 0x2b0e0eff &&
+	      b.fg_dim == 0x7d5656ff && b.accent == 0xa8181fff && b.urgent == 0xc62828ff &&
+	      b.border == 0xe8c7c7ff && b.selection == 0xf3d2d2ff);
+	CHECK(ptheme_palette_apply(&b, "DeepRed", true) && b.selection == 0x380808ff);
 	CHECK(ptheme_palette_apply(&b, "Cobalt", true) && b.bg == 0x0a1424ff);
 	CHECK(ptheme_palette_apply(&b, "unknown", true) == false);
 	CHECK(ptheme_palette_apply(NULL, "cobalt", true) == false);

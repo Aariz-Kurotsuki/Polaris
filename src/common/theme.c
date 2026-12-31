@@ -66,6 +66,14 @@ static const struct ptheme_palette palettes[] = {
 	    0x111111ff, 0xd92626ff, 0xc8c8c8ff, 0xd6d6d6ff },
 	  { "deepblack", 0x000000ff, 0x0b0b0bff, 0xf5f5f5ff, 0x9b9b9bff,
 	    0xf5f5f5ff, 0xff4d4dff, 0x1e1e1eff, 0x242424ff } },
+	/* Deep Red: the lock backdrop fallback (#380808) as a selectable palette.
+	 * The dark selection colour is exactly that fallback; the accent is a
+	 * brighter deep red so text stays readable on the near-black red surface. */
+	{ "deepred", "Deep Red",
+	  { "deepred", 0xfdf6f6ff, 0xf5e4e4ff, 0x2b0e0eff, 0x7d5656ff,
+	    0xa8181fff, 0xc62828ff, 0xe8c7c7ff, 0xf3d2d2ff },
+	  { "deepred", 0x110505ff, 0x1a0808ff, 0xf6ebebff, 0xb59a9aff,
+	    0xd9363eff, 0xff7a7aff, 0x3d1414ff, 0x380808ff } },
 };
 #define THEME_NPALETTE ((int)(sizeof(palettes) / sizeof(palettes[0])))
 

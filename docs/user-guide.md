@@ -462,7 +462,7 @@ clipped above the footer, so no row or card can draw over the footer strip.
   and still needs Apply/Keep.
 - **Theme cards and palette tiles** — three cards pick **White**, **Black** or
   **System (default)** and preview the active palette (System shows a split light/dark
-  preview). Palette tiles — Default, Cobalt, Bloom, Ember, Moss, Deep Black and any theme
+  preview). Palette tiles — Default, Cobalt, Bloom, Ember, Moss, Deep Black, Deep Red and any theme
   files you add — each show three overlapping dots (background alt, dim foreground,
   accent). Cards and tiles have a fixed size and wrap onto new rows when the window is
   narrow. Click a card or tile to apply it; changes recolour Settings at once and the rest
@@ -962,7 +962,7 @@ under **Settings → Appearance → Shell** (the **Shell** tab) or with these ke
   lock screen the lock background image (if set) or the wallpaper is sampled, and
   Lock Screen colour overrides still win.
 - **Shell palette** (`shell_palette`, default `default`) — colour palette for Shell
-  surfaces: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme
+  surfaces: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`/`deepred`, or a theme
   file in `~/.config/polaris/themes/`. **Shell accent colour** (`shell_accent_color`,
   empty = palette accent, otherwise `#rrggbb`) overrides only the Shell accent.
 - **Shell glass surfaces** (`shell_glass`, default on) and **Shell glass strength**
@@ -1061,7 +1061,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `bar_height` / `bar_position` / `bar_alignment` | `45` / `bottom` / `center` | bar size, edge and content alignment |
 | `bar_length_mode` | `fill` | bar length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length` px) |
 | `shell_theme` | `black` | independent Polaris Shell base: `white`, `black` or `wallpaper` (derived from the wallpaper, cached, readable; never follows the system theme); migrated from `theme` for existing configs |
-| `shell_palette` | `default` | Shell palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme file name in `~/.config/polaris/themes/`; migrated from `palette` |
+| `shell_palette` | `default` | Shell palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`/`deepred`, or a theme file name in `~/.config/polaris/themes/`; migrated from `palette` |
 | `shell_accent_color` | empty | Shell accent override (`#rrggbb`); empty = palette accent; migrated from `accent_color` |
 | `shell_glass` | `on` | glass backgrounds for Polaris Shell surfaces (taskbar, panels, launcher, menus, notifications, OSD, Settings); never changes window glass or the dense flat confirm card |
 | `shell_glass_strength` | `50` | Shell glass tint strength 0–100 (0 opaque, 50 classic, 100 half base tint alpha) |
@@ -1080,7 +1080,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `tiling_master_size` | `55` | master column width in percent for `master-stack`, clamped to 25–75 |
 | `start_menu_style` | `nova` | start menu layout: `nova` (compact Menu 11 layout, default), `auto` (Nova when the bar is at the bottom, else Orbit) or `orbit` |
 | `theme` | `system` | appearance base: `white`, `black` or `system` (follows desktop light/dark; legacy `polestar` maps to `system`) (see [Themes](#themes)) |
-| `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
+| `palette` | `default` | colour palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`/`deepred`, or a theme file name in `$XDG_CONFIG_HOME/polaris/themes/` |
 | `wallpaper` | empty | background image path, or `default` for the built-in image; empty = Mira active wallpaper, then built-in |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
 | `glass` | `on` | window glass: blurred backdrop for normal app windows (legacy Shell fallback for migration); `off` = flat/unblurred windows; does not change Shell surfaces |
@@ -1161,6 +1161,7 @@ Polaris separates **appearance** (how light or dark surfaces are) from **palette
 | `ember` | warm sand/brown surfaces with an amber accent |
 | `moss` | soft green surfaces with a green accent |
 | `deepblack` | pure black surfaces with a neutral white accent (OLED/deep-dark look) |
+| `deepred` | deep red surfaces derived from the lock fallback `#380808`, with a deep-red accent |
 
 Every built-in palette has a light and a dark colour set, so it works with either base:
 `theme = white` + `palette = cobalt` gives light Cobalt, `theme = black` +
@@ -1208,7 +1209,7 @@ Your own colour files live in `$XDG_CONFIG_HOME/polaris/themes/<name>` (default
 `palette = ocean` in the config, or click its pellet in Settings. Settings lists the
 built-in palettes first, then user files sorted by name (files starting with `.` are
 ignored, at most 10 pellets are shown). Use a name that is not a built-in palette name
-(`default`, `cobalt`, `bloom`, `ember`, `moss`, `deepblack`): built-in names always select the
+(`default`, `cobalt`, `bloom`, `ember`, `moss`, `deepblack`, `deepred`): built-in names always select the
 built-in palette in the config, and `white`/`black`/`system` are reserved for bases.
 
 **File format**
