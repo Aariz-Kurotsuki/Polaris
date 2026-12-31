@@ -327,7 +327,8 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
 - **Media and tray** — the compositor bridges MPRIS players (natively, event-driven)
   for the bar media pill, Quick Settings media card, lock screen media card and
   `polaris-ctl media status|prev|play|play-pause|next`, and hosts a built-in
-  StatusNotifierItem tray watcher for the bar chips (`polaris-ctl tray ...`).
+  StatusNotifierItem tray watcher for the bar chips (`polaris-ctl tray ...`), including
+  right-click dbusmenu dropdowns and IconThemePath/pixmap icons cached locally.
 - **Screenshots** — `Print` or `polaris-ctl screenshot [path]` captures the whole
   output. `Shift+Print` or `polaris-ctl screenshot-area [path]` dims the screen and lets
   you drag a rectangle; the selection is cropped at full resolution (a size badge and

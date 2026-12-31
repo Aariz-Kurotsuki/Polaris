@@ -279,21 +279,31 @@ struct polaris_menu_item {
 	char label[160];
 	char arg[264]; /* per-item argument (e.g. tray service name) */
 	int action;
+	int32_t menu_id; /* dbusmenu item id for ACT_TRAY_MENU */
 	bool enabled;
 	bool danger;
 	bool sep;
 	bool header;
+	bool submenu;
 };
+
+#define POLARIS_MENU_TRAY_STACK 8
 
 struct polaris_menu {
 	bool open;
 	double x, y;
 	int width, height;
-	struct polaris_menu_item items[16];
+	struct polaris_menu_item items[24];
 	int count;
 	int hover;
 	int target_id;
 	char arg[264];
+	/* dbusmenu dropdown state (only meaningful while tray_mode is set). */
+	bool tray_mode;
+	char tray_service[256];
+	int32_t tray_parent;
+	int32_t tray_stack[POLARIS_MENU_TRAY_STACK];
+	int tray_depth;
 	struct wlr_scene_buffer *buffer;
 	struct wlr_scene_shadow *shadow;
 	struct wlr_scene_blur *blur;
@@ -1091,6 +1101,8 @@ void wm_menu_open_titlebar(struct polaris_server *s, struct polaris_toplevel *t)
 void wm_menu_open_taskbar(struct polaris_server *s);
 void wm_menu_open_tray(struct polaris_server *s, bool clock);
 void wm_menu_open_sni(struct polaris_server *s);
+bool wm_menu_open_tray_root(struct polaris_server *s, const char *service);
+void wm_menu_tray_removed(struct polaris_server *s, const char *service);
 bool wm_menu_pointer_motion(struct polaris_server *s, double lx, double ly);
 bool wm_menu_pointer_button(struct polaris_server *s, double lx, double ly,
 	uint32_t button, bool pressed);

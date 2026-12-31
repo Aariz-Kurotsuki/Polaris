@@ -17,6 +17,7 @@
 
 #define MENU_PI 3.14159265358979323846
 #define MENU_PI_2 1.57079632679489661923
+#define MENU_TRAY_PAGE_MAX 18
 
 /* Compositor-drawn right-click menus for the taskbar, pinned/running app tiles and
  * window title bars. Drawn into a small CPU buffer on the overlay layer so the
@@ -42,6 +43,7 @@ enum {
 	ACT_EDIT_TASKBAR,
 	ACT_TASKBAR_SETTINGS,
 	ACT_TRAY_ACTIVATE,
+	ACT_TRAY_MENU,
 };
 
 struct soft_buffer {
@@ -268,7 +270,10 @@ static void menu_draw(struct polaris_server *s) {
 			pango_layout_set_font_description(layout, desc);
 			pango_font_description_free(desc);
 			pango_layout_set_text(layout, it->label, -1);
-			pango_layout_set_width(layout, (int)((w - 32.0 * sc) * PANGO_SCALE));
+			double label_w = w - (it->submenu ? 42.0 : 32.0) * sc;
+			if (label_w < 8.0 * sc)
+				label_w = 8.0 * sc;
+			pango_layout_set_width(layout, (int)(label_w * PANGO_SCALE));
 			pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
 			pango_layout_set_single_paragraph_mode(layout, TRUE);
 			int pw = 0, ph = 0;
@@ -288,6 +293,15 @@ static void menu_draw(struct polaris_server *s) {
 			cairo_move_to(cr, 12.0 * sc, y + (ih - ph) / 2.0);
 			pango_cairo_show_layout(cr, layout);
 			g_object_unref(layout);
+			if (it->submenu) {
+				double ax = w - 15.0 * sc, ay = y + ih / 2.0;
+				set_source_hex(cr, col, alpha);
+				cairo_set_line_width(cr, fmax(1.0, 1.35 * sc));
+				cairo_move_to(cr, ax - 3.5 * sc, ay - 4.0 * sc);
+				cairo_line_to(cr, ax + 0.5 * sc, ay);
+				cairo_line_to(cr, ax - 3.5 * sc, ay + 4.0 * sc);
+				cairo_stroke(cr);
+			}
 			y += ih;
 		}
 	}
@@ -356,6 +370,10 @@ void wm_menu_close(struct polaris_server *s) {
 	s->menu.count = 0;
 	s->menu.target_id = 0;
 	s->menu.arg[0] = 0;
+	s->menu.tray_mode = false;
+	s->menu.tray_service[0] = 0;
+	s->menu.tray_parent = 0;
+	s->menu.tray_depth = 0;
 	if (s->menu.fade_timer)
 		wl_event_source_timer_update(s->menu.fade_timer, 0);
 	if (s->menu.buffer) {
@@ -414,6 +432,10 @@ static void menu_reset(struct polaris_server *s) {
 	m->hover = -1;
 	m->target_id = 0;
 	m->arg[0] = 0;
+	m->tray_mode = false;
+	m->tray_service[0] = 0;
+	m->tray_parent = 0;
+	m->tray_depth = 0;
 }
 
 static struct polaris_menu_item *menu_add(struct polaris_server *s, const char *label,
@@ -504,6 +526,116 @@ static void menu_show(struct polaris_server *s) {
 		wlr_scene_buffer_set_opacity(m->buffer, 1.0f);
 	}
 	LOG_DEBUG("menu open (%d items) at %.0f,%.0f", m->count, m->x, m->y);
+}
+
+/* ----------------------------------------------------- dbusmenu dropdown pages */
+
+static bool menu_fill_tray_page(struct polaris_server *s, const char *service,
+		int32_t parent) {
+	struct polaris_menu *m = &s->menu;
+	struct tray_menu_entry ents[MENU_TRAY_PAGE_MAX];
+	int total = 0;
+	if (!tray_menu_page(s, service, parent, ents, MENU_TRAY_PAGE_MAX, &total))
+		return false;
+	m->count = 0;
+	m->hover = -1;
+	m->target_id = 0;
+	m->arg[0] = 0;
+	int cap = (int)(sizeof(m->items) / sizeof(m->items[0]));
+	int limit = total < MENU_TRAY_PAGE_MAX ? total : MENU_TRAY_PAGE_MAX;
+	if (limit > cap - 1)
+		limit = cap - 1;
+	int added = 0;
+	for (int i = 0; i < limit; i++) {
+		if (total > limit && m->count >= cap - 1)
+			break;
+		if (m->count >= cap)
+			break;
+		struct tray_menu_entry *e = &ents[i];
+		if (e->sep) {
+			menu_add_sep(s);
+			added++;
+			continue;
+		}
+		char label[160];
+		if (e->toggle)
+			snprintf(label, sizeof(label), "%s%s",
+				e->checked ? "\xe2\x9c\x93 " : "   ", e->label);
+		else
+			snprintf(label, sizeof(label), "%s", e->label);
+		struct polaris_menu_item *it = menu_add(s, label,
+			e->submenu ? ACT_NONE : ACT_TRAY_MENU, e->enabled, false);
+		if (!it)
+			break;
+		it->menu_id = e->id;
+		it->submenu = e->submenu;
+		snprintf(it->arg, sizeof(it->arg), "%s", service);
+		added++;
+	}
+	if (total > added && m->count < cap) {
+		char more[48];
+		snprintf(more, sizeof(more), "+%d more", total - added);
+		menu_add(s, more, ACT_NONE, false, false);
+	}
+	return true;
+}
+
+static bool menu_tray_enter(struct polaris_server *s, int idx) {
+	struct polaris_menu *m = &s->menu;
+	if (!m->tray_mode || idx < 0 || idx >= m->count)
+		return false;
+	struct polaris_menu_item *it = &m->items[idx];
+	if (!it->submenu || m->tray_depth >= POLARIS_MENU_TRAY_STACK)
+		return false;
+	int32_t old_parent = m->tray_parent;
+	int32_t child = it->menu_id;
+	char service[sizeof(m->tray_service)];
+	memcpy(service, m->tray_service, sizeof(service));
+	if (!menu_fill_tray_page(s, service, child))
+		return false;
+	m->tray_stack[m->tray_depth++] = old_parent;
+	m->tray_parent = child;
+	menu_draw(s);
+	return true;
+}
+
+static bool menu_tray_back(struct polaris_server *s) {
+	struct polaris_menu *m = &s->menu;
+	if (!m->tray_mode || m->tray_depth <= 0)
+		return false;
+	int32_t parent = m->tray_stack[m->tray_depth - 1];
+	char service[sizeof(m->tray_service)];
+	memcpy(service, m->tray_service, sizeof(service));
+	if (!menu_fill_tray_page(s, service, parent))
+		return false;
+	m->tray_depth--;
+	m->tray_parent = parent;
+	menu_draw(s);
+	return true;
+}
+
+bool wm_menu_open_tray_root(struct polaris_server *s, const char *service) {
+	if (!s || !service || !*service ||
+			strlen(service) >= sizeof(s->menu.tray_service))
+		return false;
+	struct polaris_menu *m = &s->menu;
+	menu_reset(s);
+	if (!menu_fill_tray_page(s, service, 0) || m->count <= 0)
+		return false;
+	snprintf(m->tray_service, sizeof(m->tray_service), "%s", service);
+	m->tray_mode = true;
+	m->tray_parent = 0;
+	m->tray_depth = 0;
+	menu_show(s);
+	return true;
+}
+
+void wm_menu_tray_removed(struct polaris_server *s, const char *service) {
+	if (!s || !service)
+		return;
+	struct polaris_menu *m = &s->menu;
+	if (m->tray_mode && strcmp(m->tray_service, service) == 0)
+		wm_menu_close(s);
 }
 
 static bool win_target_valid(struct polaris_toplevel *t) {
@@ -662,7 +794,8 @@ static void start_settings(struct polaris_server *s) {
 		LOG_WARN("menu: could not launch Settings");
 }
 
-static void menu_run(struct polaris_server *s, int action, int target_id, const char *arg) {
+static void menu_run(struct polaris_server *s, int action, int target_id, const char *arg,
+		int32_t menu_id) {
 	struct polaris_toplevel *t = target_id > 0 ? server_toplevel_by_id(s, target_id) : NULL;
 	if (t && !win_target_valid(t))
 		t = NULL;
@@ -758,6 +891,14 @@ static void menu_run(struct polaris_server *s, int action, int target_id, const 
 				LOG_DEBUG("menu: tray activate failed for %s", pin_id);
 		}
 		break;
+	case ACT_TRAY_MENU:
+		if (pin_id[0]) {
+			char cmd[sizeof(s->menu.arg) + 24];
+			snprintf(cmd, sizeof(cmd), "menu %.255s %d", pin_id, (int)menu_id);
+			if (!tray_cmd(s, cmd))
+				LOG_DEBUG("menu: tray item action failed for %s", pin_id);
+		}
+		break;
 	default:
 		break;
 	}
@@ -769,12 +910,17 @@ static void menu_activate(struct polaris_server *s, int idx) {
 	struct polaris_menu_item *it = &s->menu.items[idx];
 	if (it->sep || it->header || !it->enabled)
 		return;
+	if (it->submenu) {
+		if (s->menu.tray_mode)
+			(void)menu_tray_enter(s, idx);
+		return;
+	}
 	char arg[sizeof(s->menu.arg)];
 	if (it->arg[0])
 		snprintf(arg, sizeof(arg), "%s", it->arg);
 	else
 		memcpy(arg, s->menu.arg, sizeof(arg));
-	menu_run(s, it->action, s->menu.target_id, arg);
+	menu_run(s, it->action, s->menu.target_id, arg, it->menu_id);
 }
 
 bool wm_menu_pointer_motion(struct polaris_server *s, double lx, double ly) {
@@ -821,7 +967,21 @@ bool wm_menu_key(struct polaris_server *s, uint32_t sym) {
 		return false;
 	struct polaris_menu *m = &s->menu;
 	if (sym == XKB_KEY_Escape) {
-		wm_menu_close(s);
+		if (m->tray_mode && m->tray_depth > 0)
+			(void)menu_tray_back(s);
+		else
+			wm_menu_close(s);
+		return true;
+	}
+	if (sym == XKB_KEY_Right) {
+		int i = m->hover;
+		if (i >= 0 && i < m->count && m->items[i].submenu && m->tray_mode)
+			(void)menu_tray_enter(s, i);
+		return true;
+	}
+	if (sym == XKB_KEY_Left) {
+		if (m->tray_mode && m->tray_depth > 0)
+			(void)menu_tray_back(s);
 		return true;
 	}
 	if (sym == XKB_KEY_Down || sym == XKB_KEY_Up) {

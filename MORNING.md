@@ -220,3 +220,19 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
   original was 300). After updating to a build with `blank_timeout`, restore
   `idle_timeout = 300` and set `blank_timeout = 86400` (or a large value) to keep
   auto-lock at 5 min without blanking.
+
+## Latest work (tray dropdown menus and icons — item 3)
+
+- Right-clicking a StatusNotifierItem chip in the bar now opens its real dbusmenu
+  dropdown as a Polaris menu overlay (separators, disabled entries, toggle checkmarks,
+  submenu chevrons; click or Right enters a submenu, Esc or Left goes back, Esc at the
+  root closes). Items without a usable menu fall back to `ContextMenu`.
+- Tray icons now come from `IconThemePath` directories or SNI `IconPixmap` data, with
+  the theme icon name as fallback. Pixmaps are size-limited (256x256), the closest to
+  32 px is used, and converted PNGs are cached under `$XDG_CACHE_HOME/polaris/tray-icons/`
+  with stale files removed.
+- Huge menus are bounded: up to 96 nodes are cached and each page shows 18 entries plus
+  `+N more`. The old `polaris-ctl tray activate|context|menu` commands still work, and
+  `tray popup <service>` opens the same dropdown from IPC.
+- Verified headlessly in an isolated session (component/unit tests all pass,
+  `e2e_tray.sh` 72/72); live session untouched, installed binaries not yet updated.

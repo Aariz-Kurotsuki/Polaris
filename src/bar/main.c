@@ -144,6 +144,7 @@ struct bar_sni {
 	char id[128];
 	char title[128];
 	char icon[128];
+	char icon_file[512];
 	bool has_menu;
 	bool attention;
 };
@@ -656,6 +657,8 @@ static void tray_field(void *ctx, const char *key, const char *val) {
 		(void)!json_read_string(&val, it->title, sizeof(it->title));
 	} else if (strcmp(key, "icon") == 0) {
 		(void)!json_read_string(&val, it->icon, sizeof(it->icon));
+	} else if (strcmp(key, "icon_file") == 0) {
+		(void)!json_read_string(&val, it->icon_file, sizeof(it->icon_file));
 	} else if (strcmp(key, "has_menu") == 0) {
 		bool b = false;
 		if (json_read_bool(val, &b))
@@ -3381,12 +3384,15 @@ static void draw_media_note(cairo_t *cr, double cx, double cy, double sz, uint32
 static void draw_sni_icon_at(struct bar_state *st, cairo_t *cr, double cx,
 		double cy, double size, const struct bar_sni *s, double ga) {
 	cairo_surface_t *icon = NULL;
-	if (st->icons && s->icon[0]) {
+	if (st->icons) {
 		double want = size * pui_app_scale(st->app);
 		int px = (int)ceil(want - 0.5);
 		if (px < 8)
 			px = 8;
-		icon = pui_icon_cache_get(st->icons, s->icon, px);
+		if (s->icon_file[0])
+			icon = pui_icon_cache_get(st->icons, s->icon_file, px);
+		if (!icon && s->icon[0])
+			icon = pui_icon_cache_get(st->icons, s->icon, px);
 	}
 	if (icon) {
 		int iw = cairo_image_surface_get_width(icon);
@@ -5300,7 +5306,7 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 			int si = idx - HIT_TRAY_SNI_BASE;
 			if (si < st->nsnis && st->snis[si].id[0]) {
 				if (button == BTN_RIGHT)
-					bar_ipc_cmd_fmt("tray context %s", st->snis[si].id);
+					bar_ipc_cmd_fmt("tray popup %s", st->snis[si].id);
 				else if (button == BTN_MIDDLE)
 					bar_ipc_cmd_fmt("tray activate %s", st->snis[si].id);
 			}

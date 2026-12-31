@@ -230,13 +230,17 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
   opens the calendar. Sources that are missing are hidden rather than showing fake data.
 - **StatusNotifierItem tray** — running apps that export a StatusNotifierItem (Electron,
   Qt, GTK indicator apps) register with the compositor's built-in watcher/host
-  (`org.kde.StatusNotifierWatcher`); the bar draws each item's theme icon, up to
+  (`org.kde.StatusNotifierWatcher`); the bar draws each item's icon, up to
   `BAR_SNI_VISIBLE` (4) chips plus an overflow chip that opens the tray menu. Left click
-  activates the item, right click opens its context menu; a menu entry with a dbusmenu
-  can be triggered through IPC (`polaris-ctl tray menu <service> <item-id>`), while a
-  full dropdown menu is not rendered in the bar. Icon theme paths and pixmap icons are
-  not requested — only the theme icon name is resolved through the shared icon cache.
-  Without a session D-Bus the tray simply stays empty.
+  activates the item; right click opens the item's dbusmenu dropdown when it exports one
+  (separators, disabled entries, checkmarks for toggles, submenus entered with click or
+  Right and left with Esc or Left) and falls back to
+  the item's `ContextMenu` otherwise. Icons come from `IconThemePath`, a bounded
+  `IconPixmap` (cached as PNGs under `$XDG_CACHE_HOME/polaris/tray-icons/`) or the
+  theme icon name. Huge menus are capped: 96 entries are cached and each page shows 18
+  entries plus `+N more`. A single entry can also be triggered through IPC
+  (`polaris-ctl tray menu <service> <item-id>`). Without a session D-Bus the tray stays
+  empty.
 - **Media pill** — while an MPRIS player is Playing or Paused, a pill left of the tray
   shows the track title and artist with a play/pause note glyph; clicking it toggles
   play/pause. Metadata is pushed from the compositor's event-driven MPRIS bridge (no
@@ -1250,7 +1254,7 @@ polaris-ctl blur-status [--json]         # global blur mode, cache state, passes
 polaris-ctl frame-times [--json]         # frame interval/CPU/present timings for the last 2 s window
 polaris-ctl screenshot [path] | screenshot-area [path]
 polaris-ctl media [status|prev|play|play-pause|next]   # MPRIS player snapshot / transport
-polaris-ctl tray [list|activate|context|menu] ...      # StatusNotifierItem tray IPC
+polaris-ctl tray [list|activate|context|popup|menu] ... # StatusNotifierItem tray IPC
 polaris-ctl lock                      # lock the screen (needs lock_enabled = on)
 polaris-ctl set-config <key> <value> | reload   (empty value clears default_* keys)
 polaris-ctl confirm-display <ms> <key> <value> ... | confirm-keep | confirm-revert | confirm-status
@@ -1412,11 +1416,10 @@ absent.
   commands listed above are accepted; `lid_action = lock` starts the same locker on lid
   close.
 - No multi-monitor configuration UI or cell-placement beyond one output layout. The
-  StatusNotifierItem tray shows icons and supports activate/context/dbusmenu Event over
-  IPC, but the bar does not render a dbusmenu dropdown, ignores IconThemePath/pixmap
-  icons, and does not fetch cover art (the Quick Settings media card shows a glyph
-  placeholder); the lock screen layout editor is controlled with the mouse and keyboard
-  and saves on **Save**, not on every drag.
+  StatusNotifierItem tray shows icons and renders right-click dbusmenu dropdowns
+  (including IconThemePath/pixmap icons), but does not fetch cover art (the Quick
+  Settings media card shows a glyph placeholder); the lock screen layout editor is
+  controlled with the mouse and keyboard and saves on **Save**, not on every drag.
 - Hardware verification on real keyboard/pointer/touchpad, real Wi-Fi/battery changes,
   multi-output and real GPU performance is still listed in `MORNING.md` as unverified.
 - Remaining planned phases (G clock rebuild, H constellation mesh) are tracked in

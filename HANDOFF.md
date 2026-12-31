@@ -280,8 +280,9 @@ session were NOT restarted/installed by this work.
   `org.kde.StatusNotifierWatcher` + host, SNI property/menu handling, bounded JSON
   (`tray list`), IPC `tray activate|context <service>` / `tray menu <service> [item-id]`,
   per-bar-instance state on a second session-bus connection. Bar draws SNI chips and an
-  overflow chip. Limitations: no dbusmenu dropdown rendering, no IconThemePath/pixmap
-  icons, no session-bus retry storm.
+  overflow chip. (dbusmenu dropdown rendering and IconThemePath/pixmap icons were
+  added later as item 3 — see PROGRESS.md and docs/architecture.md.) No session-bus
+  retry storm.
 - Lock layout store (`src/common/locklayout.c`) with validated JSON at
   `~/.config/polaris/lock-layout.json`, atomic mode-0600 write, symlink refusal, corrupt
   fallback, and Settings **Lock Screen** layout editor (drag/resize on snap grid,

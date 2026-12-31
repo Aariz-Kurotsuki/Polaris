@@ -93,15 +93,25 @@ second session-bus connection and, when the name is available, serves
 `org.kde.StatusNotifierWatcher` plus a host with `RegisterStatusNotifierItem`,
 `RegisteredStatusNotifierItems`, `IsStatusNotifierHostRegistered` and the registered/
 unregistered signals. Registered items are queried with `GetAll` for bounded properties
-(id, title, status, icon name, menu path, attention flag), watched for
-`NewIcon`/`NewStatus`/`NewTitle`/`PropertiesChanged`, and exposed as the tray JSON array.
+(id, title, status, icon name, IconThemePath, IconPixmap, menu path, attention flag),
+watched for `NewIcon`/`NewStatus`/`NewTitle`/`PropertiesChanged`, and exposed as the
+tray JSON array. Icons resolve from `IconThemePath` first (colon-separated absolute
+roots, bounded directory walk rejecting `..`), then `IconPixmap` candidates up to
+256x256 (network-order ARGB32 converted to premultiplied cairo ARGB32 and cached
+atomically as hash-named PNGs under `$XDG_CACHE_HOME/polaris/tray-icons/`; stale files
+are unlinked when the icon changes or the item disappears); the chosen path is published
+as `icon_file` and the bar falls back to `icon` through the shared icon cache.
 The bar draws SNI chips (with an overflow chip past the visible slots) and the media
-pill; clicks send `tray activate|context <service>` and `tray menu <service> [item-id]`.
-`menu <service>` calls `AboutToShow` then `GetLayout` and sends `Event` for the chosen
-item id. No icon-theme-path/pixmap icons or dropdown rendering are implemented: the
-bar/menu uses icon names through the shared icon cache, and a dbusmenu dropdown is not
-built — only the activation/context/menu-event IPC paths are provided. When no
-session bus exists the tray stays empty and quiet.
+pill. Left click sends `tray activate <service>`; right click sends
+`tray popup <service>`, which calls `AboutToShow` then `GetLayout` asynchronously and
+opens a dbusmenu overlay; with no menu path, an empty root or any failure it falls back
+to `tray context <service>`. The layout is parsed once into a bounded cache (96 nodes,
+depth 4, labels up to 152 bytes) that drops hidden entries; the overlay shows one page
+at a time (18 entries plus `+N more`, separators and disabled entries skipped by the
+keyboard, toggle checkmarks, submenu chevrons entered with click/Right and left with
+Esc/Left), and a leaf click sends `tray menu <service> <item-id>` (dbusmenu `Event`).
+The older `tray activate|context|menu <service> [item-id]` IPC paths remain available.
+When no session bus exists the tray stays empty and quiet.
 `xdg-decoration` sets `toplevel->csd`, which hides Polaris's title bar buffer
 (title offset 0) so CSD browsers/header-bar apps show a single header. An explicit
 SERVER_SIDE request always keeps the Polaris title bar; an explicit CLIENT_SIDE request
@@ -401,7 +411,7 @@ Commands: `version`, `status`, `windows`, `focus <id>`, `close <id>`, `spawn <cm
 `clipboard [--json]`, `clipboard-clear`, `clipboard-show` (open/focus clipboard history),
 `keyboard-layout [next|set <index|name>]`,
 `power <action> [--ask|--yes]`, `media [status|prev|play|play-pause|next]`,
-`tray [list|activate <service>|context <service>|menu <service> [item-id]]`.
+`tray [list|activate <service>|context <service>|popup <service>|menu <service> [item-id]]`.
 
 With `subscribe`, the server pushes a full snapshot whenever windows/workspaces/focus change:
 
@@ -502,9 +512,10 @@ app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge
 
 - left-to-right in the strip: aligned app cluster, flexible space, tray items
   (`bat 88%`, `eth`/`wifi`/`net down`, `vol 42%`, hidden when unavailable; clicked opens
-  quick settings), StatusNotifierItem chips (real SNI icons from the icon theme, first
-  `BAR_SNI_VISIBLE` plus an overflow chip that opens the tray menu; left click
-  `activate`, right click `context`/menu) and the media pill (note glyph, ellipsized
+  quick settings), StatusNotifierItem chips (icons from IconThemePath/IconPixmap with
+  the icon theme as fallback, first `BAR_SNI_VISIBLE` plus an overflow chip that opens
+  the tray menu; left click `activate`, right click opens the dbusmenu dropdown and
+  falls back to `context`) and the media pill (note glyph, ellipsized
   title/artist, play-pause state; clicking toggles play/pause), a dedicated **Quick
   Settings** sliders button (`quick` token,
   appended to the right zone when loading older saved arrangements), the always-visible

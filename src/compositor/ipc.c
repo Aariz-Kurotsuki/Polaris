@@ -1619,7 +1619,7 @@ static void handle_command(struct ipc_client *c, char *line) {
 			free(j);
 			client_ok(c);
 		} else if (strcmp(act, "activate") == 0 || strcmp(act, "context") == 0 ||
-				strcmp(act, "menu") == 0) {
+				strcmp(act, "popup") == 0 || strcmp(act, "menu") == 0) {
 			const char *rest = ipc_tail(orig, 1);
 			bool ok = false;
 			if (rest) {
@@ -1630,9 +1630,9 @@ static void handle_command(struct ipc_client *c, char *line) {
 			if (ok)
 				client_ok(c);
 			else
-				client_err(c, "usage: tray activate|context <service> | menu <service> [item-id]");
+				client_err(c, "usage: tray activate|context|popup <service> | menu <service> [item-id]");
 		} else {
-			client_err(c, "usage: tray list|activate|context|menu");
+			client_err(c, "usage: tray list|activate|context|popup|menu");
 		}
 	} else if (strcmp(cmd, "subscribe") == 0) {
 		c->subscribed = true;

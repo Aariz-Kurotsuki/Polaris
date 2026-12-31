@@ -3200,3 +3200,40 @@ checks passed; its sole failure is the pre-existing stale expected PAM log subst
 (`authentication failed: Incorrect password. Try again.` vs
 `authentication failed (attempt 1, delay 0.5s)`), unrelated to this change. Live
 session untouched; live config still temporarily has `idle_timeout = 0`.
+
+**Implemented (item 3 — tray dropdown menus and icons):** the bar's StatusNotifierItem
+chips now open real dbusmenu dropdowns and draw icons from IconThemePath or IconPixmap.
+Bar right-click sends `tray popup <service>` (`src/bar/main.c`); the compositor resolves
+AboutToShow then GetLayout asynchronously over its existing session-bus connection and
+opens the shared menu overlay (`src/compositor/tray.c`, `menu.c`, `ipc.c`, `server.h`,
+`tray.h`). With no menu path, an empty root or any D-Bus/malformed reply it falls back to
+the item's SNI `ContextMenu`, and the old `tray activate|context|menu <service> [id]` IPC
+commands remain. The layout is parsed once into a bounded cache (96 nodes, depth 4,
+label 152 bytes, hidden nodes dropped) with labels, separators, enabled/disabled,
+toggle checkmarks, submenu chevrons and per-item ids. The overlay shows one page at a
+time: 18 entries plus `+N more`, separators and disabled entries skipped by the
+keyboard, Down/Up move, Return/click activates a leaf (`tray menu <service> <id>` ->
+dbusmenu `Event`), Right/click enters a submenu, Esc/Left goes back and Esc at root
+closes. Icons: `IconThemePath` is a colon-separated list of absolute roots (rejecting
+`..`, bounded directory walk); `IconPixmap` candidates are bounded to 256x256, the
+closest to 32 px wins, network-order ARGB32 is converted to premultiplied cairo ARGB32
+and written atomically as a hash-named PNG under
+`$XDG_CACHE_HOME/polaris/tray-icons/`; stale PNGs are unlinked on icon change or item
+removal. `tray list` exposes `icon_file`, which the bar draws before falling back to
+`icon` through the shared icon cache. Real sd-bus bugs found while testing: a variant
+loop must test `sd_bus_message_at_end()` before `enter_container('v')`, and
+`sd_bus_message_read_array(m, 'y', ...)` must be called directly inside the struct
+rather than after entering an extra `ay` container.
+Docs: `docs/user-guide.md`, `docs/architecture.md`, `README.md`, `HANDOFF.md`.
+Verified: `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED; isolated headless
+`e2e_tray.sh` 72/72 (private session bus, fake SNI/dbusmenu services, no live session
+or D-Bus touched): properties, IconThemePath nested lookup, pixmap bounds/ARGB/cache
+cleanup, both icons drawn in the bar, bar right-click dbusmenu and ContextMenu fallback,
+IPC popup at cursor, root/submenu pages, keyboard activation and skipping, toggle id 4,
+submenu id 51, Esc/Left back-and-close, legacy `tray menu` commands, failing menu
+fallback, malformed IPC rejection, 96-node cap and 18+`+78 more` page, removal while a
+menu is open, no crash markers. Harness issues fixed along the way (Wayland button codes
+are Linux `BTN_RIGHT` 273, not 3; fake helper returned 0 from
+`sd_bus_message_append_array` so it must test `< 0`; popups in the navigation test now
+open under the same pointer position). Screenshots inspected under
+`/tmp/opencode/e2e/shots/tray-*.png`. Live session untouched; live binaries still old.
