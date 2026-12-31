@@ -996,8 +996,8 @@ legacy window theme/palette keys are migrated once into `shell_*` in an existing
 - **Live settings** — changing any `shell_*` key or reloading the config updates open
   menus, notification cards and OSD immediately: turning `shell_glass` or `shell_blur`
   off redraws them as flat tinted cards at the Shell opacity and hides their blur nodes.
-  The display-confirm card stays a dense flat card regardless of Shell glass/blur. The bar, launcher and Settings pick the change up
-  on their next reload/config check.
+  The display-confirm card stays a dense flat card regardless of Shell glass/blur.
+  The bar, launcher and Settings pick the change up on their next reload/config check.
 - **Animations** are short and calm: the context menu fades in over 120 ms, a new
   notification card slides 22 px into place while fading over 150 ms, and the volume or
   brightness OSD fades in over 130 ms. A second card arriving beside an existing one does
@@ -1334,7 +1334,11 @@ sharing `state.json`.
 
 `polaris-clock` is a glass-card app with four tabs: **Clock**, **Alarms**, **Timer** and
 **Stopwatch** (click a tab or press `1`–`4`; `Tab`/`Shift+Tab` cycles). The Clock tab shows
-the time, date, a 24-hour progress ring with alarm markers and the next enabled alarm.
+the time as a flip clock: four split-flap cards for HH:MM that flip when a digit changes,
+with small seconds, the date, a 24-hour progress ring with alarm markers and the next
+enabled alarm. Polaris Clock is installed as a launcher entry (`polaris-clock.desktop`),
+so it can be found in the Start menu/launcher search (try "clock", "alarm", "timer" or
+"stopwatch") and pinned to the taskbar.
 Alarms are off by default (one 05:00 alarm is pre-filled, switched off); up to eight daily
 alarms can be added. The Timer (5 s – 24 h, presets 1–30 min, start/pause/reset) and
 Stopwatch (centiseconds, up to 64 laps with splits) run on the monotonic clock in memory

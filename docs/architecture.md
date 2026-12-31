@@ -1047,14 +1047,16 @@ system timers or alarms are ever created.
 It keeps four tabs (Clock, Alarms, Timer, Stopwatch) as a small hit-table UI: the header
 follows the active tab, pointer clicks and keys edit the same state, and all cairo arcs
 start with `cairo_new_path` so pango text leaves no stray current point. The Clock tab
-draws the time, date and a 24-hour ring (progress arc, alarm dots on/off, current knob,
-percent, next-alarm line). Alarm additions default to the next full hour and ON; alarms
-are otherwise off by default (one pre-filled 05:00 alarm, off). Timer and stopwatch use
+draws the time as four split-flap cards (HH:MM) that flip over about 0.4 s when a digit
+changes, with small seconds, the date and a 24-hour ring (progress arc, alarm dots
+on/off, current knob, percent, next-alarm line). Alarm additions default to the next
+full hour and ON; alarms are otherwise off by default (one pre-filled 05:00 alarm, off). Timer and stopwatch use
 `CLOCK_MONOTONIC` only (timer end timestamp; stopwatch accumulated + start timestamp) and
 are never saved.
 
-Main loop: wall-clock second aligned sleep when idle (about one wake per second), 100 ms
-while a timer runs, 40 ms while the stopwatch runs on its tab, 80 ms while ringing.
+Main loop: wall-clock second aligned sleep when idle (about one wake per second), ~16 ms
+only while a flip-clock card is animating, 100 ms while a timer runs, 40 ms while the
+stopwatch runs on its tab, 80 ms while ringing.
 Alarm checks use the elapsed wall-clock window since the previous tick (capped at 120 s
 after a clock jump), with a 60 s duplicate guard per alarm, so a loaded host that skips
 the exact second still fires. Ringing (`start_ring`/`ring_tick`) forks the first found
@@ -1067,7 +1069,8 @@ timer duration changes; invalid files log one warning and fall back to defaults.
 `publish_state` atomically rewrites `$XDG_CACHE_HOME/polaris/clock.json` only when the
 serialized text changes. `--no-window` runs the same loop without creating the window;
 `--alarm`, `--timer` and `--timer-run` inject in-memory state, `--ring-now` rings
-immediately.
+immediately. `contrib/polaris-clock.desktop` installs the **Polaris Clock** entry into
+`$APPDIR`, so the launcher and application menus find and launch it like any app.
 
 ## Files
 

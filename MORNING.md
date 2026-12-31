@@ -330,3 +330,17 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
   the notification counter only reads state.json while such a card is shown, and
   image cards are decoded once per file version. Ambient animation no longer
   wakes the locker while an output holds a compositor buffer (blanked screen).
+
+
+## Latest: morning follow-ups
+
+- Power/display confirmation card is now a dense flat card with no backdrop blur, so
+  opening a power prompt no longer blurs the desktop behind it.
+- Polaris Clock has a split-flap HH:MM flip clock (digits flip over 0.4 s on change,
+  small seconds chip) and a Polaris Clock launcher entry (`contrib/polaris-clock.desktop`),
+  so it is searchable in the launcher and can be pinned.
+- ATLAS-Terminal (`ac1ff44`, pushed) follows the system light/dark appearance in the
+  `atlas` theme live (`system`/`auto` aliases) via Polaris state, GSettings and GTK.
+- Verified: make -j1, make -j1 test (ALL TESTS PASSED), isolated e2e_power 81/81,
+  headless screenshot checks. Live session untouched; binaries/desktop file installed
+  to /usr/local after verification.

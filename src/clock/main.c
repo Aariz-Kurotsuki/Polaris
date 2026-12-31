@@ -29,6 +29,8 @@
 #define CLOCK_WINDOW_W 480.0
 #define CLOCK_WINDOW_H 470.0
 #define CLOCK_PI 3.14159265358979323846
+#define FLIP_DURATION_MS 400
+#define FLIP_FRAME_MS 16
 
 enum { TAB_CLOCK = 0, TAB_ALARMS, TAB_TIMER, TAB_STOPWATCH, TAB_COUNT };
 enum { RING_NONE = 0, RING_ALARM, RING_TIMER };
@@ -102,6 +104,13 @@ struct clock_state {
 	int last_sec;
 	int last_check_secs;
 	char last_published[2048];
+
+	/* Split-flap HH:MM animation. */
+	int flip_old[4];
+	int flip_new[4];
+	int64_t flip_start_ms;
+	bool flip_active;
+	int flip_last_hm; /* wall-clock HH:MM as h*60+m; -1 until first seen */
 
 	struct clk_hit hits[48];
 	int nhits;
@@ -680,6 +689,176 @@ static double chip_width(double total_w, int n, double gap) {
 
 /* ------------------------------------------------------------ Clock tab */
 
+static void flip_digits_from_hm(int hm, int out[4]) {
+	if (hm < 0)
+		hm = 0;
+	int h = (hm / 60) % 24;
+	int m = hm % 60;
+	out[0] = h / 10;
+	out[1] = h % 10;
+	out[2] = m / 10;
+	out[3] = m % 10;
+}
+
+static int flip_elapsed_ms(const struct clock_state *st) {
+	if (!st->flip_active)
+		return FLIP_DURATION_MS;
+	int64_t el = now_ms() - st->flip_start_ms;
+	if (el < 0)
+		el = 0;
+	if (el > FLIP_DURATION_MS)
+		el = FLIP_DURATION_MS;
+	return (int)el;
+}
+
+/* Notices wall-clock HH:MM changes. The first call only records the value so
+ * the initial render never animates. Returns true when a flip just started. */
+static bool flip_sync(struct clock_state *st, int hm, bool animate) {
+	if (st->flip_last_hm == hm)
+		return false;
+	int oldd[4], newd[4];
+	if (st->flip_last_hm < 0) {
+		flip_digits_from_hm(hm, newd);
+		for (int i = 0; i < 4; i++) {
+			st->flip_old[i] = newd[i];
+			st->flip_new[i] = newd[i];
+		}
+		st->flip_last_hm = hm;
+		return false;
+	}
+	flip_digits_from_hm(st->flip_last_hm, oldd);
+	flip_digits_from_hm(hm, newd);
+	st->flip_last_hm = hm;
+	bool changed = false;
+	for (int i = 0; i < 4; i++) {
+		if (oldd[i] != newd[i])
+			changed = true;
+	}
+	if (!changed)
+		return false;
+	for (int i = 0; i < 4; i++) {
+		st->flip_old[i] = oldd[i];
+		st->flip_new[i] = animate ? newd[i] : oldd[i];
+	}
+	if (!animate) {
+		st->flip_active = false;
+		return false;
+	}
+	st->flip_start_ms = now_ms();
+	st->flip_active = true;
+	return true;
+}
+
+/* Draws one half of a digit in the full card box, clipped to top/bottom. */
+static void draw_digit_half(cairo_t *cr, const char *digitfont, int digit,
+		double x, double y, double w, double h, uint32_t color, bool top) {
+	char txt[2] = { (char)('0' + digit), 0 };
+	cairo_save(cr);
+	cairo_rectangle(cr, x, top ? y : y + h / 2.0, w, h / 2.0);
+	cairo_clip(cr);
+	pui_draw_text(cr, digitfont, 1.0, txt, x, y, w, h, color, 1, false);
+	cairo_restore(cr);
+}
+
+/* Old top half folding down toward the midline: vertical squash anchored at
+ * the split, with the new digit's top half already showing behind it. */
+static void draw_flap_top(cairo_t *cr, const char *digitfont, int digit,
+		double x, double y, double w, double h, uint32_t color, double sy) {
+	if (sy <= 0.002)
+		return;
+	if (sy > 1.0)
+		sy = 1.0;
+	char txt[2] = { (char)('0' + digit), 0 };
+	double half = h / 2.0;
+	double mid = y + half;
+	cairo_save(cr);
+	cairo_rectangle(cr, x, mid - half * sy, w, half * sy);
+	cairo_clip(cr);
+	cairo_translate(cr, 0, mid);
+	cairo_scale(cr, 1.0, sy);
+	cairo_translate(cr, 0, -mid);
+	pui_draw_text(cr, digitfont, 1.0, txt, x, y, w, h, color, 1, false);
+	cairo_restore(cr);
+}
+
+/* New bottom half unfolding downward from the midline over the old bottom. */
+static void draw_flap_bottom(cairo_t *cr, const char *digitfont, int digit,
+		double x, double y, double w, double h, uint32_t color, double sy) {
+	if (sy <= 0.002)
+		return;
+	if (sy > 1.0)
+		sy = 1.0;
+	char txt[2] = { (char)('0' + digit), 0 };
+	double half = h / 2.0;
+	double mid = y + half;
+	cairo_save(cr);
+	cairo_rectangle(cr, x, mid, w, half * sy);
+	cairo_clip(cr);
+	cairo_translate(cr, 0, mid);
+	cairo_scale(cr, 1.0, sy);
+	cairo_translate(cr, 0, -mid);
+	pui_draw_text(cr, digitfont, 1.0, txt, x, y, w, h, color, 1, false);
+	cairo_restore(cr);
+}
+
+/* One split-flap card. ease runs 0..1 for the whole flip; a digit only moves
+ * when it actually changed. */
+static void draw_flip_card(struct clock_state *st, cairo_t *cr, double x,
+		double y, double cw, double ch, int cur, int old, bool anim, double ease,
+		const char *digitfont) {
+	double sc = st->sc;
+	double rad = 7.0 * sc;
+	double mid = y + ch / 2.0;
+	uint32_t fg = st->theme.fg;
+
+	/* Card face: bg_alt with a subtle top highlight and bottom shade. */
+	pui_rgba(cr, st->theme.bg_alt);
+	pui_rrect(cr, x, y, cw, ch, rad);
+	cairo_fill(cr);
+	cairo_save(cr);
+	pui_rrect(cr, x, y, cw, ch, rad);
+	cairo_clip(cr);
+	cairo_pattern_t *shade = cairo_pattern_create_linear(x, y, x, y + ch);
+	if (shade) {
+		cairo_pattern_add_color_stop_rgba(shade, 0.0, 1, 1, 1, 0.07);
+		cairo_pattern_add_color_stop_rgba(shade, 0.46, 1, 1, 1, 0.0);
+		cairo_pattern_add_color_stop_rgba(shade, 0.50, 0, 0, 0, 0.10);
+		cairo_pattern_add_color_stop_rgba(shade, 1.0, 0, 0, 0, 0.03);
+		cairo_set_source(cr, shade);
+		cairo_paint(cr);
+		cairo_pattern_destroy(shade);
+	}
+	cairo_restore(cr);
+
+	bool moving = anim && old != cur;
+	if (!moving) {
+		draw_digit_half(cr, digitfont, cur, x, y, cw, ch, fg, true);
+		draw_digit_half(cr, digitfont, cur, x, y, cw, ch, fg, false);
+	} else if (ease < 0.5) {
+		/* Folding half: the old top compresses onto the split while the new
+		 * top half is revealed behind it; the bottom still shows the old digit. */
+		double sy = 1.0 - ease * 2.0;
+		draw_digit_half(cr, digitfont, cur, x, y, cw, ch, fg, true);
+		draw_digit_half(cr, digitfont, old, x, y, cw, ch, fg, false);
+		draw_flap_top(cr, digitfont, old, x, y, cw, ch, fg, sy);
+	} else {
+		/* Unfolding half: the new bottom unfolds from the split over the old. */
+		double sy = (ease - 0.5) * 2.0;
+		draw_digit_half(cr, digitfont, cur, x, y, cw, ch, fg, true);
+		draw_digit_half(cr, digitfont, old, x, y, cw, ch, fg, false);
+		draw_flap_bottom(cr, digitfont, cur, x, y, cw, ch, fg, sy);
+	}
+
+	/* Darker split line across the middle, then the hairline border. */
+	pui_rgba(cr, blend_color(st->theme.bg_alt, 0x000000ff, 0.6));
+	cairo_rectangle(cr, x, mid - 0.75 * sc, cw, 1.5 * sc);
+	cairo_fill(cr);
+	pui_rgba(cr, st->theme.border);
+	cairo_set_line_width(cr, 1.0 * sc);
+	pui_rrect(cr, x + 0.5 * sc, y + 0.5 * sc, cw - sc, ch - sc, rad);
+	cairo_stroke(cr);
+}
+
 static void draw_clock_tab(struct clock_state *st, cairo_t *cr, double w,
 		double ct, double cb, double sc) {
 	const char *font = ui_font(st);
@@ -692,16 +871,69 @@ static void draw_clock_tab(struct clock_state *st, cairo_t *cr, double w,
 	double block = 84.0 * sc + gap_date + 2.0 * r + 16.0 * sc + 20.0 * sc;
 	double top = ct + ((avail > block) ? (avail - block) / 2.0 : 0.0);
 
-	char timebuf[32];
-	strftime(timebuf, sizeof(timebuf), "%H:%M:%S", &tmv);
 	char datebuf[64];
 	strftime(datebuf, sizeof(datebuf), "%A %d %B %Y", &tmv);
 
-	char bigfont[160];
-	snprintf(bigfont, sizeof(bigfont), "%s Bold %d", st->family,
+	/* Split-flap cards for HH:MM, colon between the pairs, seconds beside. */
+	double card_w = 48.0 * sc;
+	double card_h = 64.0 * sc;
+	double pair_gap = 6.0 * sc;
+	double colon_w = 26.0 * sc;
+	double total_w = 4.0 * card_w + 2.0 * pair_gap + colon_w;
+	double x0 = (w - total_w) / 2.0;
+	double y0 = top;
+	double colon_cx = x0 + 2.0 * card_w + pair_gap + colon_w / 2.0;
+
+	char digitfont[160];
+	snprintf(digitfont, sizeof(digitfont), "%s Bold %d", st->family,
 		(int)lround(36.0 * sc));
-	pui_draw_text(cr, bigfont, 1.0, timebuf, 0, top, w, 64.0 * sc,
-		st->theme.fg, 1, true);
+
+	int cur[4] = { tmv.tm_hour / 10, tmv.tm_hour % 10,
+		tmv.tm_min / 10, tmv.tm_min % 10 };
+	int el = flip_elapsed_ms(st);
+	bool anim = st->flip_active && el < FLIP_DURATION_MS && st->tab == TAB_CLOCK;
+	double p = anim ? (double)el / (double)FLIP_DURATION_MS : 1.0;
+	double ease = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
+	for (int i = 0; i < 4; i++) {
+		double x = x0 + (double)i * (card_w + pair_gap) +
+			(i >= 2 ? colon_w - pair_gap : 0.0);
+		int shown = anim ? st->flip_new[i] : cur[i];
+		int old = anim ? st->flip_old[i] : cur[i];
+		draw_flip_card(st, cr, x, y0, card_w, card_h, shown, old, anim, ease,
+			digitfont);
+	}
+
+	/* Colon between the hour and minute pairs. */
+	pui_rgba(cr, st->theme.fg);
+	cairo_new_path(cr);
+	cairo_arc(cr, colon_cx, y0 + card_h / 2.0 - 9.0 * sc, 2.4 * sc, 0, 2.0 * CLOCK_PI);
+	cairo_fill(cr);
+	cairo_new_path(cr);
+	cairo_arc(cr, colon_cx, y0 + card_h / 2.0 + 9.0 * sc, 2.4 * sc, 0, 2.0 * CLOCK_PI);
+	cairo_fill(cr);
+
+	/* Seconds: a small chip right of the cards, bottom-aligned with them. */
+	{
+		char secbuf[8];
+		snprintf(secbuf, sizeof(secbuf), ":%02d", tmv.tm_sec);
+		double sw = 34.0 * sc, sh = 24.0 * sc;
+		double sx = x0 + total_w + 8.0 * sc;
+		double sy = y0 + card_h - sh;
+		double srad = 6.0 * sc;
+		pui_rgba(cr, st->theme.bg_alt);
+		pui_rrect(cr, sx, sy, sw, sh, srad);
+		cairo_fill(cr);
+		pui_rgba(cr, st->theme.border);
+		cairo_set_line_width(cr, 1.0 * sc);
+		pui_rrect(cr, sx + 0.5 * sc, sy + 0.5 * sc, sw - sc, sh - sc, srad);
+		cairo_stroke(cr);
+		char secfont[160];
+		snprintf(secfont, sizeof(secfont), "%s Bold %d", st->family,
+			(int)lround(11.0 * sc));
+		pui_draw_text(cr, secfont, 1.0, secbuf, sx, sy, sw, sh,
+			st->theme.fg_dim, 1, false);
+	}
+
 	pui_draw_text(cr, font, sc * 0.95, datebuf, 0, top + 64.0 * sc, w, 20.0 * sc,
 		st->theme.fg, 1, true);
 
@@ -1624,6 +1856,7 @@ int main(int argc, char **argv) {
 	st->last_sec = -1;
 	st->last_check_secs = -1;
 	st->ring_alarm = -1;
+	st->flip_last_hm = -1;
 	for (int i = 0; i < PCLOCK_MAX_ALARMS; i++)
 		st->last_fired[i] = -1;
 	bool ring_now = false;
@@ -1757,6 +1990,15 @@ int main(int argc, char **argv) {
 			st->last_sec = tmv.tm_sec;
 			sec_changed = true;
 		}
+		/* Split-flap clock: animate minute (and hour) changes on the Clock tab. */
+		int hm = tmv.tm_hour * 60 + tmv.tm_min;
+		bool flip_started = flip_sync(st, hm, st->tab == TAB_CLOCK && st->app != NULL);
+		bool flip_finished = false;
+		if (st->flip_active && (nowm - st->flip_start_ms >= FLIP_DURATION_MS ||
+				st->tab != TAB_CLOCK || !st->app)) {
+			st->flip_active = false;
+			flip_finished = true;
+		}
 		bool fired = alarm_ring_check(st, &tmv);
 		bool tfinished = timer_update(st);
 		bool was_ringing = st->ringing;
@@ -1767,7 +2009,10 @@ int main(int argc, char **argv) {
 			publish_state(st);
 
 		/* Decide whether this tick needs a repaint and how long we can sleep. */
-		bool redraw = sec_changed || fired || tfinished || (st->ringing != last_ringing);
+		bool redraw = sec_changed || fired || tfinished || flip_started ||
+			flip_finished || (st->ringing != last_ringing);
+		if (st->flip_active && st->app && nowm - last_frame_ms >= FLIP_FRAME_MS)
+			redraw = true;
 		if (st->tab == TAB_STOPWATCH && st->sw_running && st->app &&
 				nowm - last_frame_ms >= 40)
 			redraw = true;
@@ -1780,7 +2025,9 @@ int main(int argc, char **argv) {
 		last_ringing = st->ringing;
 
 		int timeout = 1000;
-		if (st->ringing) {
+		if (st->flip_active && st->app) {
+			timeout = FLIP_FRAME_MS;
+		} else if (st->ringing) {
 			timeout = 80;
 		} else if (st->timer_running) {
 			timeout = 100;

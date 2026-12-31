@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Polaris Clock
+GenericName=Clock
+Comment=Flip-clock, alarms, timer and stopwatch
+Exec=polaris-clock
+Icon=preferences-system-time
+Terminal=false
+Categories=Utility;Clock;
+Keywords=time;alarm;timer;stopwatch;flip;polaris;
+StartupNotify=true

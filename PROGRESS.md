@@ -3462,3 +3462,37 @@ code at f9adf56:
   while an output still holds a compositor buffer (blanked screen).
 - Verified: make -j1 clean (Werror), make -j1 test ALL TESTS PASSED, isolated
   headless e2e_custom.sh 8/8 again after these changes; draw.c remains ASCII.
+
+
+## Checkpoint — Morning follow-ups: confirm card, flip clock, terminal theme (2026-12-31)
+
+- **Power/display confirmation card blur (item 2 follow-up).** The confirm card created
+  its own SceneFX blur node and used the Shell glass fill, so with the live Shell
+  glass/blur enabled a modal power prompt blurred the whole desktop behind it. The card
+  is now a dense flat fill (0.94 opacity, Shell theme tint) with no blur node
+  (`src/compositor/confirm.c`, `server.h`, `wm.c` `wm_apply_shell_glass`); only its
+  shadow and buffer are raised. Verified with isolated headless screenshots
+  (`shot_confirm.sh`, glass on/off): card pixels are solid (~11,11,13) and text stays
+  readable over Settings. `e2e_power.sh` 81/81 (the three Settings rows were a stale
+  test index — Suspend is row 15 after later items grew Power & Session from 11 to 18
+  rows; test harness updated). `make -j1` clean, `make -j1 test` ALL TESTS PASSED.
+- **Flip clock + launcher entry.** `polaris-clock`'s Clock tab now draws HH:MM as four
+  split-flap cards (bg_alt face with subtle shading, hairline border, split line, bold
+  digits, colon dots, small seconds chip) that flip over 400 ms when a digit changes,
+  independently per digit; the first render never animates and idle sleep stays aligned
+  to wall-clock seconds (16 ms frames only while a flip is active). Date, day ring and
+  layout below are unchanged; `--no-window` and alarm/timer/stopwatch paths untouched
+  (`src/clock/main.c`). Headless screenshots at scales 0.75/1.0/2.0 plus a mid-flip
+  contact sheet verified the cards and single-digit animation
+  (`/tmp/opencode/e2e/shots/clock-flip.png`, `clock-anim-sheet.png`).
+  Added `contrib/polaris-clock.desktop` (Polaris Clock, Utilities/Clock, keywords) and
+  Makefile install/uninstall rules; `desktop-file-validate` passes and the launcher scan
+  already reads `/usr/local/share/applications`.
+- **ATLAS-Terminal system theme sync.** `/home/artix/Projects/atlas-terminal` commit
+  `ac1ff44` (pushed to origin main): `atlas` plus `system`/`auto` aliases resolve light or
+  dark from `POLARIS_SYSTEM_APPEARANCE`, Polaris `appearance.json`, its
+  `system-appearance` hint, GSettings `color-scheme`, then GTK theme/prefer-dark;
+  colour overrides are retained and changes apply live through GTK settings
+  notifications, the GSettings watcher and a `GFileMonitor` on the Polaris state dir.
+  Build passed; pre-existing uncommitted LICENSE/README changes were left untouched.
+- Live Polaris session (locked, PID 118683 and children) and live config were not touched.
