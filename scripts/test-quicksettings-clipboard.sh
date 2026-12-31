@@ -107,7 +107,7 @@ for _ in $(seq 1 30); do
 done
 [ -n "${PH:-}" ] && [ "$PH" != "0" ] || die "could not read panel rect"
 [ "$PW" = "380" ] && note "panel width is 380" || fail "unexpected panel width $PW"
-[ "$PH" = "490" ] && note "default panel height is 490 (opt-in off)" || fail "default panel height expected 490, got $PH"
+[ "$PH" = "574" ] && note "default panel height is 574 (opt-in off, includes media card slot)" || fail "default panel height expected 574, got $PH"
 ctl panel close >/dev/null 2>&1
 wait_no_panel || true
 
@@ -121,10 +121,10 @@ wait_panel || fail "quick settings panel did not reopen"
 sleep 0.3
 for _ in $(seq 1 30); do
 	read PX PY PW PH2 < <(panel_rect)
-	[ "$PH2" = "540" ] && break
+	[ "$PH2" = "624" ] && break
 	sleep 0.1
 done
-[ "$PH2" = "540" ] && note "enabled panel height is 540 (extra Clipboard row)" || fail "enabled panel height expected 540, got $PH2"
+[ "$PH2" = "624" ] && note "enabled panel height is 624 (extra Clipboard row)" || fail "enabled panel height expected 624, got $PH2"
 
 # 3. Click the Clipboard button (row 2, left column): should close panel and open
 #    the real polaris-clip history window.
@@ -158,7 +158,7 @@ for _ in $(seq 1 30); do
 	[ -n "${PH3:-}" ] && [ "$PH3" != "0" ] && break
 	sleep 0.1
 done
-[ "$PH3" = "490" ] && note "disabling restores panel height 490" || fail "disabled panel height expected 490, got $PH3"
+[ "$PH3" = "574" ] && note "disabling restores panel height 574" || fail "disabled panel height expected 574, got $PH3"
 
 if [ "$fail_count" = "0" ]; then
 	printf 'ALL QUICK SETTINGS CLIPBOARD CHECKS PASSED\n'

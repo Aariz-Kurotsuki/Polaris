@@ -226,6 +226,10 @@ crisp at every `ui_scale`. The taskbar is icon-only by default (`bar_labels = of
   status items; left click opens the Quick Settings panel. Saved `bar_arrangement` files
   from older versions that lack the `quick` token get it appended to the right zone
   automatically.
+- **Clipboard button**: a clipboard glyph between the mesh indicator and the clock (the
+  `clipboard` `bar_arrangement` token; attached automatically to the right zone for older
+  saved arrangements). Left click opens the Clipboard history card; right click opens the
+  tray menu. It is also present on the right side in the Classic taskbar style.
 - **Tray items** (volume, network, battery, clock) -> click opens Quick Settings; clock
   opens the calendar. Sources that are missing are hidden rather than showing fake data.
 - **StatusNotifierItem tray** — running apps that export a StatusNotifierItem (Electron,
@@ -682,8 +686,8 @@ the source client exiting; consecutive duplicates are ignored.
 Clipboard history is cleared when Polaris exits; Polaris does not install a clipboard
 manager daemon.
 
-`Super+V` (or `polaris-ctl spawn polaris-clip` / the launcher) opens the **Clipboard
-history** window: a small floating card listing the saved entries newest first, with a
+`Super+V`, the bar's clipboard button, `polaris-ctl spawn polaris-clip`, the launcher or
+`polaris-ctl clipboard-show` opens the **Clipboard history** window: a small floating card listing the saved entries newest first, with a
 preview, character count and live refresh while it is open. Selecting a row (`Up`/`Down`,
 `Home`/`End`, mouse wheel, then `Enter` or a click) copies it: the entry becomes the
 current Wayland selection (owned by the compositor, so it survives the original app

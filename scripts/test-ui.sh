@@ -351,7 +351,7 @@ if [ -n "$VPTR" ]; then
 	ctl notify $'Build done\tAll tests passed' >/dev/null
 	ctl notify $'Second alert\tAnother message body' >/dev/null
 	sleep 0.5
-	vptr click 1120 697
+	vptr click 1072 697
 	if wait_panel notifications; then
 		note "bell click opens notifications panel"
 	else
@@ -379,7 +379,7 @@ if [ -n "$VPTR" ]; then
 	ctl panel close >/dev/null 2>&1
 	wait_no_panel || true
 	sleep 0.2
-	vptr click 1255 697
+	vptr click 1250 697
 	if wait_panel quicksettings; then
 		note "quick settings button opens panel"
 		ctl panel close >/dev/null 2>&1
@@ -387,6 +387,19 @@ if [ -n "$VPTR" ]; then
 		sleep 0.2
 	else
 		fail "quick settings button did not open panel"
+	fi
+	vptr click 1151 697
+	CLICK_CLIP=0
+	for _ in $(seq 1 30); do
+		if ctl windows 2>/dev/null | grep -q 'polaris-clip'; then CLICK_CLIP=1; break; fi
+		sleep 0.1
+	done
+	if [ "$CLICK_CLIP" = 1 ]; then
+		note "clipboard bar button opens clipboard card"
+		ctl close polaris-clip >/dev/null 2>&1
+		sleep 0.3
+	else
+		fail "clipboard bar button did not open clipboard card"
 	fi
 fi
 

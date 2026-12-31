@@ -638,6 +638,7 @@ static const struct builtin_icon {
 	{ "bell", "bell.svg" },
 	{ "bell-off", "bell-off.svg" },
 	{ "quick", "control-slider.svg" },
+	{ "clipboard", "clipboard.svg" },
 	{ "desktop", "computer.svg" },
 	{ "calendar", "calendar.svg" },
 	{ "clock", "clock.svg" },

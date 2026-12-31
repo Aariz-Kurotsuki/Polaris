@@ -80,6 +80,7 @@ enum {
 	HIT_QUICK,
 	HIT_NOTIF,
 	HIT_MESH,
+	HIT_CLIP,
 	HIT_WORKSPACES,
 	HIT_SHOWDESK,
 	HIT_EDIT_ITEM,
@@ -101,6 +102,7 @@ enum bar_token {
 	TOK_QUICK,
 	TOK_NOTIF,
 	TOK_MESH,
+	TOK_CLIP,
 	TOK_WORKSPACES,
 	TOK_CLOCK,
 	TOK_SPACER,
@@ -109,7 +111,7 @@ enum bar_token {
 
 static const char *const bar_token_names[TOK_COUNT] = {
 	"start", "showdesk", "apps", "tray", "quick", "notifications", "mesh",
-	"workspaces", "clock", "spacer"
+	"clipboard", "workspaces", "clock", "spacer"
 };
 
 struct bar_arrangement {
@@ -1393,6 +1395,7 @@ static void arrangement_default(struct bar_arrangement *a) {
 	a->zone[2][a->n[2]++] = TOK_QUICK;
 	a->zone[2][a->n[2]++] = TOK_NOTIF;
 	a->zone[2][a->n[2]++] = TOK_MESH;
+	a->zone[2][a->n[2]++] = TOK_CLIP;
 	a->zone[2][a->n[2]++] = TOK_CLOCK;
 }
 
@@ -1411,6 +1414,8 @@ static void arrangement_add(struct bar_arrangement *a, int zone, int tok) {
 		return;
 	a->zone[zone][a->n[zone]++] = tok;
 }
+
+static bool arrangement_insert(struct bar_arrangement *a, int zone, int tok, int pos);
 
 static void arrangement_parse(const char *spec, struct bar_arrangement *a, bool fill_missing) {
 	memset(a, 0, sizeof(*a));
@@ -1457,9 +1462,23 @@ static void arrangement_parse(const char *spec, struct bar_arrangement *a, bool 
 		for (int tok = 0; tok < TOK_COUNT; tok++)
 			if (tok != TOK_SPACER && !arrangement_has(a, tok))
 				arrangement_add(a, 2, tok);
-	} else if (!arrangement_has(a, TOK_QUICK)) {
-		/* Older saved arrangements predate the dedicated Quick Settings button. */
-		arrangement_add(a, 2, TOK_QUICK);
+	} else {
+		if (!arrangement_has(a, TOK_QUICK)) {
+			/* Older saved arrangements predate the dedicated Quick Settings button. */
+			arrangement_add(a, 2, TOK_QUICK);
+		}
+		if (!arrangement_has(a, TOK_CLIP)) {
+			/* Attach the clipboard button to the bar for older arrangements,
+			 * placing it just before the clock when possible. */
+			int at = a->n[2];
+			for (int i = 0; i < a->n[2]; i++)
+				if (a->zone[2][i] == TOK_CLOCK) {
+					at = i;
+					break;
+				}
+			if (!arrangement_insert(a, 2, TOK_CLIP, at))
+				arrangement_add(a, 2, TOK_CLIP);
+		}
 	}
 }
 
@@ -1535,6 +1554,7 @@ static bool bar_token_visible(const struct bar_state *st, int tok) {
 	case TOK_QUICK: return true;
 	case TOK_NOTIF: return st->config.bar_show_notifications;
 	case TOK_MESH: return st->config.bar_show_mesh;
+	case TOK_CLIP: return true;
 	case TOK_WORKSPACES: return st->config.workspace_switcher;
 	case TOK_CLOCK: return st->config.bar_show_clock;
 	case TOK_SPACER: return true;
@@ -2055,6 +2075,31 @@ static void draw_bell_glyph(struct bar_state *st, cairo_t *cr, double cx, double
 	}
 }
 
+/* Clipboard glyph for the taskbar clipboard button (opens the clipboard card). */
+static void draw_clipboard_glyph(struct bar_state *st, cairo_t *cr, double cx,
+		double cy, double size, uint32_t color, double alpha) {
+	if (draw_bundled_glyph(st, cr, "clipboard", cx, cy, size, color, alpha))
+		return;
+	set_rgba_alpha(cr, color, alpha);
+	double w = size * 0.68, h = size * 0.80;
+	double x = cx - w / 2.0, y = cy - h / 2.0;
+	double rad = fmax(1.5, size * 0.14);
+	cairo_save(cr);
+	cairo_set_line_width(cr, fmax(1.1, size * 0.095));
+	pui_rrect(cr, x, y + size * 0.08, w, h - size * 0.08, rad);
+	cairo_stroke(cr);
+	pui_rrect(cr, cx - size * 0.20, y, size * 0.40, size * 0.22, rad * 0.6);
+	cairo_fill(cr);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	for (int i = 0; i < 2; i++) {
+		double ly = cy + (i == 0 ? 0.0 : size * 0.19);
+		cairo_move_to(cr, cx - size * 0.18, ly);
+		cairo_line_to(cr, cx + (i == 0 ? size * 0.18 : size * 0.08), ly);
+		cairo_stroke(cr);
+	}
+	cairo_restore(cr);
+}
+
 /* Two horizontal sliders glyph for the Quick Settings taskbar button. */
 static void draw_quick_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy,
 		double size, uint32_t color, double alpha, double sc) {
@@ -2232,6 +2277,30 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 			draw_quick_glyph(st, cr, nx + bw / 2.0, cy, gs,
 				hov ? st->theme.fg : st->theme.fg_dim, 1.0, sc);
 			add_hit(st, nx, strip_top, bw, bar_h, HIT_QUICK, 0);
+			right_edge = nx - gap;
+		}
+	}
+
+	/* Clipboard history button (opens the clipboard card). */
+	if (right_edge > width * 0.45) {
+		double bw = fmax(bar_h - 10.0 * sc, 22.0 * sc);
+		if (bw > 36.0 * sc)
+			bw = 36.0 * sc;
+		double nx = right_edge - bw;
+		if (nx > width * 0.42) {
+			bool hov = st->hover_type == HIT_CLIP;
+			double nh = bar_h - 10.0 * sc;
+			if (hov) {
+				pui_rgba(cr, st->theme.bg_alt);
+				pui_rrect(cr, nx, cy - nh / 2.0, bw, nh, nh * 0.5);
+				cairo_fill(cr);
+			}
+			double gs = fmin(bw - 8.0 * sc, nh * 0.58);
+			if (gs < 8.0)
+				gs = 8.0;
+			draw_clipboard_glyph(st, cr, nx + bw / 2.0, cy, gs,
+				hov ? st->theme.fg : st->theme.fg_dim, 1.0);
+			add_hit(st, nx, strip_top, bw, bar_h, HIT_CLIP, 0);
 			right_edge = nx - gap;
 		}
 	}
@@ -2482,6 +2551,7 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 				text = tbuf;
 				break;
 			case HIT_MESH: text = mesh_tip_text(st, meshbuf, sizeof(meshbuf)); break;
+			case HIT_CLIP: text = "Clipboard"; break;
 			case HIT_WORKSPACES:
 				snprintf(tbuf, sizeof(tbuf), "Workspace %d", h->index + 1);
 				text = tbuf;
@@ -3171,6 +3241,8 @@ static double bar_token_measure(struct bar_draw *d, int tok) {
 		return fmax(d->btn_h, 22.0 * d->sc);
 	case TOK_MESH:
 		return bar_tray_w(d);
+	case TOK_CLIP:
+		return fmax(d->btn_h, 22.0 * d->sc);
 	case TOK_WORKSPACES:
 		return BAR_WORKSPACES * fmax(13.0 * d->sc, 11.0) + 10.0 * d->sc;
 	case TOK_CLOCK:
@@ -3645,6 +3717,18 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		add_hit(st, x, y, tw, h, HIT_QUICK, 0);
 		return tw;
 	}
+	case TOK_CLIP: {
+		double tw = fmax(btn_h, 22.0 * sc);
+		if (tw > avail)
+			return 0;
+		double ca = hover_alpha(st, HIT_CLIP, 0, d->now);
+		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, ca, sc);
+		double cs = fmin(fmax(tw - 8.0 * sc, 8.0), btn_h * 0.58);
+		draw_clipboard_glyph(st, cr, x + tw / 2.0, cy, cs,
+			mix_color(st->theme.fg_dim, st->theme.fg, ca), 1.0);
+		add_hit(st, x, y, tw, h, HIT_CLIP, 0);
+		return tw;
+	}
 	case TOK_MESH: {
 		double tw = bar_tray_w(d);
 		if (tw > avail)
@@ -3861,6 +3945,7 @@ static const char *bar_token_label(int tok) {
 	case TOK_NOTIF: return "Notify";
 	case TOK_QUICK: return "Quick";
 	case TOK_MESH: return "Mesh";
+	case TOK_CLIP: return "Clipboard";
 	case TOK_WORKSPACES: return "Workspaces";
 	case TOK_CLOCK: return "Clock";
 	case TOK_SPACER: return "Spacer";
@@ -4361,6 +4446,10 @@ static void draw_edit_bar(struct bar_draw *d) {
 					cairo_fill(cr);
 					break;
 				}
+				case TOK_CLIP: {
+					draw_clipboard_glyph(st, cr, mcx, mcy, cw2 * 0.46, icol, alpha);
+					break;
+				}
 				case TOK_MESH: {
 					double gs = cw2 * 0.52;
 					set_rgba_alpha(cr, st->mesh_count > 0 ? st->theme.accent : icol,
@@ -4778,6 +4867,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 			case TOK_NOTIF: hit_type = HIT_NOTIF; break;
 			case TOK_QUICK: hit_type = HIT_QUICK; break;
 			case TOK_MESH: hit_type = HIT_MESH; break;
+			case TOK_CLIP: hit_type = HIT_CLIP; break;
 			case TOK_CLOCK: hit_type = HIT_CLOCK; break;
 			default: break;
 			}
@@ -4835,6 +4925,12 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					gs = 6.0;
 				draw_quick_glyph(st, cr, bx + bw / 2.0, y + bw / 2.0, gs,
 					mix_color(st->theme.fg_dim, st->theme.fg, ha), 1.0, sc);
+			} else if (tok == TOK_CLIP) {
+				double gs = fmin(bw - 8.0 * sc, bw * 0.62);
+				if (gs < 6.0)
+					gs = 6.0;
+				draw_clipboard_glyph(st, cr, bx + bw / 2.0, y + bw / 2.0, gs,
+					mix_color(st->theme.fg_dim, st->theme.fg, ha), 1.0);
 			} else if (tok == TOK_CLOCK) {
 				/* Compact clock glyph: ring with hands. */
 				double cx2 = bx + bw / 2.0, cy2 = y + bw / 2.0;
@@ -5010,6 +5106,7 @@ static void draw_modern(struct pui_app *app, cairo_t *cr, int width, int height,
 				text = tbuf;
 				break;
 			case HIT_MESH: text = mesh_tip_text(st, meshbuf, sizeof(meshbuf)); break;
+			case HIT_CLIP: text = "Clipboard"; break;
 			case HIT_WORKSPACES:
 				snprintf(tbuf, sizeof(tbuf), "Workspace %d", h->index + 1);
 				text = tbuf;
@@ -5327,7 +5424,8 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 		case HIT_TRAY:
 		case HIT_QUICK:
 		case HIT_NOTIF:
-		case HIT_MESH: bar_ipc_cmd("menu-tray"); break;
+		case HIT_MESH:
+		case HIT_CLIP: bar_ipc_cmd("menu-tray"); break;
 		default: bar_ipc_cmd("menu-taskbar"); break;
 		}
 		return;
@@ -5354,6 +5452,7 @@ static void bar_pointer_button(struct pui_app *app, double px, double py,
 	case HIT_QUICK: bar_ipc_cmd("panel quicksettings"); break;
 	case HIT_NOTIF: bar_ipc_cmd("panel notifications"); break;
 	case HIT_MESH: bar_ipc_cmd("menu-tray"); break;
+	case HIT_CLIP: bar_ipc_cmd("clipboard-show"); break;
 	case HIT_SHOWDESK: bar_ipc_cmd("showdesktop"); break;
 	case HIT_WORKSPACES:
 		if (h->index >= 0 && h->index < BAR_WORKSPACES)

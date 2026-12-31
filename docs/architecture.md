@@ -379,7 +379,7 @@ removes its keybinding/bar widget, with no background work attached.
   workspace switching helpers; snap zones call `wm_toplevel_snap` with the existing
   halves/quarters constants. The bar gains the `workspaces` arrangement token
   (`TOK_WORKSPACES`/`HIT_WORKSPACES`): nine dots that send `workspace <n>` over IPC and
-  disappear when `workspace_switcher` is off. The default `bar_arrangement` centers
+  disappear when `workspace_switcher` is off. The `clipboard` token (`TOK_CLIP`/`HIT_CLIP`) draws the bundled clipboard glyph and sends `clipboard-show` on left click; older arrangements missing it get it inserted before the clock in the right zone. The default `bar_arrangement` centers
   them. `polaris-launcher` parses `+ - * / % ^` and parentheses into a `= result` strip
   when `launcher_calculator` is on; Enter copies the result to the clipboard through the
   existing wl-clipboard helper and closes the launcher.
