@@ -664,7 +664,7 @@ static void draw_button(struct clock_state *st, cairo_t *cr, int kind, int arg,
 	uint32_t bgc, fgc;
 	if (primary) {
 		bgc = enabled ? st->theme.accent : st->theme.bg_alt;
-		fgc = enabled ? st->theme.bg : st->theme.fg_dim;
+		fgc = enabled ? ptheme_ink_on(bgc) : st->theme.fg_dim;
 	} else {
 		bgc = hover ? st->theme.selection : st->theme.bg_alt;
 		fgc = enabled ? st->theme.fg : st->theme.fg_dim;
@@ -1125,14 +1125,14 @@ static void draw_alarms_tab(struct clock_state *st, cairo_t *cr, double w,
 		}
 		double knob_r = 8.0 * sc;
 		double knob_cx = a->on ? toggle_x + tw - th / 2.0 : toggle_x + th / 2.0;
-		pui_rgba(cr, a->on ? st->theme.bg : st->theme.fg_dim);
+		pui_rgba(cr, a->on ? ptheme_ink_on(st->theme.accent) : st->theme.fg_dim);
 		cairo_new_path(cr);
 		cairo_arc(cr, knob_cx, toggle_y + th / 2.0, knob_r, 0, 2.0 * CLOCK_PI);
 		cairo_fill(cr);
 		pui_draw_text(cr, font, sc * 0.62, a->on ? "ON" : "OFF",
 			a->on ? toggle_x + 5.0 * sc : toggle_x + th - 3.0 * sc,
 			toggle_y, a->on ? th : tw - th + 2.0 * sc, th,
-			a->on ? st->theme.bg : st->theme.fg_dim, 1, false);
+			a->on ? ptheme_ink_on(st->theme.accent) : st->theme.fg_dim, 1, false);
 
 		/* Delete cross. */
 		pui_draw_text(cr, font, sc * 1.1, "\xc3\x97", del_x, del_y, del_size, del_size,
@@ -1403,7 +1403,7 @@ static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, 
 			cairo_stroke(cr);
 		}
 		pui_draw_text(cr, font, sc * 0.82, tab_labels[i], x, ty, cw, th,
-			active ? st->theme.bg : (hover ? st->theme.fg : st->theme.fg_dim),
+			active ? ptheme_ink_on(st->theme.accent) : (hover ? st->theme.fg : st->theme.fg_dim),
 			1, true);
 	}
 

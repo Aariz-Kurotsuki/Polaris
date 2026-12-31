@@ -857,7 +857,7 @@ static double nova_draw_pins(struct launcher_state *st, cairo_t *cr, const char 
 			char letter[8];
 			badge_letter_of(label, letter);
 			pui_draw_text(cr, font, sc * 0.85, letter, bx, by, badge, badge,
-				st->theme.bg, 1, false);
+				ptheme_ink_on(st->theme.accent), 1, false);
 		}
 		pui_draw_text(cr, font, sc * 0.78, label, px + 4.0 * sc, py + 30.0 * sc,
 			tw - 8.0 * sc, 17.0 * sc, st->theme.fg, 1, true);
@@ -1370,7 +1370,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 						letter[0] = (char)(c0 - 'a' + 'A');
 				}
 				pui_draw_text(cr, font, sc * 0.95, letter, bx, by, badge, badge,
-					sel ? st->theme.bg : st->theme.accent, 1, false);
+					sel ? ptheme_ink_on(st->theme.accent) : st->theme.accent, 1, false);
 			}
 
 			double text_x = bx + badge + 10.0 * sc;

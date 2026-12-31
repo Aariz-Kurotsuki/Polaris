@@ -74,6 +74,9 @@ bool ptheme_write_default_file(const char *path);
 bool ptheme_parse_color(const char *s, uint32_t fallback, uint32_t *out);
 void ptheme_rgba(uint32_t color, double *r, double *g, double *b, double *a);
 
+/* Readable ink (near black or white) to draw on an accent-filled control. */
+uint32_t ptheme_ink_on(uint32_t bg);
+
 /* Writes the system appearance hint ("light"|"dark") read by ptheme_system_base. */
 bool ptheme_set_system_appearance(const char *scheme);
 

@@ -2798,7 +2798,7 @@ static void lock_draw_button(cairo_t *cr, struct settings_state *st, double sc, 
 		pui_rrect(cr, x, y, w, h, 7.0 * sc);
 		cairo_fill(cr);
 		pui_draw_text(cr, st->config.font, sc * 0.88, label, x, y, w, h,
-			enabled ? st->theme.bg : st->theme.fg_dim, 1, true);
+			enabled ? ptheme_ink_on(hov ? st->theme.fg : st->theme.accent) : st->theme.fg_dim, 1, true);
 		return;
 	}
 	pui_rgba(cr, hov ? st->theme.selection : st->theme.bg);
@@ -3377,7 +3377,8 @@ static void draw_color_picker(cairo_t *cr, struct settings_state *st, int width,
 	pui_rgba(cr, st->theme.border); cairo_set_line_width(cr,1.0); pui_rrect(cr,nonx+0.5,by+0.5,bw-1,btn_h-1,7.0*sc); cairo_stroke(cr);
 	pui_draw_text(cr, st->config.font, bfs, "Use palette", nonx, by, bw, btn_h, st->theme.fg, 1, true);
 	pui_rgba(cr, st->hover_color_btn==1?st->theme.fg:st->theme.accent); pui_rrect(cr,okx,by,bw,btn_h,7.0*sc); cairo_fill(cr);
-	pui_draw_text(cr, st->config.font, bfs, "Apply", okx, by, bw, btn_h, st->theme.bg, 1, true);
+	pui_draw_text(cr, st->config.font, bfs, "Apply", okx, by, bw, btn_h,
+		ptheme_ink_on(st->hover_color_btn == 1 ? st->theme.fg : st->theme.accent), 1, true);
 }
 
 /* ------------------------------------------------------------ drawing */
@@ -3402,7 +3403,7 @@ static void draw_switch(cairo_t *cr, const struct settings_state *st, double x, 
 	double kr = r - 3.0 * sc;
 	if (kr < 1.0) kr = 1.0;
 	double kx = on ? x + sw - r : x + r;
-	pui_rgba(cr, on ? st->theme.bg : st->theme.fg_dim);
+	pui_rgba(cr, on ? ptheme_ink_on(st->theme.accent) : st->theme.fg_dim);
 	cairo_arc(cr, kx, y + r, kr, 0, 2 * S_PI);
 	cairo_fill(cr);
 }
@@ -3977,7 +3978,7 @@ static void draw_footer(cairo_t *cr, struct settings_state *st, int width, int h
 				cairo_stroke(cr);
 			}
 			pui_draw_text(cr, st->config.font, sc * 0.82, np->vals[i], cx0, chip_y,
-				wchip, chip_h, hov ? st->theme.bg : st->theme.accent, 1, true);
+				wchip, chip_h, hov ? ptheme_ink_on(st->theme.accent) : st->theme.accent, 1, true);
 			st->preset_rect_x[i] = cx0;
 			st->preset_rect_y[i] = chip_y;
 			st->preset_rect_w[i] = wchip;
@@ -4121,7 +4122,7 @@ static void draw_mode_toggle(cairo_t *cr, struct settings_state *st, double x,
 			cairo_fill(cr);
 		}
 		pui_draw_text(cr, st->config.font, sc * 0.84, labels[i], sx, y, seg_w, h,
-			active ? st->theme.bg : (hov ? st->theme.fg : st->theme.fg_dim), 1, true);
+			active ? ptheme_ink_on(st->theme.accent) : (hov ? st->theme.fg : st->theme.fg_dim), 1, true);
 	}
 }
 
@@ -4470,7 +4471,7 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 				bool hov = st->hover_tab==ti && !on;
 				if (on) { pui_rgba(cr, st->theme.accent); pui_rrect(cr, tx3, ty, tw3, 26.0*sc, 13.0*sc); cairo_fill(cr); }
 				else if (hov) { pui_rgba(cr, st->theme.bg_alt); pui_rrect(cr, tx3, ty, tw3, 26.0*sc, 13.0*sc); cairo_fill(cr); }
-				pui_draw_text(cr, st->config.font, sc*0.9, pg0->tabs[ti], tx3, ty, tw3, 26.0*sc, on?st->theme.bg:(hov?st->theme.fg:st->theme.fg_dim), 1, true);
+				pui_draw_text(cr, st->config.font, sc*0.9, pg0->tabs[ti], tx3, ty, tw3, 26.0*sc, on?ptheme_ink_on(st->theme.accent):(hov?st->theme.fg:st->theme.fg_dim), 1, true);
 				st->tab_x[ti] = tx3; st->tab_w[ti] = tw3;
 				tx3 += tw3 + 8.0*sc;
 			}

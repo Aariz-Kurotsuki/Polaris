@@ -4172,7 +4172,7 @@ static void draw_edit_bar(struct bar_draw *d) {
 					fmax(0.0, d->pill_r - 0.5 * sc));
 				cairo_stroke(cr);
 				pui_draw_text(cr, d->font, sc, labels[i], cx, d->strip_top, w,
-					d->bar_h, primary ? st->theme.bg : st->theme.fg, 1, false);
+					d->bar_h, primary ? ptheme_ink_on(st->theme.accent) : st->theme.fg, 1, false);
 				add_hit(st, cx, d->strip_top, w, d->bar_h, kinds[i], 0);
 			}
 			cx += cw[i] + d->gap;
@@ -4299,7 +4299,7 @@ static void draw_edit_bar(struct bar_draw *d) {
 				fmax(0.0, fmin(6.0 * sc, cw2 * 0.32) - 0.5 * sc));
 			cairo_stroke(cr);
 			double ccx = cx + cw2 / 2.0, ccy = by + chip_h / 2.0;
-			uint32_t icol = primary ? st->theme.bg : st->theme.fg;
+			uint32_t icol = primary ? ptheme_ink_on(st->theme.accent) : st->theme.fg;
 			double r = cw2 * 0.26;
 			if (kinds[i] == HIT_EDIT_EDGE) {
 				/* Mini screen with the active edge highlighted. */

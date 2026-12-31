@@ -536,6 +536,13 @@ app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge
   pill/strip/shell-surface fill, icons and text untouched), and extra edges spawn/drop live in
   `server_sync_bars()` (crash-restart encodes the slot edge):
 
+**Accent and on-accent ink (`src/common/theme.c`).** `theme.accent` is the single
+  accent for Shell controls. `apply_accent_override()` re-derives `theme.selection`
+  as a tint of the override accent over `theme.bg`, and `ptheme_ink_on()` returns the
+  WCAG-contrast winner (near black or white) for text/icons drawn on accent fills.
+  With `shell_theme = wallpaper` the derived light/dark base keeps taskbar icons
+  readable over both bright and dark wallpapers.
+
 **Taskbar visibility (`bar_visibility`, `src/compositor/wm.c`).** `always` is the
   default and the only mode for which `server_work_area()` (in `output.c`) reserves
   the bar edge. `autohide`, `dodge` and `below` overlay the window work area, so hiding

@@ -979,7 +979,11 @@ under **Settings → Appearance → Shell** (the **Shell** tab) or with these ke
 - **Shell palette** (`shell_palette`, default `default`) — colour palette for Shell
   surfaces: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`/`deepred`, or a theme
   file in `~/.config/polaris/themes/`. **Shell accent colour** (`shell_accent_color`,
-  empty = palette accent, otherwise `#rrggbb`) overrides only the Shell accent.
+  empty = palette accent, otherwise `#rrggbb`) overrides only the Shell accent. The
+  accent drives every Shell control — buttons, tabs, toggles, sliders, active tiles,
+  taskbar highlights and focus/selection rings — and selection tints are derived from
+  it. Text and icons drawn on an accent fill automatically switch to the readable ink
+  (near black or white) for that accent, so bright and dark accents both stay legible.
 - **Shell glass surfaces** (`shell_glass`, default on) and **Shell glass strength**
   (`shell_glass_strength`, 0–100, default 50) — glass backgrounds for Shell surfaces;
   the compositor overlays, Settings and Shell clients share this switch and strength.

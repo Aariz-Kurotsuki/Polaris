@@ -375,6 +375,36 @@ static void apply_glass_text_lift(struct ptheme *t, bool dark, bool glass) {
 	t->fg_dim = theme_lift_channel(t->fg_dim, dark, 0.22);
 }
 
+static double wp_lum(double r, double g, double b);
+static double wp_contrast(double l1, double l2);
+
+/* Blends over (accent) onto under (the surface) at alpha 0..1. */
+static uint32_t theme_blend(uint32_t over, uint32_t under, double alpha) {
+	double o[4], u[4];
+	ptheme_rgba(over, &o[0], &o[1], &o[2], &o[3]);
+	ptheme_rgba(under, &u[0], &u[1], &u[2], &u[3]);
+	double a = alpha < 0.0 ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
+	double r = o[0] * a + u[0] * (1.0 - a);
+	double g = o[1] * a + u[1] * (1.0 - a);
+	double b = o[2] * a + u[2] * (1.0 - a);
+	return ((uint32_t)lround(r * 255.0) << 24) |
+		((uint32_t)lround(g * 255.0) << 16) |
+		((uint32_t)lround(b * 255.0) << 8) | 0xffu;
+}
+
+/* Text/icon ink that stays readable on an accent-filled control: picks near
+ * black or white, whichever has the higher WCAG contrast against bg. */
+uint32_t ptheme_ink_on(uint32_t bg) {
+	double r, g, b, a;
+	ptheme_rgba(bg, &r, &g, &b, &a);
+	double l = wp_lum(r, g, b);
+	double on_dark = wp_contrast(l, wp_lum(0x0e / 255.0, 0x10 / 255.0, 0x14 / 255.0));
+	double on_light = wp_contrast(l, 1.0);
+	if (on_light >= on_dark)
+		return 0xffffffffu;
+	return 0x0e1014ffu;
+}
+
 static void apply_accent_override(struct ptheme *t, const char *accent) {
 	if (!t || !accent || !accent[0])
 		return;
@@ -394,6 +424,13 @@ static void apply_accent_override(struct ptheme *t, const char *accent) {
 		v = (v << 4) | d;
 	}
 	t->accent = (v << 8) | 0xffu;
+	/* Selections are a tint of the accent over the surface, so a custom accent
+	 * flows through hover/selection highlights across every shell surface
+	 * while keeping foreground text readable. */
+	double br, bg, bb, ba;
+	ptheme_rgba(t->bg, &br, &bg, &bb, &ba);
+	double lum = wp_lum(br, bg, bb);
+	t->selection = theme_blend(t->accent, t->bg, lum < 0.25 ? 0.24 : 0.15);
 }
 
 static void load_resolved(struct ptheme *t, bool dark, const char *palette,

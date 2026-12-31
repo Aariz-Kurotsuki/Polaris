@@ -1859,7 +1859,8 @@ static void draw_calendar(struct panel_state *st, cairo_t *cr, int width, int he
 			cairo_fill(cr);
 			char num[16];
 			snprintf(num, sizeof(num), "%d", d);
-			pui_draw_text(cr, font, sc, num, cx, cy, cell_w, row_h, st->theme.bg, 1, false);
+			pui_draw_text(cr, font, sc, num, cx, cy, cell_w, row_h,
+				ptheme_ink_on(st->theme.accent), 1, false);
 		} else {
 			char num[16];
 			snprintf(num, sizeof(num), "%d", d);
