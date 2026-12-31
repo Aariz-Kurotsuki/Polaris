@@ -19,6 +19,12 @@
 #define LOCKLAYOUT_VERSION 1
 #define LOCKLAYOUT_CARD_COUNT 4
 #define LOCKLAYOUT_CARD_ID_MAX 16
+#define LOCKLAYOUT_MAX_CUSTOM 8
+#define LOCKLAYOUT_CUSTOM_ID_MAX 24
+#define LOCKLAYOUT_CUSTOM_TYPE_MAX 16
+#define LOCKLAYOUT_CUSTOM_TITLE_MAX 64
+#define LOCKLAYOUT_CUSTOM_CONTENT_MAX 512
+#define LOCKLAYOUT_CUSTOM_CARD_MIN_H 0.04
 #define LOCKLAYOUT_COLOR_MAX 8
 #define LOCKLAYOUT_MAX_FILE (64u * 1024u)
 #define LOCKLAYOUT_PATH_MAX 4096
@@ -49,6 +55,26 @@ struct locklayout_card {
 	double w, h; /* normalized width/height, 0.02..1.0 */
 };
 
+/* User-defined cards. Types: text, quote, notes (text content), image
+ * (content = image/GIF path), clock (title, content = "time"|"date"|"both"),
+ * stat (content = cpu|memory|disk|battery|uptime|net), countdown (content =
+ * "YYYY-MM-DD HH:MM" or "HH:MM:SS" target; optional title), weather (manual
+ * text, no network) and notifications (unread count from Polaris state).
+ * Content is plain text only - never commands, scripts or markup. */
+struct locklayout_custom_card {
+	char id[LOCKLAYOUT_CUSTOM_ID_MAX];
+	char type[LOCKLAYOUT_CUSTOM_TYPE_MAX];
+	char title[LOCKLAYOUT_CUSTOM_TITLE_MAX];
+	char content[LOCKLAYOUT_CUSTOM_CONTENT_MAX];
+	bool visible;
+	double x, y, w, h;
+	char color[LOCKLAYOUT_COLOR_MAX]; /* "" = theme fg, else #rrggbb */
+	double opacity;     /* 0.4..1.0 */
+	bool blur;          /* soften the backdrop behind this card */
+	double radius;      /* 0..40 */
+	double font_scale;  /* 0.75..1.5 */
+};
+
 struct locklayout_style {
 	char bg_color[LOCKLAYOUT_COLOR_MAX];     /* "#rrggbb" */
 	char fg_color[LOCKLAYOUT_COLOR_MAX];     /* "#rrggbb" */
@@ -65,6 +91,8 @@ struct locklayout_style {
 struct locklayout {
 	int version; /* always LOCKLAYOUT_VERSION (1) */
 	struct locklayout_card cards[LOCKLAYOUT_CARD_COUNT];
+	int custom_count; /* 0..LOCKLAYOUT_MAX_CUSTOM */
+	struct locklayout_custom_card custom[LOCKLAYOUT_MAX_CUSTOM];
 	struct locklayout_style style;
 	bool dirty; /* set by locklayout_card_set; load/defaults clear it */
 };

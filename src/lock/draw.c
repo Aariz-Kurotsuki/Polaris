@@ -5,8 +5,10 @@
 #include <pango/pangocairo.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "wallpaper.h"
+#include "wallpaper_pix.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -780,6 +782,292 @@ static void draw_media_card(cairo_t *cr, const struct lock_layout *l,
 		c.x + 2.0 * zw, by, zw, 22.0 * s, TA_CENTER, false, false);
 }
 
+/* ---- user-defined cards ----------------------------------------------- */
+
+/* Builds the text shown inside a custom card. Returns true when the card
+ * should be drawn as text and stores the header/body in the buffers.
+ * Image cards are handled separately in draw_custom_card(). */
+static bool custom_card_text(const struct lock_view *v,
+		const struct locklayout_custom_card *cc, char *head, size_t headcap,
+		char *body, size_t bodycap, bool *italic, bool *big) {
+	const struct lock_stats *st = v->stats;
+	*italic = false;
+	*big = false;
+	snprintf(head, headcap, "%s", cc->title);
+	body[0] = 0;
+	if (strcmp(cc->type, "clock") == 0) {
+		if (!head[0])
+			snprintf(head, headcap, "CLOCK");
+		*big = true;
+		if (strcmp(cc->content, "date") == 0) {
+			snprintf(body, bodycap, "%s", v->date);
+		} else if (strcmp(cc->content, "both") == 0) {
+			snprintf(body, bodycap, "%s\n%s", v->clock, v->date);
+		} else {
+			snprintf(body, bodycap, "%s", v->clock);
+		}
+		return true;
+	}
+	if (strcmp(cc->type, "stat") == 0) {
+		if (!head[0])
+			snprintf(head, headcap, "SYSTEM");
+		if (!st) {
+			snprintf(body, bodycap, "No data");
+			return true;
+		}
+		if (strcmp(cc->content, "cpu") == 0) {
+			snprintf(body, bodycap, "%d%%", (int)lround(st->cpu));
+		} else if (strcmp(cc->content, "memory") == 0) {
+			snprintf(body, bodycap, "%d%%", (int)lround(st->mem));
+		} else if (strcmp(cc->content, "disk") == 0) {
+			snprintf(body, bodycap, "%d%%", (int)lround(st->disk));
+		} else if (strcmp(cc->content, "battery") == 0) {
+			if (st->has_battery)
+				snprintf(body, bodycap, "%d%% %s", st->battery_pct,
+					st->charging ? "charging" :
+					(st->ac ? "plugged in" : "on battery"));
+			else
+				snprintf(body, bodycap, "AC power");
+		} else if (strcmp(cc->content, "uptime") == 0) {
+			lock_format_uptime(st->uptime, body, bodycap);
+		} else if (strcmp(cc->content, "net") == 0) {
+			if (st->net_available)
+				snprintf(body, bodycap, "Down %s\nUp %s", st->rx_rate,
+					st->tx_rate);
+			else
+				snprintf(body, bodycap, "No network data");
+		} else {
+			snprintf(body, bodycap, "No data");
+		}
+		return true;
+	}
+	if (strcmp(cc->type, "countdown") == 0) {
+		if (!head[0])
+			snprintf(head, headcap, "COUNTDOWN");
+		*big = true;
+		time_t now = time(NULL);
+		struct tm tmnow;
+		if (!localtime_r(&now, &tmnow)) {
+			snprintf(body, bodycap, "Unavailable");
+			return true;
+		}
+		int Y = 0, M = 0, D = 0, h = 0, m = 0, sec = 0;
+		time_t target = 0;
+		bool ok = false;
+		int got = sscanf(cc->content, "%d-%d-%d %d:%d:%d",
+			&Y, &M, &D, &h, &m, &sec);
+		if (got >= 5 && Y >= 1970 && M >= 1 && M <= 12 && D >= 1 && D <= 31) {
+			struct tm t;
+			memset(&t, 0, sizeof(t));
+			t.tm_year = Y - 1900;
+			t.tm_mon = M - 1;
+			t.tm_mday = D;
+			t.tm_hour = h;
+			t.tm_min = m;
+			t.tm_sec = got >= 6 ? sec : 0;
+			t.tm_isdst = -1;
+			target = mktime(&t);
+			ok = target != (time_t)-1;
+		} else if (sscanf(cc->content, "%d:%d:%d", &h, &m, &sec) == 3 &&
+				h >= 0 && h <= 23 && m >= 0 && m <= 59 &&
+				sec >= 0 && sec <= 59) {
+			struct tm t = tmnow;
+			t.tm_hour = h;
+			t.tm_min = m;
+			t.tm_sec = sec;
+			t.tm_isdst = -1;
+			target = mktime(&t);
+			ok = target != (time_t)-1;
+			if (ok && target <= now)
+				target += 86400;
+		}
+		if (!ok) {
+			snprintf(body, bodycap, "Set a target date or time");
+			return true;
+		}
+		long long diff = (long long)(target - now);
+		if (diff <= 0) {
+			snprintf(body, bodycap, "Time is up");
+		} else {
+			long long days = diff / 86400;
+			int rem = (int)(diff % 86400);
+			int hh = rem / 3600, mm = (rem % 3600) / 60, ss = rem % 60;
+			if (days > 0)
+				snprintf(body, bodycap, "%lldd %02d:%02d:%02d", days,
+					hh, mm, ss);
+			else
+				snprintf(body, bodycap, "%02d:%02d:%02d", hh, mm, ss);
+		}
+		return true;
+	}
+	if (strcmp(cc->type, "weather") == 0) {
+		if (!head[0])
+			snprintf(head, headcap, "WEATHER");
+		snprintf(body, bodycap, "%s", cc->content[0] ? cc->content :
+			"No weather set");
+		return true;
+	}
+	if (strcmp(cc->type, "notifications") == 0) {
+		if (!head[0])
+			snprintf(head, headcap, "NOTIFICATIONS");
+		if (st && st->notification_valid) {
+			if (st->notification_count > 0)
+				snprintf(body, bodycap, "%d unread", st->notification_count);
+			else
+				snprintf(body, bodycap, "All clear");
+		} else {
+			snprintf(body, bodycap, "Unavailable");
+		}
+		return true;
+	}
+	if (strcmp(cc->type, "quote") == 0)
+		*italic = true;
+	if (cc->content[0]) {
+		snprintf(body, bodycap, "%s", cc->content);
+	} else if (strcmp(cc->type, "quote") == 0) {
+		snprintf(body, bodycap, "%s", v->quote ? v->quote : "");
+	} else if (strcmp(cc->type, "notes") == 0) {
+		snprintf(body, bodycap, "Double-click to write a note");
+	} else {
+		snprintf(body, bodycap, "Empty card");
+	}
+	if (!head[0]) {
+		if (strcmp(cc->type, "quote") == 0)
+			snprintf(head, headcap, "QUOTE");
+		else if (strcmp(cc->type, "notes") == 0)
+			snprintf(head, headcap, "NOTES");
+		else
+			snprintf(head, headcap, "NOTE");
+	}
+	return true;
+}
+
+static void draw_custom_image(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v, const struct locklayout_custom_card *cc,
+		struct lock_rect c, uint32_t fg, double tx, double ty, double tw,
+		double th) {
+	double s = l->s;
+	(void)c;
+	const char *fam = v->cfg->font;
+	if (!cc->content[0]) {
+		draw_text(cr, "No image selected", fam, 13.0 * s, 500, false,
+			v->theme->fg_dim, 0.85, tx, ty, tw, th, TA_LEFT, true, true);
+		return;
+	}
+	/* Low battery pauses animated card media; a static preview is skipped
+	 * too so the card reports the paused state instead of decoding work. */
+	if (v->low_battery) {
+		draw_text(cr, "Image paused - low battery", fam, 13.0 * s, 500,
+			false, v->theme->fg_dim, 0.85, tx, ty, tw, th, TA_LEFT, true,
+			true);
+		return;
+	}
+	cairo_surface_t *img = pwall_load_image_bounded(cc->content, 640,
+		16u * 1024u * 1024u, 8192);
+	if (!img || cairo_image_surface_get_width(img) <= 0 ||
+			cairo_image_surface_get_height(img) <= 0) {
+		if (img)
+			cairo_surface_destroy(img);
+		draw_text(cr, "Image unavailable", fam, 13.0 * s, 500, false,
+			v->theme->fg_dim, 0.85, tx, ty, tw, th, TA_LEFT, true, true);
+		return;
+	}
+	double iw = (double)cairo_image_surface_get_width(img);
+	double ih = (double)cairo_image_surface_get_height(img);
+	double scale = fmin(tw / iw, th / ih);
+	double dw = iw * scale, dh = ih * scale;
+	double dx = tx + (tw - dw) / 2.0, dy = ty + (th - dh) / 2.0;
+	cairo_save(cr);
+	rounded_rect(cr, dx, dy, dw, dh, 8.0 * s);
+	cairo_clip(cr);
+	cairo_translate(cr, dx, dy);
+	cairo_scale(cr, scale, scale);
+	cairo_set_source_surface(cr, img, 0, 0);
+	cairo_pattern_t *pat = cairo_get_source(cr);
+	if (pat)
+		cairo_pattern_set_filter(pat, CAIRO_FILTER_GOOD);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	cairo_surface_destroy(img);
+	(void)fg;
+}
+
+static void draw_custom_card(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v, const struct lock_bg *bg,
+		const struct locklayout_custom_card *cc, struct lock_rect c) {
+	double s = l->s;
+	const struct ptheme *th = v->theme;
+	const char *fam = v->cfg->font;
+	uint32_t fg = th->fg;
+	if (cc->color[0])
+		ptheme_parse_color(cc->color, th->fg, &fg);
+	struct pshell_style cs = v->card_style;
+	cs.opacity = cc->opacity;
+	cs.glass = cc->blur && v->card_style.glass;
+	double rad = cc->radius * s;
+	draw_card(cr, bg, &cs, th, c.x, c.y, c.w, c.h, rad);
+
+	double pad = 14.0 * s;
+	double tx = c.x + pad;
+	double ty = c.y + pad;
+	double tw = c.w - pad * 2.0;
+	double thgt = c.h - pad * 2.0;
+	if (tw < 8.0 * s || thgt < 8.0 * s)
+		return;
+	double fs = cc->font_scale > 0.0 ? cc->font_scale : 1.0;
+
+	if (strcmp(cc->type, "image") == 0) {
+		if (cc->title[0]) {
+			draw_text(cr, cc->title, fam, 12.0 * s * fs, 600, false,
+				fg, 0.9, tx, ty, tw, 16.0 * s * fs, TA_LEFT, true,
+				false);
+			ty += 21.0 * s * fs;
+			thgt -= 21.0 * s * fs;
+			if (thgt < 8.0 * s)
+				return;
+		}
+		draw_custom_image(cr, l, v, cc, c, fg, tx, ty, tw, thgt);
+		return;
+	}
+
+	char head[LOCKLAYOUT_CUSTOM_TITLE_MAX + 8];
+	char body[LOCKLAYOUT_CUSTOM_CONTENT_MAX + 80];
+	bool italic = false, big = false;
+	if (!custom_card_text(v, cc, head, sizeof(head), body, sizeof(body),
+			&italic, &big))
+		return;
+	if (head[0]) {
+		draw_text(cr, head, fam, 12.0 * s * fs, 600, false, fg, 0.88, tx,
+			ty, tw, 17.0 * s * fs, TA_LEFT, true, false);
+		ty += 23.0 * s * fs;
+		thgt -= 23.0 * s * fs;
+		if (thgt < 8.0 * s)
+			return;
+	}
+	double bsize = (big ? 25.0 : 14.5) * s * fs;
+	int weight = big ? 600 : 500;
+	draw_text(cr, body, fam, bsize, weight, italic, fg, 0.95, tx, ty, tw,
+		thgt, TA_LEFT, true, true);
+}
+
+static void draw_custom_cards(cairo_t *cr, const struct lock_layout *l,
+		const struct lock_view *v, const struct lock_bg *bg) {
+	const struct locklayout *cfg = lock_layout_config();
+	if (!cfg)
+		return;
+	int n = l->custom_count < cfg->custom_count ? l->custom_count :
+		cfg->custom_count;
+	if (n > LOCKLAYOUT_MAX_CUSTOM)
+		n = LOCKLAYOUT_MAX_CUSTOM;
+	for (int i = 0; i < n; i++) {
+		const struct locklayout_custom_card *cc = &cfg->custom[i];
+		struct lock_rect c = l->custom[i];
+		if (!cc->visible || c.w < 24.0 * l->s || c.h < 16.0 * l->s)
+			continue;
+		draw_custom_card(cr, l, v, bg, cc, c);
+	}
+}
+
 /* ---- password prompt, hint and chevron -------------------------------- */
 
 static void draw_chevron(cairo_t *cr, double cx, double cy, double s,
@@ -1256,6 +1544,7 @@ static void draw_scene(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 	if (l->side && v->show_session && l->session.w > 0.0 && l->session.h > 0.0)
 		draw_session_card(cr, l, v, bg);
 	draw_media_card(cr, l, v, bg);
+	draw_custom_cards(cr, l, v, bg);
 	draw_power_button(cr, l, v, bg);
 }
 

@@ -13,7 +13,7 @@
 #include <unistd.h>
 
 #define LOCKLAYOUT_MAX_DEPTH 32u
-#define LOCKLAYOUT_JSON_MAX 4096u
+#define LOCKLAYOUT_JSON_MAX 32768u
 #define LOCKLAYOUT_EPS 1e-9
 
 static const char *const k_card_ids[LOCKLAYOUT_CARD_COUNT] = {
@@ -103,6 +103,75 @@ static void normalize_card(struct locklayout_card *c,
 
 /* Restores every structural invariant. Used on parsed and serialized copies so
  * callers can never emit out-of-range data. */
+static const char *const k_custom_types[] = {
+	"text", "quote", "notes", "image", "clock", "stat",
+	"countdown", "weather", "notifications"
+};
+
+static bool custom_type_known(const char *t) {
+	if (!t)
+		return false;
+	for (size_t i = 0; i < sizeof(k_custom_types) / sizeof(k_custom_types[0]); i++)
+		if (strcmp(t, k_custom_types[i]) == 0)
+			return true;
+	return false;
+}
+
+static void normalize_text(char *s, size_t cap) {
+	if (!s || cap == 0)
+		return;
+	s[cap - 1] = 0;
+	for (size_t i = 0; s[i]; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (c < 0x20 && c != '\n' && c != '\t')
+			s[i] = ' ';
+	}
+}
+
+static void normalize_custom(struct locklayout_custom_card *c, int idx) {
+	struct locklayout_custom_card def;
+	memset(&def, 0, sizeof(def));
+	snprintf(def.id, sizeof(def.id), "custom-%d", idx + 1);
+	memcpy(def.type, "text", 5);
+	snprintf(def.title, sizeof(def.title), "Note");
+	def.visible = true;
+	def.x = 0.02; def.y = 0.02; def.w = 0.20; def.h = 0.12;
+	def.opacity = 0.86; def.blur = false; def.radius = 18.0; def.font_scale = 1.0;
+	normalize_text(c->id, sizeof(c->id));
+	if (!c->id[0])
+		snprintf(c->id, sizeof(c->id), "%s", def.id);
+	normalize_text(c->type, sizeof(c->type));
+	for (char *q = c->type; *q; q++)
+		if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
+	if (!custom_type_known(c->type))
+		snprintf(c->type, sizeof(c->type), "text");
+	normalize_text(c->title, sizeof(c->title));
+	normalize_text(c->content, sizeof(c->content));
+	normalize_bool(&c->visible);
+	c->w = clamp_double(c->w, LOCKLAYOUT_CARD_MIN_SIZE,
+		LOCKLAYOUT_CARD_MAX_SIZE, def.w);
+	c->h = clamp_double(c->h, LOCKLAYOUT_CUSTOM_CARD_MIN_H,
+		LOCKLAYOUT_CARD_MAX_SIZE, def.h);
+	double max_x = LOCKLAYOUT_CARD_MAX_SIZE - c->w;
+	double max_y = LOCKLAYOUT_CARD_MAX_SIZE - c->h;
+	if (max_x < 0.0) max_x = 0.0;
+	if (max_y < 0.0) max_y = 0.0;
+	c->x = clamp_double(c->x, 0.0, max_x, def.x > max_x ? max_x : def.x);
+	c->y = clamp_double(c->y, 0.0, max_y, def.y > max_y ? max_y : def.y);
+	char col[LOCKLAYOUT_COLOR_MAX];
+	col[0] = 0;
+	if (c->color[0])
+		normalize_color(c->color, col, NULL);
+	memcpy(c->color, col, LOCKLAYOUT_COLOR_MAX);
+	c->opacity = clamp_double(c->opacity, LOCKLAYOUT_OPACITY_MIN,
+		LOCKLAYOUT_OPACITY_MAX, def.opacity);
+	normalize_bool(&c->blur);
+	c->radius = clamp_double(c->radius, LOCKLAYOUT_RADIUS_MIN,
+		LOCKLAYOUT_RADIUS_MAX, def.radius);
+	c->font_scale = clamp_double(c->font_scale, LOCKLAYOUT_FONT_SCALE_MIN,
+		LOCKLAYOUT_FONT_SCALE_MAX, def.font_scale);
+}
+
 static void normalize_layout(struct locklayout *l) {
 	l->version = LOCKLAYOUT_VERSION;
 	l->dirty = false;
@@ -111,6 +180,14 @@ static void normalize_layout(struct locklayout *l) {
 		normalize_bool(&l->cards[i].visible);
 		normalize_card(&l->cards[i], &k_default_cards[i]);
 	}
+	if (l->custom_count < 0)
+		l->custom_count = 0;
+	if (l->custom_count > LOCKLAYOUT_MAX_CUSTOM)
+		l->custom_count = LOCKLAYOUT_MAX_CUSTOM;
+	for (int i = 0; i < l->custom_count; i++)
+		normalize_custom(&l->custom[i], i);
+	for (int i = l->custom_count; i < LOCKLAYOUT_MAX_CUSTOM; i++)
+		memset(&l->custom[i], 0, sizeof(l->custom[i]));
 	normalize_bool(&l->style.show_media);
 	normalize_bool(&l->style.show_caps);
 	normalize_bool(&l->style.show_stats);
@@ -708,6 +785,107 @@ static bool parse_cards(struct jparse *p, struct locklayout *l, unsigned depth) 
 	}
 }
 
+static bool parse_custom_card(struct jparse *p, struct locklayout *l,
+		unsigned depth) {
+	if (l->custom_count >= LOCKLAYOUT_MAX_CUSTOM)
+		return j_skip_value(p, depth + 1);
+	struct locklayout_custom_card c;
+	memset(&c, 0, sizeof(c));
+	c.w = 0.20; c.h = 0.12; c.visible = true; c.opacity = 0.86;
+	c.radius = 18.0; c.font_scale = 1.0;
+	memcpy(c.type, "text", 5);
+	p->pos++; /* '{' */
+	char ch;
+	if (j_peek(p, &ch) && ch == '}') {
+		p->pos++;
+		l->custom[l->custom_count++] = c;
+		return true;
+	}
+	for (;;) {
+		char key[32];
+		size_t klen = 0;
+		if (!j_string(p, key, sizeof(key), &klen))
+			return false;
+		if (!j_take(p, ':'))
+			return false;
+		bool ok = false;
+		if (j_key_eq(key, klen, "id") || j_key_eq(key, klen, "type") ||
+				j_key_eq(key, klen, "title") || j_key_eq(key, klen, "content") ||
+				j_key_eq(key, klen, "color")) {
+			char *dst = NULL;
+			size_t cap = 0;
+			if (j_key_eq(key, klen, "id")) { dst = c.id; cap = sizeof(c.id); }
+			else if (j_key_eq(key, klen, "type")) { dst = c.type; cap = sizeof(c.type); }
+			else if (j_key_eq(key, klen, "title")) { dst = c.title; cap = sizeof(c.title); }
+			else if (j_key_eq(key, klen, "content")) { dst = c.content; cap = sizeof(c.content); }
+			else { dst = c.color; cap = sizeof(c.color); }
+			size_t n = 0;
+			if (!j_any_string(p, depth, dst, cap, &n, &ok))
+				return false;
+		} else if (j_key_eq(key, klen, "visible") ||
+				j_key_eq(key, klen, "blur")) {
+			bool v = false;
+			if (!j_any_bool(p, depth, &v, &ok))
+				return false;
+			if (ok) {
+				if (j_key_eq(key, klen, "visible")) c.visible = v;
+				else c.blur = v;
+			}
+		} else if (j_key_eq(key, klen, "x") || j_key_eq(key, klen, "y") ||
+				j_key_eq(key, klen, "w") || j_key_eq(key, klen, "h") ||
+				j_key_eq(key, klen, "opacity") || j_key_eq(key, klen, "radius") ||
+				j_key_eq(key, klen, "font_scale")) {
+			double v = 0.0;
+			if (!j_any_number(p, depth, &v, &ok))
+				return false;
+			if (ok) {
+				if (j_key_eq(key, klen, "x")) c.x = v;
+				else if (j_key_eq(key, klen, "y")) c.y = v;
+				else if (j_key_eq(key, klen, "w")) c.w = v;
+				else if (j_key_eq(key, klen, "h")) c.h = v;
+				else if (j_key_eq(key, klen, "opacity")) c.opacity = v;
+				else if (j_key_eq(key, klen, "radius")) c.radius = v;
+				else c.font_scale = v;
+			}
+		} else if (!j_skip_value(p, depth + 1)) {
+			return false;
+		}
+		if (!j_peek(p, &ch))
+			return false;
+		if (ch == ',') { p->pos++; continue; }
+		if (ch == '}') { p->pos++; break; }
+		return false;
+	}
+	if (l->custom_count < LOCKLAYOUT_MAX_CUSTOM)
+		l->custom[l->custom_count++] = c;
+	return true;
+}
+
+static bool parse_custom_cards(struct jparse *p, struct locklayout *l,
+		unsigned depth) {
+	p->pos++; /* '[' */
+	char ch;
+	if (j_peek(p, &ch) && ch == ']') {
+		p->pos++;
+		return true;
+	}
+	for (;;) {
+		if (!j_peek(p, &ch))
+			return false;
+		if (ch == '{') {
+			if (!parse_custom_card(p, l, depth))
+				return false;
+		} else if (!j_skip_value(p, depth + 1)) {
+			return false;
+		}
+		if (!j_peek(p, &ch))
+			return false;
+		if (ch == ',') { p->pos++; continue; }
+		if (ch == ']') { p->pos++; return true; }
+		return false;
+	}
+}
+
 static bool parse_style(struct jparse *p, struct locklayout *l, unsigned depth) {
 	p->pos++; /* '{' */
 	char c;
@@ -838,6 +1016,13 @@ bool locklayout_parse(const char *json, struct locklayout *out) {
 				} else if (!j_skip_value(&p, 1)) {
 					return false;
 				}
+			} else if (j_key_eq(key, klen, "custom_cards")) {
+				if (j_peek(&p, &c) && c == '[') {
+					if (!parse_custom_cards(&p, &tmp, 2))
+						return false;
+				} else if (!j_skip_value(&p, 1)) {
+					return false;
+				}
 			} else if (j_key_eq(key, klen, "style")) {
 				if (j_peek(&p, &c) && c == '{') {
 					if (!parse_style(&p, &tmp, 2))
@@ -891,6 +1076,27 @@ static void jo_appendf(struct jout *o, const char *fmt, ...) {
 		o->len += (size_t)n;
 }
 
+static void jo_append_json_str(struct jout *o, const char *str) {
+	if (!o->ok)
+		return;
+	for (const unsigned char *p = (const unsigned char *)(str ? str : ""); *p; p++) {
+		if (*p == '"' || *p == '\\')
+			jo_appendf(o, "\\%c", *p);
+		else if (*p == '\n')
+			jo_appendf(o, "\\n");
+		else if (*p == '\r')
+			jo_appendf(o, "\\r");
+		else if (*p == '\t')
+			jo_appendf(o, "\\t");
+		else if (*p < 0x20)
+			jo_appendf(o, "\\u%04x", (unsigned)*p);
+		else
+			jo_appendf(o, "%c", *p);
+		if (!o->ok)
+			return;
+	}
+}
+
 char *locklayout_to_json(const struct locklayout *l) {
 	if (!l)
 		return NULL;
@@ -911,9 +1117,31 @@ char *locklayout_to_json(const struct locklayout *l) {
 			c->x, c->y, c->w, c->h,
 			i + 1 < LOCKLAYOUT_CARD_COUNT ? "," : "");
 	}
+	jo_appendf(&o, "  ],\n  \"custom_cards\": [");
+	for (int i = 0; i < tmp.custom_count; i++) {
+		const struct locklayout_custom_card *cc = &tmp.custom[i];
+		jo_appendf(&o, "%s\n    {\"id\": \"", i ? "," : "");
+		jo_append_json_str(&o, cc->id);
+		jo_appendf(&o, "\", \"type\": \"");
+		jo_append_json_str(&o, cc->type);
+		jo_appendf(&o, "\", \"title\": \"");
+		jo_append_json_str(&o, cc->title);
+		jo_appendf(&o, "\", \"content\": \"");
+		jo_append_json_str(&o, cc->content);
+		jo_appendf(&o, "\", \"color\": \"");
+		jo_append_json_str(&o, cc->color);
+		jo_appendf(&o,
+			"\", \"visible\": %s, \"x\": %.6f, \"y\": %.6f, "
+			"\"w\": %.6f, \"h\": %.6f, \"opacity\": %.6f, "
+			"\"blur\": %s, \"radius\": %.6f, \"font_scale\": %.6f}",
+			cc->visible ? "true" : "false", cc->x, cc->y, cc->w, cc->h,
+			cc->opacity, cc->blur ? "true" : "false", cc->radius,
+			cc->font_scale);
+	}
+	jo_appendf(&o, "%s],\n", tmp.custom_count ? "\n  " : "");
 	const struct locklayout_style *s = &tmp.style;
 	jo_appendf(&o,
-		"  ],\n  \"style\": {\n"
+		"  \"style\": {\n"
 		"    \"bg_color\": \"%s\",\n"
 		"    \"fg_color\": \"%s\",\n"
 		"    \"accent_color\": \"%s\",\n"

@@ -14,6 +14,10 @@ const char *const lock_power_labels[LOCK_MENU_ITEMS] = {
 static struct locklayout g_layout_cfg;
 static bool g_layout_has;
 
+const struct locklayout *lock_layout_config(void) {
+	return g_layout_has ? &g_layout_cfg : NULL;
+}
+
 void lock_layout_set_config(const struct locklayout *cfg) {
 	if (!cfg) {
 		g_layout_has = false;
@@ -23,18 +27,18 @@ void lock_layout_set_config(const struct locklayout *cfg) {
 	g_layout_has = true;
 }
 
-static void apply_card(const struct locklayout_card *c, double pw, double ph,
-		struct lock_rect *r) {
-	if (!c || !r)
+static void apply_rect(double cx, double cy, double cw, double ch, bool visible,
+		double pw, double ph, struct lock_rect *r) {
+	if (!r)
 		return;
-	if (!c->visible || !(c->w > 0.0) || !(c->h > 0.0)) {
+	if (!visible || !(cw > 0.0) || !(ch > 0.0)) {
 		memset(r, 0, sizeof(*r));
 		return;
 	}
-	double x = floor(c->x * pw + 0.5);
-	double y = floor(c->y * ph + 0.5);
-	double x2 = floor((c->x + c->w) * pw + 0.5);
-	double y2 = floor((c->y + c->h) * ph + 0.5);
+	double x = floor(cx * pw + 0.5);
+	double y = floor(cy * ph + 0.5);
+	double x2 = floor((cx + cw) * pw + 0.5);
+	double y2 = floor((cy + ch) * ph + 0.5);
 	if (x2 <= x)
 		x2 = x + 1.0;
 	if (y2 <= y)
@@ -43,6 +47,13 @@ static void apply_card(const struct locklayout_card *c, double pw, double ph,
 	r->y = y;
 	r->w = x2 - x;
 	r->h = y2 - y;
+}
+
+static void apply_card(const struct locklayout_card *c, double pw, double ph,
+		struct lock_rect *r) {
+	if (!c || !r)
+		return;
+	apply_rect(c->x, c->y, c->w, c->h, c->visible, pw, ph, r);
 }
 
 static struct lock_rect rect_units(double x, double y, double w, double h, double s) {
@@ -135,6 +146,13 @@ void lock_layout_compute(double w, double h, double ui_scale, struct lock_layout
 			&out->quote_card);
 		apply_card(&g_layout_cfg.cards[LOCKLAYOUT_CARD_MEDIA], w, h,
 			&out->media_card);
+		out->custom_count = g_layout_cfg.custom_count;
+		for (int i = 0; i < g_layout_cfg.custom_count &&
+				i < LOCKLAYOUT_MAX_CUSTOM; i++) {
+			const struct locklayout_custom_card *cc = &g_layout_cfg.custom[i];
+			apply_rect(cc->x, cc->y, cc->w, cc->h, cc->visible, w, h,
+				&out->custom[i]);
+		}
 		out->side = true;
 	}
 

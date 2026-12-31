@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "stats.h"
 #include "lockcore.h"
+#include "state.h"
 
 #include <dirent.h>
 #include <math.h>
@@ -237,6 +238,50 @@ static void sample_power(struct lock_stats *st) {
 
 static void sample_uptime(struct lock_stats *st);
 
+/* Counts entries in the top-level "notifications" array of the cached
+ * compositor state. Reads at most once every two seconds. */
+static void sample_notifications(struct lock_stats *st, double now) {
+	if (st->prev_notif_time > 0.0 && now - st->prev_notif_time < 2.0)
+		return;
+	st->prev_notif_time = now;
+	st->notification_count = 0;
+	st->notification_valid = false;
+	size_t len = 0;
+	char *json = polaris_state_read(&len);
+	if (!json)
+		return;
+	const char *p = strstr(json, "\"notifications\":");
+	if (p && (p = strchr(p, '[')) != NULL) {
+		p++;
+		int depth = 0, count = 0;
+		bool instr = false;
+		for (; *p; p++) {
+			char ch = *p;
+			if (instr) {
+				if (ch == '\\' && p[1])
+					p++;
+				else if (ch == '"')
+					instr = false;
+				continue;
+			}
+			if (ch == '"') {
+				instr = true;
+			} else if (ch == '[' || ch == '{') {
+				if (depth == 0 && ch == '{')
+					count++;
+				depth++;
+			} else if (ch == ']' || ch == '}') {
+				if (depth == 0)
+					break;
+				depth--;
+			}
+		}
+		st->notification_count = count > 9999 ? 9999 : count;
+		st->notification_valid = true;
+	}
+	free(json);
+}
+
 bool lock_stats_low_battery(const struct lock_stats *st) {
 	return st && st->has_battery && !st->charging && !st->ac &&
 		st->battery_pct <= 15;
@@ -252,6 +297,7 @@ void lock_stats_sample(struct lock_stats *st) {
 	sample_net(st, now);
 	sample_power(st);
 	sample_uptime(st);
+	sample_notifications(st, now);
 }
 
 static void sample_uptime(struct lock_stats *st) {

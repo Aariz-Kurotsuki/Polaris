@@ -21,6 +21,9 @@ struct lock_stats {
 	char rx_rate[24];    /* formatted receive rate */
 	char tx_rate[24];    /* formatted transmit rate */
 	bool net_available;
+	int notification_count;   /* unread notifications from cached state */
+	bool notification_valid;  /* state file read and parsed */
+	double prev_notif_time;
 	/* private deltas */
 	unsigned long long prev_cpu_total, prev_cpu_idle;
 	unsigned long long prev_rx, prev_tx;

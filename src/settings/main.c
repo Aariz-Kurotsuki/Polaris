@@ -500,7 +500,7 @@ struct settings_state {
 	double lk_px, lk_py, lk_pw, lk_ph; /* 16:9 preview rect */
 	double lk_sl_x[3], lk_sl_y[3], lk_sl_w[3], lk_sl_h[3]; /* slider tracks */
 	double lk_sl_rx, lk_sl_rw; /* full-width slider hit row */
-	double lk_hit_x[16], lk_hit_y[16], lk_hit_w[16], lk_hit_h[16];
+	double lk_hit_x[40], lk_hit_y[40], lk_hit_w[40], lk_hit_h[40];
 };
 
 static bool row_is_advanced_row(const struct srow *r) { return r && r->advanced; }
@@ -1827,8 +1827,95 @@ enum {
 	LK_HIT_UNDO = 5,
 	LK_HIT_ADD0 = 6,      /* + slot (0..3): show a hidden card */
 	LK_HIT_COLOR0 = 10,   /* + index (0..2): bg / fg / accent hex field */
-	LK_HIT_MAX = 16,
+	LK_HIT_CADD0 = 16,    /* + type (0..8): add a custom card */
+	LK_HIT_CDUP = 25,     /* duplicate selected custom card */
+	LK_HIT_CDEL = 26,     /* delete selected custom card */
+	LK_HIT_CBLUR = 27,    /* toggle blur on selected custom card */
+	LK_HIT_CTITLE = 28,   /* custom title text field */
+	LK_HIT_CCONTENT = 29, /* custom content text field */
+	LK_HIT_CCOLOR = 30,   /* custom colour text field */
+	LK_HIT_MAX = 32,
 };
+
+#define LOCK_SEL_CUSTOM 100
+
+static bool lock_sel_is_custom(int sel) {
+	return sel >= LOCK_SEL_CUSTOM && sel < LOCK_SEL_CUSTOM + LOCKLAYOUT_MAX_CUSTOM;
+}
+
+static const char *const lock_custom_type_ids[] = {
+	"text", "quote", "notes", "image", "clock", "stat",
+	"countdown", "weather", "notifications"
+};
+static const char *const lock_custom_type_chips[] = {
+	"Text", "Quote", "Notes", "Image", "Clock", "Stat", "Timer",
+	"Weather", "Alerts"
+};
+static const char *const lock_custom_default_titles[] = {
+	"NOTE", "QUOTE", "NOTES", "IMAGE", "CLOCK", "SYSTEM", "COUNTDOWN",
+	"WEATHER", "NOTIFICATIONS"
+};
+static const char *const lock_custom_default_content[] = {
+	"", "", "", "", "time", "cpu", "", "Clear skies", ""
+};
+#define LOCK_CUSTOM_TYPE_COUNT 9
+
+static struct locklayout_custom_card *lock_sel_custom(struct settings_state *st) {
+	if (!st || !lock_sel_is_custom(st->lock_sel))
+		return NULL;
+	int idx = st->lock_sel - LOCK_SEL_CUSTOM;
+	if (idx < 0 || idx >= st->lock.custom_count)
+		return NULL;
+	return &st->lock.custom[idx];
+}
+
+static void lock_custom_defaults(struct locklayout_custom_card *c, int type_idx,
+		int slot) {
+	memset(c, 0, sizeof(*c));
+	if (type_idx < 0 || type_idx >= LOCK_CUSTOM_TYPE_COUNT)
+		type_idx = 0;
+	snprintf(c->id, sizeof(c->id), "custom-%d", slot + 1);
+	snprintf(c->type, sizeof(c->type), "%s", lock_custom_type_ids[type_idx]);
+	snprintf(c->title, sizeof(c->title), "%s",
+		lock_custom_default_titles[type_idx]);
+	snprintf(c->content, sizeof(c->content), "%s",
+		lock_custom_default_content[type_idx]);
+	c->visible = true;
+	c->x = 0.30 + 0.03 * (double)(slot % 4);
+	c->y = 0.42 + 0.03 * (double)(slot % 3);
+	if (c->x + 0.24 > 1.0) c->x = 0.74;
+	if (c->y + 0.16 > 1.0) c->y = 0.82;
+	c->w = 0.24;
+	c->h = 0.16;
+	c->color[0] = 0;
+	c->opacity = 0.86;
+	c->blur = false;
+	c->radius = 18.0;
+	c->font_scale = 1.0;
+}
+
+static void lock_custom_unique_id(struct locklayout *l,
+		struct locklayout_custom_card *c) {
+	for (int n = 1; n < 1000; n++) {
+		char id[LOCKLAYOUT_CUSTOM_ID_MAX];
+		snprintf(id, sizeof(id), "custom-%d", n);
+		bool used = false;
+		for (int i = 0; i < l->custom_count; i++) {
+			const struct locklayout_custom_card *o = &l->custom[i];
+			if (o == c)
+				continue;
+			if (strcmp(o->id, id) == 0) {
+				used = true;
+				break;
+			}
+		}
+		if (!used) {
+			snprintf(c->id, sizeof(c->id), "%s", id);
+			return;
+		}
+	}
+}
+
 
 static const char *const lock_card_ids[LOCKLAYOUT_CARD_COUNT] = {
 	"monitor", "session", "quote", "media"
@@ -1912,7 +1999,159 @@ static bool lock_apply_card(struct settings_state *st, int slot, bool visible,
 	return locklayout_card_set(&st->lock, lock_card_ids[slot], visible, x, y, w, h);
 }
 
+/* Applies snapped geometry to a custom card. The backend normalizes again
+ * when the layout is saved or serialized. */
+static bool lock_apply_custom_rect(struct settings_state *st, int idx,
+		double x, double y, double w, double h) {
+	if (!st || idx < 0 || idx >= st->lock.custom_count)
+		return false;
+	struct locklayout_custom_card *c = &st->lock.custom[idx];
+	double step = lock_grid_step(st);
+	double maxsz = LOCKLAYOUT_CARD_MAX_SIZE;
+	double minh = LOCKLAYOUT_CUSTOM_CARD_MIN_H;
+	w = lock_snap(w, step, S_LOCK_MIN_CARD, maxsz);
+	h = lock_snap(h, step, minh, maxsz);
+	double maxx = maxsz - w, maxy = maxsz - h;
+	if (maxx < 0.0) maxx = 0.0;
+	if (maxy < 0.0) maxy = 0.0;
+	x = lock_snap(x, step, 0.0, maxx);
+	y = lock_snap(y, step, 0.0, maxy);
+	if (x > maxx) x = maxx;
+	if (y > maxy) y = maxy;
+	if (x < 0.0) x = 0.0;
+	if (y < 0.0) y = 0.0;
+	c->x = x;
+	c->y = y;
+	c->w = w;
+	c->h = h;
+	return true;
+}
+
+static void lock_add_custom(struct settings_state *st, int type_idx) {
+	if (!st || type_idx < 0 || type_idx >= LOCK_CUSTOM_TYPE_COUNT)
+		return;
+	if (st->lock.custom_count >= LOCKLAYOUT_MAX_CUSTOM) {
+		set_message(st, "urgent", "At most 8 custom cards - remove one first");
+		return;
+	}
+	lock_push_undo(st);
+	int idx = st->lock.custom_count++;
+	struct locklayout_custom_card *c = &st->lock.custom[idx];
+	lock_custom_defaults(c, type_idx, idx);
+	lock_custom_unique_id(&st->lock, c);
+	st->lock.dirty = true;
+	st->lock_sel = LOCK_SEL_CUSTOM + idx;
+	set_message(st, "ok", "%s card added - drag it in the preview or edit below",
+		lock_custom_type_chips[type_idx]);
+}
+
+static void lock_duplicate_custom(struct settings_state *st) {
+	struct locklayout_custom_card *src = lock_sel_custom(st);
+	if (!src) {
+		set_message(st, "ok", "Select a custom card to duplicate");
+		return;
+	}
+	if (st->lock.custom_count >= LOCKLAYOUT_MAX_CUSTOM) {
+		set_message(st, "urgent", "At most 8 custom cards - remove one first");
+		return;
+	}
+	struct locklayout_custom_card copy = *src;
+	lock_push_undo(st);
+	int idx = st->lock.custom_count++;
+	struct locklayout_custom_card *dst = &st->lock.custom[idx];
+	*dst = copy;
+	lock_custom_unique_id(&st->lock, dst);
+	dst->x += 0.03;
+	dst->y += 0.03;
+	double maxx = 1.0 - dst->w, maxy = 1.0 - dst->h;
+	if (dst->x > maxx) dst->x = maxx < 0.0 ? 0.0 : maxx;
+	if (dst->y > maxy) dst->y = maxy < 0.0 ? 0.0 : maxy;
+	st->lock.dirty = true;
+	st->lock_sel = LOCK_SEL_CUSTOM + idx;
+	set_message(st, "ok", "Custom card duplicated");
+}
+
+static void lock_delete_custom(struct settings_state *st) {
+	struct locklayout_custom_card *src = lock_sel_custom(st);
+	if (!src) {
+		set_message(st, "ok", "No custom card selected");
+		return;
+	}
+	int idx = st->lock_sel - LOCK_SEL_CUSTOM;
+	lock_push_undo(st);
+	for (int i = idx; i + 1 < st->lock.custom_count; i++)
+		st->lock.custom[i] = st->lock.custom[i + 1];
+	st->lock.custom_count--;
+	memset(&st->lock.custom[st->lock.custom_count], 0,
+		sizeof(st->lock.custom[0]));
+	st->lock.dirty = true;
+	st->lock_sel = -1;
+	st->lock_drag = 0;
+	set_message(st, "ok", "Custom card deleted - Undo restores it");
+}
+
+/* Commits title/content/colour edits for the selected custom card. */
+static void lock_finish_custom_edit(struct settings_state *st, const char *key) {
+	struct locklayout_custom_card *c = lock_sel_custom(st);
+	if (!c) {
+		set_message(st, "urgent", "Select a custom card first");
+		return;
+	}
+	if (strcmp(key, "lock_custom_color") == 0) {
+		if (st->edit_buf[0] && !lock_hex_valid(st->edit_buf)) {
+			set_message(st, "urgent",
+				"Invalid colour - use #rrggbb or leave empty for theme text");
+			return;
+		}
+		char norm[LOCKLAYOUT_COLOR_MAX];
+		norm[0] = 0;
+		if (st->edit_buf[0])
+			lock_hex_copy(norm, sizeof(norm), st->edit_buf);
+		if (strcmp(c->color, norm) == 0)
+			return;
+		lock_push_undo(st);
+		c = lock_sel_custom(st);
+		memcpy(c->color, norm, sizeof(c->color));
+		st->lock.dirty = true;
+		set_message(st, "ok", norm[0] ? "Card colour set to %s" :
+			"Card colour follows the theme", norm);
+		return;
+	}
+	bool title = strcmp(key, "lock_custom_title") == 0;
+	const char *cur = title ? c->title : c->content;
+	if (strcmp(cur, st->edit_buf) == 0)
+		return;
+	lock_push_undo(st);
+	c = lock_sel_custom(st);
+	if (title)
+		snprintf(c->title, sizeof(c->title), "%.*s",
+			(int)(sizeof(c->title) - 1), st->edit_buf);
+	else
+		snprintf(c->content, sizeof(c->content), "%.*s",
+			(int)(sizeof(c->content) - 1), st->edit_buf);
+	st->lock.dirty = true;
+	set_message(st, "ok", "%s updated", title ? "Title" : "Content");
+}
+
 static bool lock_nudge(struct settings_state *st, int dx, int dy) {
+	if (lock_sel_is_custom(st->lock_sel)) {
+		struct locklayout_custom_card *c = lock_sel_custom(st);
+		if (!c)
+			return false;
+		int idx = st->lock_sel - LOCK_SEL_CUSTOM;
+		double step = lock_grid_step(st);
+		double maxx = LOCKLAYOUT_CARD_MAX_SIZE - c->w;
+		double maxy = LOCKLAYOUT_CARD_MAX_SIZE - c->h;
+		double ox = c->x, oy = c->y;
+		double tx = lock_snap(ox + (double)dx * step, step, 0.0, maxx);
+		double ty = lock_snap(oy + (double)dy * step, step, 0.0, maxy);
+		if (fabs(tx - ox) < 1e-12 && fabs(ty - oy) < 1e-12)
+			return false;
+		lock_push_undo(st);
+		lock_apply_custom_rect(st, idx, tx, ty, c->w, c->h);
+		set_message(st, "ok", "Custom card moved");
+		return true;
+	}
 	if (st->lock_sel < 0 || st->lock_sel >= LOCKLAYOUT_CARD_COUNT)
 		return false;
 	int slot = st->lock_sel;
@@ -1943,6 +2182,21 @@ static bool lock_nudge(struct settings_state *st, int dx, int dy) {
 }
 
 static bool lock_toggle_selected(struct settings_state *st) {
+	if (lock_sel_is_custom(st->lock_sel)) {
+		struct locklayout_custom_card *c = lock_sel_custom(st);
+		if (!c) {
+			set_message(st, "ok", "Click a card in the preview to select it");
+			return true;
+		}
+		bool vis = !c->visible;
+		lock_push_undo(st);
+		lock_sel_custom(st)->visible = vis;
+		st->lock.dirty = true;
+		if (!vis)
+			st->lock_sel = -1;
+		set_message(st, "ok", vis ? "Custom card shown" : "Custom card hidden");
+		return true;
+	}
 	if (st->lock_sel < 0 || st->lock_sel >= LOCKLAYOUT_CARD_COUNT) {
 		set_message(st, "ok", "Click a card in the preview to select it");
 		return true;
@@ -1965,6 +2219,10 @@ static bool lock_toggle_selected(struct settings_state *st) {
 }
 
 static void lock_hide_selected(struct settings_state *st) {
+	if (lock_sel_is_custom(st->lock_sel)) {
+		lock_delete_custom(st);
+		return;
+	}
 	if (st->lock_sel < 0 || st->lock_sel >= LOCKLAYOUT_CARD_COUNT ||
 	    !st->lock.cards[st->lock_sel].visible) {
 		set_message(st, "ok", "No card selected");
@@ -2034,9 +2292,13 @@ static void lock_undo(struct settings_state *st) {
 		return;
 	}
 	st->lock = st->lock_undo[--st->lock_undo_n];
-	if (st->lock_sel >= 0 && (st->lock_sel >= LOCKLAYOUT_CARD_COUNT ||
-	    !st->lock.cards[st->lock_sel].visible))
+	if (lock_sel_is_custom(st->lock_sel)) {
+		if (st->lock_sel - LOCK_SEL_CUSTOM >= st->lock.custom_count)
+			st->lock_sel = -1;
+	} else if (st->lock_sel >= 0 && (st->lock_sel >= LOCKLAYOUT_CARD_COUNT ||
+	    !st->lock.cards[st->lock_sel].visible)) {
 		st->lock_sel = -1;
+	}
 	st->lock_drag = 0;
 	st->lock_slider_drag = 0;
 	set_message(st, "ok", "Undone");
@@ -2099,13 +2361,21 @@ static void lock_slider_set(struct settings_state *st, int k, double x) {
 	v = lo + round((v - lo) / step) * step;
 	if (v < lo) v = lo;
 	if (v > hi) v = hi;
-	double *dst = k == 0 ? &st->lock.style.opacity :
-		k == 1 ? &st->lock.style.radius : &st->lock.style.font_scale;
+	struct locklayout_custom_card *selc = lock_sel_custom(st);
+	double *dst = selc ? (k == 0 ? &selc->opacity :
+		k == 1 ? &selc->radius : &selc->font_scale) :
+		(k == 0 ? &st->lock.style.opacity :
+		k == 1 ? &st->lock.style.radius : &st->lock.style.font_scale);
 	if (fabs(*dst - v) < 1e-12)
 		return;
 	if (!st->lock_slider_pushed) {
 		lock_push_undo(st);
 		st->lock_slider_pushed = true;
+		dst = selc ? (k == 0 ? &lock_sel_custom(st)->opacity :
+			k == 1 ? &lock_sel_custom(st)->radius :
+			&lock_sel_custom(st)->font_scale) :
+			(k == 0 ? &st->lock.style.opacity :
+			k == 1 ? &st->lock.style.radius : &st->lock.style.font_scale);
 	}
 	*dst = v;
 	st->lock.dirty = true;
@@ -2148,14 +2418,22 @@ static void lock_init(struct settings_state *st) {
 }
 
 static bool lock_action_enabled(const struct settings_state *st, int id) {
-	bool have_sel = st->lock_sel >= 0 && st->lock_sel < LOCKLAYOUT_CARD_COUNT &&
+	bool have_fixed = st->lock_sel >= 0 && st->lock_sel < LOCKLAYOUT_CARD_COUNT &&
 		st->lock.cards[st->lock_sel].visible;
+	const struct locklayout_custom_card *cc = lock_sel_custom((struct settings_state *)st);
+	bool have_custom = cc && cc->visible;
 	if (id == LK_HIT_TOGGLE || id == LK_HIT_REMOVE)
-		return have_sel;
+		return have_fixed || have_custom;
+	if (id == LK_HIT_CDEL || id == LK_HIT_CDUP || id == LK_HIT_CBLUR ||
+			id == LK_HIT_CTITLE || id == LK_HIT_CCONTENT ||
+			id == LK_HIT_CCOLOR)
+		return have_custom;
 	if (id == LK_HIT_UNDO)
 		return st->lock_undo_n > 0;
 	if (id >= LK_HIT_ADD0 && id < LK_HIT_ADD0 + LOCKLAYOUT_CARD_COUNT)
 		return !st->lock.cards[id - LK_HIT_ADD0].visible;
+	if (id >= LK_HIT_CADD0 && id < LK_HIT_CADD0 + LOCK_CUSTOM_TYPE_COUNT)
+		return st->lock.custom_count < LOCKLAYOUT_MAX_CUSTOM;
 	if (id >= LK_HIT_COLOR0 && id < LK_HIT_COLOR0 + 3)
 		return true;
 	return id == LK_HIT_SAVE || id == LK_HIT_RESET;
@@ -2205,6 +2483,51 @@ static int lock_card_at(const struct settings_state *st, double x, double y) {
 static void lock_pointer_drag(struct settings_state *st, double x, double y) {
 	if (st->lock_drag == 0)
 		return;
+	if (lock_sel_is_custom(st->lock_sel)) {
+		int idx = st->lock_sel - LOCK_SEL_CUSTOM;
+		if (idx < 0 || idx >= st->lock.custom_count ||
+		    !st->lock.custom[idx].visible || st->lk_pw <= 0 ||
+		    st->lk_ph <= 0) {
+			st->lock_drag = 0;
+			return;
+		}
+		const struct locklayout_custom_card *c = &st->lock.custom[idx];
+		double nx = (x - st->lk_px) / st->lk_pw;
+		double ny = (y - st->lk_py) / st->lk_ph;
+		double x0 = c->x, y0 = c->y, w0 = c->w, h0 = c->h;
+		double tx, ty, tw, th;
+		if (st->lock_drag == 1) {
+			tx = nx - st->lock_drag_off_x;
+			ty = ny - st->lock_drag_off_y;
+			tw = w0;
+			th = h0;
+		} else {
+			tx = x0;
+			ty = y0;
+			tw = nx - x0;
+			th = ny - y0;
+		}
+		struct locklayout before = st->lock;
+		if (!lock_apply_custom_rect(st, idx, tx, ty, tw, th)) {
+			st->lock = before;
+			return;
+		}
+		const struct locklayout_custom_card *nc = &st->lock.custom[idx];
+		bool changed = fabs(nc->x - x0) > 1e-12 || fabs(nc->y - y0) > 1e-12 ||
+			fabs(nc->w - w0) > 1e-12 || fabs(nc->h - h0) > 1e-12;
+		if (!changed) {
+			st->lock = before;
+			return;
+		}
+		if (!st->lock_drag_pushed) {
+			st->lock = before;
+			lock_push_undo(st);
+			st->lock_drag_pushed = true;
+			lock_apply_custom_rect(st, idx, tx, ty, tw, th);
+		}
+		st->lock.dirty = true;
+		return;
+	}
 	int slot = st->lock_sel;
 	if (slot < 0 || slot >= LOCKLAYOUT_CARD_COUNT || !st->lock.cards[slot].visible ||
 	    st->lk_pw <= 0 || st->lk_ph <= 0) {
@@ -2270,10 +2593,44 @@ static bool lock_pointer_press(struct settings_state *st, double x, double y) {
 		case LK_HIT_UNDO:
 			lock_undo(st);
 			break;
+		case LK_HIT_CDUP:
+			lock_duplicate_custom(st);
+			break;
+		case LK_HIT_CDEL:
+			lock_delete_custom(st);
+			break;
+		case LK_HIT_CBLUR: {
+			struct locklayout_custom_card *cc = lock_sel_custom(st);
+			if (cc) {
+				lock_push_undo(st);
+				cc = lock_sel_custom(st);
+				cc->blur = !cc->blur;
+				st->lock.dirty = true;
+				set_message(st, "ok", cc->blur ? "Card blur on" :
+					"Card blur off");
+			}
+			break;
+		}
 		default: {
 			int slot = hit - LK_HIT_ADD0;
 			int ci = hit - LK_HIT_COLOR0;
-			if (slot >= 0 && slot < LOCKLAYOUT_CARD_COUNT) {
+			if (hit >= LK_HIT_CADD0 && hit < LK_HIT_CADD0 + LOCK_CUSTOM_TYPE_COUNT) {
+				lock_add_custom(st, hit - LK_HIT_CADD0);
+			} else if (hit == LK_HIT_CTITLE || hit == LK_HIT_CCONTENT ||
+					hit == LK_HIT_CCOLOR) {
+				struct locklayout_custom_card *cc = lock_sel_custom(st);
+				if (cc) {
+					const char *cur = hit == LK_HIT_CTITLE ? cc->title :
+						hit == LK_HIT_CCONTENT ? cc->content : cc->color;
+					snprintf(st->editing_key, sizeof(st->editing_key), "%s",
+						hit == LK_HIT_CTITLE ? "lock_custom_title" :
+						hit == LK_HIT_CCONTENT ? "lock_custom_content" :
+						"lock_custom_color");
+					snprintf(st->edit_buf, sizeof(st->edit_buf), "%s", cur);
+					st->capturing_action[0] = 0;
+					pui_app_request_redraw(st->app);
+				}
+			} else if (slot >= 0 && slot < LOCKLAYOUT_CARD_COUNT) {
 				lock_show_card(st, slot);
 			} else if (ci >= 0 && ci < 3) {
 				const char *cur = lock_color_field(&st->lock.style, ci);
@@ -2309,11 +2666,23 @@ static bool lock_pointer_press(struct settings_state *st, double x, double y) {
 		st->editing_key[0] = 0;
 		double sc = ui_scale(st);
 		double tol = 10.0 * sc;
-		if (st->lock_sel >= 0 && st->lock_sel < LOCKLAYOUT_CARD_COUNT &&
+		bool sel_vis = false;
+		double sx = 0.0, sy = 0.0, sw = 0.0, sh = 0.0;
+		if (lock_sel_is_custom(st->lock_sel)) {
+			struct locklayout_custom_card *cc = lock_sel_custom(st);
+			if (cc && cc->visible) {
+				sel_vis = true;
+				sx = cc->x; sy = cc->y; sw = cc->w; sh = cc->h;
+			}
+		} else if (st->lock_sel >= 0 && st->lock_sel < LOCKLAYOUT_CARD_COUNT &&
 		    st->lock.cards[st->lock_sel].visible) {
 			const struct locklayout_card *c = &st->lock.cards[st->lock_sel];
-			double hx = st->lk_px + (c->x + c->w) * st->lk_pw;
-			double hy = st->lk_py + (c->y + c->h) * st->lk_ph;
+			sel_vis = true;
+			sx = c->x; sy = c->y; sw = c->w; sh = c->h;
+		}
+		if (sel_vis) {
+			double hx = st->lk_px + (sx + sw) * st->lk_pw;
+			double hy = st->lk_py + (sy + sh) * st->lk_ph;
 			if (fabs(x - hx) <= tol && fabs(y - hy) <= tol) {
 				st->lock_drag = 2;
 				st->lock_drag_pushed = false;
@@ -2323,6 +2692,22 @@ static bool lock_pointer_press(struct settings_state *st, double x, double y) {
 		double nx = (x - st->lk_px) / st->lk_pw;
 		double ny = (y - st->lk_py) / st->lk_ph;
 		int found = -1;
+		/* Custom cards draw above the fixed cards, so hit-test them first. */
+		for (int i = st->lock.custom_count - 1; i >= 0; i--) {
+			const struct locklayout_custom_card *c = &st->lock.custom[i];
+			if (!c->visible)
+				continue;
+			if (nx >= c->x && nx <= c->x + c->w &&
+			    ny >= c->y && ny <= c->y + c->h) {
+				st->lock_sel = LOCK_SEL_CUSTOM + i;
+				st->lock_drag = 1;
+				st->lock_drag_pushed = false;
+				st->lock_drag_off_x = nx - c->x;
+				st->lock_drag_off_y = ny - c->y;
+				set_message(st, "ok", "Custom card selected");
+				return true;
+			}
+		}
 		for (int i = LOCKLAYOUT_CARD_COUNT - 1; i >= 0; i--) {
 			const struct locklayout_card *c = &st->lock.cards[i];
 			if (!c->visible)
@@ -2481,17 +2866,78 @@ static void lock_draw_preview(cairo_t *cr, struct settings_state *st, double px,
 			rh - 1.0 * sc, crr);
 		cairo_stroke(cr);
 	}
+	/* Custom cards sit on top of the fixed cards. */
+	for (int i = 0; i < st->lock.custom_count && i < LOCKLAYOUT_MAX_CUSTOM; i++) {
+		const struct locklayout_custom_card *cc = &st->lock.custom[i];
+		if (!cc->visible)
+			continue;
+		double rx = px + cc->x * pw, ry = py + cc->y * ph;
+		double rw = cc->w * pw, rh = cc->h * ph;
+		if (rw < 1.0) rw = 1.0;
+		if (rh < 1.0) rh = 1.0;
+		bool sel = st->lock_sel == LOCK_SEL_CUSTOM + i;
+		double crr = rr * 0.6;
+		if (crr > rw * 0.25) crr = rw * 0.25;
+		if (crr > rh * 0.25) crr = rh * 0.25;
+		if (crr < 2.0 * sc) crr = 2.0 * sc;
+		double op = isfinite(cc->opacity) ? cc->opacity : 0.86;
+		if (op < LOCKLAYOUT_OPACITY_MIN) op = LOCKLAYOUT_OPACITY_MIN;
+		if (op > LOCKLAYOUT_OPACITY_MAX) op = LOCKLAYOUT_OPACITY_MAX;
+		unsigned a = (unsigned)lround(op * 255.0) & 0xffu;
+		uint32_t cc_col = ac;
+		if (cc->color[0]) {
+			uint32_t parsed = 0;
+			if (hex_parse(cc->color, &parsed))
+				cc_col = parsed;
+		}
+		pui_rgba(cr, ((cc_col & 0xffffffu) << 8) | 0x20u);
+		pui_rrect(cr, rx, ry, rw, rh, crr);
+		cairo_fill(cr);
+		double tx = rx + 5.0 * sc, tw = rw - 10.0 * sc;
+		if (tw < 4.0 * sc) { tx = rx + 2.0 * sc; tw = rw - 4.0 * sc; }
+		if (tw < 1.0) tw = 1.0;
+		double lh = rh * 0.34;
+		if (lh > 16.0 * sc) lh = 16.0 * sc;
+		if (lh < 8.0 * sc) lh = 8.0 * sc;
+		pui_draw_text(cr, st->config.font, sc * 0.8,
+			cc->title[0] ? cc->title : cc->type, tx, ry + 3.0 * sc, tw, lh,
+			sel ? ((ac << 8) | 0xffu) : ((fg << 8) | 0xd0u), 0, true);
+		if (rh > 34.0 * sc && cc->content[0])
+			pui_draw_text(cr, st->config.font, sc * 0.72, cc->content, tx,
+				ry + 3.0 * sc + lh + 1.0 * sc, tw, rh - lh - 8.0 * sc,
+				(fg << 8) | 0xa0u, 0, true);
+		pui_rgba(cr, sel ? ((ac << 8) | 0xffu) : ((fg << 8) | (a >> 1)));
+		cairo_set_line_width(cr, sel ? 1.8 * sc : 1.0 * sc);
+		pui_rrect(cr, rx + 0.5 * sc, ry + 0.5 * sc, rw - 1.0 * sc,
+			rh - 1.0 * sc, crr);
+		cairo_stroke(cr);
+	}
 	/* Resize handle on top of every card so it stays grabbable. */
-	if (st->lock_sel >= 0 && st->lock_sel < LOCKLAYOUT_CARD_COUNT &&
-	    st->lock.cards[st->lock_sel].visible) {
-		const struct locklayout_card *c = &st->lock.cards[st->lock_sel];
-		double hx = px + (c->x + c->w) * pw, hy = py + (c->y + c->h) * ph;
-		pui_rgba(cr, (ac << 8) | 0xffu);
-		cairo_arc(cr, hx, hy, 4.5 * sc, 0, 2 * S_PI);
-		cairo_fill(cr);
-		pui_rgba(cr, (bg << 8) | 0xffu);
-		cairo_arc(cr, hx, hy, 1.8 * sc, 0, 2 * S_PI);
-		cairo_fill(cr);
+	{
+		bool handle = false;
+		double hx = 0.0, hy = 0.0;
+		if (lock_sel_is_custom(st->lock_sel)) {
+			struct locklayout_custom_card *cc = lock_sel_custom(st);
+			if (cc && cc->visible) {
+				handle = true;
+				hx = px + (cc->x + cc->w) * pw;
+				hy = py + (cc->y + cc->h) * ph;
+			}
+		} else if (st->lock_sel >= 0 && st->lock_sel < LOCKLAYOUT_CARD_COUNT &&
+		    st->lock.cards[st->lock_sel].visible) {
+			const struct locklayout_card *c = &st->lock.cards[st->lock_sel];
+			handle = true;
+			hx = px + (c->x + c->w) * pw;
+			hy = py + (c->y + c->h) * ph;
+		}
+		if (handle) {
+			pui_rgba(cr, (ac << 8) | 0xffu);
+			cairo_arc(cr, hx, hy, 4.5 * sc, 0, 2 * S_PI);
+			cairo_fill(cr);
+			pui_rgba(cr, (bg << 8) | 0xffu);
+			cairo_arc(cr, hx, hy, 1.8 * sc, 0, 2 * S_PI);
+			cairo_fill(cr);
+		}
 	}
 	/* Frame around the preview. */
 	pui_rgba(cr, st->theme.border);
@@ -2528,7 +2974,7 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 	double y = top + 22.0 * sc;
 	/* The preview takes the space left above the controls, up to the full
 	 * content width, and always keeps a 16:9 aspect ratio. */
-	double avail = ctl_limit - y - 191.0 * sc;
+	double avail = ctl_limit - y - 220.0 * sc;
 	if (avail < 60.0 * sc)
 		avail = ctl_limit - y;
 	if (avail < 30.0 * sc)
@@ -2545,16 +2991,27 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 	lock_draw_preview(cr, st, px, y, pww, pwh, sc);
 	y += pwh + 7.0 * sc;
 
-	bool have_sel = st->lock_sel >= 0 && st->lock_sel < LOCKLAYOUT_CARD_COUNT &&
+	struct locklayout_custom_card *selc = lock_sel_custom(st);
+	bool have_fixed = st->lock_sel >= 0 && st->lock_sel < LOCKLAYOUT_CARD_COUNT &&
 		st->lock.cards[st->lock_sel].visible;
+	bool have_custom = selc && selc->visible;
+	bool have_sel = have_fixed || have_custom;
 	double bh = 22.0 * sc, gap = 6.0 * sc;
-	/* Row A: selection read-out with Hide (or Show) and Remove. */
+	/* Row A: selection read-out with Hide (or Show), Duplicate/Remove. */
 	if (y + bh <= ctl_limit + 1.0) {
-		double bw_tog = 62.0 * sc, bw_rem = 68.0 * sc;
+		double bw_tog = have_custom ? 54.0 * sc : 62.0 * sc;
+		double bw_rem = have_custom ? 60.0 * sc : 68.0 * sc;
+		double bw_dup = 50.0 * sc;
 		double rem_x = cx + cw - bw_rem;
 		double tog_x = rem_x - gap - bw_tog;
-		char sel[160];
-		if (have_sel) {
+		double dup_x = tog_x - gap - bw_dup;
+		char sel[200];
+		if (have_custom) {
+			snprintf(sel, sizeof(sel),
+				"Selected: %s (%s)  x %.2f  y %.2f  w %.2f  h %.2f",
+				selc->title[0] ? selc->title : selc->type, selc->type,
+				selc->x, selc->y, selc->w, selc->h);
+		} else if (have_fixed) {
 			const struct locklayout_card *c = &st->lock.cards[st->lock_sel];
 			snprintf(sel, sizeof(sel),
 				"Selected: %s   x %.2f  y %.2f  w %.2f  h %.2f",
@@ -2562,14 +3019,21 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 		} else {
 			snprintf(sel, sizeof(sel), "Selected: none - click a card in the preview");
 		}
-		double tw = tog_x - cx - 6.0 * sc;
+		double tw = (have_custom ? dup_x : tog_x) - cx - 6.0 * sc;
 		if (tw < 10.0 * sc) tw = 10.0 * sc;
 		pui_draw_text(cr, st->config.font, sc * 0.86, sel, cx, y, tw, bh,
 			have_sel ? st->theme.fg : st->theme.fg_dim, 0, true);
 		lock_draw_button(cr, st, sc, LK_HIT_TOGGLE, tog_x, y, bw_tog, bh,
 			have_sel ? "Hide" : "Show", false, have_sel);
-		lock_draw_button(cr, st, sc, LK_HIT_REMOVE, rem_x, y, bw_rem, bh,
-			"Remove", false, have_sel);
+		if (have_custom) {
+			lock_draw_button(cr, st, sc, LK_HIT_CDUP, dup_x, y, bw_dup, bh,
+				"Dup", false, true);
+			lock_draw_button(cr, st, sc, LK_HIT_CDEL, rem_x, y, bw_rem, bh,
+				"Delete", false, true);
+		} else {
+			lock_draw_button(cr, st, sc, LK_HIT_REMOVE, rem_x, y, bw_rem, bh,
+				"Remove", false, have_fixed);
+		}
 	}
 	y += bh + 5.0 * sc;
 	/* Row B: Add card - one chip for every hidden card. */
@@ -2600,30 +3064,83 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 					st->theme.fg_dim, 0, true);
 		}
 	}
-	y += bh + 7.0 * sc;
-	/* Row C: Background / Text / Accent hex text fields. */
-	double fgap = 7.0 * sc, fw = (cw - 2.0 * fgap) / 3.0;
+	y += bh + 5.0 * sc;
+	/* Row B2: add a custom card of any supported type. Chips wrap to a
+	 * second line when the window is narrow. */
+	if (y + bh <= ctl_limit + 1.0) {
+		double ax = cx;
+		pui_draw_text(cr, st->config.font, sc * 0.82, "New custom:", ax, y,
+			70.0 * sc, bh, st->theme.fg_dim, 0, true);
+		ax += 72.0 * sc;
+		int line = 0;
+		for (int t = 0; t < LOCK_CUSTOM_TYPE_COUNT; t++) {
+			const char *lbl = lock_custom_type_chips[t];
+			double bw = pui_text_width(cr, st->config.font, sc * 0.8, lbl) +
+				16.0 * sc;
+			if (ax + bw > cx + cw) {
+				if (line >= 1)
+					break;
+				line = 1;
+				ax = cx;
+				y += bh + 4.0 * sc;
+				if (y + bh > ctl_limit + 1.0)
+					break;
+			}
+			lock_draw_button(cr, st, sc, LK_HIT_CADD0 + t, ax, y, bw, bh,
+				lbl, false, st->lock.custom_count < LOCKLAYOUT_MAX_CUSTOM);
+			ax += bw + 5.0 * sc;
+		}
+		y += bh + (bh + 4.0 * sc) * (double)line + 5.0 * sc;
+	}
+	/* Row C: style colours, or the selected custom card fields. */
+	int nfields = selc ? 4 : 3;
+	double fgap = 7.0 * sc;
+	double fw = (cw - (double)(nfields - 1) * fgap) / (double)nfields;
 	if (fw > 30.0 * sc && y + 34.0 * sc <= ctl_limit + 1.0) {
 		static const char *const cnames[3] = { "Background", "Text", "Accent" };
-		for (int ci = 0; ci < 3; ci++) {
+		static const char *const custom_names[4] = { "Title", "Content", "Colour", "Backdrop" };
+		static const char *const custom_keys[3] = {
+			"lock_custom_title", "lock_custom_content", "lock_custom_color"
+		};
+		for (int ci = 0; ci < nfields; ci++) {
 			double fx = cx + (double)ci * (fw + fgap);
-			pui_draw_text(cr, st->config.font, sc * 0.72, cnames[ci], fx, y,
-				fw, 12.0 * sc, st->theme.fg_dim, 0, true);
 			double fy = y + 13.0 * sc, fh = 21.0 * sc;
-			bool editing = strcmp(st->editing_key, lock_color_keys[ci]) == 0;
-			const char *cur = lock_color_field(&st->lock.style, ci);
-			uint32_t rgb = 0;
-			bool okc = hex_parse(cur, &rgb);
-			double sw = 14.0 * sc;
-			pui_rgba(cr, okc ? ((rgb << 8) | 0xffu) : st->theme.bg_alt);
-			pui_rrect(cr, fx, fy + (fh - sw) / 2.0, sw, sw, 4.0 * sc);
-			cairo_fill(cr);
-			pui_rgba(cr, st->theme.border);
-			cairo_set_line_width(cr, 1.0 * sc);
-			pui_rrect(cr, fx + 0.5 * sc, fy + (fh - sw) / 2.0 + 0.5 * sc,
-				sw - 1.0 * sc, sw - 1.0 * sc, 4.0 * sc);
-			cairo_stroke(cr);
-			double bx = fx + sw + 5.0 * sc, bwd = fw - sw - 5.0 * sc;
+			if (selc && ci == 3) {
+				pui_draw_text(cr, st->config.font, sc * 0.72,
+					custom_names[ci], fx, y, fw, 12.0 * sc,
+					st->theme.fg_dim, 0, true);
+				lock_draw_button(cr, st, sc, LK_HIT_CBLUR, fx, fy, fw, fh,
+					selc->blur ? "Blur on" : "Blur off", false,
+					selc->visible);
+				continue;
+			}
+			const char *label = selc ? custom_names[ci] : cnames[ci];
+			pui_draw_text(cr, st->config.font, sc * 0.72, label, fx, y,
+				fw, 12.0 * sc, st->theme.fg_dim, 0, true);
+			bool editing = selc ?
+				strcmp(st->editing_key, custom_keys[ci]) == 0 :
+				strcmp(st->editing_key, lock_color_keys[ci]) == 0;
+			const char *cur = selc ?
+				(ci == 0 ? selc->title : ci == 1 ? selc->content :
+					selc->color) :
+				lock_color_field(&st->lock.style, ci);
+			bool color_field = selc ? ci == 2 : true;
+			double bx = fx, bwd = fw;
+			if (color_field) {
+				uint32_t rgb = 0;
+				bool okc = hex_parse(cur, &rgb);
+				double sw = 14.0 * sc;
+				pui_rgba(cr, okc ? ((rgb << 8) | 0xffu) : st->theme.bg_alt);
+				pui_rrect(cr, fx, fy + (fh - sw) / 2.0, sw, sw, 4.0 * sc);
+				cairo_fill(cr);
+				pui_rgba(cr, st->theme.border);
+				cairo_set_line_width(cr, 1.0 * sc);
+				pui_rrect(cr, fx + 0.5 * sc, fy + (fh - sw) / 2.0 + 0.5 * sc,
+					sw - 1.0 * sc, sw - 1.0 * sc, 4.0 * sc);
+				cairo_stroke(cr);
+				bx = fx + sw + 5.0 * sc;
+				bwd = fw - sw - 5.0 * sc;
+			}
 			pui_rgba(cr, st->theme.bg);
 			pui_rrect(cr, bx, fy, bwd, fh, 6.0 * sc);
 			cairo_fill(cr);
@@ -2635,13 +3152,17 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 			char shown[1100];
 			if (editing)
 				snprintf(shown, sizeof(shown), "%s|", st->edit_buf);
+			else if (selc && ci == 2 && !cur[0])
+				snprintf(shown, sizeof(shown), "(theme)");
 			else
 				snprintf(shown, sizeof(shown), "%s", cur);
 			double tw = bwd - 12.0 * sc;
 			if (tw < 4.0) tw = 4.0;
 			pui_draw_text(cr, st->config.font, sc * 0.86, shown, bx + 6.0 * sc,
-				fy, tw, fh, st->theme.fg, 0, true);
-			int id = LK_HIT_COLOR0 + ci;
+				fy, tw, fh, cur[0] ? st->theme.fg : st->theme.fg_dim, 0, true);
+			int id = selc ? (ci == 0 ? LK_HIT_CTITLE :
+				ci == 1 ? LK_HIT_CCONTENT : LK_HIT_CCOLOR) :
+				LK_HIT_COLOR0 + ci;
 			st->lk_hit_x[id] = fx;
 			st->lk_hit_y[id] = fy;
 			st->lk_hit_w[id] = fw;
@@ -2659,8 +3180,10 @@ static void draw_lock_editor(cairo_t *cr, struct settings_state *st, double cx,
 			break;
 		double lo, hi, step;
 		lock_sl_bounds(k, &lo, &hi, &step);
-		double v = k == 0 ? st->lock.style.opacity :
-			k == 1 ? st->lock.style.radius : st->lock.style.font_scale;
+		double v = selc ? (k == 0 ? selc->opacity :
+			k == 1 ? selc->radius : selc->font_scale) :
+			(k == 0 ? st->lock.style.opacity :
+			k == 1 ? st->lock.style.radius : st->lock.style.font_scale);
 		if (!isfinite(v)) v = lo;
 		if (v < lo) v = lo;
 		if (v > hi) v = hi;
@@ -4189,6 +4712,11 @@ static void key_cb(struct pui_app *app, xkb_keysym_t sym, const char *text, uint
 			st->editing_key[0] = 0;
 			if (strncmp(key, "lock_color_", 11) == 0) {
 				lock_finish_color_edit(st, key);
+				pui_app_request_redraw(app);
+				return;
+			}
+			if (strncmp(key, "lock_custom_", 12) == 0) {
+				lock_finish_custom_edit(st, key);
 				pui_app_request_redraw(app);
 				return;
 			}

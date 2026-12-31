@@ -188,6 +188,89 @@ int main(void) {
 	CHECK(!locklayout_load(&loaded));
 	CHECK(loaded.cards[LOCKLAYOUT_CARD_MONITOR].visible);
 
+	/* Custom cards: defaults have none. */
+	CHECK(d.custom_count == 0);
+	locklayout_defaults(&d);
+	CHECK(d.custom_count == 0);
+
+	/* Custom card roundtrip, escaping and normalization. */
+	{
+		const char *cj =
+			"{\"version\":1,\"custom_cards\":["
+			"{\"id\":\"note-1\",\"type\":\"TEXT\",\"title\":\"Hi \\\"there\\\"\","
+			"\"content\":\"line1\\nline2\\t\\\\end\",\"color\":\"#ff8800\","
+			"\"visible\":true,\"x\":0.1,\"y\":0.2,\"w\":0.25,\"h\":0.15,"
+			"\"opacity\":0.7,\"blur\":true,\"radius\":12,\"font_scale\":1.2},"
+			"{\"type\":\"bogus\",\"x\":9,\"y\":-3,\"w\":5,\"h\":0.001,"
+			"\"opacity\":9,\"radius\":-4,\"font_scale\":99,\"color\":\"bad\"},"
+			"{\"id\":\"c3\",\"type\":\"stat\",\"title\":\"CPU\",\"content\":\"cpu\"},"
+			"{\"type\":\"image\",\"content\":\"/tmp/x.png\"},"
+			"{\"type\":\"clock\",\"content\":\"both\"},"
+			"{\"type\":\"countdown\",\"content\":\"2030-01-01 00:00\"},"
+			"{\"type\":\"weather\",\"content\":\"Clear\"},"
+			"{\"type\":\"notifications\"},"
+			"{\"type\":\"quote\",\"content\":\"overflow\"},"
+			"{\"type\":\"notes\",\"content\":\"ninth\"}"
+			"]}";
+		struct locklayout cl;
+		CHECK(locklayout_parse(cj, &cl));
+		CHECK(cl.custom_count == LOCKLAYOUT_MAX_CUSTOM);
+		CHECK_STR(cl.custom[0].id, "note-1");
+		CHECK_STR(cl.custom[0].type, "text");
+		CHECK_STR(cl.custom[0].title, "Hi \"there\"");
+		CHECK_STR(cl.custom[0].content, "line1\nline2\t\\end");
+		CHECK_STR(cl.custom[0].color, "#ff8800");
+		CHECK(cl.custom[0].visible);
+		CHECK(cl.custom[0].blur);
+		CHECK(fabs(cl.custom[0].opacity - 0.7) < 1e-9);
+		CHECK(fabs(cl.custom[0].font_scale - 1.2) < 1e-9);
+		/* Invalid type falls back to text; out-of-range values clamp. */
+		CHECK_STR(cl.custom[1].type, "text");
+		CHECK(cl.custom[1].w <= LOCKLAYOUT_CARD_MAX_SIZE + 1e-9);
+		CHECK(cl.custom[1].h >= LOCKLAYOUT_CUSTOM_CARD_MIN_H - 1e-9);
+		CHECK(cl.custom[1].x >= 0 && cl.custom[1].y >= 0);
+		CHECK(cl.custom[1].x + cl.custom[1].w <= 1.0000001);
+		CHECK(cl.custom[1].y + cl.custom[1].h <= 1.0000001);
+		CHECK(cl.custom[1].opacity <= LOCKLAYOUT_OPACITY_MAX + 1e-9);
+		CHECK(cl.custom[1].radius >= LOCKLAYOUT_RADIUS_MIN - 1e-9);
+		CHECK(cl.custom[1].font_scale <= LOCKLAYOUT_FONT_SCALE_MAX + 1e-9);
+		CHECK_STR(cl.custom[1].color, "");
+		CHECK(cl.custom[1].id[0] != 0);
+		CHECK_STR(cl.custom[2].id, "c3");
+		/* Serialize -> parse again preserves custom cards. */
+		char *out = locklayout_to_json(&cl);
+		CHECK(out != NULL);
+		struct locklayout back;
+		CHECK(locklayout_parse(out, &back));
+		CHECK(back.custom_count == LOCKLAYOUT_MAX_CUSTOM);
+		CHECK_STR(back.custom[0].title, "Hi \"there\"");
+		CHECK_STR(back.custom[0].content, "line1\nline2\t\\end");
+		CHECK_STR(back.custom[2].id, "c3");
+		CHECK_STR(back.custom[2].type, "stat");
+		CHECK_STR(back.custom[7].type, "notifications");
+		free(out);
+		/* Control characters are sanitized, unknown keys ignored. */
+		const char *bad = "{\"version\":1,\"custom_cards\":[{\"type\":\"text\","
+			"\"title\":\"a\\u0001b\",\"content\":\"ok\\r\\nnext\",\"junk\":{\"x\":[1,2]}}]}";
+		struct locklayout cb;
+		CHECK(locklayout_parse(bad, &cb));
+		CHECK(cb.custom_count == 1);
+		CHECK(strchr(cb.custom[0].title, 1) == NULL);
+		CHECK(strlen(cb.custom[0].content) > 0);
+		/* Not an array -> ignored, rest still parses. */
+		const char *na = "{\"version\":1,\"custom_cards\":\"no\",\"cards\":[{\"id\":\"media\",\"visible\":true}]}";
+		struct locklayout cn;
+		CHECK(locklayout_parse(na, &cn));
+		CHECK(cn.custom_count == 0);
+		CHECK(cn.cards[LOCKLAYOUT_CARD_MEDIA].visible);
+		/* Custom data survives save/load through the real file. */
+		CHECK(locklayout_save(&cl));
+		struct locklayout loaded2;
+		CHECK(locklayout_load(&loaded2));
+		CHECK(loaded2.custom_count == LOCKLAYOUT_MAX_CUSTOM);
+		CHECK_STR(loaded2.custom[0].content, "line1\nline2\t\\end");
+	}
+
 	/* Clean up. */
 	unlink(victim);
 	unlink(path);

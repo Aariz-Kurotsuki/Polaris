@@ -73,8 +73,18 @@ like a seal click.
 The persistent layout/card geometry and lock style come from
 `~/.config/polaris/lock-layout.json` (`src/common/locklayout.c`, validated, atomic
 0600 write, missing/corrupt/symlink falls back to defaults); the Settings **Lock
-Screen** page edits it and saves on every change. The locker reads the wallpaper,
-clock, weather-free stats and active media card (from `media.state` below).
+Screen** page edits it and saves on every change. Custom cards live in the same
+file under `custom_cards` (types text, quote, notes, image, clock, stat, countdown,
+weather, notifications; max 8; plain-text content sanitized on load; coordinates
+normalized like the fixed cards; colour empty or #rrggbb; opacity/radius/font scale
+clamped) and are drawn above the fixed cards by `draw_scene()` in
+`src/lock/draw.c`. Image cards decode local files through
+`pwall_load_image_bounded()` (max 640 px, 16 MiB, 8192 px side limit; GIF = first
+frame only) and skip the decode with a paused placeholder on low battery. The
+notifications card counts the entries in the cached `state.json` `notifications`
+array at most once every 2 s; weather is manual text and never opens a network
+connection. The locker reads the wallpaper, clock, weather-free stats and active
+media card (from `media.state` below).
 
 **MPRIS media (`src/compositor/media.c`)** — the compositor owns an sd-bus
 connection on the session bus (event-loop fd, no polling; optional retry timer only

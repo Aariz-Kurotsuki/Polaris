@@ -51,8 +51,10 @@ their Settings pages (Layout, Taskbar, Windows, Mouse & Keyboard, Shortcuts, App
 Session locking (`ext-session-lock-v1`, opt-in with `lock_enabled = on`) is handled by
 one lightweight native client, `polaris-lock`: it covers every layer with the active
 wallpaper/theme, a top-left brand mark, clock/date/tagline, compact SYSTEM/quote/SESSION
-cards and a low-centred seal with light animations (scroll, click or type to open the
-prompt, which blurs and dims everything else), and verifies the password through
+cards, optional custom cards (text, quote, notes, local image, clock, system stat,
+countdown, manual weather note, notification count — up to 8) and a low-centred seal
+with light animations (scroll, click or type to open the prompt, which blurs and
+dims everything else), and verifies the password through
 PAM (dedicated `polaris-lock` service when installed, else `login`) without storing it anywhere. It blocks shortcuts and mutating IPC while locked, allows only
 the confirmed power actions, and stays locked even if the client dies (`Super+Shift+L` or
 `polaris-ctl lock`; `gtklock -d`/`swaylock` are used only when `polaris-lock` is not

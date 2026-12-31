@@ -39,6 +39,8 @@ struct lock_layout {
 	struct lock_rect session;
 	struct lock_rect quote_card;
 	struct lock_rect media_card;
+	struct lock_rect custom[LOCKLAYOUT_MAX_CUSTOM];
+	int custom_count;
 	struct lock_rect prompt;
 	struct lock_rect power_btn;
 	struct lock_rect menu;
@@ -62,6 +64,8 @@ void lock_layout_compute(double w, double h, double ui_scale,
 /* Applies a user lock-layout file (card positions/visibility) to every
  * subsequent lock_layout_compute() until cleared with NULL. */
 void lock_layout_set_config(const struct locklayout *cfg);
+/* Active lock-layout config (read-only), or NULL when defaults are used. */
+const struct locklayout *lock_layout_config(void);
 bool lock_hit_seal(const struct lock_layout *l, double x, double y);
 bool lock_hit_power(const struct lock_layout *l, double x, double y);
 int lock_hit_menu_item(const struct lock_layout *l, double x, double y); /* 0..3 or -1 */

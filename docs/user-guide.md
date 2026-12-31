@@ -544,6 +544,19 @@ clipped above the footer, so no row or card can draw over the footer strip.
   defaults. The lock screen reads this file when it starts, so changes apply at the
   next lock; a missing, unreadable or corrupt file falls back to the built-in layout
   without breaking unlock.
+- **Custom lock cards** — the Lock Screen page also adds your own cards
+  (**New custom:** Text, Quote, Notes, Image, Clock, Stat, Timer, Weather, Alerts;
+  up to 8). A selected custom card gets its own **Title**, **Content**, **Colour**
+  (#rrggbb or empty for the theme text colour) and **Backdrop** (blur) controls,
+  plus **Dup** / **Delete**; the style sliders then edit that card's opacity, corner
+  radius and font scale. Content is plain text only — never commands, scripts or
+  markup. Types: **Text / Quote / Notes** show the text; **Image** loads a local
+  picture (GIFs show their first frame) with a bounded loader; **Clock** shows the
+  time, date or both; **Stat** shows one system value (cpu, memory, disk, battery,
+  uptime, net); **Timer** counts down to YYYY-MM-DD HH:MM[:SS] or a daily HH:MM:SS;
+  **Weather** is a manual note (no network access); **Alerts** shows the number of
+  notifications in Polaris's notification centre. Custom cards draw above the fixed
+  cards and can be moved, resized and nudged like them.
 - **System power rows** — Log out, Suspend, Reboot and Power off send
   `power <action> --ask` on the first `Enter`/click and open the centred compositor
   confirmation card; the footer shows "Confirm <action> in the Polaris prompt".
@@ -813,7 +826,11 @@ line under 256 characters; invalid values are rejected and leave the old value i
   the active keyboard layout are indicated while typing. Unavailable data sources hide
   their rows; `lock_show_monitor`, `lock_show_session` and `lock_show_power` hide the
   cards/power button. The card positions, visibility and style come from
-  `~/.config/polaris/lock-layout.json` (see the Lock Screen settings page). When shown,
+  `~/.config/polaris/lock-layout.json` (see the Lock Screen settings page), as do any
+  custom cards you added there: text, quote, notes, image, clock, stat, countdown,
+  manual weather note and notification count. Custom image cards load local files
+  with a bounded loader (a GIF shows its first frame) and show a paused placeholder
+  on low battery instead of decoding. When shown,
   the power button opens a menu with Suspend, Restart, Power off and Log out; each opens
   a confirmation dialog with a 15-second countdown (`Cancels in N s`). **Confirm**
   runs the action; **Cancel**, `Enter`/`Esc`, or letting the countdown reach zero

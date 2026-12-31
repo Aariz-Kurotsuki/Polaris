@@ -299,3 +299,21 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
   are set. The system theme is never used. Existing configs keep their current look.
 - Headless screenshots verified dark and light wallpapers, the accent override and the
   lock derivation. Live session untouched; binaries not yet reinstalled.
+
+
+## Latest feature (custom lock cards — item 7)
+
+- **Settings > Lock Screen** now lets you add up to 8 custom cards with the
+  **New custom:** chips: Text, Quote, Notes, Image, Clock, Stat, Timer, Weather,
+  Alerts (notification count). Select one in the preview to set its Title, Content,
+  Colour, Backdrop blur, Duplicate or Delete it; the opacity, corner radius and font
+  scale sliders then edit that card, and you can drag, resize and nudge it like the
+  fixed cards. Save writes the layout atomically and the lock screen picks it up on
+  the next lock.
+- Content is plain text only (no commands or scripts). Weather is a manual note and
+  never uses the network. Image cards load local files with a bounded loader; GIFs
+  show their first frame (no frame animation yet) and pause with a placeholder on
+  low battery. The notification card reads Polaris's cached state file every couple
+  of seconds and shows "Unavailable" when it cannot.
+- Headless screenshots verified all card types and the Settings editor; live session
+  untouched; binaries not yet reinstalled.

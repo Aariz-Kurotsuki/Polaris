@@ -287,6 +287,6 @@ clean:
 	rm -rf $(BUILD) $(BUILD)-asan
 
 -include $(COMMON_OBJS:.o=.d) $(WALLPAPER_PIX_OBJ:.o=.d)
--include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/clip/% src/desktop/% src/settings/% src/ctl/% src/ui/% src/clock/% src/wallpaper/%,$(wildcard src/*/*.c)))
+-include $(patsubst src/%.c,$(BUILD)/obj/%.d,$(filter src/compositor/% src/bar/% src/launcher/% src/panel/% src/clip/% src/desktop/% src/settings/% src/ctl/% src/ui/% src/clock/% src/wallpaper/% src/lock/%,$(wildcard src/*/*.c)))
 
 .PHONY: all test asan clean install uninstall

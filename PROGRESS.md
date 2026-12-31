@@ -3385,3 +3385,44 @@ Screenshot inspected: `/tmp/opencode/e2e/shots/lock-media-02-brightness.png`. Do
   `#00ff00` repaints the bar (0 -> 118 green pixels) and adds a separate cache entry,
   lock engages, logs `lock theme: colours derived from wallpaper`, uses no fallback
   and reuses the same cache file; screenshots `wp-dark/light/dark-accent/darklock-lock.png`.
+
+
+## Item 7 — Custom lock cards
+
+- Lock Screen layout schema v1 gained `custom_cards` (0..8): each card has `id`,
+  `type` (text, quote, notes, image, clock, stat, countdown, weather,
+  notifications), `title`, `content` (plain text, sanitized; newline/tab kept),
+  `color` (empty = theme text, else #rrggbb), `visible`, normalized `x/y/w/h`,
+  `opacity` (0.4..1.0), `blur`, `radius` (0..40) and `font_scale` (0.75..1.5).
+  Unknown types become `text`; out-of-range values clamp; corrupt entries are
+  dropped. JSON max 32 KiB, file max 64 KiB; `locklayout_save()` still writes
+  atomically at 0600.
+- `polaris-lock` draws custom cards above the fixed cards (`draw_scene()` in
+  `src/lock/draw.c`): text/quote/notes, local image (bounded loader, 640 px / 16 MiB /
+  8192 px; GIF shows its first frame), clock (time, date or both), system stat (cpu,
+  memory, disk, battery, uptime, net), countdown (`YYYY-MM-DD HH:MM[:SS]` or daily
+  `HH:MM:SS`), manual weather text (never network) and notification count (reads the
+  cached Polaris `state.json` notifications array at most every 2 s, shows
+  "Unavailable" until parsed). Low battery replaces the image with a paused
+  placeholder instead of decoding.
+- Settings > Lock Screen adds "New custom:" type chips, and for a selected custom
+  card: Hide, Dup, Delete, Title/Content/Colour fields, Backdrop (blur) toggle, and
+  the opacity / corner radius / font scale sliders; custom cards can be dragged,
+  resized, nudged with arrows and undone like the fixed cards. Save persists; Reset
+  restores defaults.
+- Fixed a build dependency gap: `Makefile` did not include `src/lock/*.d`, so
+  `build/obj/lock/main.o` stayed stale after `src/common/locklayout.h` changed its
+  struct size and crashed in `locklayout_defaults()`. Lock objects now rebuild on
+  header changes.
+- Verified: `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED (new
+  `tests/test_locklayout.c` custom-card tests: defaults, 8-card cap, escapes
+  round-trip, invalid type to text, clamping, colour reset, control-char sanitize,
+  save/load round-trip). Isolated headless E2E `/tmp/opencode/e2e/e2e_custom.sh`
+  8/8: baseline vs 8 custom cards (text, clock, stat, image, quote, countdown,
+  weather, notifications) render in both columns, the bounded image card shows the
+  red test image, an oversized 17 MiB fake PNG and a missing path show bounded
+  fallbacks with no crash. Settings UI smoke `/tmp/opencode/e2e/e2e_custom_ui.sh`:
+  editor preview paints custom cards, selecting one shows its fields, adding a
+  Text card and Save persists 3 custom cards, no crash; screenshots
+  `custom-custom.png`, `custui-01-open.png`, `custui-02-2-add-text.png` inspected.
+  Live session untouched.
