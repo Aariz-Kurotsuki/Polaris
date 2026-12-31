@@ -162,7 +162,10 @@ clients draw their own header), including apps that add or remove the hint while
 running. Floating windows honour client minimum and maximum size limits from both
 xdg-shell and X11 size hints across interactive edge resizing, `polaris-ctl resize`
 and initial placement; the outer frame size (including the Polaris title bar) is clamped
-while the opposite edge stays fixed when dragging from the left or top.
+while the opposite edge stays fixed when dragging from the left or top. The outer 8 px
+of any floating window resizes from that edge — including the top border over a Polaris
+title bar (except over the window buttons) — and the resize cursor appears on window
+borders even when the app has set its own pointer cursor.
 
 ### Tiling
 

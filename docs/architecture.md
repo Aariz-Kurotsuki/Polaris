@@ -76,6 +76,11 @@ SERVER_SIDE requests and clients with no decoration object keep the Polaris titl
 X11 toplevels map `_MOTIF_WM_HINTS` decorations onto the same `csd` flag:
 `WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE` hides the Polaris title bar, and
 dynamic `set_decorations` changes toggle it at runtime.
+Interactive edge resizing grabs the outer 8 px border band of floating windows; the top
+band stays active across the Polaris title bar except over the title-bar buttons, so
+windows with a compositor title bar can still be resized from above. While the pointer
+is on a resize band the compositor's resize cursor overrides any cursor surface the
+focused client has set, and the client's cursor is restored when the pointer leaves.
 Client-initiated move/resize requests are handled through `wm_begin_interactive`. Normal windows (xdg-shell and
 XWayland, excluding the bar, launcher and override-redirect surfaces) get a
 `wlr_foreign_toplevel_handle_v1` whose title, app_id, output, maximized/minimized/

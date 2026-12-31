@@ -204,6 +204,31 @@ meaning. Verified headless: with `opaque` the classic bar strip's pixels differ 
 `/usr/local/bin/*.bak-pre-shellstyle`); the compositor respawned the live bar on the new
 binary (no session restart).
 
+## Freecode resize / border cursor fix (2026-12-31)
+
+Freecode asks for server-side decorations, so Polaris draws its 24 px title bar and
+`wm_toplevel_edges_at()` treated the whole title-bar height as "in title", disabling
+the top resize band (and the top corners' vertical resize) for every window with a
+Polaris title bar — dragging the top border moved the window and no resize cursor
+appeared. Also, `server_cursor_update()` returned early whenever the focused client
+had set a cursor surface, so the compositor's resize cursor never showed over client
+surfaces at the left/right/bottom borders (Chromium/Electron always sets one).
+
+Changes: `wm_toplevel_edges_at()` keeps the outer top `POLARIS_BORDER_GRAB` band
+resizable inside the title bar except over the window-button zone; `server.h` /
+`input.c` remember the client cursor surface + hotspot and add `cursor_edge_override`
+so a resize band wins over the client cursor and the client's cursor is restored after
+the pointer leaves. Freecode's own 800x600 minimum still caps shrinking (outer 800x624).
+
+Verified headless (`/tmp/opencode/edge-test.sh`, synthetic SSD client with min size
+800x600 and client cursor): top-edge drag down 40 -> 1100x700 to 1100x660 with y +40;
+title-bar drag moves only; bottom-edge drag up 20 -> 660 to 640; bottom-edge shrink
+clamps at 624; top-left corner drag moves x/y and shrinks width. `make -j1` clean,
+`make -j1 test` ALL TESTS PASSED. Cursor image itself was not observable headless.
+Installed `/usr/local/bin/polaris` (backup `polaris.bak-pre-resize-cursor`); the live
+compositor keeps running the old binary until the next session, so these fixes apply
+after logout/login (the live bar already has the taskbar opacity fix).
+
 ## Gotchas
 
 - `draw.c` must stay ASCII (write special glyphs as C hex escapes; edit via a Python

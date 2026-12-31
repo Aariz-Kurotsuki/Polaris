@@ -3036,3 +3036,30 @@ restarts a killed bar. Installed `polaris`, `polaris-bar`, `polaris-launcher`,
 `*.bak-pre-shellstyle`); killed the live bar PID 1438589, compositor respawned PID
 1851190 from `/usr/local/bin/polaris-bar` (new binary). Live compositor PID 1438364
 was not restarted.
+
+## Checkpoint — Freecode resize / border resize cursor (2026-12-31)
+
+Report: "still can't resize freecode" and "resize cursor doesn't appear in the border".
+Findings: live Freecode window #34 is a server-side-decorated Electron window
+(t->csd false, title_offset 24; its 800x600 min height clamps to outer 800x624, height
+already at the minimum). wm_toplevel_edges_at() excluded the top edge for the whole
+title-bar area and the right edge inside the title bar, so the top border could never
+resize a window with a Polaris title bar (docs already promise top-edge resizing).
+server_cursor_update() also early-returned whenever client_cursor_active, so the
+compositor's resize cursor was suppressed over client surfaces on the other borders
+(Chromium sets its own cursor surface).
+
+Fix: wm_toplevel_edges_at() keeps the outer 8 px top band resizable inside the title
+bar except over the titlebar button zone; server.h/input.c store the client cursor
+surface + hotspot and add cursor_edge_override so resize bands override the client
+cursor and restore it on leave (including during SetCursor requests and surface
+destroy). Docs updated (user-guide.md, architecture.md).
+
+Verified: make -j1 clean, make -j1 test ALL TESTS PASSED. Headless synthetic SSD client
+(min 800x600, sets cursor surface) /tmp/opencode/edge-test.sh: top-edge drag down 40
+resized 1100x700 -> 1100x660 with y +40 (bottom fixed); title-bar drag moved without
+resizing; bottom-edge drag up 20 resized 660 -> 640; bottom shrink clamped at 624;
+top-left corner drag resized x/y/width. Cursor image override not visually observable
+in headless (headless has no cursor output). Installed /usr/local/bin/polaris (backup
+polaris.bak-pre-resize-cursor); running compositor PID 1438364 still uses the old
+binary until the next session.

@@ -318,9 +318,10 @@ struct wlr_box wm_toplevel_box(struct polaris_toplevel *t) {
 }
 
 /* Resize borders for a normal floating window at output coordinates lx/ly.
- * The top edge belongs to the titlebar when one is shown (so dragging the bar
- * moves the window), the right border is left to the titlebar buttons while
- * inside the titlebar, and the other borders are always grabbable. */
+ * The outer top border stays grabbable across the titlebar (except over the
+ * window buttons) so a window with a Polaris title bar can be resized from
+ * above; the right border inside the titlebar is left to the buttons, and the
+ * other borders are always grabbable. */
 uint32_t wm_toplevel_edges_at(struct polaris_toplevel *t, double lx, double ly) {
 	if (!t || t->is_bar || t->is_launcher || t->is_panel || t->is_desktop ||
 		t->override_redirect || !t->floating || t->fullscreen)
@@ -337,8 +338,17 @@ uint32_t wm_toplevel_edges_at(struct polaris_toplevel *t, double lx, double ly) 
 		edges |= WLR_EDGE_LEFT;
 	else if (!in_title && lx >= b.x + b.width - bd)
 		edges |= WLR_EDGE_RIGHT;
-	if (!in_title && ly < b.y + bd)
-		edges |= WLR_EDGE_TOP;
+	if (ly < b.y + bd) {
+		bool top_ok = !in_title;
+		if (in_title) {
+			int order[3];
+			int nbtn = titlebar_button_order(t->server ? &t->server->config : NULL, order);
+			int tw = t->title_w > 0 ? t->title_w : b.width;
+			top_ok = nbtn <= 0 || lx < b.x + tw - nbtn * t->title_offset;
+		}
+		if (top_ok)
+			edges |= WLR_EDGE_TOP;
+	}
 	if (ly >= b.y + b.height - bd)
 		edges |= WLR_EDGE_BOTTOM;
 	return edges;

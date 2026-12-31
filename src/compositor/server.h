@@ -672,6 +672,11 @@ struct polaris_server {
 	struct wl_listener cursor_surface_destroy;
 	bool cursor_surface_listener_set;
 	bool client_cursor_active;
+	/* Last cursor the focused client set, kept so a compositor edge-resize
+	 * cursor can override it over a window border and hand it back after. */
+	struct wlr_surface *client_cursor_surface;
+	int32_t client_cursor_hotspot_x, client_cursor_hotspot_y;
+	bool cursor_edge_override;
 	char cursor_name[32];
 	struct wl_listener seat_request_set_selection;
 	struct wl_listener seat_set_selection;

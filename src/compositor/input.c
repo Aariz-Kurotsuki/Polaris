@@ -88,6 +88,9 @@ void server_cursor_reset(struct polaris_server *s) {
 		s->cursor_surface_listener_set = false;
 	}
 	s->client_cursor_active = false;
+	s->client_cursor_surface = NULL;
+	s->client_cursor_hotspot_x = s->client_cursor_hotspot_y = 0;
+	s->cursor_edge_override = false;
 	s->cursor_name[0] = 0;
 	/* Drop a client cursor surface left behind by a closed app, then restore
 	 * the compositor cursor (the cleared cache forces set_xcursor). */
@@ -105,6 +108,9 @@ static void cursor_surface_destroy(struct wl_listener *listener, void *data) {
 		s->cursor_surface_listener_set = false;
 	}
 	s->client_cursor_active = false;
+	s->client_cursor_surface = NULL;
+	s->client_cursor_hotspot_x = s->client_cursor_hotspot_y = 0;
+	s->cursor_edge_override = false;
 	s->cursor_name[0] = 0;
 	server_cursor_update(s);
 }
@@ -161,10 +167,10 @@ void server_cursor_reload(struct polaris_server *s) {
 void server_cursor_update(struct polaris_server *s) {
 	if (!s || !s->cursor || !s->cursor_mgr)
 		return;
-	if (s->cursor_mode == CUR_NORMAL && s->client_cursor_active)
-		return; /* the focused client owns the cursor image */
+	bool was_override = s->cursor_edge_override;
 	if (session_lock_active(s)) {
 		const char *lname = "left_ptr";
+		s->cursor_edge_override = false;
 		if (s->client_cursor_active)
 			return;
 		if (strcmp(s->cursor_name, lname) != 0) {
@@ -175,6 +181,7 @@ void server_cursor_update(struct polaris_server *s) {
 		return;
 	}
 	const char *name = "left_ptr";
+	bool edge_hover = false;
 	if (pin_drag_dragging(s)) {
 		name = "grabbing";
 	} else if (s->cursor_mode == CUR_MOVE) {
@@ -186,14 +193,30 @@ void server_cursor_update(struct polaris_server *s) {
 		uint32_t edges = 0;
 		struct polaris_toplevel *t = wm_toplevel_frame_at(s, lx, ly, &edges);
 		if (t && !t->is_bar && !t->is_launcher && !t->is_panel && !t->is_desktop) {
-			if (edges)
+			if (edges) {
 				name = cursor_name_for_edges(edges);
-			else if (t->title_offset > 0 && !t->fullscreen &&
+				edge_hover = true;
+			} else if (t->title_offset > 0 && !t->fullscreen &&
 					ly < t->frame_tree->node.y + t->title_offset)
 				name = "default";
 			else
 				name = "left_ptr";
 		}
+	}
+	/* A window border gets the compositor's resize cursor even when the app
+	 * under the pointer has set its own cursor surface. */
+	s->cursor_edge_override = edge_hover && s->cursor_mode == CUR_NORMAL;
+	if (!s->cursor_edge_override && s->cursor_mode == CUR_NORMAL &&
+			s->client_cursor_active) {
+		if (was_override) {
+			s->cursor_name[0] = 0;
+			if (s->client_cursor_surface)
+				wlr_cursor_set_surface(s->cursor, s->client_cursor_surface,
+					s->client_cursor_hotspot_x, s->client_cursor_hotspot_y);
+			else
+				wlr_cursor_set_surface(s->cursor, NULL, 0, 0);
+		}
+		return; /* the focused client owns the cursor image */
 	}
 	if (strcmp(s->cursor_name, name) != 0) {
 		snprintf(s->cursor_name, sizeof(s->cursor_name), "%s", name);
@@ -574,13 +597,22 @@ static void seat_request_set_cursor(struct wl_listener *listener, void *data) {
 		/* Remember that the client owns the cursor; if it disappears (app
 		 * closed/crashed) or focus moves away, restore the compositor cursor. */
 		s->client_cursor_active = true;
-		s->cursor_name[0] = 0;
+		s->client_cursor_surface = ev->surface;
+		s->client_cursor_hotspot_x = ev->hotspot_x;
+		s->client_cursor_hotspot_y = ev->hotspot_y;
 		s->cursor_surface_destroy.notify = cursor_surface_destroy;
 		wl_signal_add(&ev->surface->events.destroy, &s->cursor_surface_destroy);
 		s->cursor_surface_listener_set = true;
+		if (s->cursor_mode == CUR_NORMAL && s->cursor_edge_override)
+			return; /* keep the resize cursor until the pointer leaves the edge */
+		s->cursor_name[0] = 0;
 		wlr_cursor_set_surface(s->cursor, ev->surface, ev->hotspot_x, ev->hotspot_y);
 	} else {
 		s->client_cursor_active = false;
+		s->client_cursor_surface = NULL;
+		s->client_cursor_hotspot_x = s->client_cursor_hotspot_y = 0;
+		if (s->cursor_mode == CUR_NORMAL && s->cursor_edge_override)
+			return;
 		s->cursor_name[0] = 0;
 		wlr_cursor_set_surface(s->cursor, NULL, 0, 0);
 		server_cursor_update(s);
