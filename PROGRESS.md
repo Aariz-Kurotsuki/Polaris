@@ -3301,3 +3301,30 @@ Screenshot inspected: `/tmp/opencode/e2e/shots/lock-media-02-brightness.png`. Do
   0 = never`, `Idle seconds before suspend; 0 = never`); semantics unchanged.
 - Re-captured and inspected after the change; `make -j1` clean (Werror) and
   `make -j1 test` ALL TESTS PASSED. Live session untouched.
+
+## Item 6 — Lock screen PAM service selection and verification
+
+- Checked the host without sudo: `/etc/pam.d/polaris-lock` exists as a readable
+  regular file (the sample from `contrib/polaris-lock.pam`), while the installed
+  locker previously always used the `login` service and the compositor spawned it
+  without `--pam-service`, so the dedicated file was ignored.
+- `lock_pam_service_resolve()` (`src/lock/auth.c`) now selects the PAM service:
+  explicit `--pam-service NAME` (validated: non-empty, no `/` or `..`, bounded) wins;
+  otherwise `polaris-lock` when a readable regular `polaris-lock` service file exists
+  in the PAM config dir (`/etc/pam.d`, or `--pam-conf-dir` for tests); otherwise
+  `login`. The locker resolves this at startup, logs `lock: PAM service NAME`, and
+  gained `--print-pam-service` to print the choice and exit without connecting to
+  Wayland or calling PAM. No PAM files are installed or modified by the build/tests.
+- How to verify after install (no sudo): run `polaris-lock --print-pam-service` — it
+  prints `polaris-lock` when `/etc/pam.d/polaris-lock` is present, else `login`; check
+  `ls -l /etc/pam.d/polaris-lock`; when locking, the locker log shows
+  `lock: PAM service <name>`.
+- Verified: `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED (new resolver
+  tests in `tests/test_lock.c`: fallback to login, dedicated file picked, explicit
+  override, empty explicit falls back to detection, missing dir fallback); on this host
+  `polaris-lock --print-pam-service` prints `polaris-lock`; isolated
+  `--pam-conf-dir` checks print `login` without the file and `polaris-lock` with it;
+  bad names (`../login`, empty) are rejected; `scripts/test-lock.sh` now passes fully
+  (fixed its stale expected PAM log substring; all checks pass) and a headless
+  compositor-spawned locker without a wrapper logs `lock: PAM service polaris-lock`
+  and engages the lock. Live session untouched; no sudo/PAM file changes.

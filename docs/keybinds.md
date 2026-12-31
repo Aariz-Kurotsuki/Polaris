@@ -83,9 +83,11 @@ startup; changing it while running just logs that it takes effect after a restar
 (`idle_timeout`) or closing the lid with `lid_action = lock` starts the native
 `polaris-lock` client (built by `make`, searched on `PATH`); `gtklock -d`/`swaylock`
 are fallbacks only when `polaris-lock` is absent. `polaris-lock` authenticates through
-PAM (default system service `login`; an optional service file is at
+PAM (dedicated service `polaris-lock` when `/etc/pam.d/polaris-lock` is installed,
+otherwise the system `login` service; the optional service file is
 `contrib/polaris-lock.pam`, installed with
-`sudo install -Dm644 contrib/polaris-lock.pam /etc/pam.d/polaris-lock`). The lock
+`sudo install -Dm644 contrib/polaris-lock.pam /etc/pam.d/polaris-lock`; check the
+choice with `polaris-lock --print-pam-service`). The lock
 layout/cards/quote are kept in `~/.config/polaris/lock-layout.json` and edited on the
 Settings **Lock Screen** page; a missing or corrupt file falls back to the defaults.
 While locked, an opaque backdrop plus the locker's per-output surfaces cover every

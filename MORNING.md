@@ -265,3 +265,13 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
   idle timeout row descriptions were cut off mid-word, so they were shortened to fit
   cleanly. Everything else on the page looked right; screenshots re-checked after the
   change.
+
+## Latest fix (lock PAM service selection — item 6)
+
+- The locker now uses the dedicated `polaris-lock` PAM service automatically when
+  `/etc/pam.d/polaris-lock` is installed (it is on this machine), and falls back to
+  the system `login` service otherwise. An explicit `--pam-service NAME` still wins.
+- To verify after installing the new binaries: run `polaris-lock --print-pam-service`
+  (expect `polaris-lock` here, or `login` if the dedicated file is absent). The locker
+  also logs `lock: PAM service <name>` when it starts. No PAM files were installed or
+  changed; full isolated lock regression passes.

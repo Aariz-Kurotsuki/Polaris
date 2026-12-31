@@ -1,9 +1,10 @@
 #%PAM-1.0
-# Optional dedicated PAM service for the Polaris lock screen.
+# Dedicated PAM service for the Polaris lock screen.
 # Install (as administrator, not by the build):
 #   sudo install -Dm644 contrib/polaris-lock.pam /etc/pam.d/polaris-lock
 # polaris-lock calls pam_authenticate() and pam_acct_mgmt() only; it does not
-# open a PAM session. The default service when no --pam-service is given is
-# the system's existing "login" service.
+# open a PAM session. When no --pam-service is given it uses this service
+# automatically if /etc/pam.d/polaris-lock exists, else the system "login"
+# service. Verify the choice without sudo: polaris-lock --print-pam-service
 auth       required   pam_unix.so
 account    required   pam_unix.so

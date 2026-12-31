@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 void lock_wipe(void *p, size_t n) {
 	if (!p || n == 0)
@@ -11,6 +13,31 @@ void lock_wipe(void *p, size_t n) {
 	volatile unsigned char *v = (volatile unsigned char *)p;
 	while (n--)
 		*v++ = 0;
+}
+
+static bool pam_service_file_ok(const char *confdir, const char *name) {
+	if (!name || !*name || strchr(name, '/'))
+		return false;
+	char buf[600];
+	int n = snprintf(buf, sizeof(buf), "%s/%s",
+		(confdir && confdir[0]) ? confdir : "/etc/pam.d", name);
+	if (n <= 0 || (size_t)n >= sizeof(buf))
+		return false;
+	struct stat st;
+	return stat(buf, &st) == 0 && S_ISREG(st.st_mode) && access(buf, R_OK) == 0;
+}
+
+const char *lock_pam_service_resolve(const char *confdir, const char *explicit_name,
+		char *out, size_t cap) {
+	if (!out || cap == 0)
+		return "";
+	if (explicit_name && explicit_name[0])
+		snprintf(out, cap, "%s", explicit_name);
+	else if (pam_service_file_ok(confdir, "polaris-lock"))
+		snprintf(out, cap, "polaris-lock");
+	else
+		snprintf(out, cap, "login");
+	return out;
 }
 
 static void copy_msg(char *msg, size_t cap, const char *text) {

@@ -773,11 +773,15 @@ line under 256 characters; invalid values are rejected and leave the old value i
   `lid_action = lock` starts the native `polaris-lock` client (searched on `PATH`,
   next to the other Polaris binaries). Only when `polaris-lock` is absent does Polaris
   fall back to `gtklock -d` and then `swaylock` without `-d`.
-- **PAM** — the password is verified through PAM, default service `login` (no extra
-  file needed). An optional dedicated service is provided at `contrib/polaris-lock.pam`;
-  install it yourself as administrator with
-  `sudo install -Dm644 contrib/polaris-lock.pam /etc/pam.d/polaris-lock` and run the
-  locker with `--pam-service polaris-lock` (the build and tests never install it).
+- **PAM** — the password is verified through PAM. A dedicated service file is
+  provided at `contrib/polaris-lock.pam`; install it yourself as administrator with
+  `sudo install -Dm644 contrib/polaris-lock.pam /etc/pam.d/polaris-lock`. When
+  `/etc/pam.d/polaris-lock` exists as a readable regular file, `polaris-lock` selects
+  the `polaris-lock` service automatically; otherwise it falls back to the system
+  `login` service (no extra file needed). `--pam-service NAME` overrides the choice.
+  Check what will be used after install with `polaris-lock --print-pam-service`
+  (prints `polaris-lock` or `login`); the locker also logs `lock: PAM service NAME`
+  when it starts. The build and tests never install or modify PAM files.
 - **What the lock screen shows** — the active wallpaper/theme with a layout borrowed
   from the Starlit reference (artwork not copied): brand mark top-left, a large clock,
   date and the tagline "Beyond the desktop" with thin side rules top-centre, and the

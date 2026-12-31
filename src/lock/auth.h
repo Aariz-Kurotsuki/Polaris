@@ -18,6 +18,13 @@ struct lock_auth_ctx {
 	char confdir[512]; /* test-only alternate PAM config directory; "" = system */
 };
 
+/* Fills out with the PAM service name to use: an explicit non-empty name wins;
+ * otherwise "polaris-lock" when that service file exists as a readable regular
+ * file in confdir (or /etc/pam.d when confdir is empty), else "login". Returns
+ * out (empty string only when out is NULL/cap is 0). */
+const char *lock_pam_service_resolve(const char *confdir, const char *explicit_name,
+	char *out, size_t cap);
+
 /* Runs pam_authenticate + pam_acct_mgmt for ctx->user. On return msg (when
  * non-empty) is a short generic message safe to show on the lock screen; it
  * never contains the password or raw PAM prompt text. */

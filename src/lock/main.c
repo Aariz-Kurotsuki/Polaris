@@ -2242,8 +2242,9 @@ static int print_layout(double w, double h) {
 static void print_help(void) {
 	printf("Usage: polaris-lock [OPTIONS]\n"
 		"Native Polaris screen lock (ext-session-lock-v1).\n\n"
-		"  --pam-service NAME     PAM service name (default: login)\n"
+		"  --pam-service NAME     PAM service (default: polaris-lock if installed, else login)\n"
 		"  --pam-conf-dir DIR     test-only alternate PAM configuration directory\n"
+		"  --print-pam-service    print the resolved PAM service and exit\n"
 		"  --print-layout W H     print layout hit points for a surface size and exit\n"
 		"  --help                 show this help\n");
 }
@@ -2287,7 +2288,8 @@ int main(int argc, char **argv) {
 	app.minute_key = -1;
 	app.refresh_hz = DEFAULT_REFRESH_HZ;
 	app.ambient_period = ambient_period_for_hz(DEFAULT_REFRESH_HZ);
-	snprintf(app.pam_service, sizeof(app.pam_service), "login");
+	const char *pam_arg = NULL;
+	bool print_pam = false;
 
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -2310,12 +2312,19 @@ int main(int argc, char **argv) {
 				return 2;
 			}
 			return print_layout(w, h);
+		} else if (strcmp(argv[i], "--print-pam-service") == 0) {
+			print_pam = true;
 		} else if (strcmp(argv[i], "--pam-service") == 0) {
 			if (i + 1 >= argc) {
 				usage_error("--pam-service needs a value");
 				return 2;
 			}
-			snprintf(app.pam_service, sizeof(app.pam_service), "%s", argv[++i]);
+			pam_arg = argv[++i];
+			if (!pam_arg[0] || strlen(pam_arg) >= sizeof(app.pam_service) ||
+					strchr(pam_arg, '/') || strstr(pam_arg, "..")) {
+				usage_error("invalid PAM service name");
+				return 2;
+			}
 		} else if (strcmp(argv[i], "--pam-conf-dir") == 0) {
 			if (i + 1 >= argc) {
 				usage_error("--pam-conf-dir needs a value");
@@ -2331,6 +2340,17 @@ int main(int argc, char **argv) {
 			return 2;
 		}
 	}
+
+	/* Prefer the optional dedicated service shipped in contrib/ once an
+	 * administrator has installed it; otherwise use the system login service.
+	 * The build and tests never install PAM files. */
+	lock_pam_service_resolve(app.pam_confdir, pam_arg, app.pam_service,
+		sizeof(app.pam_service));
+	if (print_pam) {
+		printf("%s\n", app.pam_service);
+		return 0;
+	}
+	LOG_INFO("lock: PAM service %s", app.pam_service);
 
 	/* The lock client composites its own synthetic blurred backdrop. Make
 	 * sure an inherited compositor-only glass hint does not skip it. */

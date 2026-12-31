@@ -779,8 +779,10 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   opacity, radius, font scale, media/caps/stats switches, Save/Undo/Reset, saved
   atomically to `~/.config/polaris/lock-layout.json`); Shortcuts has a `Lock screen` row
   (action `lock`, default `Shift+L`); `S_MAX_BINDS` is 23; `polaris-ctl` lists `lock` in
-  usage. The locked IPC allow-list and locker-PID check are in `ipc.c`; the optional PAM
-  service sample is `contrib/polaris-lock.pam`; low-battery animation pause requires a
+  usage. The locked IPC allow-list and locker-PID check are in `ipc.c`; the PAM service
+  resolver (`lock_pam_service_resolve` in `src/lock/auth.c`) picks `polaris-lock` when
+  that service file exists in the PAM config dir and otherwise `login`; the sample is
+  `contrib/polaris-lock.pam`; low-battery animation pause requires a
   real battery, not charging, no AC and <=15% (`lock_stats_low_battery()`).
 - **Tests** — `scripts/locktest.c` (probe + minimal locker using the installed
   `ext-session-lock-v1` XML: `get_lock_surface` per bound output after `locked`, solid

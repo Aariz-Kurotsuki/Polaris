@@ -458,8 +458,8 @@ lock_quote = Test quote" "$T/bin:/usr/bin:/bin"
 	# Wrong password is denied and keeps the session locked.
 	vkey type wrongpass >/dev/null 2>&1
 	vkey key Return >/dev/null 2>&1
-	if wait_log "$DIR/p.log" 'authentication failed: Incorrect password. Try again.'; then
-		note "wrong password rejected with a generic message"
+	if wait_log "$DIR/p.log" 'authentication failed (attempt 1,'; then
+		note "wrong password rejected (generic message, attempt logged)"
 	else
 		fail "wrong password did not report failure: $(grep 'polaris-lock' "$DIR/p.log" | tail -n 5)"
 	fi

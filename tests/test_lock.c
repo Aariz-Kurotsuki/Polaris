@@ -321,6 +321,22 @@ static void test_pam(void) {
 	char confdir[400];
 	snprintf(confdir, sizeof(confdir), "%s/pam", dir);
 	CHECK(mkdir(confdir, 0700) == 0);
+
+	/* Service resolution: dedicated service only when its file exists; an
+	 * explicit --pam-service always wins; missing dir falls back to login. */
+	char resolved[64];
+	CHECK_STR(lock_pam_service_resolve(confdir, NULL, resolved, sizeof(resolved)), "login");
+	CHECK_STR(lock_pam_service_resolve("/nonexistent-polaris-pam-dir", NULL,
+		resolved, sizeof(resolved)), "login");
+	CHECK(write_pam_service(confdir, "polaris-lock", "auth required pam_permit.so\n"));
+	CHECK_STR(lock_pam_service_resolve(confdir, NULL, resolved, sizeof(resolved)), "polaris-lock");
+	CHECK_STR(lock_pam_service_resolve(confdir, "custom", resolved, sizeof(resolved)), "custom");
+	CHECK_STR(lock_pam_service_resolve(confdir, "", resolved, sizeof(resolved)), "polaris-lock");
+	char pamlock_path[700];
+	snprintf(pamlock_path, sizeof(pamlock_path), "%s/polaris-lock", confdir);
+	unlink(pamlock_path);
+	CHECK_STR(lock_pam_service_resolve(confdir, NULL, resolved, sizeof(resolved)), "login");
+
 	CHECK(write_pam_service(confdir, "polaris-ok",
 		"auth required pam_permit.so\n"
 		"account required pam_permit.so\n"
