@@ -156,7 +156,7 @@ static void reload_config(struct launcher_state *st, bool only_if_changed) {
 	pconfig_defaults(&st->config);
 	if (st->cfgpath)
 		pconfig_load(&st->config, st->cfgpath);
-	ptheme_load_config(&st->theme, &st->config);
+	ptheme_load_shell_config(&st->theme, &st->config);
 	if (have) {
 		st->cfg_dev = sb.st_dev;
 		st->cfg_ino = sb.st_ino;
@@ -972,8 +972,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 	 * global glass settings style the launcher too. Until the compositor
 	 * reports our layout rect there is no backdrop; the main loop polls for it. */
 	struct pshell_style shell_style;
-	pshell_style_resolve(&shell_style, st->config.bar_background, st->config.bar_opacity,
-		st->config.glass, st->config.bar_blur, st->config.glass_strength, 0.74);
+	pshell_style_resolve_config(&shell_style, &st->config, 0.74);
 	if (shell_style.glass && st->glass.have_rect)
 		pui_glass_sync(&st->glass, "polaris-launcher", false);
 	cairo_save(cr);
@@ -1998,8 +1997,7 @@ int main(int argc, char **argv) {
 		/* While the glass backdrop is still missing, poll until the compositor
 		 * reports our rect (forced, short interval) and the blur cache is loaded,
 		 * then let the draw callback take over. */
-		if (st->config.glass && st->config.bar_blur &&
-				strcmp(st->config.bar_background, "opaque") != 0 &&
+		if (pshell_config_blur(&st->config) &&
 				(!st->glass.have_rect || !st->glass.g.ok)) {
 			bool changed = pui_glass_sync(&st->glass, "polaris-launcher",
 				!st->glass.have_rect);

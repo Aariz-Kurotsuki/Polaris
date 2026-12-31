@@ -3,6 +3,7 @@
 #include "log.h"
 #include "config.h"
 #include "theme.h"
+#include "shellstyle.h"
 #include "ipc.h"
 #include "icons.h"
 #include "desktop.h"
@@ -68,7 +69,7 @@ enum page_id {
 #define S_LOCK_UNDO 8
 #define S_LOCK_MIN_CARD 0.05
 /* Tabs inside a page (row.tab). NULL tab rows belong to the first tab. */
-static const char *const tabs_appearance[] = { "Theme", "Effects", "Fonts & icons" };
+static const char *const tabs_appearance[] = { "Theme", "Effects", "Fonts & icons", "Shell" };
 static const char *const tabs_taskbar[] = { "General", "Look", "Items" };
 static const char *const tabs_windows[] = { "General", "Tiling", "Focus", "Rules" };
 static const char *const tabs_input[] = { "Mouse", "Touchpad", "Keyboard" };
@@ -80,6 +81,7 @@ static const char *const enum_xwayland[] = { "auto", "off" };
 static const char *const enum_lid[] = { "ignore", "suspend", "lock" };
 static const char *const enum_night[] = { "off", "on", "auto" };
 static const char *const enum_theme[] = { "white", "black", "system" };
+static const char *const enum_shell_theme[] = { "white", "black" };
 static const char *const enum_accel[] = { "adaptive", "flat" };
 static const char *const enum_taskbar_style[] = { "modern", "classic" };
 static const char *const enum_focus[] = { "click", "follow" };
@@ -99,6 +101,7 @@ static const char *const enum_notif_urgency[] = { "all", "normal", "critical" };
 #define S_TCARDS 3
 static const char *const theme_card_ids[S_TCARDS] = { "white", "black", "system" };
 static const char *const theme_card_labels[S_TCARDS] = { "White", "Black", "System (default)" };
+static const char *const shell_card_labels[2] = { "White", "Black" };
 
 static const struct srow rows_layout[] = {
 	{ "Start menu style", "Choose the layout of the start menu", "start_menu_style", K_ENUM, 0, 0, 1, enum_start_menu, 3, NULL, false },
@@ -121,6 +124,14 @@ static const struct srow rows_appearance[] = {
 	{ "Start button icon", "Path or icon name for the Start button", "app_icon", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
 	{ "Cursor theme", "Empty means the system default", "cursor_theme", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
 	{ "Cursor size", "Size of the mouse cursor", "cursor_size", K_INT, 16, 64, 2, NULL, 0, "Fonts & icons", false },
+	{ "Shell theme", "Light or dark Polaris Shell look, independent of system apps", "shell_theme", K_ENUM, 0, 0, 1, enum_shell_theme, 2, "Shell", false },
+	{ "Shell palette", "Colour palette for Polaris Shell surfaces", "shell_palette", K_ENUM, 0, 0, 1, NULL, 0, "Shell", false },
+	{ "Shell accent colour", "Transparent shows the Shell palette colour", "shell_accent_color", K_COLOR, 0, 0, 0, NULL, 0, "Shell", false },
+	{ "Shell glass surfaces", "Glass backgrounds for the taskbar, menus, Settings and power screens", "shell_glass", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
+	{ "Shell glass strength", "How clear the Shell glass surfaces are", "shell_glass_strength", K_INT, 0, 100, 5, NULL, 0, "Shell", false },
+	{ "Shell backdrop blur", "Blur the wallpaper behind Shell surfaces (window blur is separate)", "shell_blur", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
+	{ "Shell opacity", "Opacity of the Shell surfaces", "shell_opacity", K_INT, 0, 100, 5, NULL, 0, "Shell", false },
+	{ "Shell background", "Default, opaque (flat, no blur) or translucent (capped at 55%)", "shell_background", K_ENUM, 0, 0, 1, enum_bar_bg, 3, "Shell", false },
 };
 static const struct srow rows_wallpaper[] = {
 	{ "Wallpaper", "Image file, or empty for the built-in wallpaper", "wallpaper", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
@@ -142,9 +153,6 @@ static const struct srow rows_taskbar[] = {
 	{ "Length mode", "Fill the screen, fit the items, or a custom length", "bar_length_mode", K_ENUM, 0, 0, 1, enum_bar_len, 3, "General", true },
 	{ "Extra panels", "Second bar on another edge of the same screens", "bar_extra_edges", K_ENUM, 0, 0, 1, enum_bar_edge, 4, "General", true },
 	{ "Bar on every screen", "One bar on each connected display", "bar_per_screen", K_BOOL, 0, 0, 0, NULL, 0, "General", true },
-	{ "Background", "Polaris Shell background: default, opaque (flat, no blur) or translucent (capped at 55%)", "bar_background", K_ENUM, 0, 0, 1, enum_bar_bg, 3, "Look", false },
-	{ "Opacity", "Polaris Shell background opacity", "bar_opacity", K_INT, 0, 100, 5, NULL, 0, "Look", false },
-	{ "Backdrop blur", "Blur the wallpaper behind Polaris Shell surfaces, needs glass effects", "bar_blur", K_BOOL, 0, 0, 0, NULL, 0, "Look", false },
 	{ "Icon size", "App icon size, 0 means automatic", "bar_icon_size", K_INT, 0, 96, 2, NULL, 0, "Look", false },
 	{ "Show labels", "Show text next to app icons", "bar_labels", K_BOOL, 0, 0, 0, NULL, 0, "Look", false },
 	{ "Margin", "Gap around a floating bar", "bar_margin", K_INT, 0, 64, 1, NULL, 0, "Look", true },
@@ -291,7 +299,7 @@ static const struct srow rows_system[] = {
 
 static const struct spage pages[PG_COUNT] = {
 	[PG_LAYOUT] = { "Layout", NULL, "Desktop layout and start menu", rows_layout, S_NROWS(rows_layout), NULL, 0 },
-	[PG_APPEARANCE] = { "Appearance", "Personalization", "Theme, effects, fonts and icons", rows_appearance, S_NROWS(rows_appearance), tabs_appearance, 3 },
+	[PG_APPEARANCE] = { "Appearance", "Personalization", "Theme, effects, fonts, icons and Shell look", rows_appearance, S_NROWS(rows_appearance), tabs_appearance, 4 },
 	[PG_WALLPAPER] = { "Wallpaper & Desktop", "Wallpaper", "Wallpaper and desktop icons", rows_wallpaper, S_NROWS(rows_wallpaper), NULL, 0 },
 	[PG_TASKBAR] = { "Taskbar", "Bar", "Taskbar position, look and items", rows_taskbar, S_NROWS(rows_taskbar), tabs_taskbar, 3 },
 	[PG_WINDOWS] = { "Windows", NULL, "Window appearance, tiling, focus and rules", rows_windows, S_NROWS(rows_windows), tabs_windows, 4 },
@@ -347,6 +355,7 @@ struct settings_state {
 	struct pui_icon_cache *icons;
 	struct pconfig config;
 	struct ptheme theme;
+	struct pui_glass glass;
 
 	int page;
 	int tab[PG_COUNT]; /* selected tab per page */
@@ -547,6 +556,11 @@ static int collect_visible_rows(const struct settings_state *st, int page,
 			const char *t = row_tab_of(pg, &pg->rows[i]);
 			if (!t || strcmp(t, pg->tabs[cur_tab]) != 0) continue;
 		}
+		/* On the Shell tab the theme and palette are drawn as cards/pellets. */
+		if (page == PG_APPEARANCE && cur_tab == 3 && pg->rows[i].key &&
+				(strcmp(pg->rows[i].key, "shell_theme") == 0 ||
+				 strcmp(pg->rows[i].key, "shell_palette") == 0))
+			continue;
 		out[n++] = i;
 	}
 	return n;
@@ -743,8 +757,8 @@ static void pellet_label(const char *name, char *out, size_t cap) {
 
 /* Colours for a pellet preview: built-in palette (light/dark) or a user file. */
 static void pellet_preview(const struct settings_state *st, const char *name,
-		struct ptheme *p) {
-	bool dark = ptheme_config_dark(&st->config);
+		bool dark, struct ptheme *p) {
+	(void)st;
 	if (ptheme_palette_apply(p, name, dark))
 		return;
 	char *dir = polaris_config_dir();
@@ -756,6 +770,11 @@ static void pellet_preview(const struct settings_state *st, const char *name,
 	free(dir);
 	if (!ok)
 		ptheme_defaults(p);
+}
+
+/* The Appearance > Shell tab shows its own White/Black cards and pellets. */
+static bool appearance_shell_tab(const struct settings_state *st) {
+	return st && st->page == PG_APPEARANCE && st->tab[PG_APPEARANCE] == 3;
 }
 
 static const char *const *row_enums(struct settings_state *st, const struct srow *row, int *n) {
@@ -892,9 +911,9 @@ static bool apply_value_now(struct settings_state *st, const char *key, const ch
 			free(path);
 		}
 	}
-	if (strcmp(key, "theme") == 0 || strcmp(key, "palette") == 0 ||
-	    strcmp(key, "accent_color") == 0 || strcmp(key, "glass") == 0)
-		ptheme_load_config(&st->theme, &st->config);
+	if (strcmp(key, "shell_theme") == 0 || strcmp(key, "shell_palette") == 0 ||
+	    strcmp(key, "shell_accent_color") == 0 || strcmp(key, "shell_glass") == 0)
+		ptheme_load_shell_config(&st->theme, &st->config);
 	if (strcmp(key, "icon_theme") == 0 || strcmp(key, "app_icon") == 0) {
 		pui_icon_reload_theme();
 		pui_icon_cache_clear(st->icons);
@@ -981,7 +1000,7 @@ static void reload_local_config(struct settings_state *st) {
 		free(path);
 	}
 	st->config = fresh;
-	ptheme_load_config(&st->theme, &st->config);
+	ptheme_load_shell_config(&st->theme, &st->config);
 }
 
 /* Pushes the staged Display keys to the compositor and starts a 15 s Keep
@@ -1280,7 +1299,7 @@ static void reset_current_page(struct settings_state *st) {
 		char cur[1024]=""; pconfig_format_value(&st->config, key, cur, sizeof(cur));
 		if (strcmp(cur,want)!=0) apply_value(st, key, want);
 	}
-	if (st->page==PG_APPEARANCE) ptheme_load_config(&st->theme, &st->config);
+	if (st->page==PG_APPEARANCE) ptheme_load_shell_config(&st->theme, &st->config);
 	set_message(st, "ok", "Page reset to defaults");
 	pui_app_request_redraw(st->app);
 }
@@ -3181,28 +3200,34 @@ static void draw_mini_window(cairo_t *cr, const struct settings_state *st, doubl
  * the bottom edge of the cards. */
 static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx, double cw,
 		double sc) {
+	bool shell = appearance_shell_tab(st);
+	int ncards = shell ? 2 : S_TCARDS;
 	double y = (70.0 + (st->tab_h>0? (st->tab_h)/sc : 0.0)) * sc;
-	pui_draw_text(cr, st->config.font, sc * 0.88, "Theme", cx + 2.0 * sc, y, cw,
-		18.0 * sc, st->theme.fg_dim, 0, true);
+	pui_draw_text(cr, st->config.font, sc * 0.88, shell ? "Shell theme" : "Theme",
+		cx + 2.0 * sc, y, cw, 18.0 * sc, st->theme.fg_dim, 0, true);
 	double gap = 8.0 * sc;
 	double card_w = 168.0 * sc; double card_h = 92.0 * sc;
-	int cols = (int)((cw + gap) / (card_w + gap)); if (cols < 1) cols = 1; if (cols > S_TCARDS) cols = S_TCARDS;
+	int cols = (int)((cw + gap) / (card_w + gap)); if (cols < 1) cols = 1; if (cols > ncards) cols = ncards;
 	double card_y = 90.0 * sc;
 	st->tcard_y = card_y;
 	st->tcard_h = card_h;
 	st->tcard_w = card_w;
-	/* Preview the cards with the active palette. */
+	for (int i = ncards; i < S_TCARDS; i++) {
+		st->tcard_x[i] = 0; st->tcard_y2[i] = -1;
+	}
+	/* Preview the cards with the active palette (Shell look uses shell_palette). */
 	struct ptheme pl, pd;
-	ptheme_load_config(&pl, &st->config);
-	pd = pl;
-	ptheme_palette_apply(&pl, st->config.palette[0] ? st->config.palette : "default", false);
-	ptheme_palette_apply(&pd, st->config.palette[0] ? st->config.palette : "default", true);
-	for (int i = 0; i < S_TCARDS; i++) {
+	const char *pal = shell ? st->config.shell_palette : st->config.palette;
+	if (!pal || !pal[0]) pal = "default";
+	pellet_preview(st, pal, false, &pl);
+	pellet_preview(st, pal, true, &pd);
+	const char *cur_theme = shell ? st->config.shell_theme : st->config.theme;
+	for (int i = 0; i < ncards; i++) {
 		int col = i % cols, row = i / cols;
 		double x = cx + (double)col * (card_w + gap);
 		double card_yi = card_y + (double)row * (card_h + gap);
 		st->tcard_x[i] = x; st->tcard_y2[i] = card_yi;
-		bool sel = strcasecmp(st->config.theme, theme_card_ids[i]) == 0;
+		bool sel = strcasecmp(cur_theme, theme_card_ids[i]) == 0;
 		bool hov = st->hover_tcard == i && !sel;
 		pui_rgba(cr, sel ? st->theme.selection : (hov ? st->theme.bg_alt : st->theme.bg));
 		pui_rrect(cr, x + 1.0, card_yi + 1.0, card_w - 2.0, card_h - 2.0, 8.0 * sc);
@@ -3242,20 +3267,21 @@ static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx
 		cairo_set_line_width(cr, 1.0);
 		pui_rrect(cr, px + 0.5, py + 0.5, pw - 1.0, ph - 1.0, 4.0 * sc);
 		cairo_stroke(cr);
-		pui_draw_text(cr, st->config.font, sc * 0.9, theme_card_labels[i], x + 4.0 * sc,
+		pui_draw_text(cr, st->config.font, sc * 0.9,
+			shell ? shell_card_labels[i] : theme_card_labels[i], x + 4.0 * sc,
 			card_yi + card_h - 22.0 * sc, card_w - 8.0 * sc, 20.0 * sc,
 			sel ? st->theme.fg : st->theme.fg_dim, 1, true);
 	}
-	{ int rows = (S_TCARDS + cols - 1) / cols; return card_y + (double)rows * card_h + (double)(rows - 1) * gap; }
+	{ int rows = (ncards + cols - 1) / cols; return card_y + (double)rows * card_h + (double)(rows - 1) * gap; }
 }
 
 /* Palette row: up to five tiles per row, each with three overlapping colour
  * dots (background alt, foreground dim, accent) and its label. Returns the
  * bottom edge of the tiles. */
 static double draw_pellets(cairo_t *cr, struct settings_state *st, double cx, double cw,
-		double sc, double label_y) {
-	pui_draw_text(cr, st->config.font, sc * 0.88, "Palette", cx + 2.0 * sc, label_y, cw,
-		18.0 * sc, st->theme.fg_dim, 0, true);
+		double sc, double label_y, bool shell) {
+	pui_draw_text(cr, st->config.font, sc * 0.88, shell ? "Shell palette" : "Palette",
+		cx + 2.0 * sc, label_y, cw, 18.0 * sc, st->theme.fg_dim, 0, true);
 	double gap = 6.0 * sc;
 	double tile_w = 152.0 * sc;
 	int cols = (int)((cw + gap) / (tile_w + gap)); if (cols < 1) cols = 1; if (cols > 5) cols = 5;
@@ -3270,7 +3296,8 @@ static double draw_pellets(cairo_t *cr, struct settings_state *st, double cx, do
 		st->pellet_rect_y[i] = y;
 		st->pellet_rect_w[i] = tile_w;
 		st->pellet_rect_h[i] = tile_h;
-		bool sel = strcasecmp(st->config.palette, st->pellets[i]) == 0;
+		const char *cur_pal = shell ? st->config.shell_palette : st->config.palette;
+		bool sel = strcasecmp(cur_pal, st->pellets[i]) == 0;
 		bool hov = st->hover_pellet == i && !sel;
 		pui_rgba(cr, sel ? st->theme.selection : (hov ? st->theme.bg_alt : st->theme.bg));
 		pui_rrect(cr, x + 1.0, y + 1.0, tile_w - 2.0, tile_h - 2.0, 8.0 * sc);
@@ -3286,7 +3313,9 @@ static double draw_pellets(cairo_t *cr, struct settings_state *st, double cx, do
 		cairo_stroke(cr);
 
 		struct ptheme pv;
-		pellet_preview(st, st->pellets[i], &pv);
+		bool pv_dark = shell ? ptheme_config_shell_dark(&st->config)
+			: ptheme_config_dark(&st->config);
+		pellet_preview(st, st->pellets[i], pv_dark, &pv);
 		uint32_t dots[3] = { pv.bg_alt, pv.fg_dim, pv.accent };
 		double dx = x + 8.0 * sc, dy = y + tile_h / 2.0;
 		for (int d = 0; d < 3; d++) {
@@ -3658,11 +3687,22 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 	double sc = ui_scale(st);
 	double w = width, h = height;
 
-	pui_rgba(cr, st->theme.bg);
-	cairo_paint(cr);
+	/* Settings is a Polaris Shell surface: its own shell theme/glass look,
+	 * independent of the window (system) theme and window glass settings. */
+	struct pshell_style shell_style;
+	pshell_style_resolve_config(&shell_style, &st->config, 0.78);
+	if (shell_style.glass)
+		pui_glass_sync(&st->glass, "polaris-settings", false);
+	double frame_radius = 12.0 * sc;
+	cairo_save(cr);
+	pui_rrect(cr, 0.0, 0.0, w, h, frame_radius);
+	cairo_clip(cr);
+	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect);
+	cairo_restore(cr);
 	pui_rgba(cr, st->theme.border);
 	cairo_set_line_width(cr, 1.0);
-	cairo_rectangle(cr, 0.5, 0.5, w - 1.0, h - 1.0);
+	pui_rrect(cr, 0.5, 0.5, w - 1.0, h - 1.0, frame_radius);
 	cairo_stroke(cr);
 
 	/* ---------------- Sidebar */
@@ -3670,7 +3710,13 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 	double side_w = 200.0 * sc;
 	if (side_w > w * 0.42) side_w = w * 0.42;
 	st->side_w = side_w;
-	pui_rgba(cr, st->theme.bg_alt);
+	uint32_t side_col = st->theme.bg_alt;
+	if (shell_style.glass) {
+		unsigned side_a = side_col & 0xffu;
+		side_a = (unsigned)((double)side_a * 0.55);
+		side_col = (side_col & 0xffffff00u) | side_a;
+	}
+	pui_rgba(cr, side_col);
 	pui_rrect(cr, 1.0, 1.0, side_w - 1.0, h - 2.0, 10.0 * sc);
 	cairo_fill(cr);
 	pui_rgba(cr, st->theme.border);
@@ -3902,9 +3948,12 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 				i == st->hover_card);
 		}
 		{ int lrows = (S_NCARDS + lcols - 1) / lcols; ry0 = card_y + (double)lrows * card_h + (double)(lrows - 1) * gap + 10.0 * sc; }
-	} else if (st->page == PG_APPEARANCE && st->tab[PG_APPEARANCE] == 0) {
+	} else if (st->page == PG_APPEARANCE &&
+			(st->tab[PG_APPEARANCE] == 0 || st->tab[PG_APPEARANCE] == 3)) {
+		bool shell_tab = st->tab[PG_APPEARANCE] == 3;
 		double cards_bottom = draw_theme_cards(cr, st, cx, cw, sc);
-		double pellets_bottom = draw_pellets(cr, st, cx, cw, sc, cards_bottom + 10.0 * sc);
+		double pellets_bottom = draw_pellets(cr, st, cx, cw, sc,
+			cards_bottom + 10.0 * sc, shell_tab);
 		ry0 = pellets_bottom + 10.0 * sc;
 	} else if (st->page == PG_DISPLAY) {
 		ry0 = 74.0 * sc + st->tab_h;
@@ -4562,14 +4611,17 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 			return;
 	}
 	/* Appearance theme cards and palette pellets sit above the settings rows. */
-	if (st->page == PG_APPEARANCE && st->tab[PG_APPEARANCE]==0 && !st->search[0]) {
+	if (st->page == PG_APPEARANCE &&
+			(st->tab[PG_APPEARANCE]==0 || st->tab[PG_APPEARANCE]==3) && !st->search[0]) {
+		bool shell_tab = st->tab[PG_APPEARANCE]==3;
+		int ncards = shell_tab ? 2 : S_TCARDS;
 		{
-			for (int i = 0; i < S_TCARDS; i++) {
+			for (int i = 0; i < ncards; i++) {
 				if (y >= st->tcard_y2[i] && y < st->tcard_y2[i] + st->tcard_h && x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w) {
 					st->search_focus = false;
 					st->confirm_action[0] = 0;
 					st->selected = 0;
-					apply_value(st, "theme", theme_card_ids[i]);
+					apply_value(st, shell_tab ? "shell_theme" : "theme", theme_card_ids[i]);
 					return;
 				}
 			}
@@ -4582,7 +4634,8 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 				st->search_focus = false;
 				st->confirm_action[0] = 0;
 				st->selected = 1;
-				apply_value(st, "palette", st->pellets[i]);
+				apply_value(st, shell_tab ? "shell_palette" : "palette",
+					st->pellets[i]);
 				return;
 			}
 		}
@@ -4734,12 +4787,13 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 		int idx = (int)((y - st->pages_y) / st->page_item_h);
 		if (idx >= 0 && idx < PG_COUNT)
 			hov_page = idx;
-	} else if (st->page == PG_APPEARANCE && st->tab[PG_APPEARANCE]==0 && !st->search[0]) {
-		if (y >= st->tcard_y && y < st->tcard_y + st->tcard_h) {
-			for (int i = 0; i < S_TCARDS; i++)
-				if (x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w)
-					hov_tcard = i;
-		}
+	} else if (st->page == PG_APPEARANCE &&
+			(st->tab[PG_APPEARANCE]==0 || st->tab[PG_APPEARANCE]==3) && !st->search[0]) {
+		int ncards = st->tab[PG_APPEARANCE]==3 ? 2 : S_TCARDS;
+		for (int i = 0; i < ncards; i++)
+			if (y >= st->tcard_y2[i] && y < st->tcard_y2[i] + st->tcard_h &&
+			    x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w)
+				hov_tcard = i;
 		for (int i = 0; i < st->npellets && i < S_MAX_PELLETS; i++) {
 			if (x >= st->pellet_rect_x[i] &&
 			    x <= st->pellet_rect_x[i] + st->pellet_rect_w[i] &&
@@ -4922,7 +4976,7 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, cfgpath);
 	free(cfgpath);
 	free(dir);
-	ptheme_load_config(&st->theme, &st->config);
+	ptheme_load_shell_config(&st->theme, &st->config);
 	pellets_discover(st);
 	binds_init(st);
 	lock_init(st);
@@ -5032,6 +5086,18 @@ int main(int argc, char **argv) {
 				timeout = (int)(next_tick > 1000 ? 1000 : next_tick);
 			}
 		}
+		/* While the shell backdrop is still missing, poll until the compositor
+		 * reports our rect and the blurred wallpaper cache is loaded. */
+		if (pshell_config_blur(&st->config) &&
+				(!st->glass.have_rect || !st->glass.g.ok)) {
+			bool changed = pui_glass_sync(&st->glass, "polaris-settings",
+				!st->glass.have_rect);
+			if (changed && st->glass.have_rect)
+				pui_app_request_redraw(st->app);
+			int wait_ms = st->glass.have_rect ? 200 : 16;
+			if (timeout < 0 || timeout > wait_ms)
+				timeout = wait_ms;
+		}
 		if (pui_app_iterate(st->app, timeout) < 0)
 			break;
 		if (g_quit_signal)
@@ -5058,6 +5124,7 @@ int main(int argc, char **argv) {
 	if (st->display_armed)
 		display_revert(st);
 	app_picker_close(st);
+	pui_glass_free(&st->glass);
 	pui_icon_cache_destroy(st->icons);
 	pui_app_destroy(st->app);
 	free(st);

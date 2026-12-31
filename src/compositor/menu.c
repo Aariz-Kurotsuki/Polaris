@@ -222,17 +222,15 @@ static void menu_draw(struct polaris_server *s) {
 		 * global glass settings apply here too; backdrop aligned to the menu
 		 * position (buffer pixels are ui_scale times layout pixels). */
 		struct pshell_style shell_style;
-		pshell_style_resolve(&shell_style, s->config.bar_background, s->config.bar_opacity,
-			s->config.glass, s->config.bar_blur, s->config.glass_strength,
-			menu_base);
+		pshell_style_resolve_config(&shell_style, &s->config, menu_base);
 		cairo_save(cr);
 		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, mr);
 		cairo_clip(cr);
 		pshell_style_fill(&shell_style, &s->look.glass, cr, m->x, m->y, sc,
-			s->theme.bg_alt, s->look.glass.ok);
+			s->shell_theme.bg_alt, s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, mr);
-		set_source_hex(cr, s->theme.border, 1.0);
+		set_source_hex(cr, s->shell_theme.border, 1.0);
 		cairo_set_line_width(cr, 1.0 * sc);
 		cairo_stroke(cr);
 
@@ -246,7 +244,7 @@ static void menu_draw(struct polaris_server *s) {
 			struct polaris_menu_item *it = &m->items[i];
 			double ih = item_height(it, sc);
 			if (it->sep) {
-				set_source_hex(cr, s->theme.border, 1.0);
+				set_source_hex(cr, s->shell_theme.border, 1.0);
 				cairo_rectangle(cr, 10.0 * sc, y + ih / 2.0, w - 20.0 * sc, 1.0 * sc);
 				cairo_fill(cr);
 				y += ih;
@@ -256,7 +254,7 @@ static void menu_draw(struct polaris_server *s) {
 			if (hovered) {
 				rounded_rect(cr, pad, y + 1.0 * sc, w - 2.0 * pad, ih - 2.0 * sc,
 					5.0 * sc);
-				set_source_hex(cr, it->danger ? s->theme.urgent : s->theme.selection,
+				set_source_hex(cr, it->danger ? s->shell_theme.urgent : s->shell_theme.selection,
 					0.95);
 				cairo_fill(cr);
 			}
@@ -278,14 +276,14 @@ static void menu_draw(struct polaris_server *s) {
 			uint32_t col;
 			double alpha = 1.0;
 			if (it->header)
-				col = s->theme.fg_dim;
+				col = s->shell_theme.fg_dim;
 			else if (!it->enabled) {
-				col = s->theme.fg_dim;
+				col = s->shell_theme.fg_dim;
 				alpha = 0.55;
 			} else if (it->danger)
-				col = s->theme.urgent;
+				col = s->shell_theme.urgent;
 			else
-				col = s->theme.fg;
+				col = s->shell_theme.fg;
 			set_source_hex(cr, col, alpha);
 			cairo_move_to(cr, 12.0 * sc, y + (ih - ph) / 2.0);
 			pango_cairo_show_layout(cr, layout);
@@ -314,11 +312,11 @@ static void menu_draw(struct polaris_server *s) {
 	}
 	if (m->blur) {
 		fx_blur_sync(m->blur, px, py, w, h, 0);
-		bool on = s->config.glass;
+		bool on = pshell_config_blur(&s->config);
 		wlr_scene_node_set_enabled(&m->blur->node, on);
 		fx_blur_alpha(m->blur, 1.0f);
 	}
-	fx_raise(m->shadow, s->config.glass ? m->blur : NULL, node);
+	fx_raise(m->shadow, pshell_config_blur(&s->config) ? m->blur : NULL, node);
 }
 
 static int menu_item_at(struct polaris_server *s, double lx, double ly) {

@@ -663,9 +663,17 @@ static bool toplevel_blur_enabled(const struct polaris_toplevel *t) {
 		return false;
 	if (t->is_desktop || t->override_redirect)
 		return false;
-	if (t->is_bar)
-		return t->server->config.glass && t->server->config.bar_blur;
-	/* Per-window rules win over the global glass switch; "blur=on" can give
+	/* Shell surfaces use the independent shell glass/blur settings and are
+	 * never affected by the window glass switch or per-window rules. */
+	if (t->is_bar || t->is_launcher || t->is_panel || t->is_picker ||
+			t->is_settings || t->fx_glass) {
+		if (!pshell_config_blur(&t->server->config))
+			return false;
+		if (t->is_bar)
+			return true;
+		return t->fx_mask != NULL;
+	}
+	/* Per-window rules win over the global window glass switch; "blur=on" can give
 	 * an opaque window a blurred backdrop, "blur=off" disables an otherwise
 	 * blurred translucent one. */
 	if (t->rule_blur == 0)
@@ -1569,6 +1577,7 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 		if (t->is_bar ||
 				strcmp(xdg->app_id, "polaris-launcher") == 0 ||
 				strcmp(xdg->app_id, "polaris-panel") == 0 ||
+				strcmp(xdg->app_id, "polaris-settings") == 0 ||
 				strcmp(xdg->app_id, "polaris-clock") == 0 ||
 				strcmp(xdg->app_id, "polaris-wallpaper") == 0)
 			t->fx_glass = true;
@@ -1731,6 +1740,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		if (t->is_bar ||
 				strcmp(app_id, "polaris-launcher") == 0 ||
 				strcmp(app_id, "polaris-panel") == 0 ||
+				strcmp(app_id, "polaris-settings") == 0 ||
 				strcmp(app_id, "polaris-clock") == 0 ||
 				strcmp(app_id, "polaris-wallpaper") == 0)
 			t->fx_glass = true;
@@ -2028,7 +2038,7 @@ void wm_toplevel_apply_opacity(struct polaris_toplevel *t) {
 }
 
 static void wm_apply_shell_glass(struct polaris_server *s) {
-	bool on = s->config.glass;
+	bool on = pshell_config_blur(&s->config);
 	struct polaris_menu *m = &s->menu;
 	if (m->open && m->buffer)
 		wm_menu_redraw(s);

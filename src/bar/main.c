@@ -909,7 +909,7 @@ static void reload_config(struct bar_state *st) {
 	pconfig_defaults(&st->config);
 	if (st->config_path)
 		pconfig_load(&st->config, st->config_path);
-	ptheme_load_config(&st->theme, &st->config);
+	ptheme_load_shell_config(&st->theme, &st->config);
 	st->style = strcmp(st->config.taskbar_style, "classic") == 0 ? BAR_STYLE_CLASSIC : BAR_STYLE_MODERN;
 	arrangement_parse(st->config.bar_arrangement, &st->arrangement, st->bar_edit);
 	st->app_icon_resolved = false;
@@ -2101,8 +2101,7 @@ static void draw_classic(struct pui_app *app, cairo_t *cr, int width, int height
 	/* Taskbar strip: Polaris Shell background, plus a hairline on the edge
 	 * facing the windows. */
 	struct pshell_style shell_style;
-	pshell_style_resolve(&shell_style, st->config.bar_background, st->config.bar_opacity,
-		st->config.glass, st->config.bar_blur, st->config.glass_strength, 0.68);
+	pshell_style_resolve_config(&shell_style, &st->config, 0.68);
 	if (shell_style.glass)
 		pui_glass_sync(&st->glass, "polaris-bar", false);
 	cairo_save(cr);
@@ -2854,7 +2853,7 @@ static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 	d->sc = ui_scale_of(st);
 	d->vertical = bar_is_vertical(st);
 	d->top = strcmp(bar_edge_of(st), "top") == 0;
-	d->dark = ptheme_config_dark(&st->config);
+	d->dark = ptheme_config_shell_dark(&st->config);
 	d->now = now_ms();
 	int tip = bar_tip_px(st);
 	double bar_h = d->vertical ? width : height - tip;
@@ -2997,8 +2996,7 @@ static void bar_paint_body(struct bar_draw *d) {
 	/* Polaris Shell background: the taskbar Look controls also style every
 	 * other Polaris Shell surface through pshell_style_resolve(). */
 	struct pshell_style shell_style;
-	pshell_style_resolve(&shell_style, st->config.bar_background, st->config.bar_opacity,
-		st->config.glass, st->config.bar_blur, st->config.glass_strength,
+	pshell_style_resolve_config(&shell_style, &st->config,
 		d->dark ? 0.58 : 0.62);
 	double op = shell_style.opacity;
 	if (st->config.bar_floating) {
@@ -5584,8 +5582,7 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 60000)
 			timeout = 60000;
-		if (st->config.glass && st->config.bar_blur &&
-				strcmp(st->config.bar_background, "opaque") != 0 && !st->glass.have_rect) {
+		if (pshell_config_blur(&st->config) && !st->glass.have_rect) {
 			if (pui_glass_sync(&st->glass, "polaris-bar", false))
 				pui_app_request_redraw(st->app);
 			if (timeout > 80)

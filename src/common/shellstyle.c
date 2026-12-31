@@ -1,4 +1,5 @@
 #include "shellstyle.h"
+#include "config.h"
 
 #include <math.h>
 #include <string.h>
@@ -43,6 +44,24 @@ void pshell_style_resolve(struct pshell_style *out, const char *background,
 	st.glass = !st.opaque && glass && bar_blur;
 	st.glass_alpha = pglass_tint_alpha(st.tint, glass_strength);
 	*out = st;
+}
+
+void pshell_style_resolve_config(struct pshell_style *out, const struct pconfig *cfg,
+		double local_base) {
+	if (!out)
+		return;
+	if (!cfg) {
+		pshell_style_resolve(out, "default", 78, true, true, 50, local_base);
+		return;
+	}
+	pshell_style_resolve(out, cfg->shell_background, cfg->shell_opacity,
+		cfg->shell_glass, cfg->shell_blur, cfg->shell_glass_strength, local_base);
+}
+
+bool pshell_config_blur(const struct pconfig *cfg) {
+	if (!cfg || !cfg->shell_glass || !cfg->shell_blur)
+		return false;
+	return pshell_bg_parse(cfg->shell_background) != PSHELL_BG_OPAQUE;
 }
 
 static void shell_source_rgba(cairo_t *cr, uint32_t tint, double alpha) {

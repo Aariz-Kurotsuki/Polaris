@@ -3145,3 +3145,28 @@ fallback is preserved. Config reload re-arms/disarms the timer; shutdown removes
 `test_config` covers default, range clamp and formatting. Verified: `make -j1` clean,
 `make -j1 test` 14/14, isolated `e2e_blank.sh` 5/5 (blank, wake, reload applies new
 timeout), `e2e_idle.sh` 12/12 (legacy fallback). Live session untouched.
+
+**Implemented (item 1 — independent Polaris Shell appearance):** `shell_theme`
+(white|black only, rejects `system`), `shell_palette`, `shell_accent_color`,
+`shell_glass`, `shell_blur`, `shell_glass_strength`, `shell_opacity` and
+`shell_background` config keys (`src/common/config.h/.c`);
+`ptheme_load_shell_config()`/`ptheme_config_shell_dark()` (`src/common/theme.c`) resolve
+the Shell base/palette/accent without ever consulting `theme = system`;
+`pshell_style_resolve_config()`/`pshell_config_blur()` (`src/common/shellstyle.c`)
+resolve Shell surfaces from only `shell_*` keys. Migration in `pconfig_load()` fills each
+missing `shell_*` key from legacy `theme`/`palette`/`accent_color`/`glass`/`bar_blur`/
+`glass_strength`/`bar_opacity`/`bar_background` (freezing `theme = system` via
+`ptheme_system_base()`) and persists it with `pconfig_write_key()`. Compositor overlays
+(menu/notify/osd/confirm/titlebar/pindrag/extras/area/look/wm/server), Shell clients (bar,
+panel, launcher, clock, wallpaper, clip) and Settings use the Shell look; Settings has a
+fourth Appearance **Shell** tab (White/Black cards, Shell palette tiles,
+`shell_accent_color`, `shell_glass`, `shell_glass_strength`, `shell_blur`,
+`shell_opacity`, `shell_background`). Window glass
+(`glass`/`glass_strength`/`window_transparency`/rules) is independent: changing
+legacy/window keys never changes Shell pixels and vice versa. Docs: `docs/user-guide.md`,
+`docs/keybinds.md`, `docs/architecture.md`, `README.md`. Verified: `make -j1` clean;
+`make -j1 test` 15/15 (new `test_config` migration/shell keys, `test_theme` shell
+isolation, `test_shellstyle` resolver/blur flags); isolated headless `e2e_shell.sh` 58/58
+(migration persistence, `settings --print`, pixel comparisons of bar and Settings for
+shell-vs-legacy changes, Shell tab White card saving `shell_theme = white` without
+touching `theme = black`, no crash). Live session untouched.

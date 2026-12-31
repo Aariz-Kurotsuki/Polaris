@@ -145,6 +145,9 @@ void titlebar_update(struct polaris_toplevel *t, int w, int h) {
 	if (w > 8192)
 		w = 8192;
 	struct polaris_server *s = t->server;
+	bool shell = t->is_settings || t->is_picker || t->is_clip || t->is_launcher ||
+		t->is_panel || t->is_bar || t->fx_glass;
+	const struct ptheme *th = shell ? &s->shell_theme : &s->theme;
 	bool focused = (s->focused == t);
 	uint32_t hash = title_hash(t, focused);
 	if (t->title_w == w && t->title_h == h && t->title_hash == hash && !t->title_dirty) {
@@ -163,17 +166,17 @@ void titlebar_update(struct polaris_toplevel *t, int w, int h) {
 	cairo_t *cr = cairo_create(surf);
 	if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
 		/* Background. */
-		set_source_hex(cr, focused ? s->theme.bg_alt : s->theme.bg);
+		set_source_hex(cr, focused ? th->bg_alt : th->bg);
 		cairo_rectangle(cr, 0, 0, w, h);
 		cairo_fill(cr);
 		/* Left accent bar when focused. */
 		if (focused) {
-			set_source_hex(cr, s->theme.accent);
+			set_source_hex(cr, th->accent);
 			cairo_rectangle(cr, 0, 0, 3.0, h);
 			cairo_fill(cr);
 		}
 		/* Separator line at the bottom. */
-		set_source_hex(cr, s->theme.border);
+		set_source_hex(cr, th->border);
 		cairo_rectangle(cr, 0, h - 1.0, w, 1.0);
 		cairo_fill(cr);
 
@@ -207,7 +210,7 @@ void titlebar_update(struct polaris_toplevel *t, int w, int h) {
 		pango_layout_set_single_paragraph_mode(layout, TRUE);
 		int pw = 0, ph = 0;
 		pango_layout_get_pixel_size(layout, &pw, &ph);
-		set_source_hex(cr, focused ? s->theme.fg : s->theme.fg_dim);
+		set_source_hex(cr, focused ? th->fg : th->fg_dim);
 		cairo_move_to(cr, 9.0, (h - ph) / 2.0);
 		pango_cairo_show_layout(cr, layout);
 		g_object_unref(layout);
@@ -223,7 +226,7 @@ void titlebar_update(struct polaris_toplevel *t, int w, int h) {
 			double cx = w - (nbtn - i - 0.5) * h;
 			double cy = h / 2.0;
 			int kind = order[i];
-			set_source_hex(cr, s->theme.fg_dim);
+			set_source_hex(cr, th->fg_dim);
 			if (kind == TITLEBAR_BTN_MIN) {
 				cairo_move_to(cr, cx - 4.5 * gs, cy + 3.0 * gs);
 				cairo_line_to(cr, cx + 4.5 * gs, cy + 3.0 * gs);

@@ -1,5 +1,6 @@
 #include "test.h"
 #include "shellstyle.h"
+#include "config.h"
 
 #include <math.h>
 #include <cairo.h>
@@ -109,6 +110,58 @@ int main(void) {
 	/* No backdrop passed: must still paint a flat card, not vanish. */
 	int a78 = pixel_alpha(&st, 0x112233ff);
 	CHECK(a78 >= 198 && a78 <= 200);
+
+	/* Shell config resolver: reads only shell_* keys, never the window glass
+	 * or legacy taskbar look; window blur switches stay untouched. */
+	struct pconfig cfg;
+	pconfig_defaults(&cfg);
+	CHECK(pshell_config_blur(&cfg));
+	snprintf(cfg.bar_background, sizeof(cfg.bar_background), "opaque");
+	cfg.bar_opacity = 10;
+	cfg.glass = false;
+	cfg.bar_blur = false;
+	cfg.glass_strength = 100;
+	snprintf(cfg.shell_background, sizeof(cfg.shell_background), "default");
+	cfg.shell_opacity = 78;
+	cfg.shell_glass = true;
+	cfg.shell_blur = true;
+	cfg.shell_glass_strength = 50;
+	CHECK(pshell_config_blur(&cfg));
+	pshell_style_resolve_config(&st, &cfg, 0.74);
+	CHECK(st.glass && st.background == PSHELL_BG_DEFAULT);
+	check_near(st.opacity, 0.78, 1e-9);
+	check_near(st.tint, 0.74 * 0.78, 1e-9);
+	check_near(st.glass_alpha, 0.74 * 0.78, 1e-9);
+	CHECK(cfg.glass == false && cfg.bar_blur == false); /* window look untouched */
+	/* Shell glass off: shell blur is off even when window glass/blur are on. */
+	cfg.shell_glass = false;
+	cfg.glass = true;
+	cfg.bar_blur = true;
+	CHECK(!pshell_config_blur(&cfg));
+	pshell_style_resolve_config(&st, &cfg, 0.72);
+	CHECK(!st.glass);
+	/* Shell blur off also disables shell backdrop blur. */
+	cfg.shell_glass = true;
+	cfg.shell_blur = false;
+	CHECK(!pshell_config_blur(&cfg));
+	/* Opaque shell background disables shell backdrop blur. */
+	cfg.shell_blur = true;
+	snprintf(cfg.shell_background, sizeof(cfg.shell_background), "opaque");
+	CHECK(!pshell_config_blur(&cfg));
+	pshell_style_resolve_config(&st, &cfg, 0.72);
+	CHECK(st.opaque && !st.glass);
+	/* Translucent shell background keeps backdrop blur on. */
+	snprintf(cfg.shell_background, sizeof(cfg.shell_background), "translucent");
+	cfg.shell_opacity = 90;
+	CHECK(pshell_config_blur(&cfg));
+	pshell_style_resolve_config(&st, &cfg, 0.74);
+	CHECK(st.translucent && st.glass);
+	check_near(st.opacity, 0.55, 1e-9);
+	/* Missing config uses safe shell defaults. */
+	pshell_style_resolve_config(&st, NULL, 0.74);
+	CHECK(st.glass);
+	check_near(st.opacity, 0.78, 1e-9);
+	CHECK(!pshell_config_blur(NULL));
 
 	TEST_MAIN_END();
 }

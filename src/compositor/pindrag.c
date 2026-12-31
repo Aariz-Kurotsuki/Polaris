@@ -302,15 +302,15 @@ static bool pin_drag_render_ghost(struct polaris_server *s) {
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	double r = 10.0 * sc;
 	rounded_rect(cr, 0.5 * sc, 0.5 * sc, iw - sc, ih - sc, r);
-	set_source_hex(cr, s->theme.bg_alt, 0.97);
+	set_source_hex(cr, s->shell_theme.bg_alt, 0.97);
 	cairo_fill_preserve(cr);
-	set_source_hex(cr, d->over_bar ? s->theme.accent : s->theme.border, 1.0);
+	set_source_hex(cr, d->over_bar ? s->shell_theme.accent : s->shell_theme.border, 1.0);
 	cairo_set_line_width(cr, (d->over_bar ? 1.8 : 1.0) * sc);
 	cairo_stroke(cr);
-	draw_text_line(cr, family, title_size, PANGO_WEIGHT_SEMIBOLD, s->theme.fg, 1.0,
+	draw_text_line(cr, family, title_size, PANGO_WEIGHT_SEMIBOLD, s->shell_theme.fg, 1.0,
 		px, 7.0 * sc, iw - px * 2.0, 20.0 * sc, 0, d->app_name);
 	draw_text_line(cr, family, hint_size, PANGO_WEIGHT_NORMAL,
-		d->over_bar ? s->theme.accent : s->theme.fg_dim, 1.0,
+		d->over_bar ? s->shell_theme.accent : s->shell_theme.fg_dim, 1.0,
 		px, 27.0 * sc, iw - px * 2.0, 16.0 * sc, 0, hint);
 	cairo_destroy(cr);
 	cairo_surface_destroy(surf);
@@ -370,7 +370,7 @@ static void pin_drag_set_highlight(struct polaris_server *s, const struct wlr_bo
 		return;
 	double sc = ui_scale(s);
 	double r = 0, g = 0, b = 0, a = 1;
-	ptheme_rgba(s->theme.accent, &r, &g, &b, &a);
+	ptheme_rgba(s->shell_theme.accent, &r, &g, &b, &a);
 	float fill[4] = { (float)r, (float)g, (float)b, (float)(a * 0.16) };
 	wlr_scene_rect_set_color(d->bar_hl, fill);
 	wlr_scene_rect_set_size(d->bar_hl, br->width, br->height);

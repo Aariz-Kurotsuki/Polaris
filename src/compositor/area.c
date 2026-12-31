@@ -148,7 +148,7 @@ static void area_draw(struct polaris_server *s) {
 			cairo_rectangle(cr, lx, ly, rw, rh);
 			cairo_fill(cr);
 			cairo_restore(cr);
-			set_source_hex(cr, s->theme.accent, 1.0);
+			set_source_hex(cr, s->shell_theme.accent, 1.0);
 			cairo_set_line_width(cr, 2.0);
 			cairo_rectangle(cr, lx + 1.0, ly + 1.0, rw - 2.0, rh - 2.0);
 			cairo_stroke(cr);
@@ -188,7 +188,7 @@ static void area_draw(struct polaris_server *s) {
 			cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, 0.92);
 			cairo_rectangle(cr, bx, by, tw + 14.0, th + 8.0);
 			cairo_fill(cr);
-			set_source_hex(cr, s->theme.fg, 1.0);
+			set_source_hex(cr, s->shell_theme.fg, 1.0);
 			cairo_move_to(cr, bx + 7.0, by + 4.0);
 			pango_cairo_show_layout(cr, layout);
 			g_object_unref(layout);

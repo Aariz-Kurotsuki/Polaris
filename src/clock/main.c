@@ -4,6 +4,7 @@
 #include "log.h"
 #include "config.h"
 #include "theme.h"
+#include "shellstyle.h"
 #include "ipc.h"
 #include "clockcore.h"
 
@@ -1119,8 +1120,10 @@ static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, 
 	const char *font = ui_font(st);
 	double pad = 18.0 * sc;
 
-	/* Glass card background, matching the picker/settings chrome. */
-	if (st->config.glass)
+	/* Polaris Shell card background (independent shell glass settings). */
+	struct pshell_style shell_style;
+	pshell_style_resolve_config(&shell_style, &st->config, 0.74);
+	if (shell_style.glass)
 		pui_glass_sync(&st->glass, "polaris-clock", false);
 	double radius = 12.0 * sc;
 	double pulse = 0.0;
@@ -1129,13 +1132,8 @@ static void draw_clock(struct pui_app *app, cairo_t *cr, int width, int height, 
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, w, h, radius);
 	cairo_clip(cr);
-	if (st->config.glass && st->glass.have_rect) {
-		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, pglass_tint_alpha(0.74, st->config.glass_strength), st->glass.g.ok);
-	} else {
-		pui_rgba(cr, st->theme.bg);
-		cairo_paint(cr);
-	}
+	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect);
 	cairo_restore(cr);
 	pui_rgba(cr, st->ringing ? blend_color(st->theme.border, st->theme.urgent, 0.4 + 0.6 * pulse)
 		: st->theme.border);
@@ -1691,7 +1689,7 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, cfgpath);
 	free(cfgpath);
 	free(cdir);
-	ptheme_load_config(&st->theme, &st->config);
+	ptheme_load_shell_config(&st->theme, &st->config);
 	st->sc = clamp_scale(st->config.ui_scale);
 	pconfig_parse_font(st->config.font, st->family, sizeof(st->family), &st->base_size);
 

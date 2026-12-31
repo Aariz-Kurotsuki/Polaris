@@ -2,6 +2,7 @@
 #include "../lock/lockcore.h"
 #include "util.h"
 #include "log.h"
+#include "theme.h"
 #include "wallpaper.h"
 
 #include <ctype.h>
@@ -152,6 +153,14 @@ void pconfig_defaults(struct pconfig *c) {
 	c->cursor_theme[0] = 0;
 	c->cursor_size = 24;
 	c->accent_color[0] = 0;
+	copy_str(c->shell_theme, sizeof(c->shell_theme), "black");
+	copy_str(c->shell_palette, sizeof(c->shell_palette), "default");
+	c->shell_accent_color[0] = 0;
+	c->shell_glass = true;
+	c->shell_blur = true;
+	c->shell_glass_strength = 50;
+	c->shell_opacity = 78;
+	copy_str(c->shell_background, sizeof(c->shell_background), "default");
 	c->menu_radius = 9;
 	c->menu_opacity = 84;
 	c->desktop_icons = true;
@@ -822,6 +831,54 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			LOG_WARN("config: invalid accent_color '%s' (use #rrggbb)", value);
 			return false;
 		}
+	} else if (strcmp(key, "shell_theme") == 0) {
+		if (strcasecmp(value, "white") == 0)
+			copy_str(c->shell_theme, sizeof(c->shell_theme), "white");
+		else if (strcasecmp(value, "black") == 0)
+			copy_str(c->shell_theme, sizeof(c->shell_theme), "black");
+		else {
+			LOG_WARN("config: invalid shell_theme '%s' (white|black)", value);
+			return false;
+		}
+	} else if (strcmp(key, "shell_palette") == 0) {
+		size_t n = strlen(value);
+		bool ok = n > 0 && n < sizeof(c->shell_palette);
+		for (size_t i = 0; ok && i < n; i++) {
+			unsigned char ch = (unsigned char)value[i];
+			if (!(isalnum(ch) || ch == '-' || ch == '_'))
+				ok = false;
+		}
+		if (ok) {
+			char low[32];
+			snprintf(low, sizeof(low), "%s", value);
+			for (char *p = low; *p; p++)
+				*p = (char)tolower((unsigned char)*p);
+			copy_str(c->shell_palette, sizeof(c->shell_palette), low);
+		} else {
+			LOG_WARN("config: invalid shell_palette '%s'", value);
+			return false;
+		}
+	} else if (strcmp(key, "shell_accent_color") == 0) {
+		if (!*value) {
+			c->shell_accent_color[0] = 0;
+		} else if (!normalize_hex_color(value, c->shell_accent_color,
+				sizeof(c->shell_accent_color))) {
+			LOG_WARN("config: invalid shell_accent_color '%s' (use #rrggbb)", value);
+			return false;
+		}
+	} else if (strcmp(key, "shell_glass") == 0) {
+		c->shell_glass = parse_bool(value, c->shell_glass);
+	} else if (strcmp(key, "shell_blur") == 0) {
+		c->shell_blur = parse_bool(value, c->shell_blur);
+	} else if (strcmp(key, "shell_glass_strength") == 0) {
+		c->shell_glass_strength = parse_int(value, c->shell_glass_strength, 0, 100);
+	} else if (strcmp(key, "shell_opacity") == 0) {
+		c->shell_opacity = parse_int(value, c->shell_opacity, 0, 100);
+	} else if (strcmp(key, "shell_background") == 0) {
+		if (one_of(value, "default", "adaptive", NULL)) copy_str(c->shell_background, sizeof(c->shell_background), "default");
+		else if (one_of(value, "opaque", NULL, NULL)) copy_str(c->shell_background, sizeof(c->shell_background), "opaque");
+		else if (one_of(value, "translucent", "transparent", NULL)) copy_str(c->shell_background, sizeof(c->shell_background), "translucent");
+		else { LOG_WARN("config: invalid shell_background '%s' (default|opaque|translucent)", value); return false; }
 	} else if (strcmp(key, "menu_radius") == 0) {
 		c->menu_radius = parse_int(value, c->menu_radius, 0, 24);
 	} else if (strcmp(key, "menu_opacity") == 0) {
@@ -875,12 +932,48 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 	return true;
 }
 
+static const char *const shell_config_keys[8] = {
+	"shell_theme", "shell_palette", "shell_accent_color", "shell_glass",
+	"shell_blur", "shell_glass_strength", "shell_opacity", "shell_background",
+};
+
+/* Fills one missing shell_* key from the legacy window/taskbar look so an
+ * existing configuration keeps its current appearance when shell style becomes
+ * independent. A legacy `theme = system` is frozen to the resolved base. */
+static void shell_migrate_key(struct pconfig *c, const char *key) {
+	if (strcmp(key, "shell_theme") == 0) {
+		const char *base = "black";
+		if (strcasecmp(c->theme, "white") == 0)
+			base = "white";
+		else if (strcasecmp(c->theme, "black") == 0)
+			base = "black";
+		else
+			base = ptheme_system_base();
+		copy_str(c->shell_theme, sizeof(c->shell_theme), base);
+	} else if (strcmp(key, "shell_palette") == 0) {
+		copy_str(c->shell_palette, sizeof(c->shell_palette), c->palette);
+	} else if (strcmp(key, "shell_accent_color") == 0) {
+		copy_str(c->shell_accent_color, sizeof(c->shell_accent_color), c->accent_color);
+	} else if (strcmp(key, "shell_glass") == 0) {
+		c->shell_glass = c->glass;
+	} else if (strcmp(key, "shell_blur") == 0) {
+		c->shell_blur = c->bar_blur;
+	} else if (strcmp(key, "shell_glass_strength") == 0) {
+		c->shell_glass_strength = c->glass_strength;
+	} else if (strcmp(key, "shell_opacity") == 0) {
+		c->shell_opacity = c->bar_opacity;
+	} else if (strcmp(key, "shell_background") == 0) {
+		copy_str(c->shell_background, sizeof(c->shell_background), c->bar_background);
+	}
+}
+
 bool pconfig_load(struct pconfig *c, const char *path) {
 	pconfig_defaults(c);
 	size_t len = 0;
 	char *data = read_file(path, PCONFIG_MAX_FILE, &len);
 	if (!data)
 		return false;
+	bool shell_seen[8] = { false };
 	char *p = data;
 	while (*p) {
 		char *nl = strchr(p, '\n');
@@ -897,8 +990,15 @@ bool pconfig_load(struct pconfig *c, const char *path) {
 					*eq = 0;
 					char *key = trim_inplace(line);
 					char *val = trim_inplace(eq + 1);
-					if (*key && !pconfig_apply_kv(c, key, val))
-						LOG_DEBUG("config: ignoring unknown key '%s'", key);
+					if (*key) {
+						if (pconfig_apply_kv(c, key, val)) {
+							for (int i = 0; i < 8; i++)
+								if (strcmp(key, shell_config_keys[i]) == 0)
+									shell_seen[i] = true;
+						} else {
+							LOG_DEBUG("config: ignoring unknown key '%s'", key);
+						}
+					}
 				}
 			}
 		}
@@ -907,6 +1007,18 @@ bool pconfig_load(struct pconfig *c, const char *path) {
 		p = nl + 1;
 	}
 	free(data);
+	/* Migrate a pre-shell-look config and persist the missing shell keys so the
+	 * frozen look survives later legacy/system theme changes. */
+	for (int i = 0; i < 8; i++) {
+		if (shell_seen[i])
+			continue;
+		shell_migrate_key(c, shell_config_keys[i]);
+		if (!path || !*path)
+			continue;
+		char formatted[64];
+		if (pconfig_format_value(c, shell_config_keys[i], formatted, sizeof(formatted)))
+			pconfig_write_key(path, shell_config_keys[i], formatted);
+	}
 	return true;
 }
 
@@ -1026,6 +1138,14 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	else if (strcmp(key, "cursor_theme") == 0) copy_str(out, cap, c->cursor_theme);
 	else if (strcmp(key, "cursor_size") == 0) snprintf(out, cap, "%d", c->cursor_size);
 	else if (strcmp(key, "accent_color") == 0) copy_str(out, cap, c->accent_color);
+	else if (strcmp(key, "shell_theme") == 0) copy_str(out, cap, c->shell_theme);
+	else if (strcmp(key, "shell_palette") == 0) copy_str(out, cap, c->shell_palette);
+	else if (strcmp(key, "shell_accent_color") == 0) copy_str(out, cap, c->shell_accent_color);
+	else if (strcmp(key, "shell_glass") == 0) copy_str(out, cap, c->shell_glass ? "on" : "off");
+	else if (strcmp(key, "shell_blur") == 0) copy_str(out, cap, c->shell_blur ? "on" : "off");
+	else if (strcmp(key, "shell_glass_strength") == 0) snprintf(out, cap, "%d", c->shell_glass_strength);
+	else if (strcmp(key, "shell_opacity") == 0) snprintf(out, cap, "%d", c->shell_opacity);
+	else if (strcmp(key, "shell_background") == 0) copy_str(out, cap, c->shell_background);
 	else if (strcmp(key, "menu_radius") == 0) snprintf(out, cap, "%d", c->menu_radius);
 	else if (strcmp(key, "menu_opacity") == 0) snprintf(out, cap, "%d", c->menu_opacity);
 	else if (strcmp(key, "desktop_icons") == 0) copy_str(out, cap, c->desktop_icons ? "on" : "off");

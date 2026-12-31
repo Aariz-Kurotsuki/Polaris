@@ -168,6 +168,17 @@ struct pconfig {
 	char cursor_theme[64];       /* Xcursor theme name, empty = system default */
 	int cursor_size;             /* 16..64 */
 	char accent_color[16];       /* "" = palette accent, else #rrggbb */
+	/* Independent Polaris Shell look (taskbar, panels, launcher, menus,
+	 * notifications, OSD, Settings, power screens). Never follows the
+	 * system/window theme; shell_theme is white|black only. */
+	char shell_theme[16];        /* white | black */
+	char shell_palette[32];      /* default | preset | <theme file> */
+	char shell_accent_color[16]; /* "" = palette accent, else #rrggbb */
+	bool shell_glass;            /* glass surfaces for the shell */
+	bool shell_blur;             /* backdrop blur behind shell surfaces */
+	int shell_glass_strength;    /* 0..100, 0 opaque .. 100 clear */
+	int shell_opacity;           /* 0..100 shell surface opacity */
+	char shell_background[16];   /* default | opaque | translucent */
 	int menu_radius;             /* 0..24 logical corner radius */
 	int menu_opacity;            /* 30..100 percent menu surface opacity */
 	/* Opt-in desktop extras; all allocate only while in use. */

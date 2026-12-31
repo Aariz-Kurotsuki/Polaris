@@ -27,6 +27,9 @@ const char *ptheme_system_base(void);
 bool ptheme_base(struct ptheme *t, const char *name);
 /* True when cfg->theme resolves to the dark (Black) base. */
 bool ptheme_config_dark(const struct pconfig *cfg);
+/* Shell theme is independent of the system/window theme: white is light and
+ * black (the default) is dark; "system" is never followed. */
+bool ptheme_config_shell_dark(const struct pconfig *cfg);
 
 /* Palettes ("pellets"): "default" plus built-in presets. Each preset has a light
  * and a dark colour set. */
@@ -39,6 +42,10 @@ bool ptheme_palette_apply(struct ptheme *t, const char *palette, bool dark);
  * palette (default, built-in preset, or a theme file in themes/<name>). Never
  * fails; unknown values fall back to the base theme. */
 void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg);
+
+/* Effective shell theme for cfg: resolves shell_theme (white|black, never
+ * system), shell_palette, shell_glass and shell_accent_color. */
+void ptheme_load_shell_config(struct ptheme *t, const struct pconfig *cfg);
 
 /* Low-level named loader: theme file in themes/<name>, base name, "system", or
  * a built-in palette (dark variant). Returns false when nothing matched. */

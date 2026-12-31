@@ -39,6 +39,7 @@
 #include "state.h"
 #include "ipc.h"
 #include "glass.h"
+#include "shellstyle.h"
 #include "mesh.h"
 #include "fx.h"
 #include "extras.h"
@@ -796,6 +797,7 @@ struct polaris_server {
 	struct pwindow_rule rules[PCONFIG_MAX_RULES];
 	int nrules;
 	struct ptheme theme;
+	struct ptheme shell_theme;
 	struct pinned_list pinned;
 	char *config_path;
 	char *theme_path;

@@ -280,14 +280,14 @@ static void ex_prepare_output(struct polaris_server *s) {
 static void ex_draw_alt_tab(cairo_t *cr, struct polaris_server *s, int w, int h) {
 	struct polaris_extras *ex = &s->extras;
 	struct wlr_box ob = ex->output_box;
-	ex_set_hex(cr, s->theme.bg, 0.72);
+	ex_set_hex(cr, s->shell_theme.bg, 0.72);
 	cairo_rectangle(cr, 0, 0, w, h);
 	cairo_fill(cr);
-	ex_draw_text(cr, "Switch windows", 32, 24, 16, w - 64, s->theme.fg, 1.0, true);
+	ex_draw_text(cr, "Switch windows", 32, 24, 16, w - 64, s->shell_theme.fg, 1.0, true);
 	int n = ex->count;
 	if (n <= 0) {
 		ex_draw_text(cr, "No open windows on this workspace", 32, 64, 13, w - 64,
-			s->theme.fg_dim, 1.0, false);
+			s->shell_theme.fg_dim, 1.0, false);
 		return;
 	}
 	int cols = n < 5 ? n : (n <= 12 ? 6 : 8);
@@ -342,7 +342,7 @@ static void ex_draw_alt_tab(cairo_t *cr, struct polaris_server *s, int w, int h)
 		bool sel = (i == ex->selected);
 		ex_fill_round(cr, dx, dy, cw, ch, 12.0, 0.11, 0.13, 0.17, sel ? 0.96 : 0.80);
 		if (sel) {
-			ex_set_hex(cr, s->theme.accent, 1.0);
+			ex_set_hex(cr, s->shell_theme.accent, 1.0);
 			cairo_set_line_width(cr, 2.5);
 			ex_round_rect(cr, dx + 1.5, dy + 1.5, cw - 3.0, ch - 3.0, 11.0);
 			cairo_stroke(cr);
@@ -387,23 +387,23 @@ static void ex_draw_alt_tab(cairo_t *cr, struct polaris_server *s, int w, int h)
 		cairo_restore(cr);
 		const char *title = t && t->title[0] ? t->title : (t ? wm_toplevel_app_id(t) : "");
 		ex_draw_text(cr, title && *title ? title : "(untitled)", dx + 10.0,
-			dy + thumb_h + 2.0, 10.5, cw - 20.0, s->theme.fg, 1.0, sel);
+			dy + thumb_h + 2.0, 10.5, cw - 20.0, s->shell_theme.fg, 1.0, sel);
 	}
 	if (shot)
 		cairo_surface_destroy(shot);
 	ex_draw_text(cr, "Tab: next  ·  Shift+Tab: previous  ·  Enter / release Alt: switch  ·  Esc: cancel",
-		32, h - 30.0, 10.5, w - 64.0, s->theme.fg_dim, 1.0, false);
+		32, h - 30.0, 10.5, w - 64.0, s->shell_theme.fg_dim, 1.0, false);
 }
 
 static void ex_draw_overview(cairo_t *cr, struct polaris_server *s, int w, int h) {
 	struct polaris_extras *ex = &s->extras;
 	struct wlr_box ob = ex->output_box;
-	ex_set_hex(cr, s->theme.bg, 0.74);
+	ex_set_hex(cr, s->shell_theme.bg, 0.74);
 	cairo_rectangle(cr, 0, 0, w, h);
 	cairo_fill(cr);
-	ex_draw_text(cr, "Workspaces", 32, 22, 16, w - 64, s->theme.fg, 1.0, true);
+	ex_draw_text(cr, "Workspaces", 32, 22, 16, w - 64, s->shell_theme.fg, 1.0, true);
 	ex_draw_text(cr, "Click a workspace to switch  ·  Esc to close", 32, 48, 10.5,
-		w - 64, s->theme.fg_dim, 1.0, false);
+		w - 64, s->shell_theme.fg_dim, 1.0, false);
 	double margin = 32.0, gap = 14.0;
 	double avail_w = (double)w - margin * 2.0;
 	double avail_h = (double)h - 86.0 - margin;
@@ -426,14 +426,14 @@ static void ex_draw_overview(cairo_t *cr, struct polaris_server *s, int w, int h
 		ex_fill_round(cr, dx, dy, tw, th, 12.0, 0.11, 0.13, 0.17,
 			(ex->hover == ws) ? 0.98 : 0.82);
 		if (current || ex->hover == ws) {
-			ex_set_hex(cr, s->theme.accent, current ? 1.0 : 0.65);
+			ex_set_hex(cr, s->shell_theme.accent, current ? 1.0 : 0.65);
 			cairo_set_line_width(cr, current ? 2.5 : 1.5);
 			ex_round_rect(cr, dx + 1.5, dy + 1.5, tw - 3.0, th - 3.0, 11.0);
 			cairo_stroke(cr);
 		}
 		char label[32];
 		snprintf(label, sizeof(label), "%d", ws + 1);
-		ex_draw_text(cr, label, dx + 10.0, dy + 7.0, 11.0, tw - 20.0, s->theme.fg,
+		ex_draw_text(cr, label, dx + 10.0, dy + 7.0, 11.0, tw - 20.0, s->shell_theme.fg,
 			current ? 1.0 : 0.8, current);
 		/* Stylised window rectangles from each workspace's stacking list. */
 		double inner_x = dx + 10.0, inner_y = dy + 28.0;
@@ -458,10 +458,10 @@ static void ex_draw_overview(cairo_t *cr, struct polaris_server *s, int w, int h
 			if (ry < inner_y) ry = inner_y;
 			if (rx + rw > inner_x + inner_w) rw = inner_x + inner_w - rx;
 			if (ry + rh > inner_y + inner_h) rh = inner_y + inner_h - ry;
-			ex_set_hex(cr, current ? s->theme.accent : s->theme.fg, t->minimized ? 0.18 : 0.30);
+			ex_set_hex(cr, current ? s->shell_theme.accent : s->shell_theme.fg, t->minimized ? 0.18 : 0.30);
 			ex_round_rect(cr, rx, ry, rw, rh, 3.0);
 			cairo_fill_preserve(cr);
-			ex_set_hex(cr, s->theme.fg, 0.35);
+			ex_set_hex(cr, s->shell_theme.fg, 0.35);
 			cairo_set_line_width(cr, 0.8);
 			cairo_stroke(cr);
 		}
@@ -471,12 +471,12 @@ static void ex_draw_overview(cairo_t *cr, struct polaris_server *s, int w, int h
 static void ex_draw_snap(cairo_t *cr, struct polaris_server *s, int w, int h) {
 	struct polaris_extras *ex = &s->extras;
 	struct wlr_box ob = ex->output_box;
-	ex_set_hex(cr, s->theme.bg, 0.72);
+	ex_set_hex(cr, s->shell_theme.bg, 0.72);
 	cairo_rectangle(cr, 0, 0, w, h);
 	cairo_fill(cr);
-	ex_draw_text(cr, "Snap layout", 32, 22, 16, w - 64, s->theme.fg, 1.0, true);
+	ex_draw_text(cr, "Snap layout", 32, 22, 16, w - 64, s->shell_theme.fg, 1.0, true);
 	ex_draw_text(cr, "Click a zone to snap the focused window  ·  Esc to cancel",
-		32, 48, 10.5, w - 64, s->theme.fg_dim, 1.0, false);
+		32, 48, 10.5, w - 64, s->shell_theme.fg_dim, 1.0, false);
 
 	const char *labels[3] = { "Columns", "Rows", "Quadrants" };
 	static const int zones[3][4] = {
@@ -506,7 +506,7 @@ static void ex_draw_snap(cairo_t *cr, struct polaris_server *s, int w, int h) {
 		double dy = oy - ob.y;
 		ex_fill_round(cr, dx, dy, cw, ch, 12.0, 0.11, 0.13, 0.17, 0.88);
 		ex_draw_text(cr, labels[p], dx + 12.0, dy + 9.0, 11.0, cw - 24.0,
-			s->theme.fg, 1.0, true);
+			s->shell_theme.fg, 1.0, true);
 		double zx = dx + 12.0, zy = dy + 34.0;
 		double zw = cw - 24.0, zh = ch - 48.0;
 		double pad = 4.0;
@@ -534,7 +534,7 @@ static void ex_draw_snap(cairo_t *cr, struct polaris_server *s, int w, int h) {
 			bool hov = (ex->hover_zone == ex->snap_zone_count - 1);
 			ex_fill_round(cr, rx, ry, rw, rh, 6.0, 1, 1, 1, hov ? 0.24 : 0.10);
 			if (hov) {
-				ex_set_hex(cr, s->theme.accent, 1.0);
+				ex_set_hex(cr, s->shell_theme.accent, 1.0);
 				cairo_set_line_width(cr, 2.0);
 				ex_round_rect(cr, rx + 1.0, ry + 1.0, rw - 2.0, rh - 2.0, 6.0);
 				cairo_stroke(cr);

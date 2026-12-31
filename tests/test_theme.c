@@ -303,6 +303,56 @@ int main(void) {
 	CHECK_STR(p.name, "custom");
 	CHECK(p.bg == 0x0e1014ff && p.accent == 0x7aa2f7ff);
 
+	/* Independent Shell theme: shell_theme never follows the system/window
+	 * theme; shell_palette, shell_glass text lift and shell_accent_color are
+	 * isolated from the legacy look keys. */
+	struct pconfig shc;
+	pconfig_defaults(&shc);
+	setenv("POLARIS_SYSTEM_APPEARANCE", "light", 1);
+	snprintf(shc.theme, sizeof(shc.theme), "system");
+	snprintf(shc.palette, sizeof(shc.palette), "cobalt");
+	snprintf(shc.shell_theme, sizeof(shc.shell_theme), "black");
+	snprintf(shc.shell_palette, sizeof(shc.shell_palette), "default");
+	ptheme_load_shell_config(&b, &shc);
+	CHECK_STR(b.name, "black");
+	CHECK(b.bg == 0x0e1014ff);
+	snprintf(shc.theme, sizeof(shc.theme), "black");
+	snprintf(shc.shell_theme, sizeof(shc.shell_theme), "white");
+	ptheme_load_shell_config(&b, &shc);
+	CHECK_STR(b.name, "white");
+	CHECK(b.bg == 0xf6f7f9ff);
+	CHECK(ptheme_config_shell_dark(&shc) == false);
+	snprintf(shc.shell_palette, sizeof(shc.shell_palette), "cobalt");
+	ptheme_load_shell_config(&b, &shc);
+	CHECK_STR(b.name, "cobalt");
+	CHECK(b.bg == 0xf7f9fdff && b.accent == 0x1b4ed8ff);
+	snprintf(shc.shell_theme, sizeof(shc.shell_theme), "black");
+	ptheme_load_shell_config(&b, &shc);
+	CHECK(b.bg == 0x0a1424ff && b.accent == 0x3d8bfdff);
+	snprintf(shc.shell_accent_color, sizeof(shc.shell_accent_color), "#112233");
+	ptheme_load_shell_config(&b, &shc);
+	CHECK(b.accent == 0x112233ff);
+	CHECK(b.bg == 0x0a1424ff);
+	snprintf(shc.shell_palette, sizeof(shc.shell_palette), "default");
+	shc.shell_glass = false;
+	shc.glass = true;
+	ptheme_load_shell_config(&b, &shc);
+	CHECK(b.fg == 0xeef0f4ff && b.fg_dim == 0x949badff);
+	shc.shell_glass = true;
+	shc.glass = false;
+	ptheme_load_shell_config(&b, &shc);
+	CHECK(b.fg != 0xeef0f4ff && b.fg_dim != 0x949badff);
+	/* A legacy "system" shell_theme is treated as dark, never light. */
+	snprintf(shc.shell_theme, sizeof(shc.shell_theme), "system");
+	ptheme_load_shell_config(&b, &shc);
+	CHECK_STR(b.name, "black");
+	CHECK(ptheme_config_shell_dark(&shc) == true);
+	ptheme_load_shell_config(&b, NULL);
+	CHECK_STR(b.name, "black");
+	shc.shell_glass = false;
+	shc.shell_accent_color[0] = 0;
+	unsetenv("POLARIS_SYSTEM_APPEARANCE");
+
 	/* Colour parser accepts only #rrggbb / #rrggbbaa. */
 	uint32_t col = 0;
 	CHECK(ptheme_parse_color("#3d8bfd", 0, &col) && col == 0x3d8bfdff);

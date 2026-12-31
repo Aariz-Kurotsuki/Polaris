@@ -289,7 +289,7 @@ static void notify_fx_move(struct polaris_server *s, int x, int y, float alpha) 
 	if (ui->blur) {
 		fx_blur_sync(ui->blur, x, y, ui->w, ui->h, 0);
 		fx_blur_alpha(ui->blur, alpha);
-		wlr_scene_node_set_enabled(&ui->blur->node, s->config.glass);
+		wlr_scene_node_set_enabled(&ui->blur->node, pshell_config_blur(&s->config));
 	}
 }
 
@@ -313,7 +313,7 @@ static int notif_anim_cb(void *data) {
 			(int)round(ui->y));
 		notify_fx_move(s, (int)round(ui->x), (int)round(ui->y), 1.0f);
 		fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
-		s->config.glass ? ui->blur : NULL, ui->buffer);
+		pshell_config_blur(&s->config) ? ui->blur : NULL, ui->buffer);
 	screenshot_fx_raise(s);
 		wl_event_source_timer_update(ui->anim_timer, 0);
 		return 0;
@@ -330,7 +330,7 @@ static int notif_anim_cb(void *data) {
 		(int)round(ui->y + dy));
 	notify_fx_move(s, (int)round(ui->x + dx), (int)round(ui->y + dy), (float)ease);
 	fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
-		s->config.glass ? ui->blur : NULL, ui->buffer);
+		pshell_config_blur(&s->config) ? ui->blur : NULL, ui->buffer);
 	screenshot_fx_raise(s);
 	wl_event_source_timer_update(ui->anim_timer, 16);
 	return 0;
@@ -473,11 +473,11 @@ static void notify_ui_render(struct polaris_server *s) {
 				rad = (ch - 2.0) / 2.0;
 			if (rad < 0)
 				rad = 0;
-			uint32_t accent = s->theme.accent;
+			uint32_t accent = s->shell_theme.accent;
 			const struct polaris_notification *n =
 				services_notification_find(s, (uint64_t)ids[i]);
 			if (n && n->urgency >= 2)
-				accent = s->theme.urgent;
+				accent = s->shell_theme.urgent;
 
 			/* Soft drop shadow: a few widening rounded layers. */
 			if (s->config.notifications_shadow) {
@@ -496,17 +496,15 @@ static void notify_ui_render(struct polaris_server *s) {
 			if (card_base > 1.0)
 				card_base = 1.0;
 			struct pshell_style shell_style;
-			pshell_style_resolve(&shell_style, s->config.bar_background,
-				s->config.bar_opacity, s->config.glass, s->config.bar_blur,
-				s->config.glass_strength, card_base);
+			pshell_style_resolve_config(&shell_style, &s->config, card_base);
 			cairo_save(cr);
 			rounded_rect(cr, 1.0, cy + 1.0, card_w - 2.0, ch - 2.0, rad);
 			cairo_clip(cr);
 			pshell_style_fill(&shell_style, &s->look.glass, cr, x, y, sc,
-				s->theme.bg_alt, s->look.glass.ok);
+				s->shell_theme.bg_alt, s->look.glass.ok);
 			cairo_restore(cr);
 			rounded_rect(cr, 1.0, cy + 1.0, card_w - 2.0, ch - 2.0, rad);
-			set_source_hex(cr, s->theme.border, 0.9);
+			set_source_hex(cr, s->shell_theme.border, 0.9);
 			cairo_set_line_width(cr, 1.0);
 			cairo_stroke(cr);
 
@@ -556,7 +554,7 @@ static void notify_ui_render(struct polaris_server *s) {
 				8.0 * sc, twidth, 1);
 			if (oh > 0) {
 				draw_text(cr, ct->app, font, PANGO_WEIGHT_MEDIUM, 8.0 * sc,
-					tx, ty, twidth, 1, s->theme.fg_dim, 0.95);
+					tx, ty, twidth, 1, s->shell_theme.fg_dim, 0.95);
 				ty += oh + 1.0 * sc;
 			}
 			int tlines = compact ? 1 : 2;
@@ -564,13 +562,13 @@ static void notify_ui_render(struct polaris_server *s) {
 			double th = measure_layout(cr, ct->title, font, PANGO_WEIGHT_BOLD,
 				10.5 * sc, twidth, tlines);
 			draw_text(cr, ct->title, font, PANGO_WEIGHT_BOLD, 10.5 * sc,
-				tx, ty, twidth, tlines, s->theme.fg, 1.0);
+				tx, ty, twidth, tlines, s->shell_theme.fg, 1.0);
 			ty += th;
 			double body_h = 0;
 			if (ct->body[0]) {
 				ty += 2.0 * sc;
 				draw_text(cr, ct->body, font, PANGO_WEIGHT_NORMAL, 9.5 * sc,
-					tx, ty, twidth, blines, s->theme.fg_dim, 1.0);
+					tx, ty, twidth, blines, s->shell_theme.fg_dim, 1.0);
 				body_h = measure_layout(cr, ct->body, font, PANGO_WEIGHT_NORMAL,
 					9.5 * sc, twidth, blines);
 			}
@@ -600,7 +598,7 @@ static void notify_ui_render(struct polaris_server *s) {
 				if (ts)
 					cairo_surface_destroy(ts);
 				rounded_rect(cr, tx, py, pw, ph, 6.0 * sc);
-				set_source_hex(cr, s->theme.border, 0.65);
+				set_source_hex(cr, s->shell_theme.border, 0.65);
 				cairo_set_line_width(cr, 1.0);
 				cairo_stroke(cr);
 				ui->thumb_x[i] = tx;
@@ -678,7 +676,7 @@ static void notify_ui_render(struct polaris_server *s) {
 	}
 	wlr_scene_node_set_enabled(&ui->buffer->node, true);
 	fx_raise(s->config.notifications_shadow ? ui->shadow : NULL,
-		s->config.glass ? ui->blur : NULL, ui->buffer);
+		pshell_config_blur(&s->config) ? ui->blur : NULL, ui->buffer);
 	screenshot_fx_raise(s);
 }
 

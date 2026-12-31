@@ -1,6 +1,7 @@
 #include "test.h"
 #include "config.h"
 #include "glass.h"
+#include "theme.h"
 #include "util.h"
 
 #include <stdlib.h>
@@ -716,6 +717,107 @@ int main(void) {
 	CHECK_STR(pc.lid_action, "lock");
 	CHECK(pconfig_apply_kv(&pc, "lid_action", "suspend") == true);
 	CHECK_STR(pc.lid_action, "suspend");
+
+	/* Independent Polaris Shell look keys: parsing, clamping, formatting. */
+	struct pconfig sh;
+	pconfig_defaults(&sh);
+	CHECK_STR(sh.shell_theme, "black");
+	CHECK_STR(sh.shell_palette, "default");
+	CHECK_STR(sh.shell_accent_color, "");
+	CHECK(sh.shell_glass && sh.shell_blur);
+	CHECK(sh.shell_glass_strength == 50 && sh.shell_opacity == 78);
+	CHECK_STR(sh.shell_background, "default");
+	CHECK(pconfig_apply_kv(&sh, "shell_theme", "White") == true);
+	CHECK_STR(sh.shell_theme, "white");
+	CHECK(pconfig_apply_kv(&sh, "shell_theme", "system") == false);
+	CHECK_STR(sh.shell_theme, "white");
+	CHECK(pconfig_apply_kv(&sh, "shell_palette", "Cobalt") == true);
+	CHECK_STR(sh.shell_palette, "cobalt");
+	CHECK(pconfig_apply_kv(&sh, "shell_palette", "bad value") == false);
+	CHECK_STR(sh.shell_palette, "cobalt");
+	CHECK(pconfig_apply_kv(&sh, "shell_accent_color", "#a1B2c3") == true);
+	CHECK_STR(sh.shell_accent_color, "#a1b2c3");
+	CHECK(pconfig_apply_kv(&sh, "shell_accent_color", "not-a-colour") == false);
+	CHECK_STR(sh.shell_accent_color, "#a1b2c3");
+	CHECK(pconfig_apply_kv(&sh, "shell_glass", "off") == true && !sh.shell_glass);
+	CHECK(pconfig_apply_kv(&sh, "shell_blur", "off") == true && !sh.shell_blur);
+	CHECK(pconfig_apply_kv(&sh, "shell_glass_strength", "999") == true && sh.shell_glass_strength == 100);
+	CHECK(pconfig_apply_kv(&sh, "shell_glass_strength", "-5") == true && sh.shell_glass_strength == 0);
+	CHECK(pconfig_apply_kv(&sh, "shell_opacity", "120") == true && sh.shell_opacity == 100);
+	CHECK(pconfig_apply_kv(&sh, "shell_background", "Opaque") == true);
+	CHECK_STR(sh.shell_background, "opaque");
+	CHECK(pconfig_apply_kv(&sh, "shell_background", "adapt") == false);
+	char shbuf[64];
+	CHECK(pconfig_format_value(&sh, "shell_theme", shbuf, sizeof(shbuf)) && strcmp(shbuf, "white") == 0);
+	CHECK(pconfig_format_value(&sh, "shell_palette", shbuf, sizeof(shbuf)) && strcmp(shbuf, "cobalt") == 0);
+	CHECK(pconfig_format_value(&sh, "shell_accent_color", shbuf, sizeof(shbuf)) && strcmp(shbuf, "#a1b2c3") == 0);
+	CHECK(pconfig_format_value(&sh, "shell_glass", shbuf, sizeof(shbuf)) && strcmp(shbuf, "off") == 0);
+	CHECK(pconfig_format_value(&sh, "shell_blur", shbuf, sizeof(shbuf)) && strcmp(shbuf, "off") == 0);
+	CHECK(pconfig_format_value(&sh, "shell_glass_strength", shbuf, sizeof(shbuf)) && strcmp(shbuf, "0") == 0);
+	CHECK(pconfig_format_value(&sh, "shell_opacity", shbuf, sizeof(shbuf)) && strcmp(shbuf, "100") == 0);
+	CHECK(pconfig_format_value(&sh, "shell_background", shbuf, sizeof(shbuf)) && strcmp(shbuf, "opaque") == 0);
+
+	/* Migration: a pre-Shell config keeps its look in the shell_* keys and the
+	 * migrated values are persisted for later loads. A legacy system theme is
+	 * frozen to the resolved base rather than followed live. */
+	CHECK(write_file_atomic_str(path,
+		"theme = white\n"
+		"palette = cobalt\n"
+		"accent_color = #112233\n"
+		"glass = off\n"
+		"bar_blur = off\n"
+		"glass_strength = 25\n"
+		"bar_opacity = 64\n"
+		"bar_background = translucent\n"));
+	struct pconfig mig;
+	pconfig_defaults(&mig);
+	CHECK(pconfig_load(&mig, path) == true);
+	CHECK_STR(mig.shell_theme, "white");
+	CHECK_STR(mig.shell_palette, "cobalt");
+	CHECK_STR(mig.shell_accent_color, "#112233");
+	CHECK(!mig.shell_glass && !mig.shell_blur);
+	CHECK(mig.shell_glass_strength == 25 && mig.shell_opacity == 64);
+	CHECK_STR(mig.shell_background, "translucent");
+	size_t mlen = 0;
+	char *mraw = read_file(path, 1 << 20, &mlen);
+	CHECK(mraw != NULL);
+	if (mraw) {
+		CHECK(strstr(mraw, "shell_theme = white") != NULL);
+		CHECK(strstr(mraw, "shell_palette = cobalt") != NULL);
+		CHECK(strstr(mraw, "shell_background = translucent") != NULL);
+		free(mraw);
+	}
+	/* Changing the legacy/window look later must not change the frozen shell look. */
+	CHECK(write_file_atomic_str(path,
+		"theme = black\n"
+		"palette = moss\n"
+		"glass = on\n"
+		"bar_blur = on\n"
+		"bar_opacity = 20\n"
+		"bar_background = opaque\n"
+		"shell_theme = white\n"
+		"shell_palette = cobalt\n"
+		"shell_glass = off\n"
+		"shell_blur = off\n"
+		"shell_opacity = 64\n"
+		"shell_background = translucent\n"));
+	CHECK(pconfig_load(&mig, path) == true);
+	CHECK_STR(mig.shell_theme, "white");
+	CHECK_STR(mig.shell_palette, "cobalt");
+	CHECK(!mig.shell_glass && !mig.shell_blur);
+	CHECK_STR(mig.shell_background, "translucent");
+	/* Legacy theme = system freezes to the current resolved base. */
+	setenv("POLARIS_SYSTEM_APPEARANCE", "light", 1);
+	CHECK(write_file_atomic_str(path, "theme = system\n"));
+	struct pconfig mig2;
+	pconfig_defaults(&mig2);
+	CHECK(pconfig_load(&mig2, path) == true);
+	CHECK_STR(mig2.shell_theme, "white");
+	setenv("POLARIS_SYSTEM_APPEARANCE", "dark", 1);
+	CHECK(write_file_atomic_str(path, "theme = system\n"));
+	CHECK(pconfig_load(&mig2, path) == true);
+	CHECK_STR(mig2.shell_theme, "black");
+	unsetenv("POLARIS_SYSTEM_APPEARANCE");
 	unlink(path);
 	unlink(path);
 	rmdir(dir);

@@ -158,14 +158,20 @@ scheduled outside the `polaris-clock` process.
 | `default_file_manager` | empty | command line for directories opened with `open-path`; empty = `xdg-open` |
 | `default_editor` | empty | command line for text files opened with `open-path`; empty = `xdg-open` |
 | `bar_height` | `45` | bar height in logical pixels before `ui_scale` |
-| `bar_blur` | `on` | blurred backdrop for the bar and every other Polaris Shell surface (`glass` must also be `on`; `off` draws flat tinted surfaces at the effective `bar_opacity`) |
 | `bar_grouping` | `on` | group running windows of the same app into one taskbar tile with a count badge (`off` shows one tile per window) |
 | `bar_visibility` | `always` | taskbar visibility for every `bar_position`: `always` (reserves its edge in the work area), `autohide` (hidden offscreen until the pointer touches the screen-edge strip, stays while the pointer is on the bar or a bar menu/popup is open), `dodge` (hides after a window on the same screen/workspace overlaps the bar and returns when clear) or `below` (never hides, but normal windows may cover it). Only `always` shrinks the work area, so hiding never reflows windows; fullscreen covers the bar in every mode. Legacy `bar_autohide = on` maps to `autohide` and stays in sync |
 | `bar_hide_delay_ms` | `300` | delay before an auto-hide or dodge bar hides, 0–5000 ms (the same delay is used before a dodge bar hides; reveal from the edge is immediate) |
 | `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area in `always` mode, and reveals/hides independently under `autohide`/`dodge` |
 | `bar_length_mode` | `fill` | panel length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length`); also in Settings → Taskbar (right-click taskbar → Taskbar Settings…) |
-| `bar_background` | `default` | Polaris Shell background for the bar, launcher, panels, menus, notifications, OSD and confirm card: `default`, `opaque` (flat tint, no backdrop blur; still follows `bar_opacity`), `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text are unchanged; also in Settings → Taskbar → Look |
-| `bar_opacity` | `78` | effective background opacity 0–100 for the bar and every other Polaris Shell surface in every background mode (`opaque` at 100 is fully solid); also scales the glass tint; in Settings → Taskbar → Look |
+| `shell_theme` | `black` | independent Polaris Shell base: `white` or `black` only; never follows the system theme or `theme = system`; in Settings → Appearance → Shell |
+| `shell_palette` | `default` | Shell palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a user theme file; in Settings → Appearance → Shell |
+| `shell_accent_color` | (empty) | Shell accent override (`#rrggbb`); empty inherits the Shell palette accent; in Settings → Appearance → Shell |
+| `shell_glass` | `on` | glass backgrounds for Shell surfaces (bar, launcher, panels, menus, notifications, OSD, confirm card, Settings, power screens); independent of window `glass` |
+| `shell_glass_strength` | `50` | Shell glass tint strength 0–100: 0 opaque, 50 classic, 100 half base tint alpha; independent of `glass_strength` |
+| `shell_blur` | `on` | backdrop blur behind Shell surfaces; needs `shell_glass = on` and is disabled by `shell_background = opaque`; independent of window blur |
+| `shell_opacity` | `78` | effective Shell surface background opacity 0–100 in every background mode (`translucent` caps at 55; `opaque` at 100 is fully solid); scales the Shell glass tint |
+| `shell_background` | `default` | Shell background: `default`, `opaque` (flat tint, no backdrop blur; still follows `shell_opacity`) or `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text stay sharp; in Settings → Appearance → Shell |
+| `bar_background`, `bar_opacity`, `bar_blur` | — | legacy taskbar Look keys: a pre-Shell config is migrated once into `shell_background`/`shell_opacity`/`shell_blur` (and other `shell_*` keys) and persisted; Shell surfaces no longer read these keys |
 | `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` excluding the main edge, e.g. `top`; also in Settings → Taskbar → General (Advanced) |
 | `taskbar_style` | `modern` | `modern` (floating rounded glass pill, drawn tray glyphs) or `classic` (full-width strip, text tray labels) |
 | `font` | `Sans 10` | UI font family and size (pt) before `ui_scale` |
@@ -181,8 +187,8 @@ scheduled outside the `polaris-clock` process.
 | `palette` | `default` | `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a user theme file name in `~/.config/polaris/themes/` |
 | `wallpaper` | (empty) | background image path, or `default` for the built-in image (empty = Mira active wallpaper, then built-in) |
 | `wallpaper_fit` | `cover` | `cover`, `contain`, `stretch`, `center` or `tile` |
-| `glass` | `on` | blurred backdrop for Polaris Shell surfaces, windows and compositor UI; `off` = flat tint at the effective Polaris Shell opacity |
-| `glass_strength` | `50` | glass tint strength 0–100 on every glass surface: 0 opaque, 50 classic, 100 half the base tint alpha |
+| `glass` | `on` | window glass: blurred backdrop for normal app windows (legacy fallback used only when migrating a pre-Shell config); does not change Shell surfaces |
+| `glass_strength` | `50` | window glass tint strength 0–100: 0 opaque, 50 classic, 100 half the base tint alpha; Shell surfaces use `shell_glass_strength` |
 | `window_transparency` | `0` | percent opacity removed from normal app windows (0–80) |
 | `window_solid_fullscreen` | `on` | fullscreen windows are fully opaque with no backdrop blur; transparency and blur return when the window leaves fullscreen (window rules included) |
 | `blur_mode` | `hybrid` | `live`, `cached` (reuse a wallpaper-only blur) or `hybrid` (cached while dragging/resizing, live when still) |

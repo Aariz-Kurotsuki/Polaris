@@ -312,14 +312,13 @@ void confirm_redraw(struct polaris_server *s) {
 		cairo_save(cr);
 		cairo_clip(cr);
 		struct pshell_style shell_style;
-		pshell_style_resolve(&shell_style, s->config.bar_background, s->config.bar_opacity,
-			s->config.glass, s->config.bar_blur, s->config.glass_strength, 0.90);
+		pshell_style_resolve_config(&shell_style, &s->config, 0.90);
 		pshell_style_fill(&shell_style, &s->look.glass, cr, box_x, box_y,
-			CONF_BASE_W / (double)lw, s->theme.bg_alt, s->look.glass.ok);
+			CONF_BASE_W / (double)lw, s->shell_theme.bg_alt, s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, CONF_PANEL_X + 0.75, CONF_PANEL_Y + 0.75,
 			CONF_PANEL_W - 1.5, CONF_PANEL_H - 1.5, 16.0);
-		set_source_hex(cr, s->theme.border, 1.0);
+		set_source_hex(cr, s->shell_theme.border, 1.0);
 		cairo_set_line_width(cr, 1.1);
 		cairo_stroke(cr);
 
@@ -330,15 +329,15 @@ void confirm_redraw(struct polaris_server *s) {
 			snprintf(sub, sizeof(sub), "Reverting in %d s unless you keep them", rem);
 		else
 			snprintf(sub, sizeof(sub), "Reverting now unless you keep them");
-		confirm_text(cr, family, fsize + 2.0, PANGO_WEIGHT_SEMIBOLD, s->theme.fg, 1.0,
+		confirm_text(cr, family, fsize + 2.0, PANGO_WEIGHT_SEMIBOLD, s->shell_theme.fg, 1.0,
 			CONF_TITLE_X, CONF_TITLE_Y, CONF_TITLE_W, CONF_TITLE_H, 0, title);
-		confirm_text(cr, family, fsize, PANGO_WEIGHT_NORMAL, s->theme.accent, 1.0,
+		confirm_text(cr, family, fsize, PANGO_WEIGHT_NORMAL, s->shell_theme.accent, 1.0,
 			CONF_SUB_X, CONF_SUB_Y, CONF_SUB_W, CONF_SUB_H, 0, sub);
 
 		/* Countdown progress bar. */
 		rounded_rect(cr, CONF_BAR_X, CONF_BAR_Y, CONF_BAR_W, CONF_BAR_H,
 			CONF_BAR_H / 2.0);
-		set_source_hex(cr, s->theme.selection, 1.0);
+		set_source_hex(cr, s->shell_theme.selection, 1.0);
 		cairo_fill(cr);
 		double frac = c->timeout_ms > 0 ? (double)c->remaining * 1000.0 /
 			(double)c->timeout_ms : 0.0;
@@ -352,25 +351,25 @@ void confirm_redraw(struct polaris_server *s) {
 				fw = CONF_BAR_H;
 			rounded_rect(cr, CONF_BAR_X, CONF_BAR_Y, fw, CONF_BAR_H,
 				CONF_BAR_H / 2.0);
-			set_source_hex(cr, s->theme.accent, 1.0);
+			set_source_hex(cr, s->shell_theme.accent, 1.0);
 			cairo_fill(cr);
 		}
 
 		/* Revert button (outlined). */
 		rounded_rect(cr, CONF_REVERT_X, CONF_BTN_Y, CONF_REVERT_W, CONF_BTN_H, 8.0);
-		set_source_hex(cr, c->hover_revert ? s->theme.selection : s->theme.bg, 1.0);
+		set_source_hex(cr, c->hover_revert ? s->shell_theme.selection : s->shell_theme.bg, 1.0);
 		cairo_fill_preserve(cr);
-		set_source_hex(cr, s->theme.border, 1.0);
+		set_source_hex(cr, s->shell_theme.border, 1.0);
 		cairo_set_line_width(cr, 1.0);
 		cairo_stroke(cr);
-		confirm_text(cr, family, fsize, PANGO_WEIGHT_SEMIBOLD, s->theme.fg, 1.0,
+		confirm_text(cr, family, fsize, PANGO_WEIGHT_SEMIBOLD, s->shell_theme.fg, 1.0,
 			CONF_REVERT_X, CONF_BTN_Y, CONF_REVERT_W, CONF_BTN_H, 1, "Revert  Esc");
 
 		/* Keep button (accent filled). */
 		rounded_rect(cr, CONF_KEEP_X, CONF_BTN_Y, CONF_KEEP_W, CONF_BTN_H, 8.0);
-		set_source_hex(cr, c->hover_keep ? s->theme.fg : s->theme.accent, 1.0);
+		set_source_hex(cr, c->hover_keep ? s->shell_theme.fg : s->shell_theme.accent, 1.0);
 		cairo_fill(cr);
-		confirm_text(cr, family, fsize, PANGO_WEIGHT_SEMIBOLD, s->theme.bg, 1.0,
+		confirm_text(cr, family, fsize, PANGO_WEIGHT_SEMIBOLD, s->shell_theme.bg, 1.0,
 			CONF_KEEP_X, CONF_BTN_Y, CONF_KEEP_W, CONF_BTN_H, 1, "Keep  Enter");
 	}
 	cairo_destroy(cr);
@@ -417,8 +416,8 @@ void confirm_redraw(struct polaris_server *s) {
 		psw, psh, prad, 0.0f);
 	wlr_scene_node_set_enabled(&c->shadow->node, true);
 	fx_blur_sync(c->blur, px, py, (int)lround(lw), (int)lround(lh), 0);
-	wlr_scene_node_set_enabled(&c->blur->node, s->config.glass);
-	fx_raise(c->shadow, s->config.glass ? c->blur : NULL, c->buffer);
+	wlr_scene_node_set_enabled(&c->blur->node, pshell_config_blur(&s->config));
+	fx_raise(c->shadow, pshell_config_blur(&s->config) ? c->blur : NULL, c->buffer);
 }
 
 static int confirm_timer_cb(void *data) {

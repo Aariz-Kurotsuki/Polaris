@@ -10,10 +10,15 @@ no Electron, no GTK in the core, small dependencies, and a plain-text configurat
 - `polaris-panel` — quick settings and calendar popup card opened from the taskbar.
 - `polaris-launcher` — start menu (pinned grid, all apps, power footer) and type-to-find launcher.
 
-These Polaris-drawn desktop surfaces — taskbar, launcher/start menu, Quick Settings and
-calendar panels, context menus, notification cards, OSD and the display confirm card — are
-collectively **Polaris Shell** (not `$SHELL`). The taskbar **Look** background, opacity and
-backdrop-blur settings style every Polaris Shell surface, not just the bar.
+These Polaris-drawn desktop surfaces — taskbar, multi-monitor panels, Start menu, launcher,
+Quick Settings and calendar panels, context menus, notification cards, OSD, display confirm
+card, power screens, wallpaper picker and Settings — are collectively **Polaris Shell**
+(not `$SHELL`). Its look is independent of the window/system theme and window glass:
+**Settings → Appearance → Shell** has its own White/Black base, palette, accent colour,
+glass switch and strength, backdrop blur, opacity and background mode (`shell_theme`,
+`shell_palette`, `shell_accent_color`, `shell_glass`, `shell_glass_strength`,
+`shell_blur`, `shell_opacity`, `shell_background`); existing legacy taskbar/theme keys
+migrate once while preserving the current look.
 - `polaris-settings` — single-window settings for layout, appearance, wallpaper, taskbar, windows, display, mouse/keyboard, shortcuts, notifications, quick settings/OSD, apps, power/session and advanced system options (live edits, tabs, search, reset page; `--print`, `--section NAME`).
 - `polaris-wallpaper` — wallpaper picker opened from Settings → Wallpaper & Desktop → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
 - `polaris-clock` — clock, alarms, timer and stopwatch app (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).
@@ -161,15 +166,18 @@ an in-menu context menu with Open and Pin to taskbar (or Unpin from taskbar), an
 an application item onto the taskbar pins it and closes the menu.
 
 Default keys use `Super` (see `docs/keybinds.md`). Configuration lives in
-`~/.config/polaris/config`. Appearance has three theme bases — **White**, **Black** and
+`~/.config/polaris/config`. Appearance has three window/desktop theme bases — **White**, **Black** and
 **System (default)** (follows the desktop light/dark scheme) — and palette "pellets":
 five built-in palettes (Default, Cobalt, Bloom, Ember, Moss) plus your own colour files in
 `~/.config/polaris/themes/`. Pick them with the Appearance theme cards and palette tiles or the `theme`
 and `palette` config keys — see [docs/user-guide.md](docs/user-guide.md#themes).
+Polaris Shell has its own separate **Shell** tab with only **White** and **Black** bases
+(never System), its own Shell palette and accent colour, so changing the window theme or
+window glass never changes the taskbar, panels, menus, Settings or other Shell surfaces.
 
 Run `polaris-settings` inside the session to change settings live. Everything is in one
 window with a sidebar of thirteen pages (Layout; Appearance with Theme/Effects/Fonts &
-icons tabs; Wallpaper & Desktop; Taskbar with General/Look/Items; Windows with
+icons/Shell tabs; Wallpaper & Desktop; Taskbar with General/Look/Items; Windows with
 General/Tiling/Focus/Rules; Display; Mouse & Keyboard with Mouse/Touchpad/Keyboard;
 Shortcuts; Notifications; Quick Settings & OSD; Apps; Power & Session; System), a `/`
 search box and a Reset page button; large pages use tabs. Press `/`, type words such as
@@ -182,9 +190,10 @@ through the compositor's `set-config` IPC and written to the config file (with n
 compositor running the file is written directly). `polaris-settings --print` prints every
 setting and binding; `--section Keybinds` opens Shortcuts directly (aliases: `Bar` =
 Taskbar, `Input` = Mouse & Keyboard, `Personalization` = Appearance, `Services` = Quick
-Settings & OSD, `System` = Power & Session). Taskbar → Look holds Background, Opacity and
-Backdrop blur, which style Polaris Shell as a whole; Appearance → Effects holds glass
-strength (0–100), animations, blur mode/passes/radius and Solid when fullscreen; the Start icon
+Settings & OSD, `System` = Power & Session). Appearance → Shell holds the independent
+Polaris Shell look (White/Black base, Shell palette, accent colour, glass switch and
+strength, backdrop blur, opacity and background mode); Appearance → Effects holds window
+glass strength (0–100), animations, blur mode/passes/radius and Solid when fullscreen; the Start icon
 (`app_icon`, or `app-icon.svg`/`app-icon.png` in `$XDG_CONFIG_HOME/polaris/appearance/`)
 is under Appearance → Fonts & icons and window transparency (0–80%) under Windows →
 General; Mouse & Keyboard covers pointer speed/acceleration, scroll factor and touchpad

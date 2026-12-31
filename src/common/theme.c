@@ -358,18 +358,17 @@ static uint32_t theme_lift_channel(uint32_t c, bool dark, double amount) {
 	return ((uint32_t)v << 24) | (c & 0x00ffffffu);
 }
 
-static void apply_glass_text_lift(struct ptheme *t, bool dark,
-		const struct pconfig *cfg) {
-	if (!t || !cfg || !cfg->glass)
+static void apply_glass_text_lift(struct ptheme *t, bool dark, bool glass) {
+	if (!t || !glass)
 		return;
 	t->fg = theme_lift_channel(t->fg, dark, 0.22);
 	t->fg_dim = theme_lift_channel(t->fg_dim, dark, 0.22);
 }
 
-static void apply_accent_override(struct ptheme *t, const struct pconfig *cfg) {
-	if (!t || !cfg || !cfg->accent_color[0])
+static void apply_accent_override(struct ptheme *t, const char *accent) {
+	if (!t || !accent || !accent[0])
 		return;
-	const char *h = cfg->accent_color;
+	const char *h = accent;
 	if (*h == '#')
 		h++;
 	if (strlen(h) != 6)
@@ -387,26 +386,20 @@ static void apply_accent_override(struct ptheme *t, const struct pconfig *cfg) {
 	t->accent = (v << 8) | 0xffu;
 }
 
-void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
-	if (!t)
-		return;
-	if (!cfg) {
-		ptheme_defaults(t);
-		return;
-	}
-	bool dark = ptheme_config_dark(cfg);
-	const char *pal = (cfg->palette[0]) ? cfg->palette : "default";
+static void load_resolved(struct ptheme *t, bool dark, const char *palette,
+		bool glass, const char *accent) {
+	const char *pal = (palette && palette[0]) ? palette : "default";
 	if (strcasecmp(pal, "default") == 0) {
 		builtin_copy(t, dark ? &base_black : &base_white);
-		apply_glass_text_lift(t, dark, cfg);
-		apply_accent_override(t, cfg);
+		apply_glass_text_lift(t, dark, glass);
+		apply_accent_override(t, accent);
 		return;
 	}
 	/* Built-in palettes win over same-named user files (the pellets list only
 	 * offers user files for non-built-in names). */
 	if (ptheme_palette_apply(t, pal, dark)) {
-		apply_glass_text_lift(t, dark, cfg);
-		apply_accent_override(t, cfg);
+		apply_glass_text_lift(t, dark, glass);
+		apply_accent_override(t, accent);
 		return;
 	}
 	if (strchr(pal, '/') == NULL) {
@@ -419,14 +412,42 @@ void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
 		free(dir);
 		if (ok) {
 			snprintf(t->name, sizeof(t->name), "%s", pal);
-			apply_accent_override(t, cfg);
+			apply_accent_override(t, accent);
 			return;
 		}
 	}
 	/* Unknown palette: fall back to the base theme. */
 	builtin_copy(t, dark ? &base_black : &base_white);
-	apply_glass_text_lift(t, dark, cfg);
-	apply_accent_override(t, cfg);
+	apply_glass_text_lift(t, dark, glass);
+	apply_accent_override(t, accent);
+}
+
+bool ptheme_config_shell_dark(const struct pconfig *cfg) {
+	if (!cfg)
+		return true;
+	return strcasecmp(cfg->shell_theme, "white") != 0;
+}
+
+void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg) {
+	if (!t)
+		return;
+	if (!cfg) {
+		ptheme_defaults(t);
+		return;
+	}
+	load_resolved(t, ptheme_config_dark(cfg), cfg->palette, cfg->glass,
+		cfg->accent_color);
+}
+
+void ptheme_load_shell_config(struct ptheme *t, const struct pconfig *cfg) {
+	if (!t)
+		return;
+	if (!cfg) {
+		ptheme_defaults(t);
+		return;
+	}
+	load_resolved(t, ptheme_config_shell_dark(cfg), cfg->shell_palette,
+		cfg->shell_glass, cfg->shell_accent_color);
 }
 
 bool ptheme_write_file(const struct ptheme *t, const char *path) {

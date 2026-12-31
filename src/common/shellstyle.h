@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include "glass.h"
 
+struct pconfig;
+
 /* Polaris Shell surface styling. The taskbar, launcher, Quick Settings and
  * calendar panels, context menus, notification cards, OSD, display confirm card
  * and other Polaris Shell surfaces share one look. The taskbar Look controls
@@ -36,6 +38,14 @@ enum pshell_bg_mode pshell_bg_parse(const char *value);
 void pshell_style_resolve(struct pshell_style *out, const char *background,
 	int bar_opacity, bool glass, bool bar_blur, int glass_strength,
 	double local_base);
+
+/* Resolves a shell surface from the independent shell_* config keys. Shell
+ * surfaces never read the window glass or legacy taskbar-look keys. */
+void pshell_style_resolve_config(struct pshell_style *out, const struct pconfig *cfg,
+	double local_base);
+/* True when shell backdrop blur should be used (shell_glass on, shell_blur on
+ * and the background mode not forced opaque). Window blur is unaffected. */
+bool pshell_config_blur(const struct pconfig *cfg);
 
 /* Paints the current clip as a Polaris Shell surface: blurred backdrop plus
  * theme tint when style->glass is active and backdrop_ok is true, otherwise a

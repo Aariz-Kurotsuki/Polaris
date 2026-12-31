@@ -580,7 +580,7 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, path);
 	free(path);
 	free(dir);
-	ptheme_load_config(&st->theme, &st->config);
+	ptheme_load_shell_config(&st->theme, &st->config);
 
 	double sc = st->config.ui_scale;
 	if (sc < 0.75)

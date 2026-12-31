@@ -1321,33 +1321,31 @@ static void osd_render(struct polaris_server *s) {
 		if (osd_base > 1.0)
 			osd_base = 1.0;
 		struct pshell_style shell_style;
-		pshell_style_resolve(&shell_style, s->config.bar_background, s->config.bar_opacity,
-			s->config.glass, s->config.bar_blur, s->config.glass_strength,
-			osd_base);
+		pshell_style_resolve_config(&shell_style, &s->config, osd_base);
 		cairo_save(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
 		cairo_clip(cr);
 		pshell_style_fill(&shell_style, &s->look.glass, cr, x, y, sc,
-			s->theme.bg_alt, s->look.glass.ok);
+			s->shell_theme.bg_alt, s->look.glass.ok);
 		cairo_restore(cr);
 		rounded_rect(cr, 1.0 * sc, 1.0 * sc, buf_w - 2.0 * sc, buf_h - 2.0 * sc, rad);
-		set_source_hex(cr, s->theme.border, 1.0);
+		set_source_hex(cr, s->shell_theme.border, 1.0);
 		cairo_set_line_width(cr, 1.0 * sc);
 		cairo_stroke(cr);
 
 		bool is_volume = o->kind == 0;
 		bool muted = is_volume && o->muted;
 		int shown = muted ? 0 : clamp_int(o->value, 0, 100);
-		uint32_t accent = muted ? s->theme.fg_dim : s->theme.accent;
+		uint32_t accent = muted ? s->shell_theme.fg_dim : s->shell_theme.accent;
 
 		double icon_cx = 24.0 * sc;
 		double icon_cy = 21.0 * sc;
 		if (is_volume)
 			draw_volume_icon(cr, icon_cx, icon_cy, sc, shown,
-				muted ? s->theme.fg_dim : s->theme.fg, muted);
+				muted ? s->shell_theme.fg_dim : s->shell_theme.fg, muted);
 		else
 			draw_brightness_icon(cr, icon_cx, icon_cy, sc, shown,
-				shown <= 0 ? s->theme.fg_dim : s->theme.fg);
+				shown <= 0 ? s->shell_theme.fg_dim : s->shell_theme.fg);
 
 		char family[128];
 		double fsize = 10.0;
@@ -1362,7 +1360,7 @@ static void osd_render(struct polaris_server *s) {
 		double row_y = 5.0 * sc;
 		double row_h = 27.0 * sc;
 		draw_text_line(cr, family, fsize * sc, PANGO_WEIGHT_SEMIBOLD,
-			muted ? s->theme.fg_dim : s->theme.fg, 1.0,
+			muted ? s->shell_theme.fg_dim : s->shell_theme.fg, 1.0,
 			(double)buf_w - pad - right_w, row_y, right_w, row_h, 2, right);
 
 		double bar_x = pad;
@@ -1372,7 +1370,7 @@ static void osd_render(struct polaris_server *s) {
 		if (bar_w < 8.0 * sc)
 			bar_w = 8.0 * sc;
 		rounded_rect(cr, bar_x, bar_y, bar_w, bar_h, bar_h / 2.0);
-		set_source_hex(cr, s->theme.selection, 1.0);
+		set_source_hex(cr, s->shell_theme.selection, 1.0);
 		cairo_fill(cr);
 		if (shown > 0) {
 			double fw = bar_w * (double)shown / 100.0;
@@ -1418,7 +1416,7 @@ static void osd_render(struct polaris_server *s) {
 	fx_shadow_sync(o->shadow, o->x, o->y, o->w, o->h, fx_rad, 0.0f);
 	wlr_scene_node_set_enabled(&o->shadow->node, true);
 	fx_blur_sync(o->blur, o->x, o->y, o->w, o->h, 0);
-	wlr_scene_node_set_enabled(&o->blur->node, s->config.glass);
+	wlr_scene_node_set_enabled(&o->blur->node, pshell_config_blur(&s->config));
 	if (o->fading_in && o->fade_timer) {
 		wlr_scene_buffer_set_opacity(o->buffer, 0.0f);
 		fx_blur_alpha(o->blur, 0.0f);
@@ -1430,7 +1428,7 @@ static void osd_render(struct polaris_server *s) {
 		fx_blur_alpha(o->blur, 1.0f);
 		fx_shadow_alpha(o->shadow, 1.0f);
 	}
-	fx_raise(o->shadow, s->config.glass ? o->blur : NULL, o->buffer);
+	fx_raise(o->shadow, pshell_config_blur(&s->config) ? o->blur : NULL, o->buffer);
 }
 
 #define OSD_FADE_MS 130

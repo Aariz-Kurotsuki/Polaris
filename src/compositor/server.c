@@ -168,6 +168,7 @@ void server_init_config(struct polaris_server *s) {
 	pconfig_load(&s->config, s->config_path);
 	server_parse_window_rules(s);
 	ptheme_load_config(&s->theme, &s->config);
+	ptheme_load_shell_config(&s->shell_theme, &s->config);
 	pinned_load(&s->pinned);
 	/* Pinned file wins; otherwise config `pinned`, otherwise the Settings default. */
 	pinned_apply_defaults(s);
@@ -198,6 +199,7 @@ void server_reload(struct polaris_server *s) {
 			s->config.lock_enabled ? "on" : "off");
 	server_parse_window_rules(s);
 	ptheme_load_config(&s->theme, &s->config);
+	ptheme_load_shell_config(&s->shell_theme, &s->config);
 	s->use_alt = s->nested || strcmp(s->config.modifier, "alt") == 0;
 	pinned_list_free(&s->pinned);
 	pinned_load(&s->pinned);

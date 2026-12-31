@@ -4,6 +4,7 @@
 #include "log.h"
 #include "config.h"
 #include "theme.h"
+#include "shellstyle.h"
 #include "ipc.h"
 #include "wallpaper.h"
 #include "wallpaper_pix.h"
@@ -293,20 +294,17 @@ static void draw_picker(struct pui_app *app, cairo_t *cr, int width, int height,
 	struct wp_geom g = wp_geom_of(st, width, height);
 	clamp_scroll(st, &g);
 
-	/* Glass card background. */
-	if (st->config.glass)
+	/* Polaris Shell card background (independent shell glass settings). */
+	struct pshell_style shell_style;
+	pshell_style_resolve_config(&shell_style, &st->config, 0.74);
+	if (shell_style.glass)
 		pui_glass_sync(&st->glass, "polaris-wallpaper", false);
 	double radius = 12.0 * sc;
 	cairo_save(cr);
 	pui_rrect(cr, 0, 0, width, height, radius);
 	cairo_clip(cr);
-	if (st->config.glass && st->glass.have_rect) {
-		pglass_fill(&st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
-			st->theme.bg, pglass_tint_alpha(0.74, st->config.glass_strength), st->glass.g.ok);
-	} else {
-		pui_rgba(cr, st->theme.bg);
-		cairo_paint(cr);
-	}
+	pshell_style_fill(&shell_style, &st->glass.g, cr, st->glass.x, st->glass.y, 1.0,
+		st->theme.bg, st->glass.have_rect);
 	cairo_restore(cr);
 	pui_rgba(cr, st->theme.border);
 	cairo_set_line_width(cr, 1.0 * sc);
@@ -657,7 +655,7 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, path);
 	free(path);
 	free(dir);
-	ptheme_load_config(&st->theme, &st->config);
+	ptheme_load_shell_config(&st->theme, &st->config);
 
 	double sc = st->config.ui_scale;
 	if (sc < 0.75)
@@ -689,7 +687,7 @@ int main(int argc, char **argv) {
 			st->msg[0] = 0;
 			pui_app_request_redraw(st->app);
 		}
-		if (st->config.glass && !st->glass.have_rect && now >= next_glass) {
+		if (pshell_config_blur(&st->config) && !st->glass.have_rect && now >= next_glass) {
 			if (pui_glass_sync(&st->glass, "polaris-wallpaper", false))
 				pui_app_request_redraw(st->app);
 			next_glass = now + 150;

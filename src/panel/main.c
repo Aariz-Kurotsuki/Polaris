@@ -1041,8 +1041,7 @@ static void draw_card(struct panel_state *st, cairo_t *cr, int width, int height
 	/* Polaris Shell card: taskbar Look background/opacity/blur and the global
 	 * glass settings apply to Quick Settings and calendar panels too. */
 	struct pshell_style shell_style;
-	pshell_style_resolve(&shell_style, st->config.bar_background, st->config.bar_opacity,
-		st->config.glass, st->config.bar_blur, st->config.glass_strength, 0.72);
+	pshell_style_resolve_config(&shell_style, &st->config, 0.72);
 	if (shell_style.glass) {
 		pui_glass_sync(&st->glass, "polaris-panel", false);
 	}
@@ -2239,7 +2238,7 @@ int main(int argc, char **argv) {
 		pconfig_load(&st->config, path);
 	free(path);
 	free(dir);
-	ptheme_load_config(&st->theme, &st->config);
+	ptheme_load_shell_config(&st->theme, &st->config);
 
 	time_t tnow = time(NULL);
 	struct tm tmv;
@@ -2357,8 +2356,7 @@ int main(int argc, char **argv) {
 			timeout = 0;
 		if (timeout > 1000)
 			timeout = 1000;
-		if (st->config.glass && st->config.bar_blur &&
-				strcmp(st->config.bar_background, "opaque") != 0 && !st->glass.have_rect) {
+		if (pshell_config_blur(&st->config) && !st->glass.have_rect) {
 			/* The window is mapped a moment after its first frame; retry soon
 			 * so the first visible frame already has the aligned backdrop. */
 			if (pui_glass_sync(&st->glass, "polaris-panel", false))

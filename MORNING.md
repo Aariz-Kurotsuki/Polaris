@@ -196,3 +196,27 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
   15 s-after-lock blanking (or never when locking is off). Changes apply on reload;
   input wakes the display. Verified headlessly (`e2e_blank.sh` 5/5, `e2e_idle.sh`
   12/12, unit tests 14/14); live session untouched.
+
+## Latest work (Polaris Shell independent appearance — item 1)
+
+- **Settings → Appearance → Shell** (4th tab): independent Polaris Shell White/Black base
+  (`shell_theme`, never `system`), Shell palette tiles (`shell_palette`), Shell accent
+  colour (`shell_accent_color`), Shell glass surfaces (`shell_glass`), Shell glass
+  strength (`shell_glass_strength`), Shell backdrop blur (`shell_blur`), Shell opacity
+  (`shell_opacity`) and Shell background mode (`shell_background`).
+- Shell surfaces (taskbar, multi-monitor panels, Start menu, launcher, Quick Settings and
+  calendar panels, context menus, notifications, OSD, confirm card, power screens,
+  wallpaper picker and Settings itself) use the Shell look; the window/system theme and
+  window glass no longer affect them, and Shell blur no longer depends on `glass`.
+- Existing configs migrate once: missing `shell_*` keys are filled from the legacy
+  `theme`/`palette`/`accent_color`/`glass`/`bar_blur`/`glass_strength`/`bar_opacity`/
+  `bar_background` keys and persisted, preserving the current look (`theme = system`
+  freezes to the currently resolved base). Legacy keys are kept untouched.
+- Verified headlessly (isolated): `make -j1` clean, `make -j1 test` 15/15,
+  `e2e_shell.sh` 58/58; live session untouched. Docs updated: `docs/user-guide.md`,
+  `docs/keybinds.md`, `docs/architecture.md`, `README.md`.
+- Temporary for the live session during this work: `idle_timeout = 0` in
+  `~/.config/polaris/config` (backup in `/tmp/opencode/config-live-backup-085834`;
+  original was 300). After updating to a build with `blank_timeout`, restore
+  `idle_timeout = 300` and set `blank_timeout = 86400` (or a large value) to keep
+  auto-lock at 5 min without blanking.

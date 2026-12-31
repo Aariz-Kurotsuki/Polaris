@@ -389,14 +389,14 @@ static bool look_load_candidate(struct polaris_server *s, const struct wp_cand *
 
 	/* Publish the blurred backdrop from the same fitted image, unless the
 	 * compositor provides real GPU backdrop blur (SceneFX). */
-	if (s->config.glass && !pglass_gpu_enabled()) {
+	if (pshell_config_blur(&s->config) && !pglass_gpu_enabled()) {
 		char dir[256];
 		pglass_dir(dir, sizeof(dir));
 		bool ok = pglass_publish(img, rx, ry, rw, rh, fit, PGLASS_DEFAULT_BLUR, bg_rgb, dir);
 		lk->glass_published = ok;
 		lk->want_glass = true;
 		pglass_refresh(&lk->glass, true);
-	} else if (s->config.glass) {
+	} else if (pshell_config_blur(&s->config)) {
 		lk->glass_published = false;
 		lk->want_glass = true;
 		pglass_refresh(&lk->glass, true);
@@ -421,7 +421,7 @@ static void look_refresh(struct polaris_server *s) {
 		fit = PWALL_FIT_COVER;
 	uint32_t bg_rgb = s->theme.bg & 0xFFFFFFu;
 	bool live = pwall_mira_live_active();
-	bool glass_on = s->config.glass;
+	bool glass_on = pshell_config_blur(&s->config);
 
 	lk->rx = rx; lk->ry = ry; lk->rw = rw; lk->rh = rh;
 	lk->have_geom = true;

@@ -443,11 +443,19 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 
 `polaris-bar` is a bottom taskbar by default (`bar_height = 45`, `bar_position = bottom|top|left|right`,
 `bar_alignment = center|left|right`, `bar_length_mode = fill|fit|custom`,
-`bar_background = default|opaque|translucent`, `bar_extra_edges = top,...`). The taskbar
-Look controls (`bar_background`, `bar_opacity`, `bar_blur`) feed the shared **Polaris Shell**
-style resolver (`src/common/shellstyle.h/.c`), so the bar, launcher, Quick Settings/calendar
-panels, context menus, notification cards, OSD and display confirm card share one look.
-Polaris Shell means Polaris's own desktop UI, never `$SHELL`. Extra-edge
+`shell_background = default|opaque|translucent`, `bar_extra_edges = top,...`). The
+independent Shell look keys (`shell_theme`, `shell_palette`, `shell_accent_color`,
+`shell_glass`, `shell_glass_strength`, `shell_blur`, `shell_opacity`, `shell_background`)
+feed the shared **Polaris Shell** style resolver (`src/common/shellstyle.h/.c`), so the bar,
+multi-monitor panels, Start menu, launcher, Quick Settings/calendar panels, context menus,
+notification cards, OSD, display confirm card, power screens, wallpaper picker and Settings
+share one look that never follows the window/system theme or window glass. Polaris Shell
+means Polaris's own desktop UI, never `$SHELL`. The resolver reads only the `shell_*`
+keys; `pconfig_load()` migrates each missing `shell_*` key once from the legacy
+`theme`/`palette`/`accent_color`/`glass`/`bar_blur`/`glass_strength`/`bar_opacity`/`bar_background`
+keys of an existing config (freezing `theme = system` through `ptheme_system_base()`) and
+persists the migrated values with `pconfig_write_key()`, preserving the previous look and
+leaving the legacy keys untouched for the window/desktop look. Extra-edge
 bars are separate `polaris-bar` processes (`POLARIS_BAR_OUTPUT=<output>|<edge>`,
 app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge:
 
@@ -455,11 +463,11 @@ app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge
   **Taskbar Settings…** (`menu.c` `ACT_TASKBAR_SETTINGS`) calls
   `server_spawn_settings_section(s, "Taskbar")`, and the legacy `panel taskbarsettings`
   / `panel taskbar` IPC does the same. There is no separate panel mode or window. The
-  page changes `bar_visibility`, `bar_length_mode`, `bar_background`,
-  `bar_extra_edges` and the other bar keys via `set-config`; fit-content reuses the bar's
-  zone measurement in `bar_geom_init()`, background modes, opacity and backdrop blur are
-  resolved by `pshell_style_resolve()` and only change the pill/strip/shell-surface
-  fill (icons and text untouched), and extra edges spawn/drop live in
+  page changes `bar_visibility`, `bar_length_mode`, `bar_extra_edges` and the other bar
+  keys via `set-config`; fit-content reuses the bar's zone measurement in
+  `bar_geom_init()`, the shared Polaris Shell look controls live under **Appearance →
+  Shell** (resolved by `pshell_style_resolve_config()` and only changing the
+  pill/strip/shell-surface fill, icons and text untouched), and extra edges spawn/drop live in
   `server_sync_bars()` (crash-restart encodes the slot edge):
 
 **Taskbar visibility (`bar_visibility`, `src/compositor/wm.c`).** `always` is the
@@ -800,19 +808,26 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   `glass_strength` (0–100): 0 → 1.0 (opaque tint), 50 → base unchanged, 100 → half the
   base alpha; values are clamped. `pglass_fill` paints the backdrop and then an
   alpha-scaled theme tint; with glass off or missing it paints the opaque tint.
-- **Polaris Shell style** (`src/common/shellstyle.h/.c`): `pshell_style_resolve()` turns
-  the taskbar Look settings (`bar_background`, `bar_opacity`, `bar_blur`) plus the global
-  `glass` and `glass_strength` into one effective surface style. Each caller supplies its
-  local base tint: modern bar 0.58 dark / 0.62 light, classic bar 0.68, launcher 0.74,
-  panel 0.72, menu/notifications/OSD their opacity keys, confirm card 0.90. In every
-  mode the effective opacity is `bar_opacity` (clamped 0..1), and the base tint is
+- **Polaris Shell style** (`src/common/shellstyle.h/.c`): `pshell_style_resolve_config()`
+  turns the independent Shell keys (`shell_background`, `shell_opacity`, `shell_blur`,
+  `shell_glass`, `shell_glass_strength`) into one effective surface style and
+  `pshell_config_blur()` reports whether Shell blur is active; `pshell_style_resolve()` is
+  the low-level helper taking explicit values. `ptheme_load_shell_config()` resolves the
+  Shell palette/accent/base through `ptheme_config_shell_dark()` (`white` = light,
+  anything else = dark, never `system`). Each caller supplies its local base tint:
+  modern bar 0.58 dark / 0.62 light, classic bar 0.68, launcher 0.74, panel 0.72,
+  menu/notifications/OSD their opacity keys, confirm card 0.90, Settings 0.78. In every
+  mode the effective opacity is `shell_opacity` (clamped 0..1), and the base tint is
   multiplied by it: `opaque` disables backdrop blur (so 100 is fully solid and lower
   values are a flat see-through tint); `translucent` additionally caps opacity at 0.55
   and the glass tint base at 0.42. Backdrop blur is requested only when
-  `glass && bar_blur` and the mode is not `opaque`. `pshell_style_fill()` paints the aligned backdrop with the strength-mapped tint
-  when available, otherwise a flat theme tint at the effective opacity. It is shared by
-  `bar` (modern and classic), `launcher`, `panel`, `menu.c`, `notify.c`, `osd.c` and
-  `confirm.c`; Settings clients and compositor overlays cannot drift apart.
+  `shell_glass && shell_blur` and the mode is not `opaque`; window glass (`glass`,
+  `glass_strength`, `window_transparency`, window rules) is resolved separately and never
+  changes Shell surfaces. `pshell_style_fill()` paints the aligned backdrop with the
+  strength-mapped tint when available, otherwise a flat theme tint at the effective
+  opacity. It is shared by the bar (modern and classic), launcher, panel, clock, wallpaper
+  picker, Settings, menu.c, notify.c, osd.c, confirm.c and the other compositor Shell
+  overlays, so clients and overlays cannot drift apart.
 - **Compositor look state** (`src/compositor/look.c`): owns the wallpaper scene node and
   publishes/removes the cache on init, `look_reload` (config reload) and
   `server_look_layout` (output resize/layout, called after background updates).
@@ -843,9 +858,11 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   created in `notif_ui_init`, removed in fini, reset on hide); OSD 130 ms fade-in on a
   hidden→visible transition (`osd_fade_cb` timer in `osd_init`/`osd_fini`). All timers
   disable themselves when the animation completes.
-- **Settings**: Taskbar → Look has `Background` (`bar_background`), `Opacity`
-  (`bar_opacity`) and `Backdrop blur` (`bar_blur`), the shared Polaris Shell style
-  controls. Appearance → Effects has `Glass effects` (`glass`, default on), `Glass
+- **Settings**: Appearance has a fourth **Shell** tab with independent Shell theme cards
+  (White/Black → `shell_theme`), Shell palette tiles (`shell_palette`) and rows for
+  `shell_accent_color`, `shell_glass`, `shell_glass_strength`, `shell_blur`,
+  `shell_opacity` and `shell_background`; Settings chrome itself uses the Shell look.
+  Appearance → Effects has window glass `Glass effects` (`glass`, default on), `Glass
   strength` (`glass_strength`, 0–100 step 5, default 50), `Animations` (`animations`),
   `Blur quality` (`blur_mode`), `Solid when fullscreen` (`window_solid_fullscreen`,
   default on) and Advanced `Blur passes`, `Blur radius`, `Menu corner radius` and `Menu
