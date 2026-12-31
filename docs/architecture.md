@@ -554,7 +554,10 @@ app_id `polaris-bar:<output>|<edge>`); the compositor reserves each present edge
   after the delay when overlapped, and returns when clear. `below` reparents every bar
   to `layer_desktop` so normal windows cover it while the `fullscreen` layer still sits
   above; switching back to any other mode reparents bars to `layer_top`. One settle
-  timer drives delays and the short slide; there is no polling. Legacy
+  timer drives delays and the short slide; there is no polling. `bar_vis_update_timer()`
+  re-arms that timer from the current slide state and the soonest pending
+  `vis_deadline_ms` whenever a deadline or target changes (not only when visibility
+  flips), so delayed dodge/auto-hide hides fire reliably. Legacy
   `bar_autohide` is synced with `bar_visibility == autohide` in both directions.
 
 - left-to-right in the strip: aligned app cluster, flexible space, tray items

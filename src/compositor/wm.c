@@ -3433,6 +3433,46 @@ static void bar_vis_ensure_timer(struct polaris_server *s) {
 		return;
 	s->bar_vis_timer = wl_event_loop_add_timer(s->loop, wm_bar_vis_timer_cb, s);
 }
+
+/* Arms the shared visibility timer for the next piece of work: 16 ms while a
+ * bar is sliding, otherwise the soonest pending hide deadline. Must be called
+ * whenever a deadline or target changes, not only when visibility flipped. */
+static void bar_vis_update_timer(struct polaris_server *s) {
+	if (!s || !s->bar_vis_timer)
+		return;
+	int64_t now = mono_ms();
+	bool animating = false;
+	int64_t soon = 0;
+	struct polaris_toplevel *bar;
+	wl_list_for_each(bar, &s->toplevels, link) {
+		if (!bar->is_bar || !bar->mapped || !bar->frame_tree)
+			continue;
+		struct polaris_bar *slot = server_bar_slot_for_toplevel(s, bar);
+		if (!slot)
+			continue;
+		const char *edge = slot->edge[0] ? slot->edge : s->config.bar_position;
+		int travel = bar_vis_travel(s, edge);
+		if (slot->vis_target < 0) {
+			if (slot->vis_offset < travel || !slot->hidden)
+				animating = true;
+		} else if (slot->vis_offset > 0) {
+			animating = true;
+		}
+		if (slot->vis_deadline_ms) {
+			int64_t d = slot->vis_deadline_ms - now;
+			if (d < 1)
+				d = 1;
+			if (!soon || d < soon)
+				soon = d;
+		}
+	}
+	uint32_t ms = 0;
+	if (animating)
+		ms = 16;
+	else if (soon)
+		ms = (uint32_t)soon;
+	wl_event_source_timer_update(s->bar_vis_timer, ms);
+}
 void wm_update_bar(struct polaris_server *s) {
 	if (!s)
 		return;
@@ -3588,8 +3628,9 @@ void wm_bar_visibility_changed(struct polaris_server *s) {
 			}
 		}
 	}
-	if (changed && s->bar_vis_timer)
-		wl_event_source_timer_update(s->bar_vis_timer, 16);
+	if (changed)
+		bar_vis_ensure_timer(s);
+	bar_vis_update_timer(s);
 }
 
 void wm_bar_popup_delta(struct polaris_server *s, int delta) {
@@ -3771,8 +3812,9 @@ void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly) {
 			bar_vis_ensure_timer(s);
 		}
 	}
-	if (changed && s->bar_vis_timer)
-		wl_event_source_timer_update(s->bar_vis_timer, 16);
+	if (changed)
+		bar_vis_ensure_timer(s);
+	bar_vis_update_timer(s);
 	if (changed)
 		server_bar_sync_mirrors(s);
 }
