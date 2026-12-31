@@ -1987,7 +1987,7 @@ static void draw_gear_glyph(cairo_t *cr, double cx, double cy, double r,
 
 static void draw_settings_glyph(struct bar_state *st, cairo_t *cr, double cx,
 		double cy, double r, uint32_t color, double alpha) {
-	if (draw_bundled_glyph(st, cr, "settings", cx, cy, r * 2.15, color, alpha))
+	if (draw_bundled_glyph(st, cr, "settings", cx, cy, r * 1.9, color, alpha))
 		return;
 	draw_gear_glyph(cr, cx, cy, r, color, alpha);
 }
@@ -2658,7 +2658,7 @@ static void draw_volume_glyph(struct bar_state *st, cairo_t *cr, double cx, doub
 	const char *icon = muted ? "speaker-mute" :
 		(!known || pct <= 0 ? "speaker-0" :
 		(pct < 34 ? "speaker-1" : "speaker-2"));
-	if (draw_bundled_glyph(st, cr, icon, cx, cy, s * 1.08, color, alpha))
+	if (draw_bundled_glyph(st, cr, icon, cx, cy, s, color, alpha))
 		return;
 	double u = s / 2.0;
 	cairo_save(cr);
@@ -2710,7 +2710,7 @@ static void draw_wifi_glyph(struct bar_state *st, cairo_t *cr, double cx, double
 	const char *icon = (down || !known) ? "wifi-off" :
 		(pct < 25 ? "wifi-1" : (pct < 50 ? "wifi-2" :
 		(pct < 75 ? "wifi-3" : "wifi-4")));
-	if (draw_bundled_glyph(st, cr, icon, cx, cy, s * 1.08, color, alpha))
+	if (draw_bundled_glyph(st, cr, icon, cx, cy, s, color, alpha))
 		return;
 	double u = s / 2.0;
 	cairo_save(cr);
@@ -2747,7 +2747,7 @@ static void draw_wifi_glyph(struct bar_state *st, cairo_t *cr, double cx, double
 
 static void draw_eth_glyph(struct bar_state *st, cairo_t *cr, double cx, double cy, double s,
 		uint32_t color, double alpha) {
-	if (draw_bundled_glyph(st, cr, "ethernet", cx, cy, s * 1.08, color, alpha))
+	if (draw_bundled_glyph(st, cr, "ethernet", cx, cy, s, color, alpha))
 		return;
 	double u = s / 2.0;
 	cairo_save(cr);
@@ -2780,7 +2780,7 @@ static void draw_battery_glyph(struct bar_state *st, cairo_t *cr, double cx, dou
 	const char *icon = charging ? "battery-charge" :
 		(!known ? "battery-5" : (pct <= 15 ? "battery-2" :
 		(pct <= 50 ? "battery-5" : (pct <= 85 ? "battery-8" : "battery-10"))));
-	if (draw_bundled_glyph(st, cr, icon, cx, cy, s * 1.18, color, alpha))
+	if (draw_bundled_glyph(st, cr, icon, cx, cy, s, color, alpha))
 		return;
 	double u = s / 2.0;
 	double bw = u * 1.62, bh = u * 0.92;
@@ -2950,9 +2950,9 @@ static bool bar_geom_init(struct bar_draw *d, struct bar_state *st, cairo_t *cr,
 		d->btn_h = 6.0;
 	d->btn_y = d->cy - d->btn_h / 2.0;
 	d->pill_r = d->btn_h * 0.5;
-	d->icon_sz = st->config.bar_icon_size > 0 ? st->config.bar_icon_size * d->sc : d->btn_h * 0.70;
-	if (d->icon_sz > d->btn_h * 0.88)
-		d->icon_sz = d->btn_h * 0.88;
+	d->icon_sz = st->config.bar_icon_size > 0 ? st->config.bar_icon_size * d->sc : d->btn_h * 0.60;
+	if (d->icon_sz > d->btn_h * 0.72)
+		d->icon_sz = d->btn_h * 0.72;
 	if (d->icon_sz < 6.0)
 		d->icon_sz = 6.0;
 	d->content_l = d->px + d->pad;
@@ -3509,7 +3509,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 	}
 	case TOK_TRAY: {
 		double tw = bar_tray_w(d);
-		double gs = fmin(tw - 8.0 * sc, btn_h * 0.66);
+		double gs = fmin(tw - 8.0 * sc, btn_h * 0.56);
 		if (gs < 8.0 * sc)
 			gs = fmin(btn_h, tw) * 0.62;
 		if (gs < 6.0)
@@ -4674,7 +4674,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 				if (cnt <= 0)
 					continue;
 				double tw = bw;
-				double gs = fmin(tw - 8.0 * sc, bw * 0.62);
+				double gs = fmin(tw - 8.0 * sc, bw * 0.56);
 				if (gs < 6.0)
 					gs = 6.0;
 				for (int k = 0; k < BAR_MAX_TRAY; k++) {

@@ -1,7 +1,15 @@
-<svg width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M12 19.51L12.01 19.4989" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M3 3L21 21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M2 8C3.18476 7.11143 4.4475 6.39832 5.75742 5.86066M22 8C18.4276 5.32068 14.1461 4.23664 10 4.74787" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M5 12C6.3333 11 7.8888 10.3333 9.51838 10M19 12C17.7314 11.0486 16.2617 10.3989 14.7183 10.0509" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M8.5 15.5C10.7504 14.1 13.2498 14.0996 15.5001 15.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <mask id="cut">
+      <rect width="24" height="24" fill="#fff"/>
+      <path d="M4.4 3.2 19.6 19.8" stroke="#000" stroke-width="5.4" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#cut)">
+    <path d="M3.3 9.6c5.1-4.2 12.3-4.2 17.4 0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M6.3 13.1c3.3-2.7 8.1-2.7 11.4 0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M9.5 16.6c1.5-1.2 3.5-1.2 5 0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="12" cy="19.3" r="1.5" fill="currentColor"/>
+  </g>
+  <path d="M4.9 3.6 19.1 19.4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
 </svg>

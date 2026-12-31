@@ -850,7 +850,7 @@ static double nova_draw_pins(struct launcher_state *st, cairo_t *cr, const char 
 		double bx = px + (tw - badge) / 2.0;
 		double by = py + 6.0 * sc;
 		if (!launcher_draw_app_icon(st, cr, e, bx + badge / 2.0, by + badge / 2.0,
-				badge * 1.12)) {
+				badge)) {
 			pui_rgba(cr, st->theme.accent);
 			pui_rrect(cr, bx, by, badge, badge, 5.0 * sc);
 			cairo_fill(cr);
@@ -910,7 +910,7 @@ static double nova_draw_recent(struct launcher_state *st, cairo_t *cr, const cha
 		double bx = x + 6.0 * sc;
 		double by = y + (row_h - badge) / 2.0;
 		if (!launcher_draw_app_icon(st, cr, e, bx + badge / 2.0, by + badge / 2.0,
-				badge * 1.15)) {
+				badge)) {
 			pui_rgba(cr, st->theme.accent);
 			pui_rrect(cr, bx, by, badge, badge, 4.0 * sc);
 			cairo_fill(cr);
@@ -1268,7 +1268,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 					double bx = px + (tw - badge) / 2.0;
 					double by = py + 7.0 * sc;
 					if (!launcher_draw_app_icon(st, cr, e, bx + badge / 2.0,
-							by + badge / 2.0, badge * 1.12)) {
+							by + badge / 2.0, badge)) {
 						pui_rgba(cr, st->theme.accent);
 						pui_rrect(cr, bx, by, badge, badge, 5.0 * sc);
 						cairo_fill(cr);

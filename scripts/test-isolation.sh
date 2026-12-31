@@ -79,6 +79,7 @@ export PATH="$BIN:/usr/bin:/bin"
 export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 \
 	LIBGL_ALWAYS_SOFTWARE=1 WLR_LIBINPUT_NO_DEVICES=1
 export POLARIS_VIRTUAL_INPUT=1 POLARIS_TEST_POWER_BLOCK=1 POLARIS_LOG=debug
+export POLARIS_LOG_FILE="$T/comp.log"
 
 cat >"$T/config/polaris/config" <<EOF
 bar_height = 40

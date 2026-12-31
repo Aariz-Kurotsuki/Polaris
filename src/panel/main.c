@@ -1144,7 +1144,7 @@ static void draw_tile(cairo_t *cr, const struct panel_state *st, const char *fon
 static void draw_toggle_icon(const struct panel_state *st, cairo_t *cr, double cx, double cy,
 		double s, uint32_t color, int icon, int pp_idx) {
 	const char *name = icon == 0 ? "wifi-4" : (icon == 1 ? "bluetooth" : "gauge");
-	if (draw_panel_fluent(st, cr, name, cx, cy, s * 1.25, color))
+	if (draw_panel_fluent(st, cr, name, cx, cy, s * 1.1, color))
 		return;
 	double r, g, b, a;
 	ptheme_rgba(color, &r, &g, &b, &a);

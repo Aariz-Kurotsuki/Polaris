@@ -76,7 +76,7 @@ if command -v wayland-scanner >/dev/null 2>&1 && command -v cc >/dev/null 2>&1 &
 fi
 [ -n "$VPTR" ] || skip "virtual pointer helper unavailable; click/drag checks skipped"
 
-ENVV="HOME=$T/home XDG_RUNTIME_DIR=$T/rt XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data PATH=$T/bin:/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 POLARIS_VIRTUAL_INPUT=1 POLARIS_SYSFS=$T/sys POLARIS_TEST_POWER_BLOCK=1 POLARIS_TEST_BRIGHTNESS_BLOCK=1"
+ENVV="HOME=$T/home XDG_RUNTIME_DIR=$T/rt XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data PATH=$T/bin:/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 POLARIS_VIRTUAL_INPUT=1 POLARIS_LOG_FILE=$T/p.log POLARIS_SYSFS=$T/sys POLARIS_TEST_POWER_BLOCK=1 POLARIS_TEST_BRIGHTNESS_BLOCK=1"
 PIDS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
@@ -201,7 +201,7 @@ BR=$(cat "$T/sys/class/backlight/fake/brightness" 2>/dev/null)
 
 if [ -n "$VPTR" ]; then
 	sleep 0.3
-	vptr drag 1068 429 1164 429
+	vptr drag 1068 345 1164 345
 	sleep 0.5
 	VOL=$(ctl status | sed -n 's/^volume \([0-9]*\)%.*/\1/p' | head -1)
 	if [ -n "$VOL" ] && [ "$VOL" -ge 70 ] && [ "$VOL" -le 90 ]; then
@@ -209,7 +209,7 @@ if [ -n "$VPTR" ]; then
 	else
 		fail "volume slider drag expected 70-90%, got: ${VOL:-unset}"
 	fi
-	vptr drag 1116 459 1044 459
+	vptr drag 1116 374 1044 374
 	sleep 0.5
 	BR=$(cat "$T/sys/class/backlight/fake/brightness" 2>/dev/null)
 	if [ -n "$BR" ] && [ "$BR" -ge 250 ] && [ "$BR" -le 350 ]; then
