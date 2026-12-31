@@ -473,7 +473,17 @@ For tests, the sysfs root can be overridden with `POLARIS_SYSFS` (default `/sys`
 `shell_background = default|opaque|translucent`, `bar_extra_edges = top,...`). The
 independent Shell look keys (`shell_theme`, `shell_palette`, `shell_accent_color`,
 `shell_glass`, `shell_glass_strength`, `shell_blur`, `shell_opacity`, `shell_background`)
-feed the shared **Polaris Shell** style resolver (`src/common/shellstyle.h/.c`), so the bar,
+feed the shared **Polaris Shell** style resolver (`shell_theme = wallpaper` resolves
+through `ptheme_load_wallpaper_config()` in `src/common/theme.c`: a deterministic sample
+of the decoded wallpaper picks a dark or light base, foregrounds are adjusted to
+WCAG-style contrast (primary ≥ 7:1, dim ≥ 4.5:1, accent ≥ 3.2:1), the dominant vivid hue
+is the accent unless `shell_accent_color` overrides it, and the result is cached at
+`$XDG_CACHE_HOME/polaris/wallpaper-theme-<fnv64>.theme` keyed by cache version, path,
+mtime, size and accent override. The compositor seeds the cache from every decoded
+wallpaper so non-PNG files work too; `polaris-lock` derives from its loaded background
+and still applies Lock Screen colour/accent overrides last. The system theme is never
+consulted). These keys drive the shared **Polaris Shell** style resolver
+(`src/common/shellstyle.h/.c`), so the bar,
 multi-monitor panels, Start menu, launcher, Quick Settings/calendar panels, context menus,
 notification cards, OSD, display confirm card, power screens, wallpaper picker and Settings
 share one look that never follows the window/system theme or window glass. Polaris Shell
@@ -891,7 +901,8 @@ once that `lock_enabled = %s takes effect after Polaris is restarted`.
   hidden→visible transition (`osd_fade_cb` timer in `osd_init`/`osd_fini`). All timers
   disable themselves when the animation completes.
 - **Settings**: Appearance has a fourth **Shell** tab with independent Shell theme cards
-  (White/Black → `shell_theme`), Shell palette tiles (`shell_palette`) and rows for
+  (White/Black/Wallpaper → `shell_theme`; the Wallpaper card previews the derived
+  palette), Shell palette tiles (`shell_palette`) and rows for
   `shell_accent_color`, `shell_glass`, `shell_glass_strength`, `shell_blur`,
   `shell_opacity` and `shell_background`; Settings chrome itself uses the Shell look.
   Appearance → Effects has window glass `Glass effects` (`glass`, default on), `Glass

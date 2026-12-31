@@ -935,9 +935,14 @@ theme and window glass: it never follows `theme = system` and changing the windo
 theme, palette, glass, blur or transparency never changes a Shell surface. Configure it
 under **Settings → Appearance → Shell** (the **Shell** tab) or with these keys:
 
-- **Shell theme** (`shell_theme`) — `white` (light Shell) or `black` (dark Shell,
-  default). `system` is rejected; an existing `theme = system` is frozen to the current
-  resolved base when first migrated.
+- **Shell theme** (`shell_theme`) — `white` (light Shell), `black` (dark Shell,
+  default) or `wallpaper` (light/dark base and accent derived from the active wallpaper,
+  or the built-in sky when none is set). `system` is rejected; an existing
+  `theme = system` is frozen to the current resolved base when first migrated. In
+  `wallpaper` mode the Shell and lock palettes never come from the system theme; text
+  contrast is guaranteed and the result is cached under `~/.cache/polaris/`. On the
+  lock screen the lock background image (if set) or the wallpaper is sampled, and
+  Lock Screen colour overrides still win.
 - **Shell palette** (`shell_palette`, default `default`) — colour palette for Shell
   surfaces: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme
   file in `~/.config/polaris/themes/`. **Shell accent colour** (`shell_accent_color`,
@@ -1036,7 +1041,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `default_editor` | empty | command for text files opened via `open-path` |
 | `bar_height` / `bar_position` / `bar_alignment` | `45` / `bottom` / `center` | bar size, edge and content alignment |
 | `bar_length_mode` | `fill` | bar length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length` px) |
-| `shell_theme` | `black` | independent Polaris Shell base: `white` or `black` only (never follows the system theme); migrated from `theme` for existing configs |
+| `shell_theme` | `black` | independent Polaris Shell base: `white`, `black` or `wallpaper` (derived from the wallpaper, cached, readable; never follows the system theme); migrated from `theme` for existing configs |
 | `shell_palette` | `default` | Shell palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a theme file name in `~/.config/polaris/themes/`; migrated from `palette` |
 | `shell_accent_color` | empty | Shell accent override (`#rrggbb`); empty = palette accent; migrated from `accent_color` |
 | `shell_glass` | `on` | glass backgrounds for Polaris Shell surfaces (taskbar, panels, launcher, menus, notifications, OSD, confirm card, Settings); never changes window glass |

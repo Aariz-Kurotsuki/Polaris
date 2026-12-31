@@ -858,8 +858,10 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 			copy_str(c->shell_theme, sizeof(c->shell_theme), "white");
 		else if (strcasecmp(value, "black") == 0)
 			copy_str(c->shell_theme, sizeof(c->shell_theme), "black");
+		else if (strcasecmp(value, "wallpaper") == 0)
+			copy_str(c->shell_theme, sizeof(c->shell_theme), "wallpaper");
 		else {
-			LOG_WARN("config: invalid shell_theme '%s' (white|black)", value);
+			LOG_WARN("config: invalid shell_theme '%s' (white|black|wallpaper)", value);
 			return false;
 		}
 	} else if (strcmp(key, "shell_palette") == 0) {

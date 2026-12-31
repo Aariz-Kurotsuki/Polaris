@@ -81,7 +81,7 @@ static const char *const enum_xwayland[] = { "auto", "off" };
 static const char *const enum_lid[] = { "ignore", "suspend", "lock" };
 static const char *const enum_night[] = { "off", "on", "auto" };
 static const char *const enum_theme[] = { "white", "black", "system" };
-static const char *const enum_shell_theme[] = { "white", "black" };
+static const char *const enum_shell_theme[] = { "white", "black", "wallpaper" };
 static const char *const enum_accel[] = { "adaptive", "flat" };
 static const char *const enum_taskbar_style[] = { "modern", "classic" };
 static const char *const enum_focus[] = { "click", "follow" };
@@ -101,7 +101,8 @@ static const char *const enum_notif_urgency[] = { "all", "normal", "critical" };
 #define S_TCARDS 3
 static const char *const theme_card_ids[S_TCARDS] = { "white", "black", "system" };
 static const char *const theme_card_labels[S_TCARDS] = { "White", "Black", "System (default)" };
-static const char *const shell_card_labels[2] = { "White", "Black" };
+static const char *const shell_card_ids[S_TCARDS] = { "white", "black", "wallpaper" };
+static const char *const shell_card_labels[S_TCARDS] = { "White", "Black", "Wallpaper" };
 
 static const struct srow rows_layout[] = {
 	{ "Start menu style", "Choose the layout of the start menu", "start_menu_style", K_ENUM, 0, 0, 1, enum_start_menu, 3, NULL, false },
@@ -124,7 +125,7 @@ static const struct srow rows_appearance[] = {
 	{ "Start button icon", "Path or icon name for the Start button", "app_icon", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
 	{ "Cursor theme", "Empty means the system default", "cursor_theme", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
 	{ "Cursor size", "Size of the mouse cursor", "cursor_size", K_INT, 16, 64, 2, NULL, 0, "Fonts & icons", false },
-	{ "Shell theme", "Light or dark Polaris Shell look, independent of system apps", "shell_theme", K_ENUM, 0, 0, 1, enum_shell_theme, 2, "Shell", false },
+	{ "Shell theme", "Light, dark or colours derived from the wallpaper; never system apps", "shell_theme", K_ENUM, 0, 0, 1, enum_shell_theme, 3, "Shell", false },
 	{ "Shell palette", "Colour palette for Polaris Shell surfaces", "shell_palette", K_ENUM, 0, 0, 1, NULL, 0, "Shell", false },
 	{ "Shell accent colour", "Transparent shows the Shell palette colour", "shell_accent_color", K_COLOR, 0, 0, 0, NULL, 0, "Shell", false },
 	{ "Shell glass surfaces", "Glass backgrounds for the taskbar, menus, Settings and power screens", "shell_glass", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
@@ -915,7 +916,8 @@ static bool apply_value_now(struct settings_state *st, const char *key, const ch
 		}
 	}
 	if (strcmp(key, "shell_theme") == 0 || strcmp(key, "shell_palette") == 0 ||
-	    strcmp(key, "shell_accent_color") == 0 || strcmp(key, "shell_glass") == 0)
+	    strcmp(key, "shell_accent_color") == 0 || strcmp(key, "shell_glass") == 0 ||
+	    strcmp(key, "wallpaper") == 0)
 		ptheme_load_shell_config(&st->theme, &st->config);
 	if (strcmp(key, "icon_theme") == 0 || strcmp(key, "app_icon") == 0) {
 		pui_icon_reload_theme();
@@ -3196,7 +3198,7 @@ static void draw_mini_window(cairo_t *cr, const struct settings_state *st, doubl
 static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx, double cw,
 		double sc) {
 	bool shell = appearance_shell_tab(st);
-	int ncards = shell ? 2 : S_TCARDS;
+	int ncards = S_TCARDS;
 	double y = (70.0 + (st->tab_h>0? (st->tab_h)/sc : 0.0)) * sc;
 	pui_draw_text(cr, st->config.font, sc * 0.88, shell ? "Shell theme" : "Theme",
 		cx + 2.0 * sc, y, cw, 18.0 * sc, st->theme.fg_dim, 0, true);
@@ -3216,13 +3218,17 @@ static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx
 	if (!pal || !pal[0]) pal = "default";
 	pellet_preview(st, pal, false, &pl);
 	pellet_preview(st, pal, true, &pd);
+	struct ptheme wpt;
+	bool has_pw = shell && ptheme_load_wallpaper_config(&wpt, &st->config,
+		st->config.shell_accent_color);
 	const char *cur_theme = shell ? st->config.shell_theme : st->config.theme;
 	for (int i = 0; i < ncards; i++) {
 		int col = i % cols, row = i / cols;
 		double x = cx + (double)col * (card_w + gap);
 		double card_yi = card_y + (double)row * (card_h + gap);
 		st->tcard_x[i] = x; st->tcard_y2[i] = card_yi;
-		bool sel = strcasecmp(cur_theme, theme_card_ids[i]) == 0;
+		const char *cid = shell ? shell_card_ids[i] : theme_card_ids[i];
+		bool sel = strcasecmp(cur_theme, cid) == 0;
 		bool hov = st->hover_tcard == i && !sel;
 		pui_rgba(cr, sel ? st->theme.selection : (hov ? st->theme.bg_alt : st->theme.bg));
 		pui_rrect(cr, x + 1.0, card_yi + 1.0, card_w - 2.0, card_h - 2.0, 8.0 * sc);
@@ -3254,6 +3260,8 @@ static double draw_theme_cards(cairo_t *cr, struct settings_state *st, double cx
 			cairo_clip(cr);
 			draw_mini_window(cr, st, sc, px, py, pw, ph, &pd);
 			cairo_restore(cr);
+		} else if (shell && i == 2 && has_pw) {
+			draw_mini_window(cr, st, sc, px, py, pw, ph, &wpt);
 		} else {
 			draw_mini_window(cr, st, sc, px, py, pw, ph, i == 0 ? &pl : &pd);
 		}
@@ -4592,13 +4600,13 @@ static void pointer_button_cb(struct pui_app *app, double x, double y, uint32_t 
 	if (st->page == PG_APPEARANCE &&
 			(st->tab[PG_APPEARANCE]==0 || st->tab[PG_APPEARANCE]==3) && !st->search[0]) {
 		bool shell_tab = st->tab[PG_APPEARANCE]==3;
-		int ncards = shell_tab ? 2 : S_TCARDS;
+		int ncards = S_TCARDS;
 		{
 			for (int i = 0; i < ncards; i++) {
 				if (y >= st->tcard_y2[i] && y < st->tcard_y2[i] + st->tcard_h && x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w) {
 					st->search_focus = false;
 					st->selected = 0;
-					apply_value(st, shell_tab ? "shell_theme" : "theme", theme_card_ids[i]);
+					apply_value(st, shell_tab ? "shell_theme" : "theme", shell_tab ? shell_card_ids[i] : theme_card_ids[i]);
 					return;
 				}
 			}
@@ -4758,7 +4766,7 @@ static void pointer_motion_cb(struct pui_app *app, double x, double y, void *use
 			hov_page = idx;
 	} else if (st->page == PG_APPEARANCE &&
 			(st->tab[PG_APPEARANCE]==0 || st->tab[PG_APPEARANCE]==3) && !st->search[0]) {
-		int ncards = st->tab[PG_APPEARANCE]==3 ? 2 : S_TCARDS;
+		int ncards = S_TCARDS;
 		for (int i = 0; i < ncards; i++)
 			if (y >= st->tcard_y2[i] && y < st->tcard_y2[i] + st->tcard_h &&
 			    x >= st->tcard_x[i] && x <= st->tcard_x[i] + st->tcard_w)

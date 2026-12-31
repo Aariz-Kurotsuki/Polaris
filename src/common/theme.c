@@ -2,6 +2,7 @@
 #include "config.h"
 #include "util.h"
 #include "log.h"
+#include "wallpaper.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -9,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 
 #define THEME_MAX_FILE (64 * 1024)
 #define THEME_MAX_STATE (64)
@@ -422,6 +424,422 @@ static void load_resolved(struct ptheme *t, bool dark, const char *palette,
 	apply_accent_override(t, accent);
 }
 
+/* ------------------------------------------------- wallpaper-derived theme */
+
+#define WP_SAMPLE 64
+#define WP_HUE_BUCKETS 24
+#define WP_CACHE_VERSION 2
+
+static uint64_t wp_fnv1a(const char *s) {
+	uint64_t h = 1469598103934665603ULL;
+	for (; s && *s; s++) {
+		h ^= (unsigned char)*s;
+		h *= 1099511628211ULL;
+	}
+	return h;
+}
+
+static void wp_expand_path(const char *in, char *out, size_t cap) {
+	if (!out || cap == 0)
+		return;
+	out[0] = 0;
+	if (!in || !*in)
+		return;
+	if (in[0] == '~' && in[1] == '/') {
+		const char *home = getenv("HOME");
+		if (home && *home)
+			snprintf(out, cap, "%s/%s", home, in + 2);
+		else
+			snprintf(out, cap, "%s", in);
+	} else {
+		snprintf(out, cap, "%s", in);
+	}
+}
+
+static bool wp_cache_file(const char *path, const char *accent, char *out,
+		size_t cap) {
+	if (!out || cap == 0)
+		return false;
+	out[0] = 0;
+	char meta[1800];
+	struct stat st;
+	if (path && *path && stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+		snprintf(meta, sizeof(meta), "%d|%s|%lld|%ld|%lld|%s",
+			WP_CACHE_VERSION, path, (long long)st.st_mtim.tv_sec,
+			(long)st.st_mtim.tv_nsec, (long long)st.st_size,
+			accent && *accent ? accent : "");
+	} else {
+		snprintf(meta, sizeof(meta), "%d|builtin|%s", WP_CACHE_VERSION,
+			accent && *accent ? accent : "");
+	}
+	uint64_t h = wp_fnv1a(meta);
+	char *dir = polaris_cache_dir();
+	if (!dir)
+		return false;
+	bool ok = mkdir_p(dir, 0700);
+	if (ok)
+		snprintf(out, cap, "%s/wallpaper-theme-%016llx.theme", dir,
+			(unsigned long long)h);
+	free(dir);
+	return ok && out[0];
+}
+
+static unsigned hex32_or(const char *s, unsigned fallback) {
+	if (!s || !*s)
+		return fallback;
+	char *end = NULL;
+	unsigned long v = strtoul(s, &end, 16);
+	if (!end || *end || v > 0xffffffffUL)
+		return fallback;
+	return (unsigned)v;
+}
+
+static bool wp_cache_read(const char *path, const char *accent,
+		struct ptheme *t) {
+	char file[1024];
+	if (!wp_cache_file(path, accent, file, sizeof(file)))
+		return false;
+	char *data = read_file(file, 2048, NULL);
+	if (!data)
+		return false;
+	struct ptheme tmp;
+	memset(&tmp, 0, sizeof(tmp));
+	bool seen_bg = false, seen_fg = false, seen_accent = false;
+	bool seen_bg_alt = false, seen_fg_dim = false, seen_urgent = false;
+	bool seen_border = false, seen_selection = false;
+	bool valid = true;
+	char *save = NULL;
+	for (char *line = strtok_r(data, "\n", &save); line;
+			line = strtok_r(NULL, "\n", &save)) {
+		char *eq = strchr(line, '=');
+		if (!eq)
+			continue;
+		*eq = 0;
+		const char *k = line, *v = eq + 1;
+		if (strcmp(k, "version") == 0) {
+			if (strcmp(v, "1") != 0 && strcmp(v, "2") != 0)
+				valid = false;
+		} else if (strcmp(k, "bg") == 0) {
+			tmp.bg = hex32_or(v, 0); seen_bg = true;
+		} else if (strcmp(k, "bg_alt") == 0) {
+			tmp.bg_alt = hex32_or(v, 0); seen_bg_alt = true;
+		} else if (strcmp(k, "fg") == 0) {
+			tmp.fg = hex32_or(v, 0); seen_fg = true;
+		} else if (strcmp(k, "fg_dim") == 0) {
+			tmp.fg_dim = hex32_or(v, 0); seen_fg_dim = true;
+		} else if (strcmp(k, "accent") == 0) {
+			tmp.accent = hex32_or(v, 0); seen_accent = true;
+		} else if (strcmp(k, "urgent") == 0) {
+			tmp.urgent = hex32_or(v, 0); seen_urgent = true;
+		} else if (strcmp(k, "border") == 0) {
+			tmp.border = hex32_or(v, 0); seen_border = true;
+		} else if (strcmp(k, "selection") == 0) {
+			tmp.selection = hex32_or(v, 0); seen_selection = true;
+		}
+	}
+	free(data);
+	if (!valid || !seen_bg || !seen_bg_alt || !seen_fg || !seen_fg_dim ||
+			!seen_accent || !seen_urgent || !seen_border || !seen_selection)
+		return false;
+	snprintf(tmp.name, sizeof(tmp.name), "wallpaper");
+	*t = tmp;
+	return true;
+}
+
+static void wp_cache_write(const struct ptheme *t, const char *path,
+		const char *accent) {
+	char file[1024];
+	if (!t || !wp_cache_file(path, accent, file, sizeof(file)))
+		return;
+	char buf[512];
+	snprintf(buf, sizeof(buf),
+		"version=%d\nbg=%08x\nbg_alt=%08x\nfg=%08x\nfg_dim=%08x\n"
+		"accent=%08x\nurgent=%08x\nborder=%08x\nselection=%08x\n",
+		WP_CACHE_VERSION, t->bg, t->bg_alt, t->fg, t->fg_dim, t->accent,
+		t->urgent, t->border, t->selection);
+	(void)write_file_atomic_nosync_str(file, buf);
+}
+
+static double wp_lin(double c) {
+	return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+static double wp_lum(double r, double g, double b) {
+	return 0.2126 * wp_lin(r) + 0.7152 * wp_lin(g) + 0.0722 * wp_lin(b);
+}
+
+static double wp_contrast(double l1, double l2) {
+	double hi = l1 > l2 ? l1 : l2;
+	double lo = l1 > l2 ? l2 : l1;
+	return (hi + 0.05) / (lo + 0.05);
+}
+
+static void wp_rgb_to_hsv(double r, double g, double b, double *h,
+		double *s, double *v) {
+	double mx = fmax(r, fmax(g, b)), mn = fmin(r, fmin(g, b));
+	double d = mx - mn;
+	*v = mx;
+	*s = mx > 0.0001 ? d / mx : 0.0;
+	if (d < 0.0001) {
+		*h = 0.0;
+		return;
+	}
+	if (mx == r)
+		*h = 60.0 * fmod((g - b) / d, 6.0);
+	else if (mx == g)
+		*h = 60.0 * ((b - r) / d + 2.0);
+	else
+		*h = 60.0 * ((r - g) / d + 4.0);
+	if (*h < 0.0)
+		*h += 360.0;
+}
+
+static void wp_hsv_to_rgb(double h, double s, double v, double *r,
+		double *g, double *b) {
+	h = fmod(h, 360.0);
+	if (h < 0.0)
+		h += 360.0;
+	double c = v * s;
+	double x = c * (1.0 - fabs(fmod(h / 60.0, 2.0) - 1.0));
+	double m = v - c;
+	double r1 = 0, g1 = 0, b1 = 0;
+	if (h < 60.0) { r1 = c; g1 = x; }
+	else if (h < 120.0) { r1 = x; g1 = c; }
+	else if (h < 180.0) { g1 = c; b1 = x; }
+	else if (h < 240.0) { g1 = x; b1 = c; }
+	else if (h < 300.0) { r1 = x; b1 = c; }
+	else { r1 = c; b1 = x; }
+	*r = r1 + m; *g = g1 + m; *b = b1 + m;
+}
+
+static uint32_t wp_pack(double r, double g, double b) {
+	int R = (int)lround(fmin(1.0, fmax(0.0, r)) * 255.0);
+	int G = (int)lround(fmin(1.0, fmax(0.0, g)) * 255.0);
+	int B = (int)lround(fmin(1.0, fmax(0.0, b)) * 255.0);
+	return ((uint32_t)R << 24) | ((uint32_t)G << 16) | ((uint32_t)B << 8) | 0xffu;
+}
+
+static void wp_ensure_contrast(double *r, double *g, double *b, double bglum,
+		bool dark, double target) {
+	double h, s, v;
+	wp_rgb_to_hsv(*r, *g, *b, &h, &s, &v);
+	for (int i = 0; i < 40 && wp_contrast(wp_lum(*r, *g, *b), bglum) < target; i++) {
+		v += dark ? 0.04 : -0.04;
+		v = fmin(1.0, fmax(0.0, v));
+		wp_hsv_to_rgb(h, s, v, r, g, b);
+	}
+}
+
+bool ptheme_wallpaper_from_surface(struct ptheme *t, const char *path,
+		cairo_surface_t *img, const char *accent_override) {
+	if (!t || !img || cairo_image_surface_get_width(img) < 1 ||
+			cairo_image_surface_get_height(img) < 1)
+		return false;
+	cairo_format_t fmt = cairo_image_surface_get_format(img);
+	if (fmt != CAIRO_FORMAT_ARGB32 && fmt != CAIRO_FORMAT_RGB24)
+		return false;
+	cairo_surface_flush(img);
+	const unsigned char *data = cairo_image_surface_get_data(img);
+	if (!data)
+		return false;
+	int iw = cairo_image_surface_get_width(img);
+	int ih = cairo_image_surface_get_height(img);
+	int stride = cairo_image_surface_get_stride(img);
+	double sum_r = 0, sum_g = 0, sum_b = 0, sum_w = 0, sum_lum = 0;
+	double br[WP_HUE_BUCKETS] = {0}, bg[WP_HUE_BUCKETS] = {0};
+	double bb[WP_HUE_BUCKETS] = {0}, bw[WP_HUE_BUCKETS] = {0};
+	int cols = iw < WP_SAMPLE ? iw : WP_SAMPLE;
+	int rows = ih < WP_SAMPLE ? ih : WP_SAMPLE;
+	for (int sy = 0; sy < rows; sy++) {
+		int y = (int)(((double)sy + 0.5) * (double)ih / (double)rows);
+		if (y >= ih) y = ih - 1;
+		for (int sx = 0; sx < cols; sx++) {
+			int x = (int)(((double)sx + 0.5) * (double)iw / (double)cols);
+			if (x >= iw) x = iw - 1;
+			const unsigned char *p = data + (size_t)y * (size_t)stride +
+				(size_t)x * 4u;
+			double b = (double)p[0] / 255.0;
+			double g = (double)p[1] / 255.0;
+			double r = (double)p[2] / 255.0;
+			double a = (double)p[3] / 255.0;
+			if (fmt == CAIRO_FORMAT_ARGB32 && a < 1.0) {
+				if (a <= 0.0001)
+					continue;
+				r /= a; g /= a; b /= a;
+				r = fmin(1.0, r); g = fmin(1.0, g); b = fmin(1.0, b);
+			}
+			/* Composite transparent pixels over a neutral dark base so a
+			 * mostly transparent image still yields a usable palette. */
+			if (fmt == CAIRO_FORMAT_ARGB32 && a < 1.0) {
+				r = r * a + 0.06 * (1.0 - a);
+				g = g * a + 0.07 * (1.0 - a);
+				b = b * a + 0.09 * (1.0 - a);
+			}
+			sum_r += r; sum_g += g; sum_b += b; sum_w += 1.0;
+			sum_lum += wp_lum(r, g, b);
+			double h, sat, val;
+			wp_rgb_to_hsv(r, g, b, &h, &sat, &val);
+			if (sat > 0.08 && val > 0.08) {
+				int bi = (int)(h / 360.0 * WP_HUE_BUCKETS);
+				bi = bi < 0 ? 0 : (bi >= WP_HUE_BUCKETS ? WP_HUE_BUCKETS - 1 : bi);
+				double w = sat * sat * val;
+				br[bi] += r * w; bg[bi] += g * w; bb[bi] += b * w;
+				bw[bi] += w;
+			}
+		}
+	}
+	if (sum_w < 1.0)
+		return false;
+	double avgr = sum_r / sum_w, avgg = sum_g / sum_w, avgb = sum_b / sum_w;
+	double avglum = sum_lum / sum_w;
+	bool dark = avglum < 0.38;
+	double r, g, b, bg_r, bg_g, bg_b;
+	if (dark) {
+		bg_r = avgr * 0.16 + 0.035;
+		bg_g = avgg * 0.16 + 0.040;
+		bg_b = avgb * 0.16 + 0.050;
+		double l = wp_lum(bg_r, bg_g, bg_b);
+		if (l > 0.085) {
+			double k = 0.075 / l;
+			bg_r *= k; bg_g *= k; bg_b *= k;
+		}
+		bg_r = fmin(0.16, fmax(0.02, bg_r));
+		bg_g = fmin(0.16, fmax(0.02, bg_g));
+		bg_b = fmin(0.20, fmax(0.025, bg_b));
+		r = 0.94; g = 0.96; b = 0.99;
+	} else {
+		bg_r = 0.86 + avgr * 0.10;
+		bg_g = 0.86 + avgg * 0.10;
+		bg_b = 0.86 + avgb * 0.10;
+		double l = wp_lum(bg_r, bg_g, bg_b);
+		if (l < 0.86) {
+			double k = 0.88 / fmax(0.001, l);
+			bg_r = fmin(0.98, bg_r * k);
+			bg_g = fmin(0.98, bg_g * k);
+			bg_b = fmin(0.98, bg_b * k);
+		}
+		r = 0.095; g = 0.11; b = 0.145;
+	}
+	double bg_lum = wp_lum(bg_r, bg_g, bg_b);
+	/* Foreground: guarantee AAA-ish primary and AA secondary contrast. */
+	double fr = r, fg = g, fb = b;
+	wp_ensure_contrast(&fr, &fg, &fb, bg_lum, dark, 7.15);
+	double dr = fr, dg = fg, db = fb;
+	wp_ensure_contrast(&dr, &dg, &db, bg_lum, dark, 4.65);
+	/* Blend secondary text toward the background until it still reads at 4.5:1. */
+	for (int i = 0; i < 20; i++) {
+		double nr = dr + (bg_r - dr) * 0.04;
+		double ng = dg + (bg_g - dg) * 0.04;
+		double nb = db + (bg_b - db) * 0.04;
+		if (wp_contrast(wp_lum(nr, ng, nb), bg_lum) < 4.55)
+			break;
+		dr = nr; dg = ng; db = nb;
+	}
+	/* Accent: dominant vivid hue cluster, lifted/darkened for visibility. */
+	int best = -1;
+	double bestw = 0;
+	for (int i = 0; i < WP_HUE_BUCKETS; i++) {
+		if (bw[i] > bestw) { bestw = bw[i]; best = i; }
+	}
+	double ar = 0.48, ag = 0.64, ab = 0.97;
+	if (best >= 0 && bestw > 0.02) {
+		ar = br[best] / bw[best];
+		ag = bg[best] / bw[best];
+		ab = bb[best] / bw[best];
+		double h, sat, val;
+		wp_rgb_to_hsv(ar, ag, ab, &h, &sat, &val);
+		sat = fmax(sat, 0.55);
+		val = dark ? fmax(val, 0.72) : fmin(val, 0.62);
+		wp_hsv_to_rgb(h, sat, val, &ar, &ag, &ab);
+	}
+	wp_ensure_contrast(&ar, &ag, &ab, bg_lum, dark, 3.3);
+	double ur = dark ? 0.97 : 0.85, ug = dark ? 0.46 : 0.18, ub = dark ? 0.56 : 0.30;
+	wp_ensure_contrast(&ur, &ug, &ub, bg_lum, dark, 3.1);
+	double brd = 0.22, bsel = 0.30;
+	double bgr = bg_r + (fr - bg_r) * brd;
+	double bgg = bg_g + (fg - bg_g) * brd;
+		double bgb = bg_b + (fb - bg_b) * brd;
+	double sr = bg_r + (ar - bg_r) * bsel;
+	double sg = bg_g + (ag - bg_g) * bsel;
+	double sb = bg_b + (ab - bg_b) * bsel;
+	memset(t, 0, sizeof(*t));
+	snprintf(t->name, sizeof(t->name), "wallpaper");
+	t->bg = wp_pack(bg_r, bg_g, bg_b);
+	t->bg_alt = wp_pack(bg_r + (fr - bg_r) * 0.07,
+		bg_g + (fg - bg_g) * 0.07, bg_b + (fb - bg_b) * 0.07);
+	t->fg = wp_pack(fr, fg, fb);
+	t->fg_dim = wp_pack(dr, dg, db);
+	t->accent = wp_pack(ar, ag, ab);
+	t->urgent = wp_pack(ur, ug, ub);
+	t->border = wp_pack(bgr, bgg, bgb);
+	t->selection = wp_pack(sr, sg, sb);
+	apply_accent_override(t, accent_override);
+	wp_cache_write(t, path, accent_override);
+	return true;
+}
+
+/* Resolves cfg->wallpaper (or Mira's active wallpaper) to an absolute existing
+ * regular file. Returns false when neither exists. */
+static bool wp_config_path(const struct pconfig *cfg, char *out, size_t cap) {
+	out[0] = 0;
+	if (cfg && cfg->wallpaper[0] && strcmp(cfg->wallpaper, "default") != 0) {
+		char ex[1024];
+		wp_expand_path(cfg->wallpaper, ex, sizeof(ex));
+		struct stat st;
+		if (ex[0] && stat(ex, &st) == 0 && S_ISREG(st.st_mode)) {
+			snprintf(out, cap, "%s", ex);
+			return true;
+		}
+	}
+	char *mira = pwall_mira_active();
+	if (mira) {
+		struct stat st;
+		if (stat(mira, &st) == 0 && S_ISREG(st.st_mode)) {
+			snprintf(out, cap, "%s", mira);
+			free(mira);
+			return true;
+		}
+		free(mira);
+	}
+	return false;
+}
+
+bool ptheme_load_wallpaper_config(struct ptheme *t, const struct pconfig *cfg,
+		const char *accent_override) {
+	if (!t)
+		return false;
+	char path[1024];
+	if (!wp_config_path(cfg, path, sizeof(path)))
+		path[0] = 0;
+	if (wp_cache_read(path, accent_override, t))
+		return true;
+	if (!path[0]) {
+		/* No configured wallpaper: derive from the built-in sky (small sample). */
+		cairo_surface_t *sky = pwall_builtin_surface(96, 54);
+		if (!sky)
+			return false;
+		bool ok = ptheme_wallpaper_from_surface(t, NULL, sky, accent_override);
+		cairo_surface_destroy(sky);
+		return ok;
+	}
+	struct stat st;
+	if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+			(unsigned long long)st.st_size > PWALL_IMAGE_MAX_FILE)
+		return false;
+	int pw = 0, ph = 0;
+	if (pwall_png_dimensions(path, &pw, &ph) != 1 || pw <= 0 || ph <= 0 ||
+			pw > 4096 || ph > 4096)
+		return false;
+	cairo_surface_t *img = cairo_image_surface_create_from_png(path);
+	if (!img || cairo_surface_status(img) != CAIRO_STATUS_SUCCESS) {
+		if (img) cairo_surface_destroy(img);
+		return false;
+	}
+	bool ok = ptheme_wallpaper_from_surface(t, path, img, accent_override);
+	cairo_surface_destroy(img);
+	return ok;
+}
+
 bool ptheme_config_shell_dark(const struct pconfig *cfg) {
 	if (!cfg)
 		return true;
@@ -444,6 +862,15 @@ void ptheme_load_shell_config(struct ptheme *t, const struct pconfig *cfg) {
 		return;
 	if (!cfg) {
 		ptheme_defaults(t);
+		return;
+	}
+	if (strcasecmp(cfg->shell_theme, "wallpaper") == 0) {
+		if (ptheme_load_wallpaper_config(t, cfg, cfg->shell_accent_color))
+			return;
+		/* Never fall back to the system/window theme. If the wallpaper could
+		 * not be sampled yet, use the dark palette for readability. */
+		load_resolved(t, true, cfg->shell_palette, cfg->shell_glass,
+			cfg->shell_accent_color);
 		return;
 	}
 	load_resolved(t, ptheme_config_shell_dark(cfg), cfg->shell_palette,

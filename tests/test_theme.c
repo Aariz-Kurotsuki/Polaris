@@ -3,10 +3,46 @@
 #include "theme.h"
 #include "util.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+static double t_lin(double c) {
+	return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+static double t_lum(uint32_t c) {
+	return 0.2126 * t_lin((double)((c >> 24) & 0xff) / 255.0) +
+		0.7152 * t_lin((double)((c >> 16) & 0xff) / 255.0) +
+		0.0722 * t_lin((double)((c >> 8) & 0xff) / 255.0);
+}
+static double t_contrast(uint32_t a, uint32_t b) {
+	double x = t_lum(a), y = t_lum(b);
+	if (x < y) { double t = x; x = y; y = t; }
+	return (x + 0.05) / (y + 0.05);
+}
+/* Writes a 96x64 PNG: solid colour with a vivid vertical band at x 32..63. */
+static bool write_wall_png(const char *path, double r, double g, double b,
+		double vr, double vg, double vb) {
+	cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+		96, 64);
+	if (cairo_surface_status(img) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(img);
+		return false;
+	}
+	cairo_t *cr = cairo_create(img);
+	cairo_set_source_rgb(cr, r, g, b);
+	cairo_paint(cr);
+	cairo_set_source_rgb(cr, vr, vg, vb);
+	cairo_rectangle(cr, 32, 0, 32, 64);
+	cairo_fill(cr);
+	cairo_destroy(cr);
+	cairo_status_t st = cairo_surface_write_to_png(img, path);
+	cairo_surface_destroy(img);
+	return st == CAIRO_STATUS_SUCCESS;
+}
 
 int main(void) {
 	/* Built-in palettes ("pellets") in display order. */
@@ -351,7 +387,67 @@ int main(void) {
 	CHECK_STR(b.name, "black");
 	shc.shell_glass = false;
 	shc.shell_accent_color[0] = 0;
+
+	/* Wallpaper-derived shell theme: shell_theme = wallpaper derives a
+	 * readable palette from the configured image, caches it under the
+	 * Polaris cache dir, honours an accent override and never follows the
+	 * system theme. */
+	char cdir[512];
+	snprintf(cdir, sizeof(cdir), "%s/cache", dir);
+	CHECK(setenv("XDG_CACHE_HOME", cdir, 1) == 0);
+	char *wdark = path_join(dir, "dark-wall.png");
+	char *wlight = path_join(dir, "light-wall.png");
+	CHECK(write_wall_png(wdark, 0.05, 0.08, 0.20, 0.90, 0.20, 0.10));
+	CHECK(write_wall_png(wlight, 0.93, 0.90, 0.82, 0.10, 0.45, 0.85));
+	snprintf(shc.shell_theme, sizeof(shc.shell_theme), "wallpaper");
+	snprintf(shc.shell_palette, sizeof(shc.shell_palette), "default");
+	snprintf(shc.wallpaper, sizeof(shc.wallpaper), "%s", wdark);
+	shc.shell_glass = false;
+	shc.glass = false;
+	setenv("POLARIS_SYSTEM_APPEARANCE", "light", 1);
+	ptheme_load_shell_config(&b, &shc);
+	CHECK_STR(b.name, "wallpaper");
+	CHECK(t_lum(b.bg) < 0.08); /* dark image -> dark shell even if system light */
+	CHECK(t_contrast(b.fg, b.bg) >= 7.0);
+	CHECK(t_contrast(b.fg_dim, b.bg) >= 4.5);
+	CHECK(t_contrast(b.accent, b.bg) >= 3.2);
+	CHECK(t_contrast(b.urgent, b.bg) >= 3.0);
+	/* Accent from the vivid red band, not the blue base. */
+	CHECK(((b.accent >> 24) & 0xff) > ((b.accent >> 8) & 0xff));
+	/* Cache file exists and a second load returns identical colours. */
+	struct ptheme b2;
+	ptheme_defaults(&b2);
+	CHECK(ptheme_load_wallpaper_config(&b2, &shc, NULL));
+	CHECK(memcmp(&b2, &b, sizeof(b)) == 0);
+	char cachefile[1024];
+	snprintf(cachefile, sizeof(cachefile), "%s/polaris", cdir);
+	struct stat cst;
+	CHECK(stat(cachefile, &cst) == 0 && S_ISDIR(cst.st_mode));
+	/* Accent override changes the accent only. */
+	ptheme_load_wallpaper_config(&b2, &shc, "#22cc88");
+	CHECK(b2.accent == 0x22cc88ff);
+	CHECK(b2.bg == b.bg && b2.fg == b.fg && b2.fg_dim == b.fg_dim);
+	/* Light image -> light palette with dark readable text. */
+	snprintf(shc.wallpaper, sizeof(shc.wallpaper), "%s", wlight);
+	ptheme_load_shell_config(&b, &shc);
+	CHECK_STR(b.name, "wallpaper");
+	CHECK(t_lum(b.bg) > 0.65);
+	CHECK(t_contrast(b.fg, b.bg) >= 7.0);
+	CHECK(t_contrast(b.fg_dim, b.bg) >= 4.5);
+	CHECK(t_contrast(b.accent, b.bg) >= 3.2);
+	/* A missing wallpaper falls back to the built-in sky or dark palette,
+	 * never the system theme, and still produces readable colours. */
+	snprintf(shc.wallpaper, sizeof(shc.wallpaper), "/nonexistent/polaris-wall.png");
+	char homebuf[512];
+	snprintf(homebuf, sizeof(homebuf), "%s/nohome", dir);
+	CHECK(setenv("HOME", homebuf, 1) == 0);
+	ptheme_load_shell_config(&b, &shc);
+	CHECK(t_contrast(b.fg, b.bg) >= 7.0);
+	CHECK(t_contrast(b.accent, b.bg) >= 3.2);
 	unsetenv("POLARIS_SYSTEM_APPEARANCE");
+	unsetenv("XDG_CACHE_HOME");
+	free(wdark);
+	free(wlight);
 
 	/* Colour parser accepts only #rrggbb / #rrggbbaa. */
 	uint32_t col = 0;

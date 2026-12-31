@@ -14,11 +14,14 @@ These Polaris-drawn desktop surfaces — taskbar, multi-monitor panels, Start me
 Quick Settings and calendar panels, context menus, notification cards, OSD, display confirm
 card, power screens, wallpaper picker and Settings — are collectively **Polaris Shell**
 (not `$SHELL`). Its look is independent of the window/system theme and window glass:
-**Settings → Appearance → Shell** has its own White/Black base, palette, accent colour,
-glass switch and strength, backdrop blur, opacity and background mode (`shell_theme`,
+**Settings → Appearance → Shell** has its own White/Black/Wallpaper base, palette, accent
+colour, glass switch and strength, backdrop blur, opacity and background mode (`shell_theme`,
 `shell_palette`, `shell_accent_color`, `shell_glass`, `shell_glass_strength`,
 `shell_blur`, `shell_opacity`, `shell_background`); existing legacy taskbar/theme keys
-migrate once while preserving the current look.
+migrate once while preserving the current look. With `shell_theme = wallpaper` the Shell
+palette (and the lock screen palette when lock colours are not overridden) is derived from
+the wallpaper, cached under `$XDG_CACHE_HOME/polaris/`, kept readable, and never taken
+from the system theme; `shell_accent_color` still overrides the accent.
 - `polaris-settings` — single-window settings for layout, appearance, wallpaper, taskbar, windows, display, mouse/keyboard, shortcuts, notifications, quick settings/OSD, apps, power/session and advanced system options (live edits, tabs, search, reset page; `--print`, `--section NAME`).
 - `polaris-wallpaper` — wallpaper picker opened from Settings → Wallpaper & Desktop → Choose wallpaper… (built-in default, Mira library tiles, fit modes).
 - `polaris-clock` — clock, alarms, timer and stopwatch app (alarms off by default; `--alarm HH:MM[:SS]`, `--timer SECONDS`, `--ring-now`, `--no-window`).

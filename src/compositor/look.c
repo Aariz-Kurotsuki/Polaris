@@ -3,6 +3,7 @@
 #include "wallpaper.h"
 #include "wallpaper_pix.h"
 #include "glass.h"
+#include "theme.h"
 #include "log.h"
 #include "stall.h"
 #include "util.h"
@@ -337,6 +338,25 @@ static bool look_load_candidate(struct polaris_server *s, const struct wp_cand *
 		cairo_surface_destroy(img);
 		snprintf(lk->failed_id, sizeof(lk->failed_id), "%s", cand->id);
 		return false;
+	}
+
+	/* Seed the wallpaper-derived theme cache from the decoded image so shell
+	 * apps (which do not decode JPEG/WebP) can pick up its colours. Done once
+	 * per path/mtime/size so fit changes do not rewrite the cache file. */
+	if (!cand->builtin && cand->path[0]) {
+		struct stat tst;
+		char seed[1024];
+		if (stat(cand->path, &tst) == 0 && S_ISREG(tst.st_mode))
+			snprintf(seed, sizeof(seed), "%s|%lld|%ld|%lld", cand->path,
+				(long long)tst.st_mtim.tv_sec, (long)tst.st_mtim.tv_nsec,
+				(long long)tst.st_size);
+		else
+			snprintf(seed, sizeof(seed), "%s", cand->path);
+		if (strcmp(seed, lk->theme_seeded) != 0) {
+			struct ptheme tw;
+			if (ptheme_wallpaper_from_surface(&tw, cand->path, img, NULL))
+				snprintf(lk->theme_seeded, sizeof(lk->theme_seeded), "%s", seed);
+		}
 	}
 
 	struct look_buffer *lb = look_buffer_create(rw, rh);

@@ -185,6 +185,7 @@ struct lock_app {
 	char pam_confdir[512];
 	cairo_surface_t *wall;
 	int wall_w, wall_h;
+	char wall_key_path[1024]; /* resolved image path keying the colour cache */
 	bool lock_bg_custom;    /* separate lock background loaded successfully */
 
 	/* session/clock/stats */
@@ -2060,11 +2061,13 @@ static void load_wallpaper(struct lock_app *app) {
 			free(mira);
 		}
 	}
+	app->wall_key_path[0] = 0;
 	if (path[0]) {
 		app->wall = pwall_load_image(path, 2560);
 		if (app->wall) {
 			app->wall_w = cairo_image_surface_get_width(app->wall);
 			app->wall_h = cairo_image_surface_get_height(app->wall);
+			snprintf(app->wall_key_path, sizeof(app->wall_key_path), "%s", path);
 		} else {
 			LOG_WARN("could not load wallpaper %s; using built-in sky", path);
 		}
@@ -2102,6 +2105,7 @@ static void load_wallpaper(struct lock_app *app) {
 				app->wall = custom;
 				app->wall_w = cairo_image_surface_get_width(custom);
 				app->wall_h = cairo_image_surface_get_height(custom);
+				snprintf(app->wall_key_path, sizeof(app->wall_key_path), "%s", lbpath);
 				app->lock_bg_custom = true;
 			} else {
 				LOG_WARN("could not load lock background %s; using desktop wallpaper", lbpath);
@@ -2109,6 +2113,43 @@ static void load_wallpaper(struct lock_app *app) {
 		} else {
 			LOG_WARN("lock background %s is not a readable regular file; using desktop wallpaper", lbpath);
 		}
+	}
+}
+
+/* Resolves the lock-screen theme after the background image is loaded. With
+ * shell_theme = wallpaper the palette is derived from that image (never the
+ * system theme), cached by image path/mtime/size, and then lock-layout colour
+ * overrides (including the accent) still win. */
+static void apply_lock_theme(struct lock_app *app) {
+	bool wallpaper_mode = strcmp(app->cfg.shell_theme, "wallpaper") == 0;
+	bool derived = false;
+	if (wallpaper_mode && app->wall) {
+		const char *key = app->wall_key_path[0] ? app->wall_key_path : NULL;
+		derived = ptheme_wallpaper_from_surface(&app->theme, key,
+			app->wall, NULL);
+		if (derived)
+			LOG_INFO("lock theme: colours derived from wallpaper");
+	}
+	if (!derived) {
+		if (wallpaper_mode) {
+			/* Never read the system/window theme in wallpaper mode. */
+			ptheme_defaults(&app->theme);
+			snprintf(app->theme.name, sizeof(app->theme.name),
+				"wallpaper-fallback");
+			LOG_WARN("lock theme: wallpaper colours unavailable; using dark fallback");
+		} else {
+			ptheme_load_config(&app->theme, &app->cfg);
+		}
+	}
+	if (app->has_llayout) {
+		uint32_t col;
+		if (ptheme_parse_color(app->llayout.style.bg_color, app->theme.bg, &col))
+			app->theme.bg = col;
+		if (ptheme_parse_color(app->llayout.style.fg_color, app->theme.fg, &col))
+			app->theme.fg = col;
+		if (ptheme_parse_color(app->llayout.style.accent_color,
+				app->theme.accent, &col))
+			app->theme.accent = col;
 	}
 }
 
@@ -2211,21 +2252,12 @@ static void load_settings(struct lock_app *app) {
 		}
 		free(dir);
 	}
-	ptheme_load_config(&app->theme, &app->cfg);
 	app->quote = app->cfg.lock_quote[0] ? app->cfg.lock_quote : LOCK_QUOTE_DEFAULT;
 	/* Optional lock-layout file: card positions/visibility, card style and
 	 * colours. Missing or corrupt files fall back to the built-in layout. */
 	if (locklayout_load(&app->llayout)) {
 		app->has_llayout = true;
 		lock_layout_set_config(&app->llayout);
-		uint32_t col;
-		if (ptheme_parse_color(app->llayout.style.bg_color, app->theme.bg, &col))
-			app->theme.bg = col;
-		if (ptheme_parse_color(app->llayout.style.fg_color, app->theme.fg, &col))
-			app->theme.fg = col;
-		if (ptheme_parse_color(app->llayout.style.accent_color,
-				app->theme.accent, &col))
-			app->theme.accent = col;
 		LOG_INFO("lock layout: custom overlay loaded");
 	} else {
 		app->has_llayout = false;
@@ -2395,6 +2427,7 @@ int main(int argc, char **argv) {
 	load_identity(&app);
 	load_settings(&app);
 	load_wallpaper(&app);
+	apply_lock_theme(&app);
 	lock_stats_init(&app.stats);
 	app.anim_start = mono_now();
 	app.next_anim = app.anim_start + app.ambient_period;

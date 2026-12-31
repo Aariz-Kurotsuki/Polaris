@@ -363,6 +363,7 @@ struct look_state {
 	bool want_glass;
 	uint32_t bg_color;
 	char warn_key[720];         /* last unreadable wallpaper warned about */
+	char theme_seeded[1024];    /* path/mtime/size of last wallpaper-theme cache seed */
 	int notified_source;
 	int notified_fit;
 	bool notified_live;

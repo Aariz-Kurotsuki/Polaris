@@ -731,6 +731,10 @@ int main(void) {
 	CHECK_STR(sh.shell_theme, "white");
 	CHECK(pconfig_apply_kv(&sh, "shell_theme", "system") == false);
 	CHECK_STR(sh.shell_theme, "white");
+	CHECK(pconfig_apply_kv(&sh, "shell_theme", "Wallpaper") == true);
+	CHECK_STR(sh.shell_theme, "wallpaper");
+	CHECK(pconfig_apply_kv(&sh, "shell_theme", "black") == true);
+	CHECK(pconfig_apply_kv(&sh, "shell_theme", "white") == true);
 	CHECK(pconfig_apply_kv(&sh, "shell_palette", "Cobalt") == true);
 	CHECK_STR(sh.shell_palette, "cobalt");
 	CHECK(pconfig_apply_kv(&sh, "shell_palette", "bad value") == false);

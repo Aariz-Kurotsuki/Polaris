@@ -165,7 +165,7 @@ scheduled outside the `polaris-clock` process.
 | `bar_hide_delay_ms` | `300` | delay before an auto-hide or dodge bar hides, 0–5000 ms (the same delay is used before a dodge bar hides; reveal from the edge is immediate) |
 | `bar_per_screen` | `off` | run one bar per connected output instead of a single bar on the primary output; each bar sits on its own output, reserves that output's work area in `always` mode, and reveals/hides independently under `autohide`/`dodge` |
 | `bar_length_mode` | `fill` | panel length: `fill` (full size), `fit` (shrink to items only), `custom` (use `bar_length`); also in Settings → Taskbar (right-click taskbar → Taskbar Settings…) |
-| `shell_theme` | `black` | independent Polaris Shell base: `white` or `black` only; never follows the system theme or `theme = system`; in Settings → Appearance → Shell |
+| `shell_theme` | `black` | independent Polaris Shell base: `white`, `black` or `wallpaper` (derived from the wallpaper, cached and readable; also used by the lock unless lock colours override it); never follows the system theme or `theme = system`; in Settings → Appearance → Shell |
 | `shell_palette` | `default` | Shell palette: `default`, built-in `cobalt`/`bloom`/`ember`/`moss`/`deepblack`, or a user theme file; in Settings → Appearance → Shell |
 | `shell_accent_color` | (empty) | Shell accent override (`#rrggbb`); empty inherits the Shell palette accent; in Settings → Appearance → Shell |
 | `shell_glass` | `on` | glass backgrounds for Shell surfaces (bar, launcher, panels, menus, notifications, OSD, confirm card, Settings, power screens); independent of window `glass` |

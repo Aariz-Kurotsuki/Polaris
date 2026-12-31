@@ -3352,3 +3352,36 @@ Screenshot inspected: `/tmp/opencode/e2e/shots/lock-media-02-brightness.png`. Do
   (32.6 -> 13.0), split white/black image blurs (edge contrast 130.5 -> 97.0),
   missing path falls back to wallpaper with warning, no crashes; screenshots
   `lockbg-base/red/dim/split/blur/bad.png` inspected. Live session untouched.
+
+## Item 9 — Wallpaper-derived Shell and lock colours
+
+- New `shell_theme = wallpaper` option (Settings > Appearance > Shell now shows
+  White/Black/Wallpaper cards; the Wallpaper card previews the derived palette).
+  Defaults stay `black`, so existing looks and migration are unchanged. The Shell
+  resolver (`ptheme_load_shell_config`) resolves wallpaper mode through
+  `ptheme_load_wallpaper_config()` and never reads the system/window theme; if the
+  wallpaper cannot be sampled it uses the dark palette. `shell_accent_color`
+  overrides the derived accent.
+- `ptheme_wallpaper_from_surface()` deterministically samples a decoded wallpaper,
+  picks a dark or light base from average luminance, takes the accent from the most
+  vivid hue bucket, and adjusts colours for readable contrast (primary >= 7:1,
+  dim >= 4.5:1, accent >= 3.2:1, urgent >= 3.1:1). Colours are cached at
+  `$XDG_CACHE_HOME/polaris/wallpaper-theme-<fnv64>.theme`, keyed by cache version,
+  image path (or `builtin`), mtime, size and accent override. Direct PNG decode is
+  bounded (<= 4096 px, file <= 64 MiB); the built-in sky is sampled at 96x54.
+- The compositor seeds that cache from every decoded wallpaper in
+  `look_load_candidate()` (once per path/mtime/size), so JPEG/WebP wallpapers work
+  for Shell clients and Settings too. `polaris-lock` derives from its loaded lock
+  background (or desktop wallpaper, or built-in sky) via `apply_lock_theme()` after
+  `load_wallpaper()` and then applies Lock Screen layout colour/accent overrides
+  last. Lock fallback in wallpaper mode is the dark palette, never the system theme.
+- Verified: `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED (new
+  wallpaper tests in `tests/test_theme.c`: dark/light derivation, contrast floors,
+  cache hit, accent override changes accent only, missing wallpaper fallback, never
+  follows `POLARIS_SYSTEM_APPEARANCE=light`; `tests/test_config.c`: wallpaper
+  accepted, `system` still rejected). Isolated headless E2E
+  `/tmp/opencode/e2e/e2e_wallpaper.sh` 10/10: dark wallpaper gives a dark shell bar
+  (luminance 24.9) and light gives a light bar (211.3), cache seeded, accent
+  `#00ff00` repaints the bar (0 -> 118 green pixels) and adds a separate cache entry,
+  lock engages, logs `lock theme: colours derived from wallpaper`, uses no fallback
+  and reuses the same cache file; screenshots `wp-dark/light/dark-accent/darklock-lock.png`.

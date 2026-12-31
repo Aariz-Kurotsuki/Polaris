@@ -287,3 +287,15 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
 - Bad or oversized paths warn and fall back to the desktop wallpaper; the image is
   decoded with the same bounded loader as wallpapers. Headless lock screenshots
   confirmed the custom image, dim, blur and fallback. Live session untouched.
+
+## Latest feature (wallpaper-derived Shell and lock colours — item 9)
+
+- **Settings → Appearance → Shell → Shell theme** now offers **Wallpaper** in addition
+  to White and Black (`shell_theme = wallpaper`). It derives the Shell palette from the
+  active wallpaper: a dark or light base chosen from the wallpaper, an accent from its
+  most vivid colour, and guaranteed-readable text, cached under `~/.cache/polaris/`.
+  `shell_accent_color` still overrides the accent. The lock screen uses the same
+  derivation from its background image/wallpaper unless Lock Screen colour overrides
+  are set. The system theme is never used. Existing configs keep their current look.
+- Headless screenshots verified dark and light wallpapers, the accent override and the
+  lock derivation. Live session untouched; binaries not yet reinstalled.

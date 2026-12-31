@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <cairo.h>
 
 struct pconfig;
 
@@ -43,9 +44,26 @@ bool ptheme_palette_apply(struct ptheme *t, const char *palette, bool dark);
  * fails; unknown values fall back to the base theme. */
 void ptheme_load_config(struct ptheme *t, const struct pconfig *cfg);
 
-/* Effective shell theme for cfg: resolves shell_theme (white|black, never
- * system), shell_palette, shell_glass and shell_accent_color. */
+/* Effective shell theme for cfg: resolves shell_theme (white|black|wallpaper,
+ * never system), shell_palette, shell_glass and shell_accent_color. With
+ * shell_theme = wallpaper the palette is derived from the configured/active
+ * wallpaper (or the built-in sky) and cached under the Polaris cache dir. */
 void ptheme_load_shell_config(struct ptheme *t, const struct pconfig *cfg);
+
+/* Derives a readable theme from a decoded wallpaper image: dark or light base
+ * chosen from the image luminance, accent taken from the most vivid wallpaper
+ * colour, foreground adjusted for WCAG-style contrast, and an optional
+ * #rrggbb accent override applied last. path keys the on-disk colour cache
+ * (NULL/empty = built-in wallpaper). Returns false on unusable images. */
+bool ptheme_wallpaper_from_surface(struct ptheme *t, const char *path,
+	cairo_surface_t *img, const char *accent_override);
+
+/* Resolves the configured wallpaper (falling back to Mira's active wallpaper
+ * and then the built-in sky) and returns its cached/derived theme. For non-PNG
+ * images without a cache entry it returns false; callers that decode images
+ * (lock, picker) seed the cache through ptheme_wallpaper_from_surface(). */
+bool ptheme_load_wallpaper_config(struct ptheme *t, const struct pconfig *cfg,
+	const char *accent_override);
 
 /* Low-level named loader: theme file in themes/<name>, base name, "system", or
  * a built-in palette (dark variant). Returns false when nothing matched. */
