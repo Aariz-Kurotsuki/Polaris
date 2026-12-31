@@ -3288,3 +3288,16 @@ Screenshot inspected: `/tmp/opencode/e2e/shots/lock-media-02-brightness.png`. Do
   paint blue cover pixels, no crash markers). Screenshots inspected:
   `/tmp/opencode/e2e/shots/mediaart-01-panel.png`, `mediaart-02-lock.png`. Live session
   untouched; installed binaries not yet updated.
+
+## Item 5 — Power & Session page screenshot and polish
+
+- Captured Settings > Power & Session headlessly at 1280x720 (top and scrolled
+  views, `/tmp/opencode/e2e/shots/pwrpage-01.png`, `pwrpage-02.png`, harness
+  `/tmp/opencode/e2e/shot_powerpage.sh`). All 14 rows, sliders, values, switches,
+  power action rows and footer render correctly.
+- Fixed the visible defect: the descriptions of `Screen blank after`, `Lock after`
+  and `Suspend after` were ellipsized mid-word. They are now shorter and fully
+  readable (`Idle seconds before blank; 0 = after lock`, `Idle seconds before lock;
+  0 = never`, `Idle seconds before suspend; 0 = never`); semantics unchanged.
+- Re-captured and inspected after the change; `make -j1` clean (Werror) and
+  `make -j1 test` ALL TESTS PASSED. Live session untouched.

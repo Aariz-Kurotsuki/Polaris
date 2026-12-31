@@ -258,3 +258,10 @@ sudo make install-all PREFIX=/usr/local     # atex + atex-ui + desktop entry + i
 - Verified headlessly in an isolated session (unit tests all pass, `e2e_mediaart.sh`
   40/40, screenshots inspected); live session untouched, installed binaries not yet
   updated.
+
+## Latest fix (Power & Session page — item 5)
+
+- Reviewed the Settings > Power & Session page from headless screenshots; the three
+  idle timeout row descriptions were cut off mid-word, so they were shortened to fit
+  cleanly. Everything else on the page looked right; screenshots re-checked after the
+  change.

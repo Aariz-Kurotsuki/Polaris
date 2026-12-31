@@ -274,9 +274,9 @@ static const struct srow rows_apps[] = {
 	{ "Pinned apps", "Taskbar pins, separated by commas", "pinned", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
 };
 static const struct srow rows_power[] = {
-	{ "Screen blank after", "Seconds idle before the screen blanks; 0 = 15 s after lock", "blank_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
-	{ "Lock after", "Seconds idle before locking (needs Lock screen), 0 means never", "idle_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
-	{ "Suspend after", "Seconds idle before suspending, 0 means never", "suspend_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
+	{ "Screen blank after", "Idle seconds before blank; 0 = after lock", "blank_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
+	{ "Lock after", "Idle seconds before lock; 0 = never", "idle_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
+	{ "Suspend after", "Idle seconds before suspend; 0 = never", "suspend_timeout", K_INT, 0, 86400, 30, NULL, 0, NULL, false },
 	{ "Lid action", "What closing the lid does", "lid_action", K_ENUM, 0, 0, 1, enum_lid, 3, NULL, false },
 	{ "Lock screen", "Enable the session lock screen, applies after restart", "lock_enabled", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Lock quote", "Line shown on the lock screen, empty for the default", "lock_quote", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
