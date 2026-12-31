@@ -285,7 +285,7 @@ struct bar_state {
 	double edit_drag_pos;
 	double edit_axis_min, edit_axis_max;
 
-	time_t config_mtime;
+	struct pconfig_stamp config_mtime;
 	int64_t next_config_check;
 
 	/* This bar process's own edge: "" = use config bar_position (primary), else bottom|top|left|right from POLARIS_BAR_OUTPUT "output|edge". */
@@ -5495,15 +5495,6 @@ static const struct pui_callbacks bar_callbacks = {
 
 /* ------------------------------------------------------------------ main */
 
-static time_t config_mtime_of(const char *path) {
-	if (!path)
-		return 0;
-	struct stat sb;
-	if (stat(path, &sb) != 0)
-		return 0;
-	return sb.st_mtime;
-}
-
 static uint64_t stamp_mix(uint64_t h, int64_t v) {
 	h ^= (uint64_t)v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
 	return h;
@@ -5564,8 +5555,9 @@ static void config_check(struct bar_state *st, int64_t now) {
 		return;
 	st->next_config_check = now + 2000;
 	bool changed = false;
-	time_t mt = config_mtime_of(st->config_path);
-	if (mt != st->config_mtime) {
+	struct pconfig_stamp mt;
+	pconfig_stamp_get(st->config_path, &mt);
+	if (!pconfig_stamp_same(&mt, &st->config_mtime)) {
 		st->config_mtime = mt;
 		reload_config(st);
 		changed = true;
@@ -5605,7 +5597,7 @@ int main(int argc, char **argv) {
 	char *dir = polaris_config_dir();
 	st->config_path = dir ? path_join(dir, "config") : NULL;
 	free(dir);
-	{ const char *bo = getenv("POLARIS_BAR_OUTPUT"); if (bo) { const char *bp = strchr(bo, '|'); if (bp && bp[1]) snprintf(st->own_edge, sizeof(st->own_edge), "%s", bp+1); } } reload_config(st); st->config_mtime = config_mtime_of(st->config_path);
+	{ const char *bo = getenv("POLARIS_BAR_OUTPUT"); if (bo) { const char *bp = strchr(bo, '|'); if (bp && bp[1]) snprintf(st->own_edge, sizeof(st->own_edge), "%s", bp+1); } } reload_config(st); pconfig_stamp_get(st->config_path, &st->config_mtime);
 	st->appearance_stamp = appearance_stamp(st);
 	st->next_config_check = now_ms() + 2000;
 	clock_update(st);

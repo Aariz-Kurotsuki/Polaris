@@ -11,6 +11,30 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
+
+void pconfig_stamp_get(const char *path, struct pconfig_stamp *out) {
+	if (!out)
+		return;
+	memset(out, 0, sizeof(*out));
+	if (!path)
+		return;
+	struct stat sb;
+	if (stat(path, &sb) != 0)
+		return;
+	out->exists = true;
+	out->sec = (long long)sb.st_mtim.tv_sec;
+	out->nsec = (long)sb.st_mtim.tv_nsec;
+	out->size = (long long)sb.st_size;
+	out->ino = (unsigned long long)sb.st_ino;
+}
+
+bool pconfig_stamp_same(const struct pconfig_stamp *a, const struct pconfig_stamp *b) {
+	if (!a || !b)
+		return false;
+	return a->exists == b->exists && a->sec == b->sec && a->nsec == b->nsec &&
+		a->size == b->size && a->ino == b->ino;
+}
 
 static void copy_str(char *dst, size_t cap, const char *src) {
 	if (!dst || cap == 0)
@@ -1035,17 +1059,26 @@ bool pconfig_load(struct pconfig *c, const char *path) {
 	}
 	free(data);
 	/* Migrate a pre-shell-look config and persist the missing shell keys so the
-	 * frozen look survives later legacy/system theme changes. */
+	 * frozen look survives later legacy/system theme changes. All missing keys
+	 * are written with one atomic rewrite (one fsync) to keep startup cheap. */
+	const char *missing_keys[8];
+	const char *missing_values[8];
+	char formatted[8][64];
+	int nmissing = 0;
 	for (int i = 0; i < 8; i++) {
 		if (shell_seen[i])
 			continue;
 		shell_migrate_key(c, shell_config_keys[i]);
 		if (!path || !*path)
 			continue;
-		char formatted[64];
-		if (pconfig_format_value(c, shell_config_keys[i], formatted, sizeof(formatted)))
-			pconfig_write_key(path, shell_config_keys[i], formatted);
+		if (!pconfig_format_value(c, shell_config_keys[i], formatted[nmissing], sizeof(formatted[nmissing])))
+			continue;
+		missing_keys[nmissing] = shell_config_keys[i];
+		missing_values[nmissing] = formatted[nmissing];
+		nmissing++;
 	}
+	if (nmissing > 0)
+		pconfig_write_keys(path, missing_keys, missing_values, nmissing);
 	return true;
 }
 
@@ -1198,16 +1231,23 @@ bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, s
 	return true;
 }
 
-bool pconfig_write_key(const char *path, const char *key, const char *value) {
-	if (!path || !key || !value || !*key)
+bool pconfig_write_keys(const char *path, const char *const *keys,
+	const char *const *values, int count) {
+	if (!path || !keys || !values || count <= 0 || count > 32)
 		return false;
-	if (strchr(key, '=') || strchr(key, '\n') || strchr(value, '\n'))
-		return false;
+	for (int i = 0; i < count; i++) {
+		const char *key = keys[i];
+		const char *value = values[i];
+		if (!key || !value || !*key)
+			return false;
+		if (strchr(key, '=') || strchr(key, '\n') || strchr(value, '\n'))
+			return false;
+	}
+	bool replaced[32] = { false };
 	size_t len = 0;
 	char *old = read_file(path, PCONFIG_MAX_FILE, &len);
 	struct strbuf sb;
 	strbuf_init(&sb);
-	bool replaced = false;
 	if (old) {
 		char *p = old;
 		while (*p) {
@@ -1217,19 +1257,23 @@ bool pconfig_write_key(const char *path, const char *key, const char *value) {
 			char *trimmed = line;
 			while (*trimmed == ' ' || *trimmed == '\t')
 				trimmed++;
-			bool match = false;
+			int match = -1;
 			if (*trimmed && *trimmed != '#') {
 				char *eq = strchr(trimmed, '=');
 				if (eq) {
 					*eq = 0;
 					char *k = trim_inplace(trimmed);
-					match = strcmp(k, key) == 0;
+					for (int i = 0; i < count; i++)
+						if (strcmp(k, keys[i]) == 0) {
+							match = i;
+							break;
+						}
 				}
 			}
-			if (match) {
-				if (!replaced) {
-					strbuf_appendf(&sb, "%s = %s\n", key, value);
-					replaced = true;
+			if (match >= 0) {
+				if (!replaced[match]) {
+					strbuf_appendf(&sb, "%s = %s\n", keys[match], values[match]);
+					replaced[match] = true;
 				}
 			} else {
 				strbuf_append_n(&sb, p, l);
@@ -1242,11 +1286,18 @@ bool pconfig_write_key(const char *path, const char *key, const char *value) {
 		}
 		free(old);
 	}
-	if (!replaced)
-		strbuf_appendf(&sb, "%s = %s\n", key, value);
+	for (int i = 0; i < count; i++)
+		if (!replaced[i])
+			strbuf_appendf(&sb, "%s = %s\n", keys[i], values[i]);
 	bool ok = write_file_atomic(path, sb.data ? sb.data : "", sb.len);
 	strbuf_free(&sb);
 	return ok;
+}
+
+bool pconfig_write_key(const char *path, const char *key, const char *value) {
+	const char *keys[1] = { key };
+	const char *values[1] = { value };
+	return pconfig_write_keys(path, keys, values, 1);
 }
 
 void pconfig_parse_font(const char *spec, char *family, size_t family_cap, double *size_out) {

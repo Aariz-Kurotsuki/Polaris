@@ -302,6 +302,50 @@ int main(void) {
 	CHECK(c.bar_height == 40);
 	CHECK(c.ui_scale == 1.25);
 
+	/* Batching several keys rewrites the file once and still replaces in place. */
+	CHECK(write_file_atomic_str(path, "# keep me\nbar_height = 30\ngaps = 2\nbar_height = 31\n"));
+	{
+		const char *keys[3] = { "bar_height", "gaps", "ui_scale" };
+		const char *values[3] = { "48", "5", "1.50" };
+		CHECK(pconfig_write_keys(path, keys, values, 3));
+		text = read_file(path, 4096, NULL);
+		CHECK(text != NULL);
+		if (text) {
+			CHECK(strstr(text, "# keep me") != NULL);
+			CHECK(strstr(text, "bar_height = 48") != NULL);
+			CHECK(strstr(text, "bar_height = 30") == NULL);
+			CHECK(strstr(text, "bar_height = 31") == NULL);
+			CHECK(strstr(text, "gaps = 5") != NULL);
+			CHECK(strstr(text, "gaps = 2") == NULL);
+			CHECK(strstr(text, "ui_scale = 1.50") != NULL);
+			free(text);
+		}
+		CHECK(pconfig_load(&c, path) == true);
+		CHECK(c.bar_height == 48 && c.gaps == 5 && c.ui_scale == 1.5);
+		const char *bad_keys[2] = { "bar_height", "bad=key" };
+		const char *bad_values[2] = { "10", "x" };
+		CHECK(!pconfig_write_keys(path, bad_keys, bad_values, 2));
+		CHECK(pconfig_load(&c, path) == true);
+		CHECK(c.bar_height == 48);
+	}
+
+	/* Stamp distinguishes rewrites even when they land in the same second. */
+	{
+		struct pconfig_stamp a, b, missing;
+		CHECK(write_file_atomic_str(path, "bar_height = 30\n"));
+		pconfig_stamp_get(path, &a);
+		CHECK(a.exists);
+		CHECK(write_file_atomic_str(path, "bar_height = 31\n"));
+		pconfig_stamp_get(path, &b);
+		CHECK(b.exists);
+		CHECK(!pconfig_stamp_same(&a, &b));
+		pconfig_stamp_get("/nonexistent/polaris-config-test", &missing);
+		CHECK(!missing.exists);
+		CHECK(!pconfig_stamp_same(&a, &missing));
+		pconfig_stamp_get(path, &b);
+		CHECK(pconfig_stamp_same(&a, &a));
+	}
+
 	char fam[64];
 	double pt = 0;
 	pconfig_parse_font("JetBrains Mono 11", fam, sizeof(fam), &pt);

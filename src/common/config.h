@@ -200,6 +200,18 @@ struct pconfig {
 	char start_menu_style[16];   /* auto | nova (default) | orbit */
 };
 
+/* File identity stamp for cheap config change detection: includes nanosecond
+ * mtime, size and inode so same-second atomic rewrites are not missed. */
+struct pconfig_stamp {
+	bool exists;
+	long long sec;
+	long nsec;
+	long long size;
+	unsigned long long ino;
+};
+void pconfig_stamp_get(const char *path, struct pconfig_stamp *out);
+bool pconfig_stamp_same(const struct pconfig_stamp *a, const struct pconfig_stamp *b);
+
 void pconfig_defaults(struct pconfig *c);
 /* Applies key/value. Returns true if the key is known. Value is validated/clamped. */
 bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value);
@@ -210,6 +222,11 @@ bool pconfig_load(struct pconfig *c, const char *path);
 bool pconfig_format_value(const struct pconfig *c, const char *key, char *out, size_t cap);
 /* Updates key in an existing config file text, preserving comments/other lines. */
 bool pconfig_write_key(const char *path, const char *key, const char *value);
+/* Updates several keys with one atomic rewrite (one fsync) instead of one write per
+ * key; used by config migration to keep startup cheap. All keys are validated first;
+ * returns false without touching the file if any is invalid. */
+bool pconfig_write_keys(const char *path, const char *const *keys,
+	const char *const *values, int count);
 /* Splits "Sans 10" into family ("Sans") and size (10). Returns default size when absent. */
 void pconfig_parse_font(const char *spec, char *family, size_t family_cap, double *size_out);
 /* Keyboard layout lists: "us" or "us,de" (comma separated, up to PCONFIG_MAX_LAYOUTS).

@@ -89,7 +89,7 @@ struct desktop_state {
 	char *desktop_dir;
 	char *config_dir;
 	char *state_file;
-	time_t config_mtime;
+	struct pconfig_stamp config_mtime;
 	int64_t next_config_check;
 
 	int win_w, win_h;
@@ -2420,21 +2420,12 @@ static void desktop_key(struct pui_app *app, xkb_keysym_t sym, const char *text,
 
 /* ------------------------------------------------------------------ config / fs watch */
 
-static time_t mtime_of(const char *path) {
-	if (!path)
-		return 0;
-	struct stat sb;
-	if (stat(path, &sb) != 0)
-		return 0;
-	return sb.st_mtime;
-}
-
 static void load_config(struct desktop_state *st) {
 	pconfig_defaults(&st->config);
 	if (st->config_path)
 		pconfig_load(&st->config, st->config_path);
 	ptheme_load_config(&st->theme, &st->config);
-	st->config_mtime = mtime_of(st->config_path);
+	pconfig_stamp_get(st->config_path, &st->config_mtime);
 	if (!st->config.desktop_icons) {
 		/* Hiding icons cancels any in-flight interaction with them. */
 		st->hover = -1;
@@ -2579,7 +2570,9 @@ int main(int argc, char **argv) {
 		}
 		if (now >= st->next_config_check) {
 			st->next_config_check = now + 1500;
-			if (mtime_of(st->config_path) != st->config_mtime) {
+			struct pconfig_stamp mt;
+			pconfig_stamp_get(st->config_path, &mt);
+			if (!pconfig_stamp_same(&mt, &st->config_mtime)) {
 				load_config(st);
 				resolve_layout(st);
 				redraw = true;
