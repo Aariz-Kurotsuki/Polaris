@@ -665,6 +665,13 @@ bool server_open_path(struct polaris_server *s, const char *path) {
 void server_start_desktop(struct polaris_server *s) {
 	if (!s || s->no_desktop || s->desktop_pid > 0 || s->desktop_toplevel)
 		return;
+	/* Desktop needs a real output: starting it before the first DRM output
+	 * exists leaves it sized to a fallback box and racing the login. It is
+	 * started from server_handle_new_output once an output is present. */
+	if (!server_primary_output(s)) {
+		LOG_DEBUG("desktop launch deferred until an output exists");
+		return;
+	}
 	if (!s->desktop_path || access(s->desktop_path, X_OK) != 0) {
 		LOG_WARN("desktop binary not available at %s", s->desktop_path ? s->desktop_path : "?");
 		return;
@@ -744,13 +751,33 @@ void server_startup_apps(struct polaris_server *s) {
 
 /* ------------------------------------------------------------------ launcher and bar */
 
+static bool launcher_toplevel_mapped(struct polaris_server *s) {
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (t->is_launcher && t->mapped)
+			return true;
+	}
+	return false;
+}
+
 void server_ensure_launcher(struct polaris_server *s, bool menu_mode) {
 	if (!s)
 		return;
 	if (s->launcher_pid > 0) {
-		/* Existing process: check if it's alive; if so do nothing. */
-		if (kill(s->launcher_pid, 0) == 0)
-			return;
+		/* Existing process: let a freshly spawned launcher finish mapping. A
+		 * live pid that has stayed unmapped past the grace period is stuck
+		 * (blocked before creating its window); replace it instead of
+		 * silently ignoring every future launcher request. */
+		if (kill(s->launcher_pid, 0) == 0) {
+			if (launcher_toplevel_mapped(s))
+				return;
+			int64_t waited = s->launcher_spawn_ms > 0 ? polaris_now_ms() - s->launcher_spawn_ms : 0;
+			if (waited < 800)
+				return;
+			LOG_WARN("launcher process %d did not map within %lld ms; replacing it",
+				(int)s->launcher_pid, (long long)waited);
+			kill(s->launcher_pid, SIGKILL);
+		}
 		s->launcher_pid = 0;
 	}
 	if (!s->launcher_path || !s->launcher_path[0]) {
@@ -759,7 +786,15 @@ void server_ensure_launcher(struct polaris_server *s, bool menu_mode) {
 	}
 	s->launcher_menu = menu_mode;
 	char *argv[] = { s->launcher_path, menu_mode ? (char *)"--menu" : (char *)"--apps", NULL };
-	server_spawn_argv(s, argv, &s->launcher_pid);
+	if (server_spawn_argv(s, argv, &s->launcher_pid)) {
+		s->launcher_spawn_ms = polaris_now_ms();
+		LOG_INFO("started launcher %s (pid %d)", menu_mode ? "menu" : "apps",
+			(int)s->launcher_pid);
+	} else {
+		s->launcher_pid = 0;
+		s->launcher_spawn_ms = 0;
+		LOG_ERR("could not spawn launcher (%s)", s->launcher_path);
+	}
 }
 
 void server_toggle_launcher(struct polaris_server *s, bool menu_mode) {
@@ -846,6 +881,7 @@ static void bar_free_slot(struct polaris_server *s, struct polaris_bar *slot) {
 	if (slot->pid > 0)
 		kill(slot->pid, SIGTERM);
 	slot->pid = 0;
+	slot->spawn_ms = 0;
 	slot->toplevel = NULL;
 	slot->hidden = false;
 	slot->vis_offset = 0;
@@ -882,11 +918,13 @@ static bool bar_spawn_slot_impl(struct polaris_server *s, struct polaris_bar *sl
 	char combined[96]; const char *env_out = env;
 	if (slot->edge[0]) { snprintf(combined, sizeof(combined), "%s|%s", slot->output, slot->edge); env_out = combined; }
 	if (server_spawn_argv_env(s, argv, "POLARIS_BAR_OUTPUT", env_out, &slot->pid)) {
+		slot->spawn_ms = polaris_now_ms();
 		LOG_INFO("started bar for %s (pid %d)", slot->output[0] ? slot->output : "primary",
 			(int)slot->pid);
 		return true;
 	}
 	slot->pid = 0;
+	slot->spawn_ms = 0;
 	return false;
 }
 
@@ -1051,9 +1089,12 @@ void server_sync_bars(struct polaris_server *s) {
 			i--;
 		}
 	}
+	/* Bars need a real output: spawning before the first DRM output exists
+	 * leaves the bar at a fallback size; the first output calls sync_bars. */
+	bool have_output = server_primary_output(s) != NULL;
 	if (!perscreen) {
 		struct polaris_bar *slot = bar_alloc_slot(s, "");
-		if (slot && slot->pid <= 0 && !slot->toplevel) {
+		if (have_output && slot && slot->pid <= 0 && !slot->toplevel) {
 			if (!bar_spawn_slot(s, slot) && s->bar_retry_timer)
 				wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
 		}
@@ -1076,7 +1117,7 @@ void server_sync_bars(struct polaris_server *s) {
 	for (int e = 0; e < nextra; e++) {
 		if (strcmp(extras[e], s->config.bar_position)==0) continue;
 		if (!edge_name_ok(extras[e])) continue;
-		if (!perscreen) { struct polaris_bar *slot = bar_alloc_slot2(s, "", extras[e]); if (slot && slot->pid <= 0 && !slot->toplevel) { if (!bar_spawn_slot(s, slot) && s->bar_retry_timer) wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms); } }
+		if (!perscreen) { struct polaris_bar *slot = bar_alloc_slot2(s, "", extras[e]); if (have_output && slot && slot->pid <= 0 && !slot->toplevel) { if (!bar_spawn_slot(s, slot) && s->bar_retry_timer) wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms); } }
 		else { struct polaris_output *o; wl_list_for_each(o, &s->outputs, link) { const char *name = o->wlr_output && o->wlr_output->name ? o->wlr_output->name : ""; if (!*name) continue; struct polaris_bar *slot = bar_alloc_slot2(s, name, extras[e]); if (!slot) continue; if (slot->pid <= 0 && !slot->toplevel) { if (!bar_spawn_slot(s, slot) && s->bar_retry_timer) wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms); } } }
 	}
 	server_bar_sync_mirrors(s);

@@ -20,6 +20,8 @@
 #include <unistd.h>
 #include <wlr/util/log.h>
 #include <wlr/backend/wayland.h>
+#include <wlr/backend/headless.h>
+#include <wlr/backend/multi.h>
 
 /* One Polaris per runtime directory. The lock is advisory and process-lifetime
  * (released by the kernel on exit/crash), so a second accidental launch cannot
@@ -60,18 +62,48 @@ static int acquire_instance_lock(void) {
 	return fd;
 }
 
+struct headless_find {
+	struct wlr_backend *headless;
+};
+
+static void headless_find_cb(struct wlr_backend *b, void *data) {
+	struct headless_find *f = data;
+	if (!f->headless && wlr_backend_is_headless(b))
+		f->headless = b;
+}
+
+static int delayed_output_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || s->terminating)
+		return 0;
+	struct headless_find f = {0};
+	wlr_multi_for_each_backend(s->backend, headless_find_cb, &f);
+	if (!f.headless) {
+		LOG_ERR("test: no headless backend found");
+		return 0;
+	}
+	LOG_INFO("test: adding delayed headless output (test only)");
+	if (!wlr_headless_add_output(f.headless, 1280, 720))
+		LOG_ERR("test: wlr_headless_add_output failed");
+	return 0;
+}
+
 static int bar_retry_cb(void *data) {
 	struct polaris_server *s = data;
 	if (!s || !s->running || s->terminating)
 		return 0;
-	LOG_INFO("bar crash-limit window elapsed; retrying");
+	LOG_INFO("shell crash-limit window elapsed; retrying");
 	time_t now = time(NULL);
 	for (int i = 0; i < s->nbars; i++) {
 		s->bars[i].restarts = 0;
 		s->bars[i].restart_window = now;
 	}
+	s->desktop_restarts = 0;
+	s->desktop_restart_window = now;
 	if (!s->no_bar)
 		server_sync_bars(s);
+	if (!s->no_desktop && server_primary_output(s) && s->desktop_pid <= 0 && !s->desktop_toplevel)
+		server_start_desktop(s);
 	return 0;
 }
 
@@ -121,6 +153,68 @@ static int startup_deferred_cb(void *data) {
 	return 0;
 }
 
+static bool startup_shell_ready(struct polaris_server *s) {
+	bool bar_ok = s->no_bar || s->bar_mapped;
+	bool desk_ok = s->no_desktop ||
+		(s->desktop_toplevel && s->desktop_toplevel->mapped);
+	return bar_ok && desk_ok;
+}
+
+/* Wait (briefly) for the bar and desktop to map before starting the heavy
+ * deferred work, autostart and session restore. Starting apps and D-Bus in the
+ * same few hundred milliseconds as the shell is what used to starve the bar or
+ * desktop out of a login. A hard deadline keeps startup from waiting forever
+ * on a broken shell client, and hung shell clients are killed at the deadline
+ * so the SIGCHLD restart policy can replace them. */
+static int startup_shell_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->running || s->terminating)
+		return 0;
+	int64_t elapsed = s->startup_ms > 0 ? polaris_now_ms() - s->startup_ms : 0;
+	bool ready = startup_shell_ready(s);
+	if (!ready && elapsed < 2500) {
+		for (int i = 0; i < s->nbars; i++) {
+			struct polaris_bar *slot = &s->bars[i];
+			if (slot->pid <= 0 || (slot->toplevel && slot->toplevel->mapped))
+				continue;
+			int64_t age = slot->spawn_ms > 0 ? polaris_now_ms() - slot->spawn_ms : elapsed;
+			if (age >= 1200) {
+				LOG_ERR("bar %s%s%s (pid %d) did not map within %lld ms; restarting it",
+					slot->output[0] ? slot->output : "primary",
+					slot->edge[0] ? "|" : "", slot->edge, (int)slot->pid,
+					(long long)age);
+				kill(slot->pid, SIGKILL);
+			}
+		}
+		if (!s->no_desktop && s->desktop_pid > 0 &&
+				!(s->desktop_toplevel && s->desktop_toplevel->mapped) && elapsed >= 1200) {
+			LOG_ERR("desktop (pid %d) did not map within %lld ms; restarting it",
+				(int)s->desktop_pid, (long long)elapsed);
+			kill(s->desktop_pid, SIGKILL);
+		}
+		if (s->shell_ready_timer)
+			wl_event_source_timer_update(s->shell_ready_timer, 60);
+		return 0;
+	}
+	if (!ready)
+		LOG_WARN("shell not fully mapped after %lld ms (bar=%d desktop=%d); continuing startup anyway",
+			(long long)elapsed, s->bar_mapped,
+			s->desktop_toplevel && s->desktop_toplevel->mapped);
+	else
+		LOG_INFO("shell ready in %lld ms; starting deferred work", (long long)elapsed);
+	if (s->shell_ready_timer) {
+		wl_event_source_remove(s->shell_ready_timer);
+		s->shell_ready_timer = NULL;
+	}
+	if (s->startup_apps_started)
+		return 0;
+	s->startup_apps_started = true;
+	startup_deferred_cb(s);
+	server_startup_apps(s);
+	extras_session_restore(s);
+	return 0;
+}
+
 static int sigchld_handler(int signal, void *data) {
 	(void)signal;
 	struct polaris_server *s = data;
@@ -139,6 +233,7 @@ static int sigchld_handler(int signal, void *data) {
 			snprintf(oname, sizeof(oname), "%s%s%s", bslot->output[0] ? bslot->output : "primary", bslot->edge[0] ? "|" : "", bslot->edge);
 			LOG_WARN("bar process %d (%s) exited (status %d)", (int)pid, oname, status);
 			bslot->pid = 0;
+			bslot->spawn_ms = 0;
 			/* Restart policy: at most 5 times per minute per bar. */
 			time_t now = time(NULL);
 			if (now - bslot->restart_window > 60) {
@@ -172,6 +267,8 @@ static int sigchld_handler(int signal, void *data) {
 			} else if (wanted && !bslot->edge[0]) {
 				wanted = !s->config.bar_per_screen;
 			}
+			if (wanted && !server_primary_output(s))
+				wanted = false; /* no output yet: the first output syncs and starts it */
 			if (wanted && bslot->restarts < 5) {
 				bslot->restarts++;
 				LOG_INFO("restarting bar %s (%d/5 this minute)", oname, bslot->restarts);
@@ -179,8 +276,15 @@ static int sigchld_handler(int signal, void *data) {
 				char combined[96]; const char *env = NULL;
 				if (bslot->edge[0]) { snprintf(combined, sizeof(combined), "%s|%s", bslot->output, bslot->edge); env = combined; }
 				else if (bslot->output[0]) env = bslot->output;
-				if (!server_spawn_argv_env(s, argv, "POLARIS_BAR_OUTPUT", env, &bslot->pid))
+				if (server_spawn_argv_env(s, argv, "POLARIS_BAR_OUTPUT", env, &bslot->pid)) {
+					bslot->spawn_ms = polaris_now_ms();
+				} else {
+					LOG_ERR("could not respawn bar %s; retrying in %d ms", oname, s->bar_retry_ms);
 					bslot->pid = 0;
+					bslot->spawn_ms = 0;
+					if (s->bar_retry_timer)
+						wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
+				}
 			} else if (wanted) {
 				LOG_ERR("bar %s crashed too often; retrying in %d ms", oname, s->bar_retry_ms);
 				if (s->bar_retry_timer)
@@ -191,7 +295,9 @@ static int sigchld_handler(int signal, void *data) {
 			wm_update_bar(s);
 			server_notify_changed(s);
 		} else if (pid == s->launcher_pid) {
+			LOG_WARN("launcher process %d exited (status %d)", (int)pid, status);
 			s->launcher_pid = 0;
+			s->launcher_spawn_ms = 0;
 		} else if (pid == s->panel_pid) {
 			s->panel_pid = 0;
 			if (!s->panel_toplevel) {
@@ -213,9 +319,16 @@ static int sigchld_handler(int signal, void *data) {
 				s->desktop_restart_window = now;
 				s->desktop_restarts = 0;
 			}
-			if (!s->no_desktop && s->desktop_restarts < 5 && s->running && !s->terminating) {
-				s->desktop_restarts++;
-				server_start_desktop(s);
+			if (!s->no_desktop && s->running && !s->terminating && server_primary_output(s)) {
+				if (s->desktop_restarts < 5) {
+					s->desktop_restarts++;
+					LOG_INFO("restarting desktop (%d/5 this minute)", s->desktop_restarts);
+					server_start_desktop(s);
+				} else {
+					LOG_ERR("desktop crashed too often; retrying in %d ms", s->bar_retry_ms);
+					if (s->bar_retry_timer)
+						wl_event_source_timer_update(s->bar_retry_timer, s->bar_retry_ms);
+				}
 			}
 		}
 	}
@@ -249,6 +362,7 @@ int main(int argc, char **argv) {
 
 	bool headless = false;
 	bool nested = false;
+	int delayed_output_ms = 0;
 	bool want_status = false;
 	bool want_json = false;
 	for (int i = 1; i < argc; i++) {
@@ -307,7 +421,15 @@ int main(int argc, char **argv) {
 		s->no_bar = true;
 	if (headless) {
 		setenv("WLR_BACKENDS", "headless", 1);
-		if (!getenv("WLR_HEADLESS_OUTPUTS"))
+		const char *delay = getenv("POLARIS_TEST_DELAYED_OUTPUT_MS");
+		if (delay) {
+			int v = atoi(delay);
+			if (v >= 50 && v <= 10000)
+				delayed_output_ms = v;
+			/* Test hook: start with no outputs so shell clients race the
+			 * first output the same way they do on a real DRM login. */
+			setenv("WLR_HEADLESS_OUTPUTS", "0", 1);
+		} else if (!getenv("WLR_HEADLESS_OUTPUTS"))
 			setenv("WLR_HEADLESS_OUTPUTS", "1", 1);
 		if (!getenv("WLR_RENDERER"))
 			setenv("WLR_RENDERER", "pixman", 1);
@@ -538,19 +660,27 @@ int main(int argc, char **argv) {
 	server_publish_appearance(s);
 	server_notify_changed(s);
 
-	/* Spawn bar and autostart apps after backend start so an output exists. */
+	/* Shell first. Bar and desktop need a real output; when the DRM output is
+	 * not ready yet the first output starts them from server_handle_new_output. */
+	s->startup_ms = polaris_now_ms();
 	if (!s->no_bar)
 		server_start_bar(s);
 	if (!s->no_desktop)
 		server_start_desktop(s);
-	server_startup_apps(s);
-	extras_session_restore(s);
-	/* Heavy startup work (wallpaper decode, D-Bus services, portal query) is
-	 * deferred a moment so the first frames and the bar go up immediately. */
-	s->startup_timer = wl_event_loop_add_timer(s->loop, startup_deferred_cb, s);
+	/* Heavy startup work (wallpaper reload, D-Bus services, portal query),
+	 * autostart and session restore wait until the shell has mapped, or until
+	 * the short deadline in startup_shell_cb expires. */
+	s->shell_ready_timer = wl_event_loop_add_timer(s->loop, startup_shell_cb, s);
 	s->theme_timer = wl_event_loop_add_timer(s->loop, startup_theme_check_cb, s);
-	if (s->startup_timer)
-		wl_event_source_timer_update(s->startup_timer, 90);
+	if (s->shell_ready_timer)
+		wl_event_source_timer_update(s->shell_ready_timer, 60);
+	if (delayed_output_ms > 0) {
+		struct wl_event_source *dt = wl_event_loop_add_timer(s->loop, delayed_output_cb, s);
+		if (dt) {
+			wl_event_source_timer_update(dt, delayed_output_ms);
+			LOG_INFO("test: delayed headless output in %d ms (test only)", delayed_output_ms);
+		}
+	}
 
 	/* Same dispatch loop as wl_display_run(), with timing around each batch
 	 * so any event that blocks input for >16ms is named in the log. */
@@ -591,6 +721,10 @@ int main(int argc, char **argv) {
 	if (s->startup_timer) {
 		wl_event_source_remove(s->startup_timer);
 		s->startup_timer = NULL;
+	}
+	if (s->shell_ready_timer) {
+		wl_event_source_remove(s->shell_ready_timer);
+		s->shell_ready_timer = NULL;
 	}
 	if (s->theme_timer) {
 		wl_event_source_remove(s->theme_timer);

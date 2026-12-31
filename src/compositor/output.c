@@ -307,12 +307,17 @@ void server_handle_new_output(struct wl_listener *listener, void *data) {
 	}
 
 	server_update_bg(s);
-	server_look_layout(s);
+	/* Start the shell clients before the expensive wallpaper/glass build so
+	 * their processes come up while the built-in wallpaper is rendered. */
 	server_sync_bars(s);
+	if (!s->no_desktop)
+		server_start_desktop(s);
+	wm_configure_pending_shell(s);
 	wm_update_bar(s);
 	wm_update_launcher(s);
 	wm_update_desktop(s);
 	wm_arrange(s);
+	server_look_layout(s);
 	if (s->bg_rect) {
 		struct wlr_box lb = {0};
 		wlr_output_layout_get_box(s->output_layout, NULL, &lb);

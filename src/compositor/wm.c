@@ -1561,6 +1561,8 @@ struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr
 	t->rule_blur = -1;
 	xdg->base->data = t;
 	if (xdg->app_id) {
+		if (strncmp(xdg->app_id, "polaris-", 8) == 0)
+			LOG_DEBUG("toplevel create with app_id: %s", xdg->app_id);
 		if (strncmp(xdg->app_id, "polaris-bar", 11) == 0 &&
 				(xdg->app_id[11] == 0 || xdg->app_id[11] == ':')) {
 			t->is_bar = true;
@@ -1737,6 +1739,8 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			t->is_panel = true;
 		else if (strcmp(app_id, "polaris-desktop") == 0)
 			t->is_desktop = true;
+		if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
+			LOG_INFO("shell mapped: %s", app_id);
 		if (t->is_bar ||
 				strcmp(app_id, "polaris-launcher") == 0 ||
 				strcmp(app_id, "polaris-panel") == 0 ||
@@ -1993,6 +1997,8 @@ static void issue_initial_configure(struct polaris_toplevel *t) {
 	if (!toplevel_ready(t) || t->configure_sent)
 		return;
 	if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop) {
+		LOG_DEBUG("issue_initial_configure: shell role (bar=%d launcher=%d panel=%d desktop=%d) primary=%p",
+			t->is_bar, t->is_launcher, t->is_panel, t->is_desktop, (void *)server_primary_output(t->server));
 		if (!server_primary_output(t->server))
 			return; /* retried on the next commit */
 		t->configure_sent = true;
@@ -2009,6 +2015,20 @@ static void issue_initial_configure(struct polaris_toplevel *t) {
 	toplevel_set_fullscreen_g(t, t->fullscreen);
 	toplevel_set_suspended_g(t, t->minimized);
 	toplevel_set_activated_g(t, t && t->server->focused == t);
+}
+
+/* Called when an output appears: any shell toplevel that was waiting for a
+ * primary output before its initial configure gets it now. */
+void wm_configure_pending_shell(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (t->configure_sent)
+			continue;
+		if (t->is_bar || t->is_launcher || t->is_panel || t->is_desktop)
+			issue_initial_configure(t);
+	}
 }
 
 /* Scene-graph opacity is per buffer, so walk the toplevel frame tree (title bar

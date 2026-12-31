@@ -8,6 +8,9 @@
 
 #define POLARIS_VERSION "0.1.0"
 
+/* Monotonic milliseconds since an arbitrary epoch; 0 if the clock fails. */
+int64_t polaris_now_ms(void);
+
 struct strbuf {
 	char *data;
 	size_t len;

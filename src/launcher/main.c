@@ -54,6 +54,7 @@ struct ctx_hit {
 };
 
 struct launcher_state {
+	bool data_loaded;
 	struct pui_app *app;
 	struct pconfig config;
 	struct ptheme theme;
@@ -1886,6 +1887,7 @@ int main(int argc, char **argv) {
 	if (!st)
 		return 1;
 	st->menu = menu;
+	st->data_loaded = false;
 	st->icons = pui_icon_cache_create();
 	st->selected = -1;
 	st->hover = -1;
@@ -1896,12 +1898,11 @@ int main(int argc, char **argv) {
 	st->cfgpath = dir ? path_join(dir, "config") : NULL;
 	free(dir);
 	reload_config(st, false);
-	desktop_list_load(&st->desktops);
-	add_synthetic_settings(st);
-	fetch_pins(st);
-	fetch_recent(st);
-	refresh_results(st, true);
 
+	/* Create the Wayland window before scanning desktops or talking to the
+	 * compositor IPC: the launcher must map immediately, even when the disk or
+	 * the compositor is busy at login. The app list and pins load right after
+	 * the first frame is committed (see the loop below). */
 	double sc = ui_scale(st);
 	bool nova = start_menu_nova(st);
 	int pref_w = (int)lround((nova ? 640.0 : 620.0) * sc);
@@ -1922,6 +1923,17 @@ int main(int argc, char **argv) {
 	}
 	pui_app_request_redraw(st->app);
 	while (!pui_app_should_quit(st->app)) {
+		if (!st->data_loaded && pui_app_configured(st->app)) {
+			/* First frame is already committed/mapped; fill in the app list,
+			 * pins and recent items now. */
+			desktop_list_load(&st->desktops);
+			add_synthetic_settings(st);
+			fetch_pins(st);
+			fetch_recent(st);
+			refresh_results(st, true);
+			st->data_loaded = true;
+			pui_app_request_redraw(st->app);
+		}
 		int timeout = -1;
 		/* While the glass backdrop is still missing, poll until the compositor
 		 * reports our rect (forced, short interval) and the blur cache is loaded,

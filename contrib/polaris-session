@@ -55,6 +55,11 @@ export XDG_CURRENT_DESKTOP=Polaris
 export XDG_SESSION_DESKTOP=polaris
 export DESKTOP_SESSION=polaris
 
+# Never inherit a display from an outer session (e.g. starting Polaris from
+# another Wayland/X session): the compositor exports its own WAYLAND_DISPLAY
+# and XWayland DISPLAY to every client it starts.
+unset WAYLAND_DISPLAY DISPLAY
+
 # POLARIS_BIN overrides the compositor path; default to the sibling binary next to
 # this script, else 'polaris' in PATH.
 if [ -z "${POLARIS_BIN:-}" ]; then

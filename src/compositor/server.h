@@ -437,6 +437,7 @@ struct extras_session_entry {
 	char app_id[160];
 	bool floating;
 	bool maximized;
+	bool spawned;
 	struct wlr_box geom;
 };
 struct polaris_extras {
@@ -463,6 +464,7 @@ struct polaris_extras {
 	double swipe_dx, swipe_dy;
 	struct extras_session_entry pending[EXTRAS_MAX_PENDING];
 	int pending_count;
+	struct wl_event_source *restore_timer;
 	bool session_sealed;
 	/* Last successfully written session body, to skip unchanged saves. */
 	char *session_cache;
@@ -606,6 +608,7 @@ struct polaris_pointer {
  * In single-bar mode the slot has output[0] == 0 and lives on the primary output. */
 struct polaris_bar {
 	pid_t pid;
+	int64_t spawn_ms; /* when the current bar process was spawned */
 	struct polaris_toplevel *toplevel;
 	char output[64];
 	char edge[8]; /* bar_position for this slot: bottom|top|left|right ("" = primary bar_position) */
@@ -794,6 +797,11 @@ struct polaris_server {
 	bool no_desktop;
 	int desktop_restarts;
 	time_t desktop_restart_window;
+	/* Startup coordination: shell clients first, then apps/D-Bus work. */
+	struct wl_event_source *shell_ready_timer;
+	int64_t startup_ms;
+	bool startup_apps_started;
+	int64_t launcher_spawn_ms;
 	/* Show desktop: windows minimized by the toggle, restored on toggle off. */
 	bool showdesktop;
 	int showdesk_ids[128];
@@ -1180,6 +1188,7 @@ bool wm_bar_mode_is_always(struct polaris_server *s);
 void wm_update_launcher(struct polaris_server *s);
 void wm_update_panel(struct polaris_server *s);
 void wm_update_desktop(struct polaris_server *s);
+void wm_configure_pending_shell(struct polaris_server *s);
 void wm_focus_panel_return(struct polaris_server *s, struct polaris_toplevel *prev);
 void wm_show_desktop(struct polaris_server *s, bool on);
 bool server_bar_is_top(struct polaris_server *s);

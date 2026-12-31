@@ -1022,11 +1022,36 @@ void extras_session_save(struct polaris_server *s) {
 			b.x, b.y, b.width, b.height);
 		count++;
 	}
+	/* Keep entries that are still waiting to be reopened (staggered restore or
+	 * apps that have not mapped yet) so a save during startup cannot truncate
+	 * the saved session. Mapped windows above already account for the first
+	 * mapped_same entries of each app id. */
+	struct polaris_extras *ex = &s->extras;
+	for (int i = 0; i < ex->pending_count && count < EXTRAS_MAX_PENDING; i++) {
+		struct extras_session_entry *e = &ex->pending[i];
+		if (!e->app_id[0])
+			continue;
+		int mapped_same = 0, pending_rank = 0;
+		wl_list_for_each(t, &s->toplevels, link) {
+			if (ex_session_eligible(t) && strcmp(wm_toplevel_app_id(t), e->app_id) == 0)
+				mapped_same++;
+		}
+		for (int j = 0; j <= i; j++) {
+			if (strcmp(ex->pending[j].app_id, e->app_id) == 0)
+				pending_rank++;
+		}
+		if (mapped_same >= pending_rank)
+			continue;
+		struct wlr_box pb = e->geom;
+		strbuf_appendf(&sb, "%d\t%s\t%d\t%d\t%d\t%d\t%d\t%d\n",
+			e->workspace, e->app_id, e->floating ? 1 : 0, e->maximized ? 1 : 0,
+			pb.x, pb.y, pb.width, pb.height);
+		count++;
+	}
 	/* Session state is reconstructable and written from the event loop: never
 	 * fsync here (a synchronous flush stalled moves/switches on busy disks), and
 	 * skip the write entirely when the content is unchanged (e.g. workspace
 	 * switching alone). */
-	struct polaris_extras *ex = &s->extras;
 	const char *body = sb.data ? sb.data : "";
 	size_t len = sb.len;
 	if (ex->session_cache && ex->session_cache_len == len &&
@@ -1053,6 +1078,52 @@ void extras_session_save(struct polaris_server *s) {
 	}
 	free(path);
 	strbuf_free(&sb);
+}
+
+/* Restore launches one app per tick: opening several heavy apps (browser,
+ * editor, ...) in the same instant as the bar/desktop competes for CPU and
+ * disk right at login. */
+#define EXTRAS_RESTORE_STAGGER_MS 120
+
+static bool extras_pending_unspawned(struct polaris_extras *ex) {
+	for (int i = 0; i < ex->pending_count; i++) {
+		if (!ex->pending[i].spawned)
+			return true;
+	}
+	return false;
+}
+
+static void extras_pending_remove(struct polaris_extras *ex, int idx) {
+	for (int j = idx + 1; j < ex->pending_count; j++)
+		ex->pending[j - 1] = ex->pending[j];
+	ex->pending_count--;
+}
+
+static int extras_restore_timer_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s || !s->running || s->terminating)
+		return 0;
+	struct polaris_extras *ex = &s->extras;
+	int idx = -1;
+	for (int i = 0; i < ex->pending_count; i++) {
+		if (!ex->pending[i].spawned) {
+			idx = i;
+			break;
+		}
+	}
+	if (idx < 0)
+		return 0;
+	struct extras_session_entry *e = &ex->pending[idx];
+	if (server_spawn_desktop(s, e->app_id)) {
+		e->spawned = true;
+		LOG_INFO("session restore: reopening %s", e->app_id);
+	} else {
+		LOG_DEBUG("session restore: skipped unavailable app %s", e->app_id);
+		extras_pending_remove(ex, idx);
+	}
+	if (extras_pending_unspawned(ex) && ex->restore_timer)
+		wl_event_source_timer_update(ex->restore_timer, EXTRAS_RESTORE_STAGGER_MS);
+	return 0;
 }
 
 void extras_session_restore(struct polaris_server *s) {
@@ -1082,18 +1153,15 @@ void extras_session_restore(struct polaris_server *s) {
 			if (sscanf(line, "%d\t%159[^\t]\t%d\t%d\t%d\t%d\t%d\t%d",
 					&ws, id, &fl, &mx, &x, &y, &w, &h) >= 8 && id[0] &&
 					ws >= 0 && ws < POLARIS_WORKSPACES) {
-				if (server_spawn_desktop(s, id)) {
-					struct extras_session_entry *e =
-						&ex->pending[ex->pending_count++];
-					memset(e, 0, sizeof(*e));
-					e->workspace = ws;
-					snprintf(e->app_id, sizeof(e->app_id), "%s", id);
-					e->floating = fl != 0;
-					e->maximized = mx != 0;
-					e->geom = (struct wlr_box){ .x = x, .y = y, .width = w, .height = h };
-				} else {
-					LOG_DEBUG("session restore: skipped unavailable app %s", id);
-				}
+				struct extras_session_entry *e =
+					&ex->pending[ex->pending_count++];
+				memset(e, 0, sizeof(*e));
+				e->workspace = ws;
+				snprintf(e->app_id, sizeof(e->app_id), "%s", id);
+				e->floating = fl != 0;
+				e->maximized = mx != 0;
+				e->spawned = false;
+				e->geom = (struct wlr_box){ .x = x, .y = y, .width = w, .height = h };
 			}
 		}
 		if (!nl)
@@ -1101,8 +1169,11 @@ void extras_session_restore(struct polaris_server *s) {
 		p = nl + 1;
 	}
 	free(data);
-	if (ex->pending_count > 0)
-		LOG_INFO("session restore: reopening %d window(s)", ex->pending_count);
+	if (ex->pending_count > 0) {
+		LOG_INFO("session restore: reopening %d window(s), staggered", ex->pending_count);
+		if (ex->restore_timer)
+			wl_event_source_timer_update(ex->restore_timer, 10);
+	}
 }
 
 void extras_session_map(struct polaris_toplevel *t) {
@@ -1155,6 +1226,8 @@ void extras_init(struct polaris_server *s) {
 	s->extras.selected = -1;
 	s->extras.hover = -1;
 	s->extras.hover_zone = -1;
+	if (s->loop)
+		s->extras.restore_timer = wl_event_loop_add_timer(s->loop, extras_restore_timer_cb, s);
 }
 
 void extras_fini(struct polaris_server *s) {
@@ -1163,6 +1236,10 @@ void extras_fini(struct polaris_server *s) {
 	extras_session_save(s);
 	/* Client teardown below unmaps windows; do not let that rewrite the session. */
 	s->extras.session_sealed = true;
+	if (s->extras.restore_timer) {
+		wl_event_source_remove(s->extras.restore_timer);
+		s->extras.restore_timer = NULL;
+	}
 	extras_close(s);
 	s->extras.pending_count = 0;
 	free(s->extras.session_cache);
