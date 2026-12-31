@@ -1,13 +1,18 @@
 #include "draw.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
 #include <math.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <pango/pangocairo.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+#include "log.h"
 #include "wallpaper.h"
 #include "wallpaper_pix.h"
 
@@ -947,44 +952,541 @@ static bool custom_card_text(const struct lock_view *v,
  * and size. Full redraws (stats ticks, focus changes) reuse the decoded
  * surface instead of reading and scaling the file again; a changed file is
  * reloaded on the next draw. An empty slot records a failed load too, so a
- * broken path is not retried on every frame. */
+ * broken path is not retried on every frame.
+ *
+ * GIF files whose declared canvas and frame count fit the decode budget are
+ * animated with GdkPixbufAnimation. The slot's surface always holds the
+ * current frame, scaled once to CUSTOM_IMG_MAX_DIM; the lock client advances
+ * frames on the deadlines reported by lock_custom_anim_next() and repaints
+ * only the card region. Animations that exceed the budget (or fail to load)
+ * fall back to the static first frame with pwall_load_image_bounded(). */
 #define CUSTOM_IMG_SLOTS 4
+#define CUSTOM_IMG_MAX_DIM 640
+#define CUSTOM_IMG_MAX_FILE (16u * 1024u * 1024u)
+#define CUSTOM_IMG_MAX_SRC_DIM 4096
+#define CUSTOM_GIF_MAX_FRAMES 512
+/* Decoded frame budget: frames * canvas pixels. A 16 MiB GIF can expand to
+ * far more than its file size, so the animation is refused before decoding
+ * when this is exceeded. */
+#define CUSTOM_GIF_MAX_PIXELS (12LL * 1000LL * 1000LL)
+#define CUSTOM_GIF_MIN_DELAY 20
+#define CUSTOM_GIF_MAX_DELAY 10000
+
 struct custom_img_slot {
 	bool used;
 	char path[512];
 	time_t mtime;
 	long long size;
 	cairo_surface_t *surface;
+	bool animated;
+	GdkPixbufAnimation *anim;
+	GdkPixbufAnimationIter *iter;
+	double next_frame;   /* CLOCK_MONOTONIC seconds; HUGE_VAL when stopped */
+	int delay_ms;        /* clamped display time of the current frame, <0: none */
 };
 static struct custom_img_slot g_custom_img[CUSTOM_IMG_SLOTS];
+
+static double custom_mono_sec(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0.0;
+	return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0;
+}
+
+static unsigned custom_path_hash(const char *path) {
+	unsigned hash = 2166136261u;
+	for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
+		hash ^= *p;
+		hash *= 16777619u;
+	}
+	return hash;
+}
+
+static void custom_slot_clear(struct custom_img_slot *slot) {
+	if (!slot)
+		return;
+	if (slot->surface) {
+		cairo_surface_destroy(slot->surface);
+		slot->surface = NULL;
+	}
+	if (slot->iter) {
+		g_object_unref(slot->iter);
+		slot->iter = NULL;
+	}
+	if (slot->anim) {
+		g_object_unref(slot->anim);
+		slot->anim = NULL;
+	}
+	slot->animated = false;
+	slot->next_frame = 0.0;
+	slot->delay_ms = 0;
+}
+
+/* Reads a regular file up to max_file bytes into a fresh buffer. */
+static unsigned char *custom_read_file(const char *path, size_t max_file,
+		size_t *out_len) {
+	if (!path || !*path || !out_len)
+		return NULL;
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (fd < 0)
+		return NULL;
+	struct stat st;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+			(unsigned long long)st.st_size > (unsigned long long)max_file) {
+		close(fd);
+		return NULL;
+	}
+	size_t n = (size_t)st.st_size;
+	unsigned char *buf = malloc(n);
+	if (!buf) {
+		close(fd);
+		return NULL;
+	}
+	size_t off = 0;
+	while (off < n) {
+		ssize_t r = read(fd, buf + off, n - off);
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			free(buf);
+			close(fd);
+			return NULL;
+		}
+		if (r == 0)
+			break;
+		off += (size_t)r;
+	}
+	close(fd);
+	if (off != n) {
+		free(buf);
+		return NULL;
+	}
+	*out_len = n;
+	return buf;
+}
+
+/* Walks the GIF block structure to read the canvas size and count frames
+ * without decoding any pixels. Returns true for a well-formed GIF87a/89a. */
+static bool custom_gif_scan(const unsigned char *d, size_t n, int *w, int *h,
+		int *frames) {
+	if (!d || !w || !h || !frames || n < 13)
+		return false;
+	if (memcmp(d, "GIF87a", 6) != 0 && memcmp(d, "GIF89a", 6) != 0)
+		return false;
+	int cw = d[6] | (d[7] << 8);
+	int ch = d[8] | (d[9] << 8);
+	if (cw < 1 || ch < 1)
+		return false;
+	size_t p = 13;
+	unsigned char packed = d[10];
+	if (packed & 0x80) {
+		size_t gct = 3u * (1u << ((packed & 7u) + 1u));
+		if (gct > n - p)
+			return false;
+		p += gct;
+	}
+	int count = 0;
+	while (p < n) {
+		unsigned char b = d[p++];
+		if (b == 0x3b)
+			break;
+		if (b == 0x21) {
+			if (p >= n)
+				return false;
+			p++; /* extension label */
+			for (;;) {
+				if (p >= n)
+					return false;
+				size_t len = d[p++];
+				if (len == 0)
+					break;
+				if (len > n - p)
+					return false;
+				p += len;
+			}
+		} else if (b == 0x2c) {
+			if (n - p < 9)
+				return false;
+			unsigned char ipacked = d[p + 8];
+			p += 9;
+			if (ipacked & 0x80) {
+				size_t lct = 3u * (1u << ((ipacked & 7u) + 1u));
+				if (lct > n - p)
+					return false;
+				p += lct;
+			}
+			if (p >= n)
+				return false;
+			p++; /* LZW minimum code size */
+			for (;;) {
+				if (p >= n)
+					return false;
+				size_t len = d[p++];
+				if (len == 0)
+					break;
+				if (len > n - p)
+					return false;
+				p += len;
+			}
+			if (count < 0x7fffffff)
+				count++;
+		} else {
+			return false;
+		}
+	}
+	if (count < 1)
+		return false;
+	*w = cw;
+	*h = ch;
+	*frames = count;
+	return true;
+}
+
+/* Converts a GdkPixbuf to an ARGB32 image surface, scaling so the longest
+ * side is at most max_dim. Same pixel layout conversion as the static
+ * bounded loader in wallpaper_pix.c. */
+static cairo_surface_t *custom_surface_from_pixbuf(GdkPixbuf *pb, int max_dim) {
+	if (!pb)
+		return NULL;
+	int w = gdk_pixbuf_get_width(pb);
+	int h = gdk_pixbuf_get_height(pb);
+	if (w < 1 || h < 1 || w > CUSTOM_IMG_MAX_SRC_DIM ||
+			h > CUSTOM_IMG_MAX_SRC_DIM)
+		return NULL;
+	GdkPixbuf *scaled = NULL;
+	if (w > max_dim || h > max_dim) {
+		double s = (double)max_dim / (double)(w > h ? w : h);
+		int nw = (int)(w * s + 0.5);
+		int nh = (int)(h * s + 0.5);
+		if (nw < 1)
+			nw = 1;
+		if (nh < 1)
+			nh = 1;
+		scaled = gdk_pixbuf_scale_simple(pb, nw, nh, GDK_INTERP_BILINEAR);
+		if (!scaled)
+			return NULL;
+		pb = scaled;
+		w = nw;
+		h = nh;
+	}
+	int nc = gdk_pixbuf_get_n_channels(pb);
+	int rs = gdk_pixbuf_get_rowstride(pb);
+	gboolean has_alpha = gdk_pixbuf_get_has_alpha(pb);
+	const guchar *px = gdk_pixbuf_read_pixels(pb);
+	if (!px || nc < 3) {
+		if (scaled)
+			g_object_unref(scaled);
+		return NULL;
+	}
+	cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(surf);
+		if (scaled)
+			g_object_unref(scaled);
+		return NULL;
+	}
+	unsigned char *dst = cairo_image_surface_get_data(surf);
+	int ds = cairo_image_surface_get_stride(surf);
+	for (int y = 0; y < h; y++) {
+		const guchar *srow = px + (size_t)y * (size_t)rs;
+		unsigned char *drow = dst + (size_t)y * (size_t)ds;
+		for (int x = 0; x < w; x++) {
+			const guchar *sp = srow + (size_t)x * (size_t)nc;
+			unsigned int a = (has_alpha && nc >= 4) ? sp[3] : 255;
+			unsigned int r = sp[0], g = sp[1], b = sp[2];
+			unsigned char *dp = drow + (size_t)x * 4;
+			dp[0] = (unsigned char)((b * a + 127) / 255);
+			dp[1] = (unsigned char)((g * a + 127) / 255);
+			dp[2] = (unsigned char)((r * a + 127) / 255);
+			dp[3] = (unsigned char)a;
+		}
+	}
+	cairo_surface_mark_dirty(surf);
+	if (scaled)
+		g_object_unref(scaled);
+	return surf;
+}
+
+static int custom_gif_delay(int d) {
+	/* Browsers treat 0/1-centisecond GIF delays as 100 ms. */
+	if (d <= 10)
+		return 100;
+	if (d < CUSTOM_GIF_MIN_DELAY)
+		return CUSTOM_GIF_MIN_DELAY;
+	if (d > CUSTOM_GIF_MAX_DELAY)
+		return CUSTOM_GIF_MAX_DELAY;
+	return d;
+}
+
+static void custom_gtime(double t, gpointer out) {
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	GTimeVal *tv = out;
+	tv->tv_sec = (glong)t;
+	tv->tv_usec = (glong)((t - (double)tv->tv_sec) * 1000000.0);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+}
+
+static bool custom_slot_load_gif(struct custom_img_slot *slot, const char *path) {
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	if (!slot || !path)
+		return false;
+	size_t n = 0;
+	unsigned char *buf = custom_read_file(path, CUSTOM_IMG_MAX_FILE, &n);
+	if (!buf)
+		return false;
+	int gw = 0, gh = 0, frames = 0;
+	if (!custom_gif_scan(buf, n, &gw, &gh, &frames) || frames <= 1) {
+		free(buf);
+		return false;
+	}
+	if (gw > CUSTOM_IMG_MAX_SRC_DIM || gh > CUSTOM_IMG_MAX_SRC_DIM) {
+		free(buf);
+		LOG_WARN("lock: image card animation too large (%dx%d); using first frame",
+			gw, gh);
+		return false;
+	}
+	long long pixels = (long long)frames * (long long)gw * (long long)gh;
+	if (frames > CUSTOM_GIF_MAX_FRAMES || pixels > CUSTOM_GIF_MAX_PIXELS) {
+		free(buf);
+		LOG_WARN("lock: image card animation over budget (%d frames, %dx%d); using first frame",
+			frames, gw, gh);
+		return false;
+	}
+	free(buf);
+	GError *err = NULL;
+	GdkPixbufAnimation *anim = gdk_pixbuf_animation_new_from_file(path, &err);
+	if (!anim) {
+		if (err)
+			g_error_free(err);
+		return false;
+	}
+	if (gdk_pixbuf_animation_is_static_image(anim)) {
+		g_object_unref(anim);
+		return false;
+	}
+	int aw = gdk_pixbuf_animation_get_width(anim);
+	int ah = gdk_pixbuf_animation_get_height(anim);
+	if (aw < 1 || ah < 1 || aw > CUSTOM_IMG_MAX_SRC_DIM ||
+			ah > CUSTOM_IMG_MAX_SRC_DIM ||
+			(long long)frames * (long long)aw * (long long)ah >
+				CUSTOM_GIF_MAX_PIXELS) {
+		g_object_unref(anim);
+		return false;
+	}
+	double now = custom_mono_sec();
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	GTimeVal start;
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	custom_gtime(now, &start);
+	GdkPixbufAnimationIter *iter = NULL;
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	iter = gdk_pixbuf_animation_get_iter(anim, &start);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	if (!iter) {
+		g_object_unref(anim);
+		return false;
+	}
+	GdkPixbuf *first = NULL;
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	first = gdk_pixbuf_animation_iter_get_pixbuf(iter);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	cairo_surface_t *surf = custom_surface_from_pixbuf(first, CUSTOM_IMG_MAX_DIM);
+	if (!surf) {
+		g_object_unref(iter);
+		g_object_unref(anim);
+		return false;
+	}
+	int delay = 0;
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	delay = gdk_pixbuf_animation_iter_get_delay_time(iter);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	slot->anim = anim;
+	slot->iter = iter;
+	slot->surface = surf;
+	slot->animated = true;
+	if (delay < 0) {
+		slot->delay_ms = -1;
+		slot->next_frame = HUGE_VAL;
+	} else {
+		slot->delay_ms = custom_gif_delay(delay);
+		slot->next_frame = now + (double)slot->delay_ms / 1000.0;
+	}
+	LOG_INFO("lock: animated image card %s (%d frames, %dx%d)", path, frames,
+		gw, gh);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	return true;
+}
 
 static cairo_surface_t *custom_image_get(const char *path) {
 	if (!path || !*path)
 		return NULL;
 	struct stat st;
 	bool ok = stat(path, &st) == 0 && S_ISREG(st.st_mode);
-	unsigned hash = 2166136261u;
-	for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
-		hash ^= *p;
-		hash *= 16777619u;
-	}
-	struct custom_img_slot *slot = &g_custom_img[hash % CUSTOM_IMG_SLOTS];
+	struct custom_img_slot *slot =
+		&g_custom_img[custom_path_hash(path) % CUSTOM_IMG_SLOTS];
+	time_t mtime = ok ? st.st_mtime : 0;
+	long long size = ok ? (long long)st.st_size : 0;
 	if (slot->used && strcmp(slot->path, path) == 0 &&
-			slot->mtime == (ok ? st.st_mtime : 0) &&
-			slot->size == (ok ? (long long)st.st_size : 0))
+			slot->mtime == mtime && slot->size == size)
 		return slot->surface;
-	if (slot->surface) {
-		cairo_surface_destroy(slot->surface);
-		slot->surface = NULL;
-	}
+	custom_slot_clear(slot);
 	slot->used = true;
 	snprintf(slot->path, sizeof(slot->path), "%s", path);
-	slot->mtime = ok ? st.st_mtime : 0;
-	slot->size = ok ? (long long)st.st_size : 0;
-	if (ok)
-		slot->surface = pwall_load_image_bounded(path, 640,
-			16u * 1024u * 1024u, 4096);
+	slot->mtime = mtime;
+	slot->size = size;
+	if (!ok)
+		return NULL;
+	if (custom_slot_load_gif(slot, path))
+		return slot->surface;
+	slot->surface = pwall_load_image_bounded(path, CUSTOM_IMG_MAX_DIM,
+		CUSTOM_IMG_MAX_FILE, CUSTOM_IMG_MAX_SRC_DIM);
 	return slot->surface;
+}
+
+/* Cached animated slot for a card path, or NULL when the path is static /
+ * not loaded yet. */
+static struct custom_img_slot *custom_anim_lookup(const char *path) {
+	if (!path || !*path)
+		return NULL;
+	struct custom_img_slot *slot =
+		&g_custom_img[custom_path_hash(path) % CUSTOM_IMG_SLOTS];
+	if (slot->used && slot->animated && strcmp(slot->path, path) == 0)
+		return slot;
+	return NULL;
+}
+
+static bool custom_slot_advance(struct custom_img_slot *slot, double now) {
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	if (!slot || !slot->animated || !slot->iter || slot->delay_ms < 0 ||
+			now < slot->next_frame)
+		return false;
+	bool changed = false;
+	int guard = 0;
+	while (slot->delay_ms >= 0 && now >= slot->next_frame && guard++ < 512) {
+		double due = slot->next_frame;
+		double pass = due + 0.001; /* safely past the frame boundary */
+		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+		GTimeVal tv;
+		G_GNUC_END_IGNORE_DEPRECATIONS
+		custom_gtime(pass, &tv);
+		gboolean moved = FALSE;
+		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+		moved = gdk_pixbuf_animation_iter_advance(slot->iter, &tv);
+		G_GNUC_END_IGNORE_DEPRECATIONS
+		int delay = 0;
+		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+		delay = gdk_pixbuf_animation_iter_get_delay_time(slot->iter);
+		G_GNUC_END_IGNORE_DEPRECATIONS
+		if (delay < 0) {
+			slot->delay_ms = -1;
+			slot->next_frame = HUGE_VAL;
+		} else {
+			slot->delay_ms = custom_gif_delay(delay);
+			slot->next_frame = due + (double)slot->delay_ms / 1000.0;
+		}
+		if (moved)
+			changed = true;
+	}
+	if (slot->delay_ms >= 0 && now >= slot->next_frame)
+		slot->next_frame = now + (double)slot->delay_ms / 1000.0;
+	if (!changed)
+		return false;
+	GdkPixbuf *frame = NULL;
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	frame = gdk_pixbuf_animation_iter_get_pixbuf(slot->iter);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	cairo_surface_t *surf = custom_surface_from_pixbuf(frame, CUSTOM_IMG_MAX_DIM);
+	if (!surf)
+		return false; /* keep displaying the previous frame */
+	if (slot->surface)
+		cairo_surface_destroy(slot->surface);
+	slot->surface = surf;
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	return true;
+}
+
+double lock_custom_anim_next(void) {
+	const struct locklayout *cfg = lock_layout_config();
+	if (!cfg)
+		return -1.0;
+	double best = -1.0;
+	int n = cfg->custom_count < LOCKLAYOUT_MAX_CUSTOM ? cfg->custom_count :
+		LOCKLAYOUT_MAX_CUSTOM;
+	for (int i = 0; i < n; i++) {
+		const struct locklayout_custom_card *cc = &cfg->custom[i];
+		if (!cc->visible || strcmp(cc->type, "image") != 0)
+			continue;
+		struct custom_img_slot *slot = custom_anim_lookup(cc->content);
+		if (!slot || slot->delay_ms < 0 || slot->next_frame == HUGE_VAL)
+			continue;
+		if (best < 0.0 || slot->next_frame < best)
+			best = slot->next_frame;
+	}
+	return best;
+}
+
+bool lock_custom_anim_tick(double now) {
+	const struct locklayout *cfg = lock_layout_config();
+	if (!cfg)
+		return false;
+	bool changed = false;
+	int n = cfg->custom_count < LOCKLAYOUT_MAX_CUSTOM ? cfg->custom_count :
+		LOCKLAYOUT_MAX_CUSTOM;
+	for (int i = 0; i < n; i++) {
+		const struct locklayout_custom_card *cc = &cfg->custom[i];
+		if (!cc->visible || strcmp(cc->type, "image") != 0)
+			continue;
+		struct custom_img_slot *slot = custom_anim_lookup(cc->content);
+		if (slot && custom_slot_advance(slot, now))
+			changed = true;
+	}
+	return changed;
+}
+
+int lock_custom_anim_regions(int w, int h, double ui_scale,
+		struct lock_rect *out, int max) {
+	if (!out || max <= 0 || w < 1 || h < 1)
+		return 0;
+	const struct locklayout *cfg = lock_layout_config();
+	if (!cfg)
+		return 0;
+	struct lock_layout l;
+	lock_layout_compute((double)w, (double)h, ui_scale, &l);
+	int n = l.custom_count < cfg->custom_count ? l.custom_count :
+		cfg->custom_count;
+	if (n > LOCKLAYOUT_MAX_CUSTOM)
+		n = LOCKLAYOUT_MAX_CUSTOM;
+	int count = 0;
+	for (int i = 0; i < n && count < max; i++) {
+		const struct locklayout_custom_card *cc = &cfg->custom[i];
+		struct lock_rect c = l.custom[i];
+		if (!cc->visible || strcmp(cc->type, "image") != 0)
+			continue;
+		if (!custom_anim_lookup(cc->content))
+			continue;
+		if (c.w < 24.0 * l.s || c.h < 16.0 * l.s)
+			continue;
+		/* Card border stroke and rounded corners sit just outside. */
+		double m = 4.0 * l.s;
+		double x0 = floor(c.x - m), y0 = floor(c.y - m);
+		double x1 = ceil(c.x + c.w + m), y1 = ceil(c.y + c.h + m);
+		if (x0 < 0.0)
+			x0 = 0.0;
+		if (y0 < 0.0)
+			y0 = 0.0;
+		if (x1 > (double)w)
+			x1 = (double)w;
+		if (y1 > (double)h)
+			y1 = (double)h;
+		if (x1 <= x0 || y1 <= y0)
+			continue;
+		out[count].x = x0;
+		out[count].y = y0;
+		out[count].w = x1 - x0;
+		out[count].h = y1 - y0;
+		count++;
+	}
+	return count;
 }
 
 static void draw_custom_image(cairo_t *cr, const struct lock_layout *l,
@@ -1703,6 +2205,24 @@ void lock_draw_static(cairo_t *cr, int w, int h, const struct lock_bg *bg,
 	draw_prompt(cr, &l, v, bg);
 	draw_power_menu(cr, &l, v, bg);
 	draw_confirm(cr, w, h, &l, v, bg);
+}
+
+/* Repaints the static scene clipped to one animated image card's region.
+ * Replaying the scene in z-order (instead of only the card) keeps any other
+ * element that overlaps the card correct in the still layer. */
+void lock_draw_anim_card(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+		const struct lock_view *v, const struct lock_rect *reg) {
+	if (!cr || !v || !v->cfg || !v->theme || !reg || w < 1 || h < 1 ||
+			reg->w <= 0.0 || reg->h <= 0.0)
+		return;
+	g_lock_font_scale = v->font_scale > 0.0 ? v->font_scale : 1.0;
+	struct lock_layout l;
+	lock_layout_compute((double)w, (double)h, v->cfg->ui_scale, &l);
+	cairo_save(cr);
+	cairo_rectangle(cr, reg->x, reg->y, reg->w, reg->h);
+	cairo_clip(cr);
+	draw_scene(cr, w, h, bg, v, &l, false);
+	cairo_restore(cr);
 }
 
 void lock_draw_screen(cairo_t *cr, int w, int h, const struct lock_bg *bg,

@@ -120,4 +120,18 @@ void lock_draw_focus_prompt(cairo_t *cr, int w, int h, const struct lock_bg *bg,
  * chevron) can touch for any reveal progress, used for partial focus frames. */
 bool lock_prompt_region(int w, int h, double ui_scale, struct lock_rect *out);
 
+/* Animated (GIF) image cards. lock_custom_anim_next() returns the earliest
+ * CLOCK_MONOTONIC frame deadline among visible animated image cards, or -1
+ * when none is scheduled. lock_custom_anim_tick() advances every due frame
+ * and returns true when a displayed frame changed. lock_custom_anim_regions()
+ * lists the outer rectangles of visible animated cards for partial frames,
+ * and lock_draw_anim_card() repaints the still-layer scene clipped to one
+ * such rectangle using the current frames. */
+double lock_custom_anim_next(void);
+bool lock_custom_anim_tick(double now);
+int lock_custom_anim_regions(int w, int h, double ui_scale,
+	struct lock_rect *out, int max);
+void lock_draw_anim_card(cairo_t *cr, int w, int h, const struct lock_bg *bg,
+	const struct lock_view *v, const struct lock_rect *reg);
+
 #endif

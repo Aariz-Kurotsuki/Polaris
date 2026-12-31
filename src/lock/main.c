@@ -100,6 +100,7 @@ struct lock_output {
 	bool stats_due;      /* repaint only the SYSTEM card region */
 	bool ambient_due;    /* ambient-only repaint of the seal region */
 	bool prompt_due;     /* focused prompt-only repaint */
+	bool anim_due;       /* animated image card frame(s) */
 	int refresh_hz;      /* current mode refresh rate, 0 = unknown */
 	struct wl_callback *frame_cb; /* pending wl_surface.frame callback */
 	struct lock_buf *buf;
@@ -281,6 +282,16 @@ static void mark_ambient(struct lock_app *app) {
 	wl_list_for_each(out, &app->outputs, link)
 		if (!out->dirty)
 			out->ambient_due = true;
+}
+
+/* Requests a partial frame for animated image cards on every output. */
+static void mark_anim_cards(struct lock_app *app) {
+	if (!app)
+		return;
+	struct lock_output *out;
+	wl_list_for_each(out, &app->outputs, link)
+		if (!out->dirty)
+			out->anim_due = true;
 }
 
 /* True when some output can accept a frame right now. A buffer still held by
@@ -595,8 +606,10 @@ static void render_output(struct lock_output *out) {
 	 * the release callback, but skip this ambient frame. The next tick
 	 * paints on schedule instead of bursting after a late release. */
 	if (out->buf && out->buf->busy) {
-		if (!out->dirty && !out->stats_due && !out->prompt_due)
+		if (!out->dirty && !out->stats_due && !out->prompt_due) {
 			out->ambient_due = false;
+			out->anim_due = false;
+		}
 		return;
 	}
 	int iw = (int)out->w, ih = (int)out->h;
@@ -610,7 +623,7 @@ static void render_output(struct lock_output *out) {
 	bool still_ok = out->still_valid && size_match;
 	bool do_full = out->dirty || (focused ? !focus_ok : !still_ok);
 	bool do_stats = !focused && !do_full && out->stats_due && still_ok;
-	if (!do_full && !do_stats && !out->ambient_due &&
+	if (!do_full && !do_stats && !out->ambient_due && !out->anim_due &&
 			!(focused && out->prompt_due))
 		return;
 	if (!out->bg_valid || out->bg.w != iw || out->bg.h != ih) {
@@ -669,6 +682,7 @@ static void render_output(struct lock_output *out) {
 				out->stats_due = false;
 				out->ambient_due = false;
 				out->prompt_due = false;
+				out->anim_due = false;
 				return;
 			}
 			struct lock_rect pr;
@@ -716,6 +730,7 @@ static void render_output(struct lock_output *out) {
 			out->stats_due = false;
 			out->ambient_due = false;
 			out->prompt_due = false;
+			out->anim_due = false;
 			return;
 		}
 		/* Base could not be built: fall through to the generic path, whose
@@ -757,14 +772,22 @@ static void render_output(struct lock_output *out) {
 	bool have_stats = use_still && do_stats && app->cfg.lock_show_monitor &&
 		app->popup != LOCK_POPUP_CONFIRM &&
 		lock_stats_region(iw, ih, app->cfg.ui_scale, &stats_reg);
-	/* Partial frames: stats-only, ambient-only, or both together when the
-	 * 0.5 s stats tick lands on an ambient frame. */
+	/* Animated image cards: partial frames repaint only each card's outer
+	 * rectangle. The GIF is paused while the prompt is focused, a popup is
+	 * open or the battery is low (the caller does not set anim_due then). */
+	struct lock_rect anim_regs[LOCKLAYOUT_MAX_CUSTOM];
+	int nanim = use_still ? lock_custom_anim_regions(iw, ih,
+		app->cfg.ui_scale, anim_regs, LOCKLAYOUT_MAX_CUSTOM) : 0;
+	/* Partial frames: stats-only, ambient-only, animated cards, or any
+	 * combination when their deadlines land on the same tick. */
 	bool partial_stats = !do_full && use_still && have_stats;
 	bool partial_amb = !do_full && use_still && have_amb && out->ambient_due;
-	if (!do_full && !partial_stats && !partial_amb) {
+	bool partial_anim = !do_full && use_still && out->anim_due && nanim > 0;
+	if (!do_full && !partial_stats && !partial_amb && !partial_anim) {
 		out->stats_due = false;
 		out->ambient_due = false;
 		out->prompt_due = false;
+		out->anim_due = false;
 		return;
 	}
 	/* Stats tick: refresh the SYSTEM card region inside the still layer
@@ -782,6 +805,18 @@ static void render_output(struct lock_output *out) {
 		cairo_destroy(scr);
 		cairo_surface_flush(out->still);
 	}
+	/* Refresh each animated card's region inside the still layer so the
+	 * copies below pick up the new frame. Replaying the scene z-ordered and
+	 * clipped keeps overlapping elements and card borders exact. */
+	if (partial_anim) {
+		cairo_t *scr = cairo_create(out->still);
+		if (cairo_status(scr) == CAIRO_STATUS_SUCCESS) {
+			for (int i = 0; i < nanim; i++)
+				lock_draw_anim_card(scr, iw, ih, bgp, &v, &anim_regs[i]);
+		}
+		cairo_destroy(scr);
+		cairo_surface_flush(out->still);
+	}
 
 	cairo_surface_t *surf = cairo_image_surface_create_for_data(out->buf->data,
 		CAIRO_FORMAT_ARGB32, pw, ph, pw * 4);
@@ -794,7 +829,7 @@ static void render_output(struct lock_output *out) {
 		cairo_scale(cr, (double)scale, (double)scale);
 		if (!use_still) {
 			lock_draw_screen(cr, iw, ih, bgp, &v);
-		} else if (partial_stats || partial_amb) {
+		} else if (partial_stats || partial_amb || partial_anim) {
 			if (partial_stats) {
 				cairo_save(cr);
 				cairo_rectangle(cr, stats_reg.x, stats_reg.y,
@@ -803,6 +838,17 @@ static void render_output(struct lock_output *out) {
 				cairo_set_source_surface(cr, out->still, 0, 0);
 				cairo_paint(cr);
 				cairo_restore(cr);
+			}
+			if (partial_anim) {
+				for (int i = 0; i < nanim; i++) {
+					cairo_save(cr);
+					cairo_rectangle(cr, anim_regs[i].x, anim_regs[i].y,
+						anim_regs[i].w, anim_regs[i].h);
+					cairo_clip(cr);
+					cairo_set_source_surface(cr, out->still, 0, 0);
+					cairo_paint(cr);
+					cairo_restore(cr);
+				}
 			}
 			if (partial_amb) {
 				cairo_save(cr);
@@ -830,13 +876,19 @@ static void render_output(struct lock_output *out) {
 	cairo_surface_destroy(surf);
 
 	bool damaged_partial = false;
-	if (partial_stats || partial_amb) {
+	if (partial_stats || partial_amb || partial_anim) {
 		if (partial_stats && damage_rect(out, &stats_reg, scale, pw, ph,
 				app->compositor_version))
 			damaged_partial = true;
 		if (partial_amb && damage_rect(out, &amb, scale, pw, ph,
 				app->compositor_version))
 			damaged_partial = true;
+		if (partial_anim) {
+			for (int i = 0; i < nanim; i++)
+				if (damage_rect(out, &anim_regs[i], scale, pw, ph,
+						app->compositor_version))
+					damaged_partial = true;
+		}
 	}
 	wl_surface_attach(out->surface, out->buf->buffer, 0, 0);
 	if (!damaged_partial) {
@@ -852,6 +904,7 @@ static void render_output(struct lock_output *out) {
 	out->stats_due = false;
 	out->ambient_due = false;
 	out->prompt_due = false;
+	out->anim_due = false;
 }
 
 static const struct ext_session_lock_surface_v1_listener lock_surface_listener;
@@ -1957,6 +2010,14 @@ static int compute_timeout_ms(struct lock_app *app) {
 			app->phase == LOCK_PHASE_SEAL && app->next_anim < deadline &&
 			any_output_ready(app))
 		deadline = app->next_anim;
+	/* Animated lock image cards: wake at the earliest next frame. Paused
+	 * while the prompt is focused, a popup is open or the battery is low. */
+	if (!app->low_battery && app->popup == LOCK_POPUP_NONE &&
+			!app_prompt_focused(app) && any_output_ready(app)) {
+		double anim = lock_custom_anim_next();
+		if (anim >= 0.0 && anim < deadline)
+			deadline = anim;
+	}
 	double ms = (deadline - now) * 1000.0;
 	if (ms < 0.0)
 		ms = 0.0;
@@ -2071,6 +2132,11 @@ static void tick_timers(struct lock_app *app) {
 				mark_stats(app);
 		}
 	}
+	/* Animated custom image cards advance only on a plain locked screen; the
+	 * prompt, popups and low-battery mode pause them. */
+	if (!app->low_battery && app->popup == LOCK_POPUP_NONE &&
+			!app_prompt_focused(app) && lock_custom_anim_tick(now))
+		mark_anim_cards(app);
 	update_clock(app, false);
 }
 
@@ -2588,7 +2654,8 @@ int main(int argc, char **argv) {
 			/* Ambient and stats ticks only set their partial-frame flags;
 			 * without this check those frames would wait for some other
 			 * event (a buffer release or dirty input) before painting. */
-			if (o->dirty || o->stats_due || o->ambient_due || o->prompt_due)
+			if (o->dirty || o->stats_due || o->ambient_due || o->prompt_due ||
+					o->anim_due)
 				render_output(o);
 		}
 	}
