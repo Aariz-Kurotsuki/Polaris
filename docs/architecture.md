@@ -1381,6 +1381,17 @@ Polaris should never surprise another desktop or leave anything running after it
   unowned, and it is released on exit. Headless and nested runs skip it by default
   (`POLARIS_NOTIFICATIONS_BUS=1` opts in). The notification vtable ignores activation; no
   bus name is claimed for anything else.
+- **Session environment for D-Bus-activated services**: D-Bus activation does not
+  inherit the compositor's environment, so a portal backend started on demand would lack
+  `WAYLAND_DISPLAY` and could not map its window. `server_publish_session_env()`
+  (`src/compositor/server.c`) forks a one-shot `dbus-update-activation-environment`
+  helper (stdin/stdout/stderr to `/dev/null`, reaped by the normal SIGCHLD handler)
+  publishing `WAYLAND_DISPLAY`, the session identity, XDG base directories and
+  `XCURSOR_THEME`/`XCURSOR_SIZE` (set from the cursor config in `input.c`), plus
+  `DISPLAY` only from our own XWayland (an explicit empty `DISPLAY=` clears a stale
+  outer X display while XWayland is off or starting). It runs after the backend starts,
+  on config reload, and from the XWayland `ready` listener; a missing helper is ignored
+  and the event loop never waits on it.
 - **Per-user file namespaces**: config/themes under `$XDG_CONFIG_HOME/polaris`, state and
   cache under `$XDG_STATE_HOME/polaris` / `$XDG_CACHE_HOME/polaris`, runtime socket/lock
   under `$XDG_RUNTIME_DIR/polaris`. Polaris never reads or writes another WM's files.

@@ -47,7 +47,16 @@ generates `polaris.desktop` in `$(PREFIX)/share/wayland-sessions` with absolute
 portals, with `org.freedesktop.impl.portal.FileChooser=atex;gtk` so ATEX provides the
 file picker when its portal backend is installed and gtk is the automatic fallback);
 `PREFIX`, `BINDIR`, `SESSIONDIR`, `PORTALCONFDIR` and `DESTDIR` are overridable and
-`make uninstall` removes the installed files. If your display manager
+`make uninstall` removes the installed files.
+
+Polaris publishes its session environment to the D-Bus activation environment
+(one short-lived `dbus-update-activation-environment` call after startup, on
+config reload and when XWayland becomes ready): `WAYLAND_DISPLAY`, the session
+identity, XDG base directories, `XCURSOR_THEME`/`XCURSOR_SIZE` and its own
+XWayland `DISPLAY` (cleared while XWayland is off, never an outer X display).
+D-Bus-activated services such as the ATEX portal backend therefore open their
+windows on Polaris; the picker inherits the compositor's output scale
+automatically. If the helper is missing the call fails quietly. If your display manager
 only scans `/usr/share/wayland-sessions`, install the entry there, e.g.
 `sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions`; for a
 user-local copy use `make install PREFIX=$HOME/.local`.

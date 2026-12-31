@@ -118,6 +118,16 @@ static const char *cursor_name_for_edges(uint32_t e) {
 	return "left_ptr";
 }
 
+/* Keep XCURSOR_THEME/XCURSOR_SIZE in the compositor environment so every
+ * spawned app and the D-Bus activation environment use the same cursor. */
+static void cursor_export_env(const char *theme, uint32_t size) {
+	if (theme && theme[0])
+		setenv("XCURSOR_THEME", theme, 1);
+	char buf[16];
+	snprintf(buf, sizeof(buf), "%u", size);
+	setenv("XCURSOR_SIZE", buf, 1);
+}
+
 void server_cursor_reload(struct polaris_server *s) {
 	if (!s || !s->cursor)
 		return;
@@ -144,6 +154,7 @@ void server_cursor_reload(struct polaris_server *s) {
 	snprintf(s->cursor_theme_applied, sizeof(s->cursor_theme_applied), "%s",
 		theme ? theme : "");
 	s->cursor_size_applied = (int)size;
+	cursor_export_env(theme, size);
 	LOG_INFO("cursor theme: %s @ %u", theme ? theme : "default", size);
 }
 
@@ -1663,6 +1674,7 @@ void server_input_init(struct polaris_server *s) {
 		wlr_cursor_attach_output_layout(s->cursor, s->output_layout);
 		const char *ctheme = s->config.cursor_theme[0] ? s->config.cursor_theme : NULL;
 		uint32_t csize = s->config.cursor_size > 0 ? (uint32_t)s->config.cursor_size : 24;
+		cursor_export_env(ctheme, csize);
 		s->cursor_mgr = wlr_xcursor_manager_create(ctheme, csize);
 		if (s->cursor_mgr) {
 			wlr_xcursor_manager_load(s->cursor_mgr, 1);

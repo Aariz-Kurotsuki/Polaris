@@ -666,6 +666,7 @@ int main(int argc, char **argv) {
 		s->nested ? "nested Wayland" : (headless ? "headless" : "backend"),
 		s->use_alt ? "Alt" : "Super", s->socket_name);
 	server_publish_appearance(s);
+	server_publish_session_env(s);
 	server_notify_changed(s);
 
 	/* Shell first. Bar and desktop need a real output; when the DRM output is

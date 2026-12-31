@@ -186,6 +186,74 @@ void server_publish_appearance(struct polaris_server *s) {
 		LOG_WARN("could not write appearance.json");
 }
 
+/* Publish the session environment to the D-Bus activation environment.
+ * D-Bus-activated services (notably the xdg-desktop-portal backend that opens
+ * the ATEX file chooser) do not inherit the compositor's environment, so
+ * without this they get no WAYLAND_DISPLAY and cannot create a window. Runs
+ * as a short-lived forked helper so the event loop never blocks, and fails
+ * quietly when the helper or session bus is unavailable. */
+void server_publish_session_env(struct polaris_server *s) {
+	if (!s || s->terminating)
+		return;
+	static const char *const names[] = {
+		"WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP",
+		"XDG_SESSION_TYPE", "DESKTOP_SESSION", "XDG_RUNTIME_DIR",
+		"XDG_DATA_DIRS", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+		"XDG_CACHE_HOME", "XDG_STATE_HOME", "XCURSOR_THEME",
+		"XCURSOR_SIZE",
+	};
+	const char *display = s->xwayland && s->xwayland->display_name &&
+		s->xwayland->display_name[0] ? s->xwayland->display_name : NULL;
+	char display_env[64];
+	const char *argv[sizeof(names) / sizeof(names[0]) + 3];
+	size_t argc = 0;
+	argv[argc++] = "dbus-update-activation-environment";
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		const char *v = getenv(names[i]);
+		if (v && *v)
+			argv[argc++] = names[i];
+	}
+	/* Only ever publish our own XWayland display, never an outer X session's;
+	 * an explicit empty value clears a stale DISPLAY until XWayland is ready. */
+	if (display) {
+		snprintf(display_env, sizeof(display_env), "DISPLAY=%s", display);
+		argv[argc++] = display_env;
+	} else {
+		argv[argc++] = "DISPLAY=";
+	}
+	if (argc <= 1)
+		return;
+	argv[argc] = NULL;
+	pid_t pid = fork();
+	if (pid < 0) {
+		LOG_DEBUG("could not fork dbus-update-activation-environment");
+		return;
+	}
+	if (pid == 0) {
+		(void)setsid();
+		server_close_extra_fds();
+		int devnull = open("/dev/null", O_RDWR);
+		if (devnull >= 0) {
+			dup2(devnull, STDIN_FILENO);
+			dup2(devnull, STDOUT_FILENO);
+			dup2(devnull, STDERR_FILENO);
+			if (devnull > STDERR_FILENO)
+				close(devnull);
+		}
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		signal(SIGHUP, SIG_DFL);
+		sigset_t empty;
+		sigemptyset(&empty);
+		sigprocmask(SIG_SETMASK, &empty, NULL);
+		execvp(argv[0], (char *const *)argv);
+		_exit(127);
+	}
+	LOG_DEBUG("published session environment to the D-Bus activation daemon");
+}
+
 void server_reload(struct polaris_server *s) {
 	if (!s)
 		return;
@@ -226,6 +294,7 @@ void server_reload(struct polaris_server *s) {
 	wm_update_launcher(s);
 	extras_reload(s);
 	server_publish_appearance(s);
+	server_publish_session_env(s);
 	if (s->confirm.active)
 		confirm_redraw(s);
 	server_notify_changed(s);

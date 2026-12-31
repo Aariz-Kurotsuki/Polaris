@@ -700,6 +700,7 @@ struct polaris_server {
 	/* Lazy XWayland (only when config xwayland = auto). */
 	struct wlr_xwayland *xwayland;
 	struct wl_listener xwayland_new_surface;
+	struct wl_listener xwayland_ready;
 
 	struct wlr_layer_shell_v1 *layer_shell;
 	struct wl_listener new_layer_surface;
@@ -960,6 +961,7 @@ void server_init_config(struct polaris_server *s);
 void server_reload(struct polaris_server *s);
 void server_update_bar_metrics(struct polaris_server *s);
 void server_publish_appearance(struct polaris_server *s);
+void server_publish_session_env(struct polaris_server *s);
 void server_notify_changed(struct polaris_server *s);
 void server_notify_flush(struct polaris_server *s);
 void server_notify_init(struct polaris_server *s);

@@ -4347,6 +4347,18 @@ static void handle_xwayland_new_surface(struct wl_listener *listener, void *data
 	wm_x11_toplevel_create(s, xs);
 }
 
+static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_server *s = wl_container_of(listener, s, xwayland_ready);
+	if (!s)
+		return;
+	const char *name = s->xwayland && s->xwayland->display_name ?
+		s->xwayland->display_name : "(unknown)";
+	LOG_INFO("XWayland ready (DISPLAY=%s)", name);
+	/* Now that DISPLAY is known, publish it for D-Bus-activated services. */
+	server_publish_session_env(s);
+}
+
 void server_xwayland_init(struct polaris_server *s) {
 	if (!s || strcmp(s->config.xwayland, "auto") != 0)
 		return;
@@ -4360,7 +4372,9 @@ void server_xwayland_init(struct polaris_server *s) {
 		wlr_xwayland_set_seat(x, s->seat);
 	s->xwayland_new_surface.notify = handle_xwayland_new_surface;
 	wl_signal_add(&x->events.new_surface, &s->xwayland_new_surface);
-	LOG_INFO("XWayland ready (lazy, DISPLAY=%s)",
+	s->xwayland_ready.notify = handle_xwayland_ready;
+	wl_signal_add(&x->events.ready, &s->xwayland_ready);
+	LOG_INFO("XWayland starting (lazy, DISPLAY=%s)",
 		x->display_name ? x->display_name : "(pending)");
 }
 
@@ -4368,6 +4382,7 @@ void server_xwayland_fini(struct polaris_server *s) {
 	if (!s || !s->xwayland)
 		return;
 	wl_list_remove(&s->xwayland_new_surface.link);
+	wl_list_remove(&s->xwayland_ready.link);
 	wlr_xwayland_destroy(s->xwayland);
 	s->xwayland = NULL;
 }

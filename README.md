@@ -88,8 +88,9 @@ make asan       # sanitizer build in build-asan/
   `$(PREFIX)/bin` (default `/usr/local/bin`), a matching `polaris.desktop` into
   `$(PREFIX)/share/wayland-sessions` with absolute `Exec`/`TryExec` paths, and
   `polaris-portals.conf` into `$(PREFIX)/share/xdg-desktop-portal` so portal-aware apps
-  use the ATEX file picker when ATEX is installed (falling back to gtk otherwise);
-  `PREFIX`, `BINDIR`, `SESSIONDIR`, `PORTALCONFDIR` and `DESTDIR` are overridable, and
+  use the ATEX file picker when ATEX is installed (falling back to gtk otherwise), and
+  publishes the session environment to D-Bus activation so portal backends open on
+  Polaris; `PREFIX`, `BINDIR`, `SESSIONDIR`, `PORTALCONFDIR` and `DESTDIR` are overridable, and
   `make uninstall` removes them. If your display manager only scans `/usr/share/wayland-sessions` (nwg-hello,
   greetd setups), install the entry there:
   `sudo make install PREFIX=/usr/local SESSIONDIR=/usr/share/wayland-sessions` (or
