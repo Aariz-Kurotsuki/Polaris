@@ -168,6 +168,9 @@ struct polaris_toplevel {
 	/* True when the client asked for client-side decorations (CSD): the client
 	 * draws its own header/titlebar, so Polaris hides its title bar buffer. */
 	bool csd;
+	/* True when the client created an xdg-decoration object; its CSD/SSD mode
+	 * is then owned by the decoration handler. */
+	bool has_deco;
 	/* Window-rule overrides applied when the window opened. */
 	bool hide_titlebar;
 	int rule_opacity;          /* -1 unset, else 10..100 percent opaque */
@@ -1062,6 +1065,7 @@ void server_popup_new_s(struct polaris_server *s, struct wlr_xdg_popup *popup, c
 void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
 		struct wlr_scene_tree *parent_tree);
 void server_decoration_handle(struct wl_listener *listener, void *data);
+bool xdg_surface_has_csd_margins(struct wlr_xdg_surface *base);
 
 /* foreign.c */
 void foreign_toplevel_map(struct polaris_toplevel *t);

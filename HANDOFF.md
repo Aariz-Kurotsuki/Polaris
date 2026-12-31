@@ -229,6 +229,29 @@ Installed `/usr/local/bin/polaris` (backup `polaris.bak-pre-resize-cursor`); the
 compositor keeps running the old binary until the next session, so these fixes apply
 after logout/login (the live bar already has the taskbar opacity fix).
 
+## Automatic CSD for header-bar apps (2026-12-31)
+
+Lyra (atlas-edit) and Orion (atlas-monitor) are GTK3 apps using GtkHeaderBar; GTK3 never
+binds xdg-decoration, so Polaris gave them SSD and a second title bar. A WAYLAND_DEBUG
+trace showed Orion reserves 20 px CSD shadow margins (surface buffer larger than the
+declared xdg window geometry: `set_window_geometry(20,20,1268,672)`), drawing its own
+header. Fix: `xdg_surface_has_csd_margins()` in `src/compositor/xdg.c` detects
+surface > window-geometry; `toplevel_auto_csd()` in `wm.c` applies it to clients
+without a decoration object on each commit; `deco_mode_for()` uses it when a
+decoration object exists but the client never set a mode, and still honours explicit
+SERVER_SIDE (Electron/Freecode, Qt) and CLIENT_SIDE requests. `deco_push_mode()`
+re-evaluates on commits and only calls `set_mode` when the mode actually changes
+(previously the commit listener was removed after the first send, so late CSD margins
+were missed). New `polaris_toplevel.has_deco` marks clients whose mode is owned by the
+decoration handler.
+
+Verified headless (`/tmp/opencode/csd-test.sh`, `/tmp/opencode/margin-test.sh`):
+Orion floated clamps 820x520 (no 24 px title offset, screenshot shows a single Orion
+header); Lyra 900x600 single header; plain edgeclient keeps SSD (800x600 -> 800x624);
+synthetic margin client outer min: explicit SERVER_SIDE 800x624, CLIENT_SIDE 800x600,
+mode-unset 800x600, no-decoration 800x600. `make -j1 test` ALL TESTS PASSED. Live
+session compositor still runs the old binary; takes effect next session.
+
 ## Gotchas
 
 - `draw.c` must stay ASCII (write special glyphs as C hex escapes; edit via a Python

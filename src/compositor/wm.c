@@ -2104,9 +2104,28 @@ void wm_apply_window_style(struct polaris_server *s) {
 	}
 }
 
+/* Clients that never bind xdg-decoration (GTK3 header-bar apps) still draw
+ * their own header; recognising the CSD shadow margins they attach hides the
+ * Polaris title bar automatically. Clients that negotiated decoration are left
+ * to deco_mode_for() so an explicit server-side request always wins. */
+static void toplevel_auto_csd(struct polaris_toplevel *t) {
+	if (!t || t->has_deco || t->is_x11 || !t->xdg || !rule_eligible_toplevel(t))
+		return;
+	bool want = xdg_surface_has_csd_margins(t->xdg->base);
+	if (want == t->csd)
+		return;
+	t->csd = want;
+	t->title_dirty = true;
+	if (t->mapped && toplevel_ready(t)) {
+		wm_apply_geometry(t);
+		server_notify_changed(t->server);
+	}
+}
+
 void wm_toplevel_commit(struct polaris_toplevel *t) {
 	if (!t || !t->xdg)
 		return;
+	toplevel_auto_csd(t);
 	wm_toplevel_fx_refresh_mask(t);
 	wm_toplevel_apply_opacity(t);
 	wm_toplevel_fx_apply_corners(t);

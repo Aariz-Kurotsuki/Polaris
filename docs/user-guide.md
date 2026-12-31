@@ -154,12 +154,14 @@ while the empty-desktop right-click menu still works.
 
 Floating and tiled windows get a Polaris title bar with minimise, maximise/restore and
 close buttons; dragging it moves the window and right-clicking opens the window menu.
-Clients that request client-side decorations (browsers and header-bar apps) keep their
-own header/tab strip: Polaris hides its title bar for them, so there is only one header,
-and their own drag/resize requests still move and resize the window. The same applies to
-X11 apps that declare `_MOTIF_WM_HINTS` without a title decoration (many native/GTK
-clients draw their own header), including apps that add or remove the hint while
-running. Floating windows honour client minimum and maximum size limits from both
+Clients that draw their own header/tab strip (browsers, and header-bar apps such as
+Lyra and Orion) keep it: Polaris hides its title bar automatically, so there is only one
+header, and their own drag/resize requests still move and resize the window. This works
+for explicit client-side decoration requests, for GTK3 apps that never bind
+`xdg-decoration` (Polaris recognises their client-side shadow margins), and for X11
+apps that declare `_MOTIF_WM_HINTS` without a title decoration, including apps that
+add or remove the hint while running. Apps that ask for server-side decorations (or
+plain clients with no CSD margins) keep the Polaris title bar. Floating windows honour client minimum and maximum size limits from both
 xdg-shell and X11 size hints across interactive edge resizing, `polaris-ctl resize`
 and initial placement; the outer frame size (including the Polaris title bar) is clamped
 while the opposite edge stays fixed when dragging from the left or top. The outer 8 px

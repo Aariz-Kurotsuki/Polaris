@@ -3063,3 +3063,17 @@ top-left corner drag resized x/y/width. Cursor image override not visually obser
 in headless (headless has no cursor output). Installed /usr/local/bin/polaris (backup
 polaris.bak-pre-resize-cursor); running compositor PID 1438364 still uses the old
 binary until the next session.
+
+## Checkpoint — Automatic CSD for header-bar apps (2026-12-31)
+
+Report: apps that draw their own min/max/close header (browsers, Lyra, Orion) got a
+second Polaris title bar on top. Root cause: GTK3 binds only the xdg-decoration global
+(never creates a toplevel decoration object), so deco_mode_for() returned SSD. Trace
+showed GTK3 attaches a surface larger than its declared window geometry (20 px CSD
+shadow margins). Implemented automatic detection of CSD margins in xdg.c/wm.c; explicit
+SERVER_SIDE still wins; decoration mode is re-evaluated on commits and only re-sent on
+change.
+
+Verified: make -j1 clean, make -j1 test ALL TESTS PASSED. Headless Orion/Lyra float
+with single header (screenshots inspected), plain client keeps SSD, synthetic margin
+client passes all four modes (server/client/none/nodeco).

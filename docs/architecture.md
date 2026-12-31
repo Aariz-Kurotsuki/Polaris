@@ -69,10 +69,15 @@ stats ticks pause while focused, and the prompt stays focused through the PAM
 `Checking` phase. A vertical pointer-axis event in the seal phase opens the prompt
 like a seal click.
 `lock --print-layout W H` prints the computed geometry for tests and layout checks.
-`xdg-decoration` answers an explicit
-CLIENT_SIDE request with CLIENT_SIDE and sets `toplevel->csd`, which hides Polaris's
-title bar buffer (title offset 0) so CSD browsers/header-bar apps show a single header;
-SERVER_SIDE requests and clients with no decoration object keep the Polaris title bar.
+`xdg-decoration` sets `toplevel->csd`, which hides Polaris's title bar buffer
+(title offset 0) so CSD browsers/header-bar apps show a single header. An explicit
+SERVER_SIDE request always keeps the Polaris title bar; an explicit CLIENT_SIDE request
+gets CLIENT_SIDE. Clients that never bind `xdg-decoration` (GTK3 header-bar apps such
+as Lyra/Orion) are recognised automatically when their attached surface is larger than
+the window geometry they declared — the CSD shadow/decorations margin — and are switched
+to CSD on that commit; clients that bind decoration but leave the mode unset are decided
+the same way and re-checked on commits, with the mode only re-sent when it changes.
+Plain clients with no margin and no CSD request keep the Polaris title bar.
 X11 toplevels map `_MOTIF_WM_HINTS` decorations onto the same `csd` flag:
 `WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE` hides the Polaris title bar, and
 dynamic `set_decorations` changes toggle it at runtime.

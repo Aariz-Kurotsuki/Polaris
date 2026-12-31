@@ -13,6 +13,8 @@ struct deco_ctx {
 	struct wl_listener commit;
 	struct wl_listener destroy;
 	bool commit_attached;
+	bool mode_sent;
+	enum wlr_xdg_toplevel_decoration_v1_mode last_mode;
 };
 
 static bool deco_ready(struct deco_ctx *ctx) {
@@ -27,20 +29,40 @@ static struct polaris_toplevel *deco_toplevel(struct deco_ctx *ctx) {
 	return ctx->deco->toplevel->base->data;
 }
 
-/* Honor an explicit client-side request (browsers and header-bar apps draw their
- * own tabs/header and window buttons). Clients that request server-side or never
- * bind xdg-decoration keep Polaris's title bar. Polaris shell apps always stay
- * server-side (their title bars are hidden by role). */
+/* True when the client's attached surface is larger than the window geometry it
+ * declared: it draws its own decoration or shadow margins around the content.
+ * GTK3 header-bar apps do this without binding xdg-decoration, so this is how
+ * CSD is recognised automatically for clients that never ask for it. */
+bool xdg_surface_has_csd_margins(struct wlr_xdg_surface *base) {
+	if (!base || !base->surface || !wlr_surface_has_buffer(base->surface))
+		return false;
+	int sw = base->surface->current.width;
+	int sh = base->surface->current.height;
+	const struct wlr_box *g = &base->geometry;
+	if (sw <= 0 || sh <= 0 || g->width <= 0 || g->height <= 0)
+		return false;
+	return sw > g->width || sh > g->height;
+}
+
+/* Explicit server-side requests (Qt, Electron, terminals) keep Polaris's title
+ * bar. Explicit client-side requests and clients that draw CSD margins (GTK
+ * header-bar apps) draw their own header, so Polaris hides its title bar.
+ * Polaris shell apps always stay server-side (their title bars are hidden by
+ * role). */
 static enum wlr_xdg_toplevel_decoration_v1_mode deco_mode_for(struct deco_ctx *ctx) {
 	if (!ctx || !ctx->deco)
-		return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
-	if (ctx->deco->requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE)
 		return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 	struct polaris_toplevel *t = deco_toplevel(ctx);
 	if (t && (t->is_bar || t->is_launcher || t->is_settings || t->is_panel ||
 			t->is_desktop || t->is_clip || t->is_picker))
 		return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
-	return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+	if (ctx->deco->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE)
+		return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	if (ctx->deco->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE ||
+			(ctx->deco->toplevel &&
+			 xdg_surface_has_csd_margins(ctx->deco->toplevel->base)))
+		return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+	return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 }
 
 static void deco_sync_csd(struct deco_ctx *ctx, enum wlr_xdg_toplevel_decoration_v1_mode mode) {
@@ -59,31 +81,36 @@ static void deco_sync_csd(struct deco_ctx *ctx, enum wlr_xdg_toplevel_decoration
 	}
 }
 
-static void deco_apply(struct deco_ctx *ctx) {
+/* Announce a mode only when it changes: set_mode schedules a configure, so
+ * re-sending the same answer on every commit would spam the client. */
+static void deco_push_mode(struct deco_ctx *ctx) {
 	if (!ctx || !ctx->deco)
 		return;
-	/* wlroots 0.20 asserts surface->initialized inside set_mode -> schedule_configure.
-	 * Until the toplevel's first commit has landed, the answer is staged and sent
-	 * from deco_commit(). */
+	/* wlroots 0.20 asserts surface->initialized inside set_mode ->
+	 * schedule_configure. Until the toplevel's first commit has landed, the
+	 * answer is staged and sent from deco_commit(). */
 	if (!deco_ready(ctx))
 		return;
 	enum wlr_xdg_toplevel_decoration_v1_mode mode = deco_mode_for(ctx);
-	wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco, mode);
+	bool changed = !ctx->mode_sent || ctx->last_mode != mode;
+	if (changed) {
+		ctx->mode_sent = true;
+		ctx->last_mode = mode;
+		wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco, mode);
+	}
 	deco_sync_csd(ctx, mode);
+}
+
+static void deco_apply(struct deco_ctx *ctx) {
+	deco_push_mode(ctx);
 }
 
 static void deco_commit(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct deco_ctx *ctx = wl_container_of(listener, ctx, commit);
-	if (!ctx || !ctx->deco || !deco_ready(ctx))
-		return;
-	enum wlr_xdg_toplevel_decoration_v1_mode mode = deco_mode_for(ctx);
-	wlr_xdg_toplevel_decoration_v1_set_mode(ctx->deco, mode);
-	deco_sync_csd(ctx, mode);
-	if (ctx->commit_attached) {
-		wl_list_remove(&ctx->commit.link);
-		ctx->commit_attached = false;
-	}
+	/* Clients that never call set_mode (GTK header-bar apps) only reveal their
+	 * CSD margins once a buffer is attached, so re-check on each commit. */
+	deco_push_mode(ctx);
 }
 
 static void deco_request_mode(struct wl_listener *listener, void *data) {
@@ -113,6 +140,9 @@ void server_decoration_handle(struct wl_listener *listener, void *data) {
 		return;
 	ctx->deco = deco;
 	deco->data = ctx;
+	struct polaris_toplevel *t = deco_toplevel(ctx);
+	if (t)
+		t->has_deco = true;
 	ctx->request_mode.notify = deco_request_mode;
 	wl_signal_add(&deco->events.request_mode, &ctx->request_mode);
 	ctx->destroy.notify = deco_destroy;
