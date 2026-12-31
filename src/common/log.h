@@ -11,6 +11,8 @@ enum plog_level {
 void plog_set_prog(const char *name);
 void plog_set_level(enum plog_level level);
 void plog_set_level_from_env(void);
+/* Redirect stderr (and inherited child stderr) to a persistent log file. */
+void plog_open_file(const char *name);
 void plog_write(enum plog_level level, const char *file, int line,
 	const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 

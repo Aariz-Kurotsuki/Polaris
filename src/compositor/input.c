@@ -4,6 +4,7 @@
 
 #include <libinput.h>
 #include <wlr/backend/libinput.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <signal.h>
@@ -648,7 +649,7 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct polaris_keyboard *pk = wl_container_of(listener, pk, modifiers);
 	struct polaris_server *s = pk->server;
-	if (!s->seat || !pk->wlr_keyboard)
+	if (!s || !s->running || s->terminating || !s->seat || !pk->wlr_keyboard)
 		return;
 	wlr_seat_set_keyboard(s->seat, pk->wlr_keyboard);
 	wlr_seat_keyboard_notify_modifiers(s->seat, &pk->wlr_keyboard->modifiers);
@@ -1048,7 +1049,11 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	struct polaris_server *s = pk->server;
 	struct wlr_keyboard_key_event *ev = data;
 	struct wlr_keyboard *kb = pk->wlr_keyboard;
-	if (!ev || !kb || !kb->xkb_state || !s->seat)
+	/* wlr_keyboard_finish() injects release events for held keys during backend
+	 * teardown. After shutdown has begun those events must never reach the seat
+	 * or its (possibly already destroyed) client grabs. */
+	if (!ev || !kb || !kb->xkb_state || !s || !s->seat ||
+			!s->running || s->terminating)
 		return;
 	server_activity(s);
 	wlr_seat_set_keyboard(s->seat, kb);
@@ -1240,6 +1245,44 @@ static void keyboard_destroy(struct wl_listener *listener, void *data) {
 		wlr_seat_set_keyboard(s->seat, next);
 	}
 	free(pk);
+}
+
+void server_input_finish_test_keyboard(struct polaris_server *s) {
+	if (!s || !s->test_keyboard)
+		return;
+	/* Simulates a physical keyboard being finished by backend teardown after
+	 * clients and the seat are gone. With the guard/detach fix nothing reaches
+	 * the seat; without it keyboard_key() dereferences dead seat state. */
+	wlr_keyboard_finish(s->test_keyboard);
+	free(s->test_keyboard);
+	s->test_keyboard = NULL;
+}
+
+static void test_keyboard_display_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polaris_server *s = wl_container_of(listener, s, test_display_destroy);
+	server_input_finish_test_keyboard(s);
+}
+
+/* Detach and free every keyboard wrapper before clients, seat and backend are
+ * torn down. wlroots injects release events from wlr_keyboard_finish() while
+ * the backend is destroyed; our listeners must be gone by then. */
+void server_input_detach_keyboards(struct polaris_server *s) {
+	if (!s)
+		return;
+	struct polaris_keyboard *pk, *tmp;
+	wl_list_for_each_safe(pk, tmp, &s->keyboards, link) {
+		if (pk->repeat_timer) {
+			wl_event_source_remove(pk->repeat_timer);
+			pk->repeat_timer = NULL;
+		}
+		wl_list_remove(&pk->modifiers.link);
+		wl_list_remove(&pk->key.link);
+		wl_list_remove(&pk->destroy.link);
+		wl_list_remove(&pk->link);
+		free(pk);
+	}
+	wl_list_init(&s->keyboards);
 }
 
 /* ---------------------------------------------------------------- layouts */
@@ -1599,5 +1642,31 @@ void server_input_init(struct polaris_server *s) {
 				&s->new_virtual_pointer);
 		}
 		LOG_INFO("virtual input enabled (test only)");
+	}
+
+	/* Headless regression hook: a synthetic keyboard with a held key that is
+	 * finished during shutdown after clients are destroyed, reproducing the
+	 * physical-keyboard teardown order from backend destruction. */
+	const char *late = getenv("POLARIS_TEST_LATE_KEYBOARD");
+	if (late && *late && strcmp(late, "0") != 0 && s->headless && s->seat &&
+			!s->test_keyboard) {
+		struct wlr_keyboard *kb = xcalloc(1, sizeof(*kb));
+		if (kb) {
+			wlr_keyboard_init(kb, NULL, "polaris-test-keyboard");
+			s->test_keyboard = kb;
+			setup_keymap(s, kb);
+			attach_keyboard(s, kb, false);
+			wlr_seat_set_keyboard(s->seat, kb);
+			struct wlr_keyboard_key_event ev = {
+				.time_msec = 0,
+				.keycode = 28, /* e.g. KEY_ENTER */
+				.update_state = true,
+				.state = WL_KEYBOARD_KEY_STATE_PRESSED,
+			};
+			wlr_keyboard_notify_key(kb, &ev);
+			s->test_display_destroy.notify = test_keyboard_display_destroy;
+			wl_display_add_destroy_listener(s->display, &s->test_display_destroy);
+			LOG_INFO("test: late keyboard ready with held key (test only)");
+		}
 	}
 }

@@ -130,6 +130,10 @@ static int sigchld_handler(int signal, void *data) {
 		if (pid <= 0)
 			break;
 		struct polaris_bar *bslot = server_bar_slot_by_pid(s, pid);
+		if (pid == s->lock.spawn_pid) {
+			lock_on_locker_exit(s, pid, status);
+			continue;
+		}
 		if (bslot) {
 			char oname[80];
 			snprintf(oname, sizeof(oname), "%s%s%s", bslot->output[0] ? bslot->output : "primary", bslot->edge[0] ? "|" : "", bslot->edge);
@@ -241,6 +245,7 @@ int main(int argc, char **argv) {
 	struct polaris_server *s = xcalloc(1, sizeof(*s));
 	plog_set_prog("polaris");
 	plog_set_level_from_env();
+	plog_open_file("polaris");
 
 	bool headless = false;
 	bool nested = false;
@@ -613,6 +618,9 @@ int main(int argc, char **argv) {
 		close(s->inotify_fd);
 	wl_list_remove(&s->new_input.link);
 	wl_list_remove(&s->new_output.link);
+	/* Stop keyboard callbacks before wl_display_destroy_clients/backend teardown
+	 * can inject release events into a half-destroyed seat. */
+	server_input_detach_keyboards(s);
 	if (s->seat) {
 		wl_list_remove(&s->seat_request_set_cursor.link);
 		wl_list_remove(&s->seat_request_set_selection.link);

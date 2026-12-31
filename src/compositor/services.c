@@ -758,10 +758,14 @@ static int idle_timer_cb(void *data) {
 		LOG_INFO("idle: %d seconds without input", s->config.idle_timeout);
 		server_notify_changed(s);
 	}
-	/* Auto-lock first. An explicit blank_timeout owns idle blanking; without
-	 * one, switch the displays off 15 s after the lock engages. */
-	if (s->config.blank_timeout <= 0 &&
-	    (session_lock_active(s) || (session_lock_enabled(s) && session_lock_request(s))))
+	/* Auto-lock first, regardless of blank_timeout. (The old short-circuit on
+	 * blank_timeout <= 0 skipped session_lock_request whenever a blank timeout
+	 * was configured, so the display blanked without ever locking.) An
+	 * explicit blank_timeout owns idle blanking; without one, switch the
+	 * displays off 15 s after the lock engages. */
+	bool locked = session_lock_active(s) ||
+		(session_lock_enabled(s) && session_lock_request(s));
+	if (s->config.blank_timeout <= 0 && locked)
 		schedule_screen_off(s);
 	return 0;
 }

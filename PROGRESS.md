@@ -3496,3 +3496,30 @@ code at f9adf56:
   notifications, the GSettings watcher and a `GFileMonitor` on the Polaris state dir.
   Build passed; pre-existing uncommitted LICENSE/README changes were left untouched.
 - Live Polaris session (locked, PID 118683 and children) and live config were not touched.
+
+## Urgent bugfix round + remaining checklist (2026-12-31 afternoon)
+
+Combined list (nothing dropped; statuses updated as work lands):
+
+| # | Item | Status | Notes |
+|---|------|--------|-------|
+| U1 | Deep-red lock screen after idle blank/wake | fixed | Red is compositor fallback `lock.c` (0.22,0.03,0.03 = #380808). Exact session-7 trigger still unproven (no persisted log then); persistent log now captures future occurrences. Locker supervision in `lock.c`: spawn pid + exit reason logged, 400 ms retry / 4 s connect watchdog, max 3 retries, retry budget resets per lock episode, final retry uses gtklock/swaylock when native keeps failing, exhaustion on a request that never connected now engages the lock layers and stays on dark red (never unlocks). Idle auto-lock fixed in `services.c` (was skipped when `blank_timeout > 0`). `scripts/test-lock.sh` passes 102/102 (incl. supervision, fallback, exhaustion); lock->blank->wake->kill-locker->respawn harness passes with screenshots. |
+| U2 | Sometimes missing launcher/shell after login | pending | Audit startup order/races, readiness waits, restart failed parts with logged reasons. |
+| U3 | Unresponsive shell/launcher | in progress | Audit done (see findings below); persistent log + completed-callback stall lines landed. Remaining: async volume IPC / sync `run_capture` with blocking `waitpid(pid,0)`, launcher map-first + async requests, compositor launcher map watchdog, in-progress stall watchdog + periodic log rotation, `client_readable_cb` UAF after `server_notify_flush`, other sync work. |
+| U4 | polaris crash (coredumpctl) | fixed | 11:38 core: shutdown `wlr_keyboard_finish` injects a held-key release into `keyboard_key` after teardown began; heap indirect call. Fix: `keyboard_key`/`keyboard_modifiers` guard on `!s \|\| !s->running \|\| s->terminating`; `server_input_detach_keyboards()` before `wl_display_destroy_clients`. Regression: `scripts/test-shutdown-input.sh` (`POLARIS_TEST_LATE_KEYBOARD=1` synthetic held keyboard finished from a display destroy listener): no-fix build exits 139, fixed build PASS rc=0. |
+| U5 | Deep red as accent/theme choice | pending | Add palette/accent based on fallback colour. |
+| R1 | GIF animation (lock image cards) | pending | First frame only today. |
+| R2 | Notes card inline editing | pending | Edited in Settings today. |
+| R3 | Other gaps found during audit | pending | Track here as found. |
+
+### U1/U4 verification (this round)
+
+- Persistent timestamped log `$XDG_STATE_HOME/polaris/polaris.log` (1 MiB rotation, `POLARIS_LOG_FILE` override / `0`/`none`, stderr still mirrored).
+- `scripts/test-lock.sh`: All lock tests passed (102 checks; added Phase 5: kill -9 native locker -> automatic respawn + "replaced abandoned session lock" + non-red screenshot; native keeps failing -> final retry runs `gtklock -d` and engages; no fallback available -> 3 retries, `locker could not be started after 3 retries`, session STAYS locked on #380808 backdrop, JSON still locked, screenshot 56,8,8).
+- Headless `lock -> blank -> wake(input) -> kill -9 locker -> auto-respawn` harness: locker alive after blank/wake, logs idle displays off/on and wake, recovery attempt 1/3, reopened lock UI screenshots `after-wake.png`/`after-recovery.png` (1280x720, not red), compositor exit 0.
+- `scripts/test-shutdown-input.sh`: `PASS: shutdown with held key exited cleanly (rc=0)` on the fixed build; the same script against a copy with the guards/detach removed fails with `status 139` (SIGSEGV).
+- `make -j1` clean (Werror), `make -j1 test` ALL TESTS PASSED. `src/lock/draw.c` unchanged (ASCII).
+- Still unproven: exact trigger that disconnected the session-7 locker (before persistent logs existed). Next occurrence is captured by the new log (`locker disconnected; session remains locked; scheduling recovery`).
+- U2 audit (source-proven, fix pending): `wm.c` `issue_initial_configure()` returns when no primary output exists and marks `configure_sent` before verifying a configure; shell clients spawned right after `wlr_backend_start()` commit before DRM output arrives and are never re-configured; `server_ensure_launcher()` treats any live pid as success (no map timeout); desktop has no retry timer after 5 fast exits; bar SIGCHLD respawn failure does not arm retry; no spawn-to-map watchdogs; silent exits/log gaps; session wrapper keeps inherited `WAYLAND_DISPLAY`/`DISPLAY`.
+- U3 audit (source-proven, fix pending): IPC `volume` calls sync `osd_volume_*` -> `run_capture()` poll/waitpid (up to ~1.2-1.6 s per command, unbounded `waitpid(pid,0)` after SIGKILL) and drains queued panel slider lines back-to-back; launcher scans apps + blocks 500 ms fetch_pins before creating its window and uses sync request/reply for clicks; compositor cannot recover live-but-unmapped launcher; stall logger only reports completed callbacks; other sync work: media art decode, tray `ListNames` 500 ms, pin-drag desktop rescans, config reload wallpaper decode, screenshot PNG encode/fsync; `client_readable_cb` -> `server_notify_flush` -> `ipc_broadcast_snapshot` UAF.
+

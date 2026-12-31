@@ -3,8 +3,10 @@
 #include "util.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -16,6 +18,12 @@
  * backdrop and lock surfaces; input and IPC are restricted to the locker and
  * read-only queries. If the locker dies while locked the session stays locked
  * on a dark red backdrop so a replacement locker can take over. */
+
+#define LOCK_RETRY_MS 400
+#define LOCK_RETRY_MAX 3
+#define LOCK_CONNECT_TIMEOUT_MS 4000
+
+static void lock_schedule_retry(struct polaris_server *s, int delay_ms);
 
 static uint32_t lock_now_msec(void) {
 	struct timespec ts;
@@ -342,6 +350,13 @@ static void lock_handle_unlock(struct wl_listener *listener, void *data) {
 		s->lock.lock = NULL;
 	}
 	s->lock.locker_pid = 0;
+	s->lock.requested = false;
+	s->lock.fallback = false;
+	s->lock.retry_count = 0;
+	if (s->lock.retry_timer) {
+		wl_event_source_remove(s->lock.retry_timer);
+		s->lock.retry_timer = NULL;
+	}
 	if (s->lock.active) {
 		lock_unlock_session(s);
 		LOG_INFO("lock: session unlocked");
@@ -361,9 +376,11 @@ static void lock_handle_destroy(struct wl_listener *listener, void *data) {
 	s->lock.locker_pid = 0;
 	if (s->lock.active) {
 		lock_set_bg(s, 0.22f, 0.03f, 0.03f);
-		LOG_WARN("lock: locker disconnected; session remains locked");
+		LOG_WARN("lock: locker disconnected; session remains locked; scheduling recovery");
 		server_notify_changed(s);
 	}
+	if (s->lock.requested && s->running && !s->terminating)
+		lock_schedule_retry(s, LOCK_RETRY_MS);
 }
 
 static void lock_handle_new_lock(struct wl_listener *listener, void *data) {
@@ -389,6 +406,14 @@ static void lock_handle_new_lock(struct wl_listener *listener, void *data) {
 			wl_client_get_credentials(client, &locker_pid, &uid, &gid);
 	}
 	s->lock.locker_pid = locker_pid;
+	s->lock.requested = true;
+	s->lock.fallback = false;
+	/* Recovery budget is per episode: once a locker is in, reset retries. */
+	s->lock.retry_count = 0;
+	if (s->lock.retry_timer) {
+		wl_event_source_remove(s->lock.retry_timer);
+		s->lock.retry_timer = NULL;
+	}
 	s->lock.new_surface.notify = lock_handle_new_surface;
 	wl_signal_add(&lock->events.new_surface, &s->lock.new_surface);
 	s->lock.unlock.notify = lock_handle_unlock;
@@ -571,6 +596,13 @@ void lock_init(struct polaris_server *s) {
 void lock_fini(struct polaris_server *s) {
 	if (!s)
 		return;
+	if (s->lock.retry_timer) {
+		wl_event_source_remove(s->lock.retry_timer);
+		s->lock.retry_timer = NULL;
+	}
+	s->lock.requested = false;
+	s->lock.fallback = false;
+	s->lock.spawn_pid = 0;
 	if (s->lock.grab_hooks && s->seat) {
 		wl_list_remove(&s->lock.pointer_grab_begin.link);
 		wl_list_remove(&s->lock.keyboard_grab_begin.link);
@@ -630,6 +662,130 @@ static bool find_locker(const char *name, char *out, size_t cap) {
 	return false;
 }
 
+/* Launch a locker process and remember its pid so SIGCHLD can log why it died
+ * and supervise a replacement. skip_native lets the final retry try an
+ * alternative locker if the native one keeps crashing. */
+static bool lock_spawn_process(struct polaris_server *s, bool skip_native) {
+	if (!s)
+		return false;
+	char path[512];
+	/* Native Polaris lock first; gtklock/swaylock remain a fallback for
+	 * installations that have not built or installed polaris-lock yet. */
+	bool native = !skip_native && find_locker("polaris-lock", path, sizeof(path));
+	bool gtklock = false, swaylock = false;
+	if (!native) {
+		gtklock = find_locker("gtklock", path, sizeof(path));
+		if (!gtklock)
+			swaylock = find_locker("swaylock", path, sizeof(path));
+	}
+	if (!native && !gtklock && !swaylock) {
+		if (skip_native)
+			LOG_WARN("lock: no fallback locker found (install gtklock or swaylock)");
+		else
+			LOG_WARN("lock: no locker found (install polaris-lock)");
+		return false;
+	}
+	char *argv_native[] = { path, NULL };
+	char *argv_gtk[] = { path, "-d", NULL };
+	char *argv_sway[] = { path, NULL };
+	pid_t pid = 0;
+	bool ok = native ? server_spawn_argv(s, argv_native, &pid)
+		: gtklock ? server_spawn_argv(s, argv_gtk, &pid)
+		: server_spawn_argv(s, argv_sway, &pid);
+	if (!ok) {
+		LOG_WARN("lock: failed to launch locker %s", path);
+		return false;
+	}
+	s->lock.spawn_pid = pid;
+	LOG_INFO("lock: launched %s (pid %d)%s", path, (int)pid,
+		skip_native ? " as fallback" : "");
+	return true;
+}
+
+static int lock_retry_cb(void *data) {
+	struct polaris_server *s = data;
+	if (!s)
+		return 0;
+	s->lock.retry_timer = NULL;
+	if (!s->running || s->terminating || !s->lock.requested)
+		return 0;
+	/* A locker is already attached and driving the lock; nothing to do. */
+	if (s->lock.lock)
+		return 0;
+	if (s->lock.retry_count >= LOCK_RETRY_MAX) {
+		if (!s->lock.fallback) {
+			s->lock.fallback = true;
+			/* Exhausted: never fall back to an unlocked session. If no locker
+			 * ever connected, engage the lock layers now so the desktop is
+			 * hidden and the dark red backdrop is what stays on screen. */
+			bool was_active = s->lock.active;
+			if (!was_active)
+				lock_engage(s);
+			lock_set_bg(s, 0.22f, 0.03f, 0.03f);
+			if (was_active)
+				LOG_ERR("lock: locker could not be restored after %d retries; "
+					"session stays locked on the dark red fallback backdrop "
+					"(switch to a TTY or power off to recover)", LOCK_RETRY_MAX);
+			else
+				LOG_ERR("lock: locker could not be started after %d retries; "
+					"session stays locked on the dark red fallback backdrop "
+					"(switch to a TTY or power off to recover)", LOCK_RETRY_MAX);
+			server_notify_changed(s);
+		}
+		return 0;
+	}
+	/* A previous attempt that connected far enough to hold the lock object
+	 * clears retry_timer in lock_handle_new_lock. If the timer still fires and
+	 * the process is alive but never took the lock, treat it as hung. */
+	if (s->lock.spawn_pid > 0) {
+		LOG_WARN("lock: locker pid %d is still running without taking the lock; stopping it",
+			(int)s->lock.spawn_pid);
+		kill(s->lock.spawn_pid, SIGTERM);
+		s->lock.spawn_pid = 0;
+	}
+	s->lock.retry_count++;
+	bool fallback = s->lock.retry_count >= LOCK_RETRY_MAX;
+	LOG_INFO("lock: launching locker (attempt %d/%d%s)", s->lock.retry_count,
+		LOCK_RETRY_MAX, fallback ? ", fallback locker" : "");
+	bool spawned = lock_spawn_process(s, fallback);
+	/* After a successful spawn wait up to the connect timeout for the locker to
+	 * take the lock (cancelled by lock_handle_new_lock); after a failed spawn or
+	 * a final attempt that never connects, retry shortly so exhaustion is
+	 * reported promptly instead of stalling on the full watchdog. */
+	lock_schedule_retry(s, spawned ? LOCK_CONNECT_TIMEOUT_MS : LOCK_RETRY_MS);
+	return 0;
+}
+
+static void lock_schedule_retry(struct polaris_server *s, int delay_ms) {
+	if (!s || !s->running || s->terminating || !s->lock.requested || !s->loop)
+		return;
+	if (!s->lock.retry_timer)
+		s->lock.retry_timer = wl_event_loop_add_timer(s->loop, lock_retry_cb, s);
+	if (s->lock.retry_timer)
+		wl_event_source_timer_update(s->lock.retry_timer, delay_ms > 0 ? delay_ms : 1);
+}
+
+void lock_on_locker_exit(struct polaris_server *s, pid_t pid, int status) {
+	if (!s || pid <= 0 || pid != s->lock.spawn_pid)
+		return;
+	s->lock.spawn_pid = 0;
+	if (WIFSIGNALED(status))
+		LOG_WARN("lock: locker process %d was killed by signal %d", (int)pid,
+			WTERMSIG(status));
+	else if (WIFEXITED(status))
+		LOG_WARN("lock: locker process %d exited with status %d", (int)pid,
+			WEXITSTATUS(status));
+	else
+		LOG_WARN("lock: locker process %d exited (status %d)", (int)pid, status);
+	if (!s->running || s->terminating || !s->lock.requested)
+		return;
+	/* If a lock object is still attached the locker's destroy event will run
+	 * next and schedule recovery; do not count the death twice. */
+	if (s->lock.active && s->lock.lock)
+		return;
+	lock_schedule_retry(s, LOCK_RETRY_MS);
+}
+
 bool session_lock_request(struct polaris_server *s) {
 	if (!s)
 		return false;
@@ -638,33 +794,28 @@ bool session_lock_request(struct polaris_server *s) {
 		return false;
 	}
 	if (session_lock_active(s)) {
-		LOG_INFO("lock: session is already locked");
+		s->lock.requested = true;
+		if (!s->lock.lock) {
+			/* Locked on the fallback backdrop with no locker attached: let a
+			 * fresh lock request retry the launch instead of doing nothing. */
+			LOG_INFO("lock: session is locked on the fallback backdrop; retrying locker launch");
+			s->lock.fallback = false;
+			s->lock.retry_count = 0;
+			if (lock_spawn_process(s, false))
+				lock_schedule_retry(s, LOCK_CONNECT_TIMEOUT_MS);
+		} else {
+			LOG_INFO("lock: session is already locked");
+		}
 		return true;
 	}
-	char path[512];
-	/* Native Polaris lock first; gtklock/swaylock remain a fallback for
-	 * installations that have not built or installed polaris-lock yet. */
-	bool native = find_locker("polaris-lock", path, sizeof(path));
-	bool gtklock = false, swaylock = false;
-	if (!native) {
-		gtklock = find_locker("gtklock", path, sizeof(path));
-		if (!gtklock)
-			swaylock = find_locker("swaylock", path, sizeof(path));
-	}
-	if (!native && !gtklock && !swaylock) {
-		LOG_WARN("lock: no locker found (install polaris-lock)");
+	s->lock.requested = true;
+	s->lock.fallback = false;
+	s->lock.retry_count = 0;
+	if (!lock_spawn_process(s, false)) {
+		s->lock.requested = false;
 		return false;
 	}
-	char *argv_native[] = { path, NULL };
-	char *argv_gtk[] = { path, "-d", NULL };
-	char *argv_sway[] = { path, NULL };
-	bool ok = native ? server_spawn_argv(s, argv_native, NULL)
-		: gtklock ? server_spawn_argv(s, argv_gtk, NULL)
-		: server_spawn_argv(s, argv_sway, NULL);
-	if (!ok) {
-		LOG_WARN("lock: failed to launch locker %s", path);
-		return false;
-	}
-	LOG_INFO("lock: launched %s", path);
+	/* Watchdog: if this locker never creates a lock object, replace it. */
+	lock_schedule_retry(s, LOCK_CONNECT_TIMEOUT_MS);
 	return true;
 }

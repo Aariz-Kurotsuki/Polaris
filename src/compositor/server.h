@@ -126,6 +126,11 @@ struct polaris_lock {
 	struct wl_listener touch_grab_begin;
 	bool grab_hooks;
 	pid_t locker_pid; /* client that owns the active lock, 0 = unknown */
+	pid_t spawn_pid;  /* locker process we launched (for exit logging/retry) */
+	struct wl_event_source *retry_timer; /* supervised locker respawn */
+	int retry_count;
+	bool requested;   /* a lock was requested and not yet unlocked */
+	bool fallback;    /* retries exhausted; dark red backdrop remains */
 	struct wlr_scene_rect *bg;
 	bool saved_layers[7];
 	bool saved_layers_valid;
@@ -705,6 +710,8 @@ struct polaris_server {
 	struct wl_listener seat_request_set_primary_selection;
 	struct wl_list keyboards;
 	struct wl_list pointers;
+	struct wlr_keyboard *test_keyboard; /* headless regression hook, NULL normally */
+	struct wl_listener test_display_destroy;
 
 	struct wl_list toplevels;
 	struct polaris_workspace workspaces[POLARIS_WORKSPACES];
@@ -1035,6 +1042,9 @@ bool lock_owns_surface(struct polaris_server *s, struct wlr_surface *surface);
 
 /* input.c: stop compositor-injected key repeat on every keyboard. */
 void server_keyboards_repeat_stop(struct polaris_server *s);
+void server_input_detach_keyboards(struct polaris_server *s);
+void server_input_finish_test_keyboard(struct polaris_server *s);
+void lock_on_locker_exit(struct polaris_server *s, pid_t pid, int status);
 
 /* nightlight.c */
 void nightlight_init(struct polaris_server *s);

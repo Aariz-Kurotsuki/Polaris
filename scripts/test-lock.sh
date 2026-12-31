@@ -153,7 +153,7 @@ start_polaris() { # tag config_text path
 	chmod 700 "$d/rt"
 	printf '%s\n' "$cfg" >"$d/config/polaris/config"
 	DIR="$d"
-	ENVV="HOME=$d/home XDG_RUNTIME_DIR=$d/rt XDG_CONFIG_HOME=$d/config XDG_CACHE_HOME=$d/cache XDG_STATE_HOME=$d/state XDG_DATA_HOME=$d/data PATH=$spath LANG=C.UTF-8 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 POLARIS_VIRTUAL_INPUT=1 POLARIS_SYSFS=$d/sys POLARIS_TEST_POWER_BLOCK=1 POLARIS_TEST_BRIGHTNESS_BLOCK=1"
+	ENVV="HOME=$d/home XDG_RUNTIME_DIR=$d/rt XDG_CONFIG_HOME=$d/config XDG_CACHE_HOME=$d/cache XDG_STATE_HOME=$d/state XDG_DATA_HOME=$d/data PATH=$spath LANG=C.UTF-8 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 POLARIS_VIRTUAL_INPUT=1 POLARIS_SYSFS=$d/sys POLARIS_TEST_POWER_BLOCK=1 POLARIS_TEST_BRIGHTNESS_BLOCK=1 POLARIS_LOG_FILE=$d/p.log"
 	env -i $ENVV "$BIN/polaris" --headless >"$DIR/p.log" 2>&1 &
 	P=$!
 	# polaris-ctl status exits 0 with a cached state when no compositor is
@@ -746,6 +746,94 @@ else
 	fail "missing locker should return cannot start locker (rc=$RC): $OUT"
 fi
 wait_json '"locked":false' || fail "missing locker changed lock state"
+stop_polaris
+
+# ==========================================================================
+# Phase 5: locker supervision (crash respawn, fallback locker, retry exhaustion)
+# ==========================================================================
+printf '== locker supervision ==\n'
+
+# A dying native locker is respawned automatically while the session stays locked.
+start_polaris supervision "$MIN_CONFIG" "$T/bin"
+OUT=$(ctl lock 2>&1); RC=$?
+if [ "$RC" = "0" ] && wait_json '"locked":true' && wait_log "$DIR/p.log" 'session locked on'; then
+	LPID=$(sed -n 's/.*lock: launched .* (pid \([0-9]*\)).*/\1/p' "$DIR/p.log" | tail -1)
+	[ -n "$LPID" ] || fail "could not find native locker pid in log"
+	kill -9 "$LPID" 2>/dev/null
+	if wait_log "$DIR/p.log" 'launching locker (attempt 1/3)' &&
+	   wait_log "$DIR/p.log" 'replaced abandoned session lock'; then
+		NPID=$(sed -n 's/.*lock: launched .* (pid \([0-9]*\)).*/\1/p' "$DIR/p.log" | tail -1)
+		if [ -n "$NPID" ] && [ "$NPID" != "$LPID" ] && kill -0 "$NPID" 2>/dev/null; then
+			note "killed locker respawned automatically (pid $LPID -> $NPID)"
+		else
+			fail "replacement locker pid invalid ($LPID -> $NPID)"
+		fi
+	else
+		fail "locker recovery logs missing: $(grep -c 'locker:' "$DIR/p.log")"
+	fi
+	wait_json '"locked":true' && note "session stayed locked through locker crash and recovery" ||
+		fail "session unlocked during locker recovery"
+	sleep 0.3
+	shot "$T/artifacts/supervision.png"
+	PV=$(pixunlike "$T/artifacts/supervision.png" 380808 6); PRC=$?
+	[ "$PRC" = "0" ] && note "recovered locker shows lock UI, not fallback red ($PV)" ||
+		fail "recovered locker still on fallback red: $PV"
+	kill "$NPID" 2>/dev/null
+else
+	fail "supervision setup failed (rc=$RC): $OUT"
+fi
+stop_polaris
+
+# When the native locker keeps failing, the final retry uses gtklock/swaylock.
+mkdir -p "$T/bin-failnative" "$T/bin-failfallback"
+cat >"$T/bin-failnative/polaris-lock" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$T/bin-failnative/polaris-lock"
+cp "$T/bin-failnative/polaris-lock" "$T/bin-failfallback/polaris-lock"
+cat >"$T/bin-failfallback/gtklock" <<EOF
+#!/bin/sh
+echo "gtklock \$*" >>"$T/gtklock.log"
+exec "$T/locktest" lock
+EOF
+chmod +x "$T/bin-failfallback/gtklock"
+rm -f "$T/gtklock.log"
+
+start_polaris fallbacklock "$MIN_CONFIG" "$T/bin-failfallback"
+OUT=$(ctl lock 2>&1); RC=$?
+if [ "$RC" = "0" ] && wait_log "$DIR/p.log" 'final.*fallback locker\|fallback locker' &&
+   wait_log "$T/gtklock.log" '^gtklock'; then
+	wait_json '"locked":true' && note "final retry fell back to gtklock after native failures" ||
+		fail "fallback locker did not engage session lock"
+	wait_log "$DIR/p.log" 'engaged session lock' && note "fallback locker locked the session" ||
+		fail "fallback locker did not engage the session lock"
+else
+	fail "fallback locker path failed (rc=$RC): $(tail -5 "$DIR/p.log" 2>/dev/null | tr '\n' ' ')"
+fi
+stop_polaris
+
+# Without any alternative locker, retries stop and the dark red backdrop stays.
+start_polaris failnative "$MIN_CONFIG" "$T/bin-failnative"
+OUT=$(ctl lock 2>&1); RC=$?
+if [ "$RC" = "0" ]; then
+	if wait_log "$DIR/p.log" 'locker could not be started after 3 retries'; then
+		note "retry exhaustion logged clearly"
+	else
+		fail "retry exhaustion not logged: $(tail -6 "$DIR/p.log" 2>/dev/null | tr '\n' ' ')"
+	fi
+	wait_log "$DIR/p.log" 'exited with status 1' && note "locker exit reason logged" ||
+		fail "locker exit status not logged"
+	wait_json '"locked":true' && note "session stays locked after retry exhaustion" ||
+		fail "session unlocked after retry exhaustion"
+	sleep 0.2
+	shot "$T/artifacts/exhausted.png"
+	PV=$(pixcheck "$T/artifacts/exhausted.png" 380808 4); PRC=$?
+	[ "$PRC" = "0" ] && note "exhausted recovery keeps dark red locked backdrop ($PV)" ||
+		fail "exhausted recovery backdrop not dark red: $PV"
+else
+	fail "lock request failed unexpectedly (rc=$RC): $OUT"
+fi
 stop_polaris
 
 if [ "$fail_count" = "0" ]; then
