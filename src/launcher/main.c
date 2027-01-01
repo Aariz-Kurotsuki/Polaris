@@ -2021,7 +2021,7 @@ int main(int argc, char **argv) {
 			if (timeout < 0 || timeout > wait_ms)
 				timeout = wait_ms;
 		}
-		if (pshell_flow_animating(&st->config) && !pui_app_suspended(st->app)) {
+		if (pshell_flow_tick(&st->config, pui_app_suspended(st->app))) {
 			pui_app_request_redraw(st->app);
 			if (timeout < 0 || timeout > PSHELL_FLOW_FRAME_MS)
 				timeout = PSHELL_FLOW_FRAME_MS;

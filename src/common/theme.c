@@ -1108,7 +1108,9 @@ char *appearance_path(void) {
 	return p;
 }
 
-bool appearance_write(const struct ptheme *t, const char *font, double ui_scale) {
+bool appearance_write_ex(const struct ptheme *t, const char *font, double ui_scale,
+	bool shell_flow, const char *shell_background, bool shell_glass, bool shell_blur,
+	int shell_opacity, int shell_glass_strength) {
 	if (!t)
 		return false;
 	double rr, gg, bb, aa;
@@ -1123,7 +1125,12 @@ bool appearance_write(const struct ptheme *t, const char *font, double ui_scale)
 	strbuf_appendf(&sb, ",\n  \"appearance\": \"%s\",\n  \"accent\": \"#%08x\",\n  \"font\": ",
 		dark ? "dark" : "light", t->accent);
 	strbuf_append_json_string(&sb, font ? font : "Sans 10");
-	strbuf_appendf(&sb, ",\n  \"ui_scale\": %.2f,\n  \"colors\": {\n", ui_scale);
+	strbuf_appendf(&sb, ",\n  \"ui_scale\": %.2f,\n  \"shell_flow\": %s,\n  \"shell_background\": ",
+		ui_scale, shell_flow ? "true" : "false");
+	strbuf_append_json_string(&sb, shell_background ? shell_background : "default");
+	strbuf_appendf(&sb, ",\n  \"shell_glass\": %s,\n  \"shell_blur\": %s,\n  \"shell_opacity\": %d,\n  \"shell_glass_strength\": %d,\n  \"colors\": {\n",
+		shell_glass ? "true" : "false", shell_blur ? "true" : "false",
+		shell_opacity, shell_glass_strength);
 	strbuf_appendf(&sb, "    \"background\": \"#%08x\",\n", t->bg);
 	strbuf_appendf(&sb, "    \"background_alt\": \"#%08x\",\n", t->bg_alt);
 	strbuf_appendf(&sb, "    \"foreground\": \"#%08x\",\n", t->fg);
@@ -1137,4 +1144,8 @@ bool appearance_write(const struct ptheme *t, const char *font, double ui_scale)
 	free(path);
 	strbuf_free(&sb);
 	return ok;
+}
+
+bool appearance_write(const struct ptheme *t, const char *font, double ui_scale) {
+	return appearance_write_ex(t, font, ui_scale, true, "default", true, true, 78, 50);
 }

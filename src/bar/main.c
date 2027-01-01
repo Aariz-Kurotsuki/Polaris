@@ -5699,7 +5699,7 @@ int main(int argc, char **argv) {
 		}
 		if (st->probe_stage != PROBE_NONE && timeout > 15)
 			timeout = 15;
-		if (st->visible && pshell_flow_animating(&st->config)) {
+		if (st->visible && pshell_flow_tick(&st->config, false)) {
 			pui_app_request_redraw(st->app);
 			if (timeout > PSHELL_FLOW_FRAME_MS)
 				timeout = PSHELL_FLOW_FRAME_MS;

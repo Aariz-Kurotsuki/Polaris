@@ -2661,7 +2661,7 @@ int main(int argc, char **argv) {
 			if (timeout > 80)
 				timeout = 80;
 		}
-		if (pshell_flow_animating(&st->config) && !pui_app_suspended(st->app)) {
+		if (pshell_flow_tick(&st->config, pui_app_suspended(st->app))) {
 			redraw = true;
 			if (timeout > PSHELL_FLOW_FRAME_MS)
 				timeout = PSHELL_FLOW_FRAME_MS;

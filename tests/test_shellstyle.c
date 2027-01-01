@@ -198,20 +198,25 @@ int main(void) {
 	th.accent = 0x3d8bfdff;
 	pconfig_defaults(&cfg);
 	CHECK(pshell_flow_active(&cfg) && pshell_flow_animating(&cfg));
-	CHECK(pshell_flow_time(&cfg) != 0.0);
+	/* Accumulated ink time starts at 0 (half full), grows between calls while
+	 * animating, and freezes (same value returned) when paused. */
+	{
+		double t0 = pshell_flow_time(&cfg);
+		double t1 = pshell_flow_time(&cfg);
+		CHECK(t0 >= 0.0 && t1 >= t0);
+		cfg.shell_flow = false;
+		CHECK(!pshell_flow_active(&cfg) && !pshell_flow_animating(&cfg));
+		CHECK(pshell_flow_time(&cfg) == t1);
+		cfg.shell_flow = true;
+		cfg.animations = false;
+		CHECK(pshell_flow_active(&cfg) && !pshell_flow_animating(&cfg));
+		CHECK(pshell_flow_time(&cfg) == t1);
+		cfg.animations = true;
+		cfg.reduced_motion = true;
+		CHECK(!pshell_flow_animating(&cfg) && pshell_flow_time(&cfg) == t1);
+		cfg.reduced_motion = false;
+	}
 	CHECK(!pshell_flow_active(NULL) && !pshell_flow_animating(NULL));
-	CHECK(pshell_flow_time(NULL) == 0.0);
-	cfg.shell_flow = false;
-	CHECK(!pshell_flow_active(&cfg) && !pshell_flow_animating(&cfg));
-	CHECK(pshell_flow_time(&cfg) == 0.0);
-	cfg.shell_flow = true;
-	cfg.animations = false;
-	CHECK(pshell_flow_active(&cfg) && !pshell_flow_animating(&cfg));
-	CHECK(pshell_flow_time(&cfg) == 0.0);
-	cfg.animations = true;
-	cfg.reduced_motion = true;
-	CHECK(!pshell_flow_animating(&cfg) && pshell_flow_time(&cfg) == 0.0);
-	cfg.reduced_motion = false;
 
 	/* Flow off must paint exactly the old flat tint. */
 	cfg.shell_flow = false;
@@ -263,6 +268,15 @@ int main(void) {
 	CHECK(pwater_paint(cr2, 0x112233ff, 0x3d8bfdff, 0.5, 1.0, false));
 	cairo_destroy(cr2);
 	cairo_surface_destroy(s2);
+
+	/* Ink fill curve: half full at 0, rising, approaching 1 over hours. */
+	CHECK(pwater_fill_fraction(0.0) > 0.49 && pwater_fill_fraction(0.0) < 0.51);
+	CHECK(pwater_fill_fraction(60.0) > pwater_fill_fraction(0.0));
+	CHECK(pwater_fill_fraction(3600.0) > 0.80 && pwater_fill_fraction(3600.0) < 0.86);
+	CHECK(pwater_fill_fraction(36000.0) > 0.99);
+	CHECK(pwater_fill_fraction(-5.0) == pwater_fill_fraction(0.0));
+	/* Low battery helper is hermetic: no battery in fake sysfs = false. */
+	CHECK(!pshell_flow_low_battery());
 
 	TEST_MAIN_END();
 }

@@ -5,6 +5,10 @@
 
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <dirent.h>
+#include "util.h"
 
 enum pshell_bg_mode pshell_bg_parse(const char *value) {
 	if (value && strcmp(value, "opaque") == 0)
@@ -131,11 +135,111 @@ bool pshell_flow_active(const struct pconfig *cfg) {
 }
 
 bool pshell_flow_animating(const struct pconfig *cfg) {
-	return pshell_flow_active(cfg) && cfg->animations && !cfg->reduced_motion;
+	if (!pshell_flow_active(cfg) || !cfg->animations || cfg->reduced_motion)
+		return false;
+	return !pshell_flow_low_battery();
+}
+
+bool pshell_flow_animating_for(bool flow_on) {
+	if (!flow_on)
+		return false;
+	return !pshell_flow_low_battery();
+}
+
+/* Low battery = a Battery supply discharging at <=15%. Mains/USB online
+ * does not override a Discharging status. Cheap tiny sysfs reads; the
+ * POLARIS_SYSFS override keeps tests hermetic. */
+bool pshell_flow_low_battery(void) {
+	const char *root = getenv("POLARIS_SYSFS");
+	if (!root || !*root)
+		root = "/sys";
+	char dirpath[1024];
+	snprintf(dirpath, sizeof(dirpath), "%s/class/power_supply", root);
+	DIR *dir = opendir(dirpath);
+	if (!dir)
+		return false;
+	bool low = false;
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char typepath[1200], type[32] = "";
+		snprintf(typepath, sizeof(typepath), "%s/%.63s/type", dirpath, de->d_name);
+		char *tdata = read_file(typepath, 64, NULL);
+		if (!tdata)
+			continue;
+		snprintf(type, sizeof(type), "%s", tdata);
+		free(tdata);
+		char *nl = strchr(type, '\n');
+		if (nl) *nl = 0;
+		if (strcmp(type, "Battery") != 0)
+			continue;
+		char cappath[1200];
+		snprintf(cappath, sizeof(cappath), "%s/%.63s/capacity", dirpath, de->d_name);
+		char *cdata = read_file(cappath, 64, NULL);
+		if (!cdata)
+			continue;
+		long pct = strtol(cdata, NULL, 10);
+		free(cdata);
+		char statpath[1200];
+		snprintf(statpath, sizeof(statpath), "%s/%.63s/status", dirpath, de->d_name);
+		char *sdata = read_file(statpath, 64, NULL);
+		char status[32] = "";
+		if (sdata) {
+			snprintf(status, sizeof(status), "%s", sdata);
+			free(sdata);
+			char *snl = strchr(status, '\n');
+			if (snl) *snl = 0;
+		}
+		if (pct <= 15 && pct >= 0 && strcmp(status, "Discharging") == 0) {
+			low = true;
+			break;
+		}
+	}
+	closedir(dir);
+	return low;
+}
+
+/* Accumulated ink time. Callers invoke pshell_flow_time() when drawing a
+ * visible surface, which keeps updates visibility-gated: elapsed time is
+ * credited between calls, capped so a hidden gap cannot jump the fill and
+ * a low-battery pause does not bank time. */
+static double g_flow_accum_sec;
+static double g_flow_last_wall_sec;
+
+static double flow_advance(bool animating) {
+	double now = pwater_now();
+	if (!animating) {
+		g_flow_last_wall_sec = now;
+		return g_flow_accum_sec;
+	}
+	if (g_flow_last_wall_sec > 0.0 && now > g_flow_last_wall_sec) {
+		double dt = now - g_flow_last_wall_sec;
+		if (dt > 10.0)
+			dt = 10.0;
+		g_flow_accum_sec += dt;
+	}
+	g_flow_last_wall_sec = now;
+	return g_flow_accum_sec;
 }
 
 double pshell_flow_time(const struct pconfig *cfg) {
-	return pshell_flow_animating(cfg) ? pwater_now() : 0.0;
+	return flow_advance(pshell_flow_animating(cfg));
+}
+
+bool pshell_flow_tick(const struct pconfig *cfg, bool suspended) {
+	static double last_tick_sec;
+	if (suspended || !pshell_flow_animating(cfg))
+		return false;
+	double now = pwater_now();
+	if (last_tick_sec > 0.0 && now - last_tick_sec < (double)PSHELL_FLOW_FRAME_MS / 1000.0)
+		return false;
+	last_tick_sec = now;
+	return true;
+}
+
+double pshell_flow_time_for(bool flow_on) {
+	return flow_advance(pshell_flow_animating_for(flow_on));
 }
 
 bool pshell_style_fill_water(const struct pshell_style *st, struct pglass *backdrop,

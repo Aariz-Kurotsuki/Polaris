@@ -2212,8 +2212,7 @@ int main(int argc, char **argv) {
 			redraw = true;
 		if (st->ringing && nowm - last_frame_ms >= 80)
 			redraw = true;
-		if (visible && pshell_flow_animating(&st->config) &&
-				nowm - last_frame_ms >= PSHELL_FLOW_FRAME_MS)
+		if (visible && pshell_flow_tick(&st->config, false))
 			redraw = true;
 		if (redraw && st->app) {
 			pui_app_request_redraw(st->app);

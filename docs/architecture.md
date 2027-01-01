@@ -1132,11 +1132,15 @@ immediately. `contrib/polaris-clock.desktop` installs the **Polaris Clock** entr
   `POLARIS_SYSTEM_APPEARANCE` is unset.
 - `~/.local/state/polaris/pinned` — one desktop id per line, written atomically.
 - `~/.local/state/polaris/appearance.json` — published appearance for ATLAS apps
-  (version 2, written by `appearance_write()` in `src/common/theme.c` on startup and on
+  (version 2, written by `appearance_write_ex()` in `src/common/theme.c` on startup and on
   every `server_reload` after the theme/palette/accent are resolved): `theme`, `palette`,
-  `appearance` (`dark`/`light`), `accent`, `font`, `ui_scale` and the full `colors`
-  object (background, background_alt, foreground, foreground_dim, accent, urgent, border,
-  selection as `#rrggbbaa`). ATLAS-Terminal consumes it for live theme following.
+  `appearance` (`dark`/`light`), `accent`, `font`, `ui_scale`, plus the Shell look
+  published for the terminal ink layer (`shell_flow`, `shell_background`, `shell_glass`,
+  `shell_blur`, `shell_opacity`, `shell_glass_strength`) and the full `colors` object
+  (background, background_alt, foreground, foreground_dim, accent, urgent, border,
+  selection as `#rrggbbaa`). ATLAS-Terminal consumes it for live theme following and for
+  its faint ink canvas (same once-generated tile, accumulated visible time, low-battery
+  pause; header chrome translucency stays in its CSS).
 - `~/.local/state/polaris/desktop-icons.tsv` — saved desktop icon grid cells
   (`col<TAB>row<TAB>name`, atomic write, rebuilt with defaults when missing/corrupt).
 - `~/.cache/polaris/state.json` — versioned state, written only when it changes.

@@ -139,7 +139,7 @@ static const struct srow rows_appearance[] = {
 	{ "Shell backdrop blur", "Blur the wallpaper behind Shell surfaces (window blur is separate)", "shell_blur", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
 	{ "Shell opacity", "Opacity of the Shell surfaces", "shell_opacity", K_INT, 0, 100, 5, NULL, 0, "Shell", false },
 	{ "Shell background", "Default, opaque (flat, no blur) or translucent (capped at 55%)", "shell_background", K_ENUM, 0, 0, 1, enum_bar_bg, 3, "Shell", false },
-	{ "Shell water flow", "Deep-water colour flow on Shell surfaces (motion follows Animations and Reduced motion)", "shell_flow", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
+	{ "Shell ink flow", "Faint ink hanging in shell surfaces from the top; fills slowly (motion follows Animations and Reduced motion, pauses on low battery)", "shell_flow", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
 	{ "Import KDE colour scheme", "Import a Plasma .colors scheme as a Polaris palette", "kde-import", K_LIST, 0, 0, 0, NULL, 0, "Theme", false },
 	{ "Import KDE scheme (Shell)", "Import a Plasma .colors scheme for Shell surfaces", "kde-import-shell", K_LIST, 0, 0, 0, NULL, 0, "Shell", false },
 };
@@ -6003,7 +6003,7 @@ int main(int argc, char **argv) {
 					timeout = wait_ms;
 			}
 		}
-		if (pshell_flow_animating(&st->config) && !pui_app_suspended(st->app)) {
+		if (pshell_flow_tick(&st->config, pui_app_suspended(st->app))) {
 			pui_app_request_redraw(st->app);
 			if (timeout < 0 || timeout > PSHELL_FLOW_FRAME_MS)
 				timeout = PSHELL_FLOW_FRAME_MS;

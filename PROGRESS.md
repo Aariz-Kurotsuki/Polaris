@@ -3596,3 +3596,17 @@ tested headless with no sudo and no live-session access:
   rewriting `appearance.json` as Polaris does. No sudo was used; installation into the
   live system is left to the user.
 
+
+### Checkpoint — bug-list items 1-9 (2027-01-01)
+- 1 Dodge: bar visibility re-evaluated on unmap/destroy/ws-switch/move/maximize/snap/toggle paths; only bar-rooted popups pin the bar. `scripts/test-bar-dodge.sh` PASSED.
+- 2 Super/Nova: launcher/panel pin + force-reveal the autohide bar; closes re-evaluate with pointer position. Same script PASSED.
+- 3 Blank: `blank_timeout=0` now never blanks (idle path only auto-locks; fallback screen-off timer deleted). `scripts/test-blank.sh` PASSED. Live config still needs `make install` + restart to take effect.
+- 4 Lock accent: lock follows shell theme/accent; lock-layout bg/fg/accent empty = follow shell (old literal gold defaults treated as unset). `scripts/test-lock.sh` passed.
+- 5 Accent controls: selection always accent-derived; accent hover/active for buttons, toggles, tabs incl. ink-on fixes. Unit tests passed.
+- 6 Settings audit: display-confirm narrowed to output_scale only; xwayland/autostart labelled restart-deferred; legacy bar_* keys write through to shell_*; Quick Settings Network view (Wi-Fi list/connect/disconnect/status via nmcli). Live nmcli connect/disconnect NOT verified (sandbox has no NetworkManager).
+- 7 Power confirm: whole-output live blur + dim behind the card (bar included); display-change card unchanged. Headless grim verified; `scripts/test-lock.sh` passed after.
+- 8 Appearance: KDE .colors import to a real Polaris palette (kde-<name>) + icon/cursor theme K_LIST pickers from XDG data dirs. Unit test in tests/test_theme.c; Appearance screenshot verified headlessly.
+- 9 Ink: cloudy water renderer replaced by ONE once-generated ink-density tile, faint deep accent shade only, ATOP alpha budgets preserved, accumulated visible time, fill 0.5+0.5*(1-exp(-T/3600)) (hours), ~1.5 s cadence, low-battery pause (<=15% discharging), static half-full when animations off/reduced motion. Wired: bar/launcher/panel/clock/settings/wallpaper + ATLAS-Terminal canvas (ink under text; header CSS unchanged). Menus deliberately NOT inked (earlier user constraint vs "all shell parts" — menus excluded). Appearance.json publishes shell_flow/background/glass/blur/opacity/strength for the terminal. CPU fix: loop trickle now cadence-gated (pshell_flow_tick) — idle 5 s window INK ON 0.00% vs OFF 0.00%, RSS ~131 vs ~131 MiB (compositor+bar+launcher). Screenshots /tmp/opencode/inkshots (default/opaque/translucent x glass on/off, flow off, terminal). `make -j1 test` ALL TESTS PASSED.
+- Older unfinished items kept: R3 icons/harness (in progress), R4 touchpad_dwt verify-live, U1 session-7 trigger unproven, U2 unverified on real DRM login, U6 focus-popups not exercised live, NEXT_PLAN Phase C/H + integration tests in /tmp/polaris (not in git), HANDOFF real-session checks, touch swipe-up gesture, per-monitor wallpapers, MORNING live-config idle_timeout restore (user-side).
+- Terminal repo (~/Projects/atlas-terminal): ink canvas committed separately; pre-existing LICENSE/README edits left untouched.
+- Push blocked in sandbox (no SSH keys/home). User: `cd ~/Projects/atlas-wm && git push` and `make install` + session restart.

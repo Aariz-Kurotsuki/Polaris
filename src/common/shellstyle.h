@@ -59,11 +59,28 @@ bool pshell_style_fill(const struct pshell_style *st, struct pglass *backdrop,
 /* Deep-water flow look (shell_flow). Flow is on by default, animates only when
  * animations are enabled and reduced motion is off, and freezes to a static
  * water fill otherwise. */
-#define PSHELL_FLOW_FRAME_MS 80
+#define PSHELL_FLOW_FRAME_MS 1500
 bool pshell_flow_active(const struct pconfig *cfg);
 bool pshell_flow_animating(const struct pconfig *cfg);
-/* Monotonic seconds while the flow animates, 0.0 when static. */
+/* Accumulated visible flow seconds: starts at 0, advances only while the
+ * flow animates and updates actually run (call this when drawing/visible;
+ * between calls it credits elapsed time, capped per call so a long hidden
+ * gap does not jump the fill). Static (animations off / reduced motion /
+ * flow off / low battery) returns the frozen accumulated value, 0.0 first. */
 double pshell_flow_time(const struct pconfig *cfg);
+/* True when a battery is discharging at or below 15% (no AC forcing it up
+ * counts as discharging). Cheap sysfs read; used to pause ink updates. */
+bool pshell_flow_low_battery(void);
+/* Accumulated ink seconds for the terminal, which reads appearance.json
+ * instead of pconfig: advances under the same rules. */
+double pshell_flow_time_for(bool flow_on);
+/* Whether ink motion should advance for a caller without pconfig. */
+bool pshell_flow_animating_for(bool flow_on);
+/* Cadence gate for loop-driven ink redraws: call once per loop iteration
+ * with the app's suspend state; true at most once per PSHELL_FLOW_FRAME_MS
+ * while animating. Pair with a poll timeout capped at the same value so
+ * idle loops sleep instead of spinning. */
+bool pshell_flow_tick(const struct pconfig *cfg, bool suspended);
 
 /* Same as pshell_style_fill, but when shell_flow is on and theme is non-NULL the
  * flat tint is replaced by the deep-water fill at exactly the same alpha budget

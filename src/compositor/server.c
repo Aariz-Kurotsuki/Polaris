@@ -182,7 +182,9 @@ void server_update_bar_metrics(struct polaris_server *s) {
 void server_publish_appearance(struct polaris_server *s) {
 	if (!s)
 		return;
-	if (!appearance_write(&s->theme, s->config.font, s->config.ui_scale))
+	if (!appearance_write_ex(&s->theme, s->config.font, s->config.ui_scale,
+		s->config.shell_flow, s->config.shell_background, s->config.shell_glass,
+		s->config.shell_blur, s->config.shell_opacity, s->config.shell_glass_strength))
 		LOG_WARN("could not write appearance.json");
 }
 

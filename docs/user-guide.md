@@ -1011,6 +1011,17 @@ under **Settings → Appearance → Shell** (the **Shell** tab) or with these ke
   theme tint, no backdrop blur; Shell opacity still applies, so 100 is fully solid) or
   `translucent` (opacity capped at 55% and glass tint at 0.42). Icons, text and controls
   stay at full strength.
+- **Shell ink flow** (`shell_flow`, default on) — a faint ink background on Shell
+  surfaces (bar, launcher, panel, clock, Settings, desktop wallpaper surface) and on
+  the ATLAS-Terminal canvas when following Polaris: like clear water with a faint deep
+  shade of the accent hanging down from the header, never a solid accent fill. One
+  generated tile is reused (no live fluid physics), starting about half full and
+  filling fairly fast at first then slower (exponential, hours to cover) based on
+  accumulated visible time, with a slight soft swirl. Works with every background mode
+  and with glass on or off; text stays readable. Updates run about once a second only
+  while the surface is visible, pause on low battery (discharging at 15% or less),
+  and freeze static when Animations are off or Reduced motion is on. Menus are not
+  inked.
 
 The bar, launcher, panel, Settings and compositor overlays all use
 `pshell_style_resolve_config()` and `pshell_config_blur()` in
@@ -1099,6 +1110,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `shell_blur` | `on` | backdrop blur behind Shell surfaces; requires `shell_glass = on` and is off for `shell_background = opaque`; never changes window blur |
 | `shell_opacity` | `78` | effective Shell surface background opacity 0–100 in every background mode (translucent capped at 55%; `opaque` at 100 is fully solid); scales the Shell glass tint |
 | `shell_background` | `default` | Shell background: `default` (theme tint), `opaque` (flat tint, no backdrop blur; still follows `shell_opacity`), `translucent` (opacity capped at 55%, glass tint at 0.42); icons and text unchanged |
+| `shell_flow` | `on` | faint ink background on Shell surfaces (and the ATLAS-Terminal canvas when following Polaris): deep accent shade hanging from the top, half full at start filling exponentially over hours; respects Animations/Reduced motion, pauses on low battery; menus excluded |
 | `bar_background`, `bar_opacity`, `bar_blur` | — | legacy pre-Shell-look keys; an existing config without `shell_*` keys is migrated once (each missing Shell key is filled from the matching legacy key and persisted), then Shell surfaces read only `shell_*` |
 | `bar_extra_edges` | empty | extra panels on the same screens, comma list of `top|bottom|left|right` (primary edge excluded), e.g. `top` |
 | `bar_visibility` | `always` | taskbar visibility: `always` (reserves its edge), `autohide` (reveal from the screen edge), `dodge` (hide while a window overlaps it) or `below` (normal windows may cover it); fullscreen covers the bar in every mode. `bar_autohide = on` is the legacy alias for `autohide` |

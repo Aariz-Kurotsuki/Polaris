@@ -89,6 +89,9 @@ bool ptheme_set_system_appearance(const char *scheme);
  * foreground_dim, accent, urgent, border, selection as #rrggbbaa). Version 2;
  * version 1 readers still find theme, font, ui_scale and colors.background. */
 bool appearance_write(const struct ptheme *t, const char *font, double ui_scale);
+bool appearance_write_ex(const struct ptheme *t, const char *font, double ui_scale,
+	bool shell_flow, const char *shell_background, bool shell_glass, bool shell_blur,
+	int shell_opacity, int shell_glass_strength);
 char *appearance_path(void);
 
 #endif
