@@ -405,6 +405,17 @@ uint32_t ptheme_ink_on(uint32_t bg) {
 	return 0x0e1014ffu;
 }
 
+/* Selection/hover tint always follows the (final) accent so buttons,
+ * toggles, tabs and hover states use the accent for built-in palettes too,
+ * not just for a custom shell accent hex. */
+static void theme_derive_selection(struct ptheme *t) {
+	if (!t) return;
+	double br, bg2, bb, ba;
+	ptheme_rgba(t->bg, &br, &bg2, &bb, &ba);
+	double lum = wp_lum(br, bg2, bb);
+	t->selection = theme_blend(t->accent, t->bg, lum < 0.25 ? 0.24 : 0.15);
+}
+
 static void apply_accent_override(struct ptheme *t, const char *accent) {
 	if (!t || !accent || !accent[0])
 		return;
@@ -439,14 +450,14 @@ static void load_resolved(struct ptheme *t, bool dark, const char *palette,
 	if (strcasecmp(pal, "default") == 0) {
 		builtin_copy(t, dark ? &base_black : &base_white);
 		apply_glass_text_lift(t, dark, glass);
-		apply_accent_override(t, accent);
+		apply_accent_override(t, accent); theme_derive_selection(t);
 		return;
 	}
 	/* Built-in palettes win over same-named user files (the pellets list only
 	 * offers user files for non-built-in names). */
 	if (ptheme_palette_apply(t, pal, dark)) {
 		apply_glass_text_lift(t, dark, glass);
-		apply_accent_override(t, accent);
+		apply_accent_override(t, accent); theme_derive_selection(t);
 		return;
 	}
 	if (strchr(pal, '/') == NULL) {
@@ -459,14 +470,14 @@ static void load_resolved(struct ptheme *t, bool dark, const char *palette,
 		free(dir);
 		if (ok) {
 			snprintf(t->name, sizeof(t->name), "%s", pal);
-			apply_accent_override(t, accent);
+			apply_accent_override(t, accent); theme_derive_selection(t);
 			return;
 		}
 	}
 	/* Unknown palette: fall back to the base theme. */
 	builtin_copy(t, dark ? &base_black : &base_white);
 	apply_glass_text_lift(t, dark, glass);
-	apply_accent_override(t, accent);
+	apply_accent_override(t, accent); theme_derive_selection(t);
 }
 
 /* ------------------------------------------------- wallpaper-derived theme */

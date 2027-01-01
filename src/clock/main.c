@@ -821,8 +821,8 @@ static void draw_button(struct clock_state *st, cairo_t *cr, int kind, int arg,
 		bgc = enabled ? st->theme.accent : st->theme.bg_alt;
 		fgc = enabled ? ptheme_ink_on(bgc) : st->theme.fg_dim;
 	} else {
-		bgc = hover ? st->theme.selection : st->theme.bg_alt;
-		fgc = enabled ? st->theme.fg : st->theme.fg_dim;
+		bgc = (hover && enabled) ? st->theme.accent : st->theme.bg_alt;
+		fgc = (hover && enabled) ? ptheme_ink_on(st->theme.accent) : (enabled ? st->theme.fg : st->theme.fg_dim);
 	}
 	pui_rgba(cr, bgc);
 	pui_rrect(cr, x, y, w, h, rad);

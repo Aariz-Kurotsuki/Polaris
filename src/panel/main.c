@@ -1107,8 +1107,10 @@ static void draw_button(cairo_t *cr, const struct panel_state *st, const char *f
 	double radius = 8.0 * sc;
 	if (armed)
 		fill_tinted(cr, st->theme.urgent, 0.24);
+	else if (hover)
+		pui_rgba(cr, st->theme.accent);
 	else
-		pui_rgba(cr, hover ? st->theme.selection : st->theme.bg_alt);
+		pui_rgba(cr, st->theme.bg_alt);
 	pui_rrect(cr, x, y, w, h, radius);
 	cairo_fill(cr);
 	if (armed)
@@ -1121,7 +1123,7 @@ static void draw_button(cairo_t *cr, const struct panel_state *st, const char *f
 	pui_rrect(cr, x + 0.5 * sc, y + 0.5 * sc, w - sc, h - sc, radius);
 	cairo_stroke(cr);
 	pui_draw_text(cr, font, sc, label, x + 4.0 * sc, y, w - 8.0 * sc, h,
-		armed ? st->theme.urgent : st->theme.fg, 1, true);
+		armed ? st->theme.urgent : (hover ? ptheme_ink_on(st->theme.accent) : st->theme.fg), 1, true);
 }
 
 static void draw_tile(cairo_t *cr, const struct panel_state *st, const char *font, double sc,
@@ -1192,7 +1194,7 @@ static void draw_toggle_card(cairo_t *cr, const struct panel_state *st, const ch
 	bool hover = st->hover == idx;
 	double radius = 10.0 * sc;
 	if (active) {
-		fill_tinted(cr, st->theme.selection, hover ? 1.0 : 0.85);
+		pui_rgba(cr, st->theme.accent);
 	} else {
 		double r, g, b, a;
 		ptheme_rgba(hover ? st->theme.selection : st->theme.bg_alt, &r, &g, &b, &a);
@@ -1211,11 +1213,11 @@ static void draw_toggle_card(cairo_t *cr, const struct panel_state *st, const ch
 	double icon_s = 12.0 * sc;
 	double tx = x + pad + icon_s * 1.45;
 	draw_toggle_icon(st, cr, x + pad + icon_s * 0.5, y + 15.0 * sc, icon_s,
-		active ? st->theme.accent : st->theme.fg_dim, icon, pp_idx);
+		active ? ptheme_ink_on(st->theme.accent) : st->theme.fg_dim, icon, pp_idx);
 	pui_draw_text(cr, font, sc * 0.8, title, tx, y + 4.0 * sc, w - pad - (tx - x), 22.0 * sc,
-		active ? st->theme.fg : st->theme.fg_dim, 0, true);
+		active ? ptheme_ink_on(st->theme.accent) : st->theme.fg_dim, 0, true);
 	pui_draw_text(cr, font, sc * 0.98, value, x + pad, y + 25.0 * sc, w - 2.0 * pad, 22.0 * sc,
-		!known ? st->theme.fg_dim : st->theme.fg, 0, true);
+		active ? ptheme_ink_on(st->theme.accent) : (!known ? st->theme.fg_dim : st->theme.fg), 0, true);
 }
 
 static void draw_footer(struct panel_state *st, cairo_t *cr, const char *font, double sc,
@@ -1630,7 +1632,7 @@ static void draw_notifications(struct panel_state *st, cairo_t *cr, int width, i
 	add_button(st, PB_NOTIF_DND, 0, pad, hy, dw, dh);
 	bool dhov = st->hover == didx;
 	if (st->dnd)
-		fill_tinted(cr, st->theme.selection, dhov ? 1.0 : 0.85);
+		pui_rgba(cr, st->theme.accent);
 	else
 		pui_rgba(cr, dhov ? st->theme.selection : st->theme.bg_alt);
 	pui_rrect(cr, pad, hy, dw, dh, 8.0 * sc);
@@ -1642,7 +1644,7 @@ static void draw_notifications(struct panel_state *st, cairo_t *cr, int width, i
 	char dnd_label[64];
 	snprintf(dnd_label, sizeof(dnd_label), "Do Not Disturb: %s", st->dnd ? "On" : "Off");
 	pui_draw_text(cr, font, sc * 0.85, dnd_label, pad + 8.0 * sc, hy, dw - 16.0 * sc, dh,
-		st->dnd ? st->theme.accent : st->theme.fg, 1, true);
+		st->dnd ? ptheme_ink_on(st->theme.accent) : st->theme.fg, 1, true);
 	char cbuf[48];
 	if (st->nnotif > 0)
 		snprintf(cbuf, sizeof(cbuf), "%d unread", st->nnotif);

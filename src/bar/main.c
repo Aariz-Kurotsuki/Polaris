@@ -2033,7 +2033,7 @@ static void draw_count_badge(struct bar_state *st, cairo_t *cr, const char *font
 	else
 		snprintf(txt, sizeof(txt), "%d", count);
 	pui_draw_text(cr, font, sc * 0.70, txt, cx - r, cy - r, 2.0 * r, 2.0 * r,
-		st->theme.bg, 1, false);
+		ptheme_ink_on(st->theme.accent), 1, false);
 }
 
 static void set_rgba_alpha(cairo_t *cr, uint32_t color, double alpha);
@@ -3292,7 +3292,7 @@ static void bar_draw_apps(struct bar_draw *d, double x, double limit) {
 			pui_rrect(cr, bx, by, bw, bh, tile_r);
 			cairo_fill(cr);
 		}
-		paint_hover_pill(cr, st->theme.fg, bx, by, bw, bh, tile_r, ha, sc);
+		paint_hover_pill(cr, st->theme.accent, bx, by, bw, bh, tile_r, ha, sc);
 		if (it->active) {
 			double ar, ag, ab, aa;
 			ptheme_rgba(st->theme.accent, &ar, &ag, &ab, &aa);
@@ -3424,7 +3424,7 @@ static double bar_draw_workspaces(struct bar_draw *d, double x, double limit) {
 		bool occ = ws_occupied(st, i);
 		double ha = active ? 0.0 : hover_alpha(st, HIT_WORKSPACES, i, d->now);
 		if (ha > 0.001)
-			paint_hover_pill(cr, st->theme.fg, cx0 + 1.0 * sc,
+			paint_hover_pill(cr, st->theme.accent, cx0 + 1.0 * sc,
 				py + 3.0 * sc, cell - 2.0 * sc, ph - 6.0 * sc,
 				fmax(2.0, (ph - 6.0 * sc) * 0.4), ha, sc);
 		double r = active ? fmax(3.4 * sc, 3.0) : fmax(2.2 * sc, 2.0);
@@ -3513,7 +3513,7 @@ static void draw_media_pill(struct bar_draw *d, double x, double y, double w,
 	struct bar_state *st = d->st;
 	cairo_t *cr = d->cr;
 	double sc = d->sc;
-	paint_hover_pill(cr, st->theme.fg, x, d->btn_y, w, d->btn_h, d->pill_r, ga, sc);
+	paint_hover_pill(cr, st->theme.accent, x, d->btn_y, w, d->btn_h, d->pill_r, ga, sc);
 	bool playing = strcmp(st->media.status, "Playing") == 0;
 	uint32_t ncol = playing ? st->theme.accent
 		: mix_color(st->theme.fg_dim, st->theme.fg, ga);
@@ -3543,7 +3543,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (w > avail)
 			return 0;
 		double a = hover_alpha(st, HIT_START, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, a, sc);
+		paint_hover_pill(cr, st->theme.accent, x, btn_y, w, btn_h, pill_r, a, sc);
 		if (!draw_start_icon(st, cr, x + w / 2.0, cy, btn_h * 0.62, 1.0)) {
 			set_rgba_alpha(cr, st->theme.accent, 1.0);
 			draw_polaris_star(cr, x + w / 2.0, cy, btn_h * 0.30);
@@ -3557,7 +3557,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (w > avail)
 			return 0;
 		double a = hover_alpha(st, HIT_SHOWDESK, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, a, sc);
+		paint_hover_pill(cr, st->theme.accent, x, btn_y, w, btn_h, pill_r, a, sc);
 		double hw = 2.2 * sc, hh = fmin(15.0 * sc, d->ph * 0.46);
 		set_rgba_alpha(cr, mix_color(st->theme.fg_dim, st->theme.accent, a), 1.0);
 		pui_rrect(cr, x + (w - hw) / 2.0, cy - hh / 2.0, hw, hh, hw / 2.0);
@@ -3625,7 +3625,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 			if (tip_label && *tip_label)
 				copy_label(st->tray_tip[i], sizeof(st->tray_tip[i]), tip_label);
 			double ga = hover_alpha(st, HIT_TRAY, i, d->now);
-			paint_hover_pill(cr, st->theme.fg, gx, btn_y, tw, btn_h, pill_r, ga, sc);
+			paint_hover_pill(cr, st->theme.accent, gx, btn_y, tw, btn_h, pill_r, ga, sc);
 			double gcx = gx + tw / 2.0;
 			uint32_t gcol = mix_color(st->theme.fg_dim, st->theme.fg, ga);
 			if (i == 0 && known && pct <= 15 && !flag)
@@ -3660,7 +3660,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 			struct bar_sni *sn = &st->snis[i];
 			int hi = HIT_TRAY_SNI_BASE + i;
 			double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
-			paint_hover_pill(cr, st->theme.fg, gx, btn_y, tw, btn_h, pill_r, ga, sc);
+			paint_hover_pill(cr, st->theme.accent, gx, btn_y, tw, btn_h, pill_r, ga, sc);
 			draw_sni_icon_at(st, cr, gx + tw / 2.0, cy, gs, sn, ga);
 			add_hit(st, gx, y, tw, h, HIT_TRAY, hi);
 			gx += tw + 2.0 * sc;
@@ -3669,7 +3669,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (st->nsnis > BAR_SNI_VISIBLE && gx + tw <= limit + 0.5) {
 			int hi = HIT_TRAY_OVERFLOW;
 			double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
-			paint_hover_pill(cr, st->theme.fg, gx, btn_y, tw, btn_h, pill_r, ga, sc);
+			paint_hover_pill(cr, st->theme.accent, gx, btn_y, tw, btn_h, pill_r, ga, sc);
 			set_rgba_alpha(cr, mix_color(st->theme.fg_dim, st->theme.fg, ga), 1.0);
 			double dot = fmax(1.4, gs * 0.13);
 			for (int k = -1; k <= 1; k++) {
@@ -3699,7 +3699,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (tw <= 0 || tw > avail)
 			return 0;
 		double na = hover_alpha(st, HIT_NOTIF, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, na, sc);
+		paint_hover_pill(cr, st->theme.accent, x, btn_y, tw, btn_h, pill_r, na, sc);
 		double gs = fmin(fmax(tw - 8.0 * sc, 8.0), btn_h * 0.62);
 		draw_bell_glyph(st, cr, x + tw / 2.0, cy, gs,
 			mix_color(st->theme.fg_dim, st->theme.accent, na), 1.0,
@@ -3712,7 +3712,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (tw > avail)
 			return 0;
 		double qa = hover_alpha(st, HIT_QUICK, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, qa, sc);
+		paint_hover_pill(cr, st->theme.accent, x, btn_y, tw, btn_h, pill_r, qa, sc);
 		double qs = fmin(fmax(tw - 8.0 * sc, 8.0), btn_h * 0.58);
 		draw_quick_glyph(st, cr, x + tw / 2.0, cy, qs,
 			mix_color(st->theme.fg_dim, st->theme.fg, qa), 1.0, sc);
@@ -3724,7 +3724,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (tw > avail)
 			return 0;
 		double ca = hover_alpha(st, HIT_CLIP, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, ca, sc);
+		paint_hover_pill(cr, st->theme.accent, x, btn_y, tw, btn_h, pill_r, ca, sc);
 		double cs = fmin(fmax(tw - 8.0 * sc, 8.0), btn_h * 0.58);
 		draw_clipboard_glyph(st, cr, x + tw / 2.0, cy, cs,
 			mix_color(st->theme.fg_dim, st->theme.fg, ca), 1.0);
@@ -3741,7 +3741,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 		if (gs < 6.0)
 			gs = 6.0;
 		double ma = hover_alpha(st, HIT_MESH, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, tw, btn_h, pill_r, ma, sc);
+		paint_hover_pill(cr, st->theme.accent, x, btn_y, tw, btn_h, pill_r, ma, sc);
 		uint32_t mcol = mix_color(st->theme.fg_dim, st->theme.fg, ma);
 		if (st->mesh_count > 0)
 			mcol = mix_color(mcol, st->theme.accent, 0.65);
@@ -3775,7 +3775,7 @@ static double bar_draw_token_h(struct bar_draw *d, int tok, double x, double lim
 			return 0;
 		const char *txt = st->clock_str[0] ? st->clock_str : "--:--";
 		double ca = hover_alpha(st, HIT_CLOCK, 0, d->now);
-		paint_hover_pill(cr, st->theme.fg, x, btn_y, w, btn_h, pill_r, ca, sc);
+		paint_hover_pill(cr, st->theme.accent, x, btn_y, w, btn_h, pill_r, ca, sc);
 		pui_draw_text(cr, d->font, sc, txt, x, y, w, h, st->theme.fg, 1, false);
 		add_hit(st, x, y, w, h, HIT_CLOCK, 0);
 		return w;
@@ -4657,7 +4657,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 						pui_rrect(cr, bx, y, bw, bw, 7.0 * sc);
 						cairo_fill(cr);
 					}
-					paint_hover_pill(cr, st->theme.fg, bx, y, bw, bw,
+					paint_hover_pill(cr, st->theme.accent, bx, y, bw, bw,
 						7.0 * sc, ha, sc);
 					double dim = (it->minimized || it->other_ws) ? 0.55 : 1.0;
 					bool drew_icon = false;
@@ -4739,7 +4739,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					bool occ = ws_occupied(st, k);
 					double ha = active ? 0.0 : hover_alpha(st, HIT_WORKSPACES, k, d->now);
 					if (ha > 0.001)
-						paint_hover_pill(cr, st->theme.fg, cx0 + 1.0 * sc,
+						paint_hover_pill(cr, st->theme.accent, cx0 + 1.0 * sc,
 							cy0 + 1.0 * sc, cell - 2.0 * sc, cell - 2.0 * sc,
 							fmax(2.0, cell * 0.3), ha, sc);
 					double r = active ? fmax(2.8 * sc, 2.2) : fmax(1.8 * sc, 1.5);
@@ -4801,7 +4801,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 					if (tip_label && *tip_label)
 						copy_label(st->tray_tip[k], sizeof(st->tray_tip[k]), tip_label);
 					double ga = hover_alpha(st, HIT_TRAY, k, d->now);
-					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga, sc);
+					paint_hover_pill(cr, st->theme.accent, bx, y, tw, tw, tw * 0.5, ga, sc);
 					double gc = bx + tw / 2.0, gy = y + tw / 2.0;
 					uint32_t gcol = mix_color(st->theme.fg_dim, st->theme.fg, ga);
 					if (k == 0 && known && pct <= 15 && !flag)
@@ -4826,7 +4826,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 						break;
 					int hi = HIT_TRAY_SNI_BASE + k;
 					double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
-					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga, sc);
+					paint_hover_pill(cr, st->theme.accent, bx, y, tw, tw, tw * 0.5, ga, sc);
 					draw_sni_icon_at(st, cr, bx + tw / 2.0, y + tw / 2.0, gs,
 						&st->snis[k], ga);
 					add_hit(st, bx, y, tw, tw, HIT_TRAY, hi);
@@ -4835,7 +4835,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 				if (st->nsnis > BAR_SNI_VISIBLE && y + tw <= d->content_b + 0.5) {
 					int hi = HIT_TRAY_OVERFLOW;
 					double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
-					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga, sc);
+					paint_hover_pill(cr, st->theme.accent, bx, y, tw, tw, tw * 0.5, ga, sc);
 					set_rgba_alpha(cr, mix_color(st->theme.fg_dim, st->theme.fg, ga), 1.0);
 					double dot = fmax(1.4, gs * 0.13);
 					for (int k = -1; k <= 1; k++) {
@@ -4850,7 +4850,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 				if (st->media.active && y + tw <= d->content_b + 0.5) {
 					int hi = HIT_TRAY_MEDIA;
 					double ga = hover_alpha(st, HIT_TRAY, hi, d->now);
-					paint_hover_pill(cr, st->theme.fg, bx, y, tw, tw, tw * 0.5, ga, sc);
+					paint_hover_pill(cr, st->theme.accent, bx, y, tw, tw, tw * 0.5, ga, sc);
 					uint32_t ncol = strcmp(st->media.status, "Playing") == 0
 						? st->theme.accent : mix_color(st->theme.fg_dim, st->theme.fg, ga);
 					draw_media_note(cr, bx + tw / 2.0, y + tw / 2.0, gs, ncol);
@@ -4875,7 +4875,7 @@ static void draw_modern_vertical(struct bar_draw *d) {
 			}
 			double ha = hit_type != HIT_NONE ? hover_alpha(st, hit_type, 0, d->now) : 0.0;
 			if (ha > 0.001)
-				paint_hover_pill(cr, st->theme.fg, bx, y, bw, bw, bw * 0.5, ha, sc);
+				paint_hover_pill(cr, st->theme.accent, bx, y, bw, bw, bw * 0.5, ha, sc);
 			if (tok == TOK_START) {
 				if (!draw_start_icon(st, cr, bx + bw / 2.0, y + bw / 2.0,
 						bw * 0.62, 1.0)) {

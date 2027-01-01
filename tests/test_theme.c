@@ -284,7 +284,10 @@ int main(void) {
 	CHECK_STR(b.name, "my-theme_1");
 	CHECK(b.bg == w.bg && b.bg_alt == w.bg_alt && b.fg == w.fg &&
 	      b.fg_dim == w.fg_dim && b.accent == w.accent && b.urgent == w.urgent &&
-	      b.border == w.border && b.selection == w.selection);
+	      b.border == w.border);
+	/* selection is always derived from the accent (fix 5), so the file's
+	 * stored selection is replaced by an accent tint. */
+	CHECK(b.selection != w.selection);
 	struct ptheme r;
 	CHECK(ptheme_load(&r, "my-theme_1"));
 	CHECK_STR(r.name, "my-theme_1");

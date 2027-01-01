@@ -2867,11 +2867,11 @@ static void lock_draw_button(cairo_t *cr, struct settings_state *st, double sc, 
 	}
 	bool hov = enabled && st->lock_hover_btn == id;
 	if (primary) {
-		pui_rgba(cr, !enabled ? st->theme.bg_alt : (hov ? st->theme.fg : st->theme.accent));
+		pui_rgba(cr, !enabled ? st->theme.bg_alt : st->theme.accent);
 		pui_rrect(cr, x, y, w, h, 7.0 * sc);
 		cairo_fill(cr);
 		pui_draw_text(cr, st->config.font, sc * 0.88, label, x, y, w, h,
-			enabled ? ptheme_ink_on(hov ? st->theme.fg : st->theme.accent) : st->theme.fg_dim, 1, true);
+			enabled ? ptheme_ink_on(st->theme.accent) : st->theme.fg_dim, 1, true);
 		return;
 	}
 	pui_rgba(cr, hov ? st->theme.selection : st->theme.bg);
@@ -3450,9 +3450,9 @@ static void draw_color_picker(cairo_t *cr, struct settings_state *st, int width,
 	pui_rgba(cr, st->hover_color_btn==2?st->theme.selection:st->theme.bg); pui_rrect(cr,nonx,by,bw,btn_h,7.0*sc); cairo_fill(cr);
 	pui_rgba(cr, st->theme.border); cairo_set_line_width(cr,1.0); pui_rrect(cr,nonx+0.5,by+0.5,bw-1,btn_h-1,7.0*sc); cairo_stroke(cr);
 	pui_draw_text(cr, st->config.font, bfs, "Use palette", nonx, by, bw, btn_h, st->theme.fg, 1, true);
-	pui_rgba(cr, st->hover_color_btn==1?st->theme.fg:st->theme.accent); pui_rrect(cr,okx,by,bw,btn_h,7.0*sc); cairo_fill(cr);
+	pui_rgba(cr, st->theme.accent); pui_rrect(cr,okx,by,bw,btn_h,7.0*sc); cairo_fill(cr);
 	pui_draw_text(cr, st->config.font, bfs, "Apply", okx, by, bw, btn_h,
-		ptheme_ink_on(st->hover_color_btn == 1 ? st->theme.fg : st->theme.accent), 1, true);
+		ptheme_ink_on(st->theme.accent), 1, true);
 }
 
 /* ------------------------------------------------------------ drawing */
@@ -4137,15 +4137,14 @@ static double draw_display_banner(cairo_t *cr, struct settings_state *st, double
 	pui_draw_text(cr, st->config.font, sc * 0.84, sub, x + 14.0 * sc, y + 31.0 * sc,
 		txw, 20.0 * sc, armed ? st->theme.accent : st->theme.fg_dim, 0, true);
 
-	bool hov_pri = st->hover_disp_btn == 1;
-	pui_rgba(cr, hov_pri ? st->theme.fg : st->theme.accent);
+	pui_rgba(cr, st->theme.accent);
 	pui_rrect(cr, bx1, by, bw_pri, bh, 7.0 * sc);
 	cairo_fill(cr);
 	pui_draw_text(cr, st->config.font, sc * 0.9, dirty ? "Apply" : "Keep changes",
-		bx1, by, bw_pri, bh, st->theme.bg, 1, true);
+		bx1, by, bw_pri, bh, ptheme_ink_on(st->theme.accent), 1, true);
 
 	bool hov_rev = st->hover_disp_btn == 2;
-	pui_rgba(cr, hov_rev ? st->theme.selection : st->theme.bg);
+	pui_rgba(cr, hov_rev ? st->theme.accent : st->theme.bg);
 	pui_rrect(cr, bx2, by, bw_rev, bh, 7.0 * sc);
 	cairo_fill(cr);
 	pui_rgba(cr, st->theme.border);
@@ -4153,7 +4152,7 @@ static double draw_display_banner(cairo_t *cr, struct settings_state *st, double
 	pui_rrect(cr, bx2 + 0.5 * sc, by + 0.5 * sc, bw_rev - 1.0 * sc, bh - 1.0 * sc, 7.0 * sc);
 	cairo_stroke(cr);
 	pui_draw_text(cr, st->config.font, sc * 0.9, "Revert", bx2, by, bw_rev, bh,
-		st->theme.fg, 1, true);
+		hov_rev ? ptheme_ink_on(st->theme.accent) : st->theme.fg, 1, true);
 	return y + h;
 }
 
@@ -4562,7 +4561,7 @@ static void draw_settings(struct pui_app *app, cairo_t *cr, int width, int heigh
 			bool hov = st->hover_reset;
 			pui_rgba(cr, hov?st->theme.selection:st->theme.bg); pui_rrect(cr,rx,ry,rw,rh,13.0*sc); cairo_fill(cr);
 			pui_rgba(cr, hov?st->theme.fg_dim:st->theme.border); cairo_set_line_width(cr,1.0*sc); pui_rrect(cr,rx+0.5,ry+0.5,rw-1,rh-1,13.0*sc); cairo_stroke(cr);
-			pui_draw_text(cr, st->config.font, sc*0.88, "Reset page", rx, ry, rw, rh, hov?st->theme.fg:st->theme.fg_dim, 1, true);
+			pui_draw_text(cr, st->config.font, sc*0.88, "Reset page", rx, ry, rw, rh, hov?st->theme.accent:st->theme.fg_dim, 1, true);
 			if (pg0->ntabs<=0) st->tab_h = rh + 8.0*sc; /* reserve row */
 			else st->tab_h = 26.0*sc + 8.0*sc;
 		}

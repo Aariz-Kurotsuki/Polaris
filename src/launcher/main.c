@@ -917,7 +917,7 @@ static double nova_draw_recent(struct launcher_state *st, cairo_t *cr, const cha
 			char letter[8];
 			badge_letter_of(label, letter);
 			pui_draw_text(cr, font, sc * 0.74, letter, bx, by, badge, badge,
-				st->theme.bg, 1, false);
+				ptheme_ink_on(st->theme.accent), 1, false);
 		}
 		pui_draw_text(cr, font, sc * 0.88, label, bx + badge + 8.0 * sc, y,
 			w - (bx - x) - badge - 16.0 * sc, row_h, st->theme.fg, 0, true);
@@ -1148,7 +1148,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 		initial[0] = (char)u0;
 		initial[1] = 0;
 		pui_draw_text(cr, font, sc * 0.9, initial, ax, ay, av, av,
-			st->theme.bg, 1, false);
+			ptheme_ink_on(st->theme.accent), 1, false);
 		pui_draw_text(cr, font, sc * 0.88, uname, ax + av + 8.0 * sc, footer_y,
 			chip_w - av - 18.0 * sc, btn_h, st->theme.fg, 0, true);
 		st->user_x = pad;
@@ -1163,11 +1163,11 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 		for (int a = 0; a < 4 && bw >= 8.0 * sc; a++) {
 			double rx = px0 + (double)a * (bw + pgap);
 			bool hov = st->hover_power == a;
-			pui_rgba(cr, hov ? st->theme.selection : st->theme.bg_alt);
+			pui_rgba(cr, hov ? st->theme.accent : st->theme.bg_alt);
 			pui_rrect(cr, rx, footer_y, bw, btn_h, 6.0 * sc);
 			cairo_fill(cr);
 			pui_draw_text(cr, font, sc * 0.86, power_action_labels[a], rx, footer_y, bw, btn_h,
-				st->theme.fg, 1, true);
+				hov ? ptheme_ink_on(st->theme.accent) : st->theme.fg, 1, true);
 			if (st->npower_hits < 4) {
 				struct power_hit *ph = &st->power_hits[st->npower_hits++];
 				ph->x = rx;
@@ -1276,7 +1276,7 @@ static void draw_launcher(struct pui_app *app, cairo_t *cr, int width, int heigh
 						char letter[8];
 						badge_letter_of(label, letter);
 						pui_draw_text(cr, font, sc * 0.85, letter, bx, by, badge, badge,
-							st->theme.bg, 1, false);
+							ptheme_ink_on(st->theme.accent), 1, false);
 					}
 					pui_draw_text(cr, font, sc * 0.78, label, px + 4.0 * sc, py + 31.0 * sc,
 						tw - 8.0 * sc, 17.0 * sc, st->theme.fg, 1, true);
