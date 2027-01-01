@@ -2540,28 +2540,29 @@ static void apply_lock_theme(struct lock_app *app) {
 	if (wallpaper_mode && app->wall) {
 		const char *key = app->wall_key_path[0] ? app->wall_key_path : NULL;
 		derived = ptheme_wallpaper_from_surface(&app->theme, key,
-			app->wall, NULL);
+			app->wall, app->cfg.shell_accent_color[0] ? app->cfg.shell_accent_color : NULL);
 		if (derived)
 			LOG_INFO("lock theme: colours derived from wallpaper");
 	}
 	if (!derived) {
 		if (wallpaper_mode) {
-			/* Never read the system/window theme in wallpaper mode. */
-			ptheme_defaults(&app->theme);
-			snprintf(app->theme.name, sizeof(app->theme.name),
-				"wallpaper-fallback");
-			LOG_WARN("lock theme: wallpaper colours unavailable; using dark fallback");
+			/* Never read the system/window theme in wallpaper mode; use the
+			 * dark shell palette, like the other shell apps. */
+			ptheme_load_shell_config(&app->theme, &app->cfg);
+			LOG_WARN("lock theme: wallpaper colours unavailable; using dark shell palette");
 		} else {
-			ptheme_load_config(&app->theme, &app->cfg);
+			/* The lock screen follows the SHELL theme/accent, not the window one. */
+			ptheme_load_shell_config(&app->theme, &app->cfg);
 		}
 	}
 	if (app->has_llayout) {
+		/* Empty lock-layout colours follow the shell theme resolved above. */
 		uint32_t col;
-		if (ptheme_parse_color(app->llayout.style.bg_color, app->theme.bg, &col))
+		if (app->llayout.style.bg_color[0] && ptheme_parse_color(app->llayout.style.bg_color, app->theme.bg, &col))
 			app->theme.bg = col;
-		if (ptheme_parse_color(app->llayout.style.fg_color, app->theme.fg, &col))
+		if (app->llayout.style.fg_color[0] && ptheme_parse_color(app->llayout.style.fg_color, app->theme.fg, &col))
 			app->theme.fg = col;
-		if (ptheme_parse_color(app->llayout.style.accent_color,
+		if (app->llayout.style.accent_color[0] && ptheme_parse_color(app->llayout.style.accent_color,
 				app->theme.accent, &col))
 			app->theme.accent = col;
 	}

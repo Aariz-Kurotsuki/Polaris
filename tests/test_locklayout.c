@@ -54,6 +54,9 @@ int main(void) {
 	CHECK_STR(d.cards[1].id, "session");
 	CHECK_STR(d.cards[2].id, "quote");
 	CHECK_STR(d.cards[3].id, "media");
+	CHECK_STR(d.style.accent_color, ""); /* empty = follow shell accent */
+	CHECK_STR(d.style.bg_color, "");
+	CHECK_STR(d.style.fg_color, "");
 	CHECK(d.style.opacity >= LOCKLAYOUT_OPACITY_MIN && d.style.opacity <= LOCKLAYOUT_OPACITY_MAX);
 	CHECK(d.style.radius >= LOCKLAYOUT_RADIUS_MIN && d.style.radius <= LOCKLAYOUT_RADIUS_MAX);
 	CHECK(d.style.font_scale >= LOCKLAYOUT_FONT_SCALE_MIN && d.style.font_scale <= LOCKLAYOUT_FONT_SCALE_MAX);

@@ -28,7 +28,7 @@ static const struct locklayout_card k_default_cards[LOCKLAYOUT_CARD_COUNT] = {
 };
 
 static const struct locklayout_style k_default_style = {
-	"#0b0f17", "#eef2f8", "#e8b86d",
+	"", "", "",
 	0.86, 18.0, 1.0, 0.01,
 	false, true, true
 };
@@ -191,12 +191,16 @@ static void normalize_layout(struct locklayout *l) {
 	normalize_bool(&l->style.show_media);
 	normalize_bool(&l->style.show_caps);
 	normalize_bool(&l->style.show_stats);
-	normalize_color(l->style.bg_color, l->style.bg_color,
-		k_default_style.bg_color);
-	normalize_color(l->style.fg_color, l->style.fg_color,
-		k_default_style.fg_color);
-	normalize_color(l->style.accent_color, l->style.accent_color,
-		k_default_style.accent_color);
+	/* Empty = follow the shell theme (set by the lock app). Invalid input
+	 * becomes empty rather than a baked-in colour. The former defaults
+	 * (#0b0f17/#eef2f8/#e8b86d) are treated as unset so files saved by older
+	 * versions stop overriding the user's shell colours. */
+	if (strcmp(l->style.bg_color, "#0b0f17") == 0) l->style.bg_color[0] = 0;
+	else normalize_color(l->style.bg_color, l->style.bg_color, "");
+	if (strcmp(l->style.fg_color, "#eef2f8") == 0) l->style.fg_color[0] = 0;
+	else normalize_color(l->style.fg_color, l->style.fg_color, "");
+	if (strcmp(l->style.accent_color, "#e8b86d") == 0) l->style.accent_color[0] = 0;
+	else normalize_color(l->style.accent_color, l->style.accent_color, "");
 	l->style.opacity = clamp_double(l->style.opacity,
 		LOCKLAYOUT_OPACITY_MIN, LOCKLAYOUT_OPACITY_MAX,
 		k_default_style.opacity);
@@ -908,7 +912,11 @@ static bool parse_style(struct jparse *p, struct locklayout *l, unsigned depth) 
 			size_t n = 0;
 			if (!j_any_string(p, depth, color, sizeof(color), &n, &ok))
 				return false;
-			if (ok && n == 7) {
+			if (ok && n == 0) {
+				if (j_key_eq(key, klen, "bg_color")) l->style.bg_color[0] = 0;
+				else if (j_key_eq(key, klen, "fg_color")) l->style.fg_color[0] = 0;
+				else l->style.accent_color[0] = 0;
+			} else if (ok && n == 7) {
 				char norm[LOCKLAYOUT_COLOR_MAX];
 				normalize_color(color, norm, NULL);
 				if (norm[0] == '#') {

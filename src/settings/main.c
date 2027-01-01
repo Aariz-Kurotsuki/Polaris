@@ -2427,8 +2427,18 @@ static void lock_finish_color_edit(struct settings_state *st, const char *key) {
 		}
 	if (ci < 0)
 		return;
+	if (st->edit_buf[0] == 0 && ci == 2) {
+		/* Empty accent = follow the shell accent. */
+		char *dst = lock_color_field(&st->lock.style, ci);
+		if (dst[0] == 0) { set_message(st, "ok", "Accent already follows shell"); return; }
+		lock_push_undo(st);
+		dst[0] = 0;
+		st->lock.dirty = true;
+		set_message(st, "ok", "Accent now follows the shell accent");
+		return;
+	}
 	if (!lock_hex_valid(st->edit_buf)) {
-		set_message(st, "urgent", "Invalid colour - use #rrggbb, e.g. #e8b86d");
+		set_message(st, "urgent", "Invalid colour - use #rrggbb, e.g. #e8b86d (accent: empty = shell accent)");
 		return;
 	}
 	char norm[LOCKLAYOUT_COLOR_MAX];
@@ -2884,10 +2894,11 @@ static void lock_draw_preview(cairo_t *cr, struct settings_state *st, double px,
 	st->lk_pw = pw;
 	st->lk_ph = ph;
 	const struct locklayout_style *sty = &st->lock.style;
-	uint32_t bg = 0x0b0f17, fg = 0xeef2f8, ac = 0xe8b86d;
-	if (!hex_parse(sty->bg_color, &bg)) bg = 0x0b0f17;
-	if (!hex_parse(sty->fg_color, &fg)) fg = 0xeef2f8;
-	if (!hex_parse(sty->accent_color, &ac)) ac = 0xe8b86d;
+	/* Empty lock-layout colours follow the shell theme (st->theme). */
+	uint32_t bg = st->theme.bg, fg = st->theme.fg, ac = st->theme.accent;
+	if (!hex_parse(sty->bg_color, &bg)) bg = st->theme.bg;
+	if (!hex_parse(sty->fg_color, &fg)) fg = st->theme.fg;
+	if (!hex_parse(sty->accent_color, &ac)) ac = st->theme.accent;
 	double rad = sty->radius;
 	if (!isfinite(rad)) rad = 0;
 	if (rad < LOCKLAYOUT_RADIUS_MIN) rad = LOCKLAYOUT_RADIUS_MIN;
