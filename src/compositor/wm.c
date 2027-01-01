@@ -1299,6 +1299,8 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 		s->panel_prev_focus = NULL;
 	if (t->server)
 		extras_session_save(t->server);
+	if (was_normal_mapped)
+		wm_bar_visibility_changed(s);
 	free(t);
 }
 
@@ -1378,6 +1380,7 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	}
 	if (t->workspace == s->current_workspace)
 		wm_arrange(s);
+	wm_bar_visibility_changed(s);
 	server_notify_changed(s);
 	extras_session_unmap(t);
 }
@@ -1557,7 +1560,7 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
 		.width = ob.width,
 		.height = ob.height,
 	};
-	server_popup_new_s(s, popup, &box, t->scene_tree);
+	server_popup_new_ex(s, popup, &box, t->scene_tree, t->is_bar);
 }
 
 struct polaris_toplevel *wm_toplevel_create(struct polaris_server *s, struct wlr_xdg_toplevel *xdg) {
@@ -1813,6 +1816,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		t->workspace = -1;
 		t->last_pw = t->last_ph = 0;
 		wm_update_bar(s);
+		wm_bar_visibility_changed(s);
 		server_notify_changed(s);
 		return;
 	}
@@ -2731,6 +2735,7 @@ void wm_toplevel_set_maximized(struct polaris_toplevel *t, bool maximize) {
 	}
 	wm_arrange(s);
 	wm_apply_geometry(t);
+	wm_bar_visibility_changed(s);
 	foreign_toplevel_sync(t);
 	server_notify_changed(s);
 }
@@ -2801,6 +2806,7 @@ void wm_toplevel_restore(struct polaris_toplevel *t) {
 			toplevel_set_tiled_g(t, 0);
 		t->last_tiled_edges = 0;
 		wm_apply_geometry(t);
+		wm_bar_visibility_changed(t->server);
 		server_notify_changed(t->server);
 	}
 }
@@ -2846,6 +2852,7 @@ void wm_toplevel_snap(struct polaris_toplevel *t, int zone) {
 	t->geom = b;
 	wm_arrange(s);
 	wm_apply_geometry(t);
+	wm_bar_visibility_changed(s);
 	foreign_toplevel_sync(t);
 	server_notify_changed(s);
 }
@@ -2878,6 +2885,7 @@ void wm_toplevel_set_floating(struct polaris_toplevel *t, bool floating) {
 	}
 	wm_arrange(s);
 	wm_apply_geometry(t);
+	wm_bar_visibility_changed(s);
 	server_notify_changed(s);
 }
 
@@ -2974,6 +2982,7 @@ void wm_workspace_switch(struct polaris_server *s, int ws) {
 	}
 	wm_update_visibility(s);
 	wm_arrange_ws(s, ws);
+	wm_bar_visibility_changed(s);
 	if (!s->focused || !s->focused->visible) {
 		struct polaris_toplevel *best = topmost_in_workspace(s, ws, NULL);
 		wm_focus(s, best);
@@ -3039,6 +3048,7 @@ void wm_toplevel_move_to_workspace(struct polaris_toplevel *t, int ws) {
 	if (ws == s->current_workspace && t->workspace == s->current_workspace)
 		wm_apply_geometry(t);
 	foreign_toplevel_sync(t);
+	wm_bar_visibility_changed(s);
 	server_notify_changed(s);
 	extras_session_save(s);
 }
@@ -3083,6 +3093,7 @@ void wm_toggle_tiling(struct polaris_server *s) {
 			continue;
 		wm_apply_geometry(t);
 	}
+	wm_bar_visibility_changed(s);
 	server_notify_changed(s);
 }
 
@@ -3179,8 +3190,10 @@ static void wm_arrange_ws(struct polaris_server *s, int wsi) {
 		if (tiling_candidate(t))
 			n++;
 	}
-	if (!ws->tiling || n == 0)
+	if (!ws->tiling || n == 0) {
+		wm_bar_visibility_changed(s);
 		return;
+	}
 	struct polaris_output *po = server_primary_output(s);
 	if (!po)
 		return;
@@ -3196,8 +3209,10 @@ static void wm_arrange_ws(struct polaris_server *s, int wsi) {
 	area.y += gap;
 	area.width -= 2 * gap;
 	area.height -= 2 * gap;
-	if (area.width < 20 || area.height < 20)
+	if (area.width < 20 || area.height < 20) {
+		wm_bar_visibility_changed(s);
 		return;
+	}
 
 	if (n == 1) {
 		struct wl_list *it = ws->tiles.next;
@@ -3566,19 +3581,12 @@ void wm_update_bar(struct polaris_server *s) {
  * settles pending delays and runs the short slide in/out. Hiding only
  * moves/disables the bar's own scene node, so windows never reflow. */
 
-static bool bar_vis_window_overlaps(const struct polaris_server *s, struct polaris_bar *slot, struct polaris_toplevel *bar) {
-
+static bool bar_vis_window_overlaps(const struct polaris_server *s, struct polaris_toplevel *bar) {
 	struct polaris_output *bpo = server_bar_output((struct polaris_server *)s, bar);
 	if (!bpo || !bpo->wlr_output)
 		return false;
+	/* wm_toplevel_box() already applies any slide offset. */
 	struct wlr_box bb = wm_toplevel_box(bar);
-	if (slot && slot->vis_offset) {
-		const char *epos = server_toplevel_bar_edge((struct polaris_server *)s, bar);
-		if (strcmp(epos, "left") == 0) bb.x += slot->vis_offset;
-		else if (strcmp(epos, "right") == 0) bb.x -= slot->vis_offset;
-		else if (server_bar_edge_is_top(epos)) bb.y += slot->vis_offset;
-		else bb.y -= slot->vis_offset;
-	}
 	if (bb.width <= 0 || bb.height <= 0)
 		return false;
 	int ws = s->current_workspace;
@@ -3616,7 +3624,7 @@ void wm_bar_visibility_changed(struct polaris_server *s) {
 		struct polaris_bar *slot = server_bar_slot_for_toplevel(s, bar);
 		if (!slot)
 			continue;
-		bool overlap = bar_vis_window_overlaps(s, slot, bar);
+		bool overlap = bar_vis_window_overlaps(s, bar);
 		if (keep) {
 			slot->vis_deadline_ms = 0;
 			if (slot->vis_target < 0 || slot->hidden) {

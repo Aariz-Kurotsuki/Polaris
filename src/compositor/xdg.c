@@ -190,6 +190,7 @@ struct popup_constrain_ctx {
 	struct wl_listener new_popup;
 	bool commit_attached;
 	bool done;
+	bool counted; /* only bar-rooted popups pin the bar visible */
 };
 
 static void popup_constrain_destroy(struct wl_listener *listener, void *data);
@@ -225,7 +226,7 @@ static void popup_constrain_destroy(struct wl_listener *listener, void *data) {
 	popup_constrain_detach(ctx);
 	wl_list_remove(&ctx->new_popup.link);
 	wl_list_remove(&ctx->destroy.link);
-	if (ctx->server)
+	if (ctx->server && ctx->counted)
 		wm_bar_popup_delta(ctx->server, -1);
 	free(ctx);
 }
@@ -235,11 +236,16 @@ static void popup_constrain_new_popup(struct wl_listener *listener, void *data) 
 	struct wlr_xdg_popup *child = data;
 	if (!ctx || !child)
 		return;
-	server_popup_new_s(ctx->server, child, &ctx->box, ctx->scene_tree);
+	server_popup_new_ex(ctx->server, child, &ctx->box, ctx->scene_tree, ctx->counted);
 }
 
 void server_popup_new_s(struct polaris_server *s, struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
 		struct wlr_scene_tree *parent_tree) {
+	server_popup_new_ex(s, popup, root_box, parent_tree, false);
+}
+
+void server_popup_new_ex(struct polaris_server *s, struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
+		struct wlr_scene_tree *parent_tree, bool bar_owned) {
 	if (!popup || !popup->base || !popup->base->surface || !root_box)
 		return;
 	if (root_box->width <= 0 || root_box->height <= 0)
@@ -250,7 +256,8 @@ void server_popup_new_s(struct polaris_server *s, struct wlr_xdg_popup *popup, c
 	ctx->popup = popup;
 	ctx->box = *root_box;
 	ctx->server = s;
-	if (s)
+	ctx->counted = (s != NULL && bar_owned);
+	if (ctx->counted)
 		wm_bar_popup_delta(s, 1);
 	/* Popups need their own scene node; parent it on the surface that owns
 	 * the popup so wlroots positions it relative to that surface. */

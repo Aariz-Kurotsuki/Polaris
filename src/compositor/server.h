@@ -1151,6 +1151,7 @@ void server_xdg_init(struct polaris_server *s);
 /* Defer popup unconstraining until the popup's first commit (wlroots 0.20
  * asserts if schedule_configure runs before the surface is initialized). */
 void server_popup_new_s(struct polaris_server *s, struct wlr_xdg_popup *popup, const struct wlr_box *root_box, struct wlr_scene_tree *parent_tree);
+void server_popup_new_ex(struct polaris_server *s, struct wlr_xdg_popup *popup, const struct wlr_box *root_box, struct wlr_scene_tree *parent_tree, bool bar_owned);
 void server_popup_new(struct wlr_xdg_popup *popup, const struct wlr_box *root_box,
 		struct wlr_scene_tree *parent_tree);
 void server_decoration_handle(struct wl_listener *listener, void *data);

@@ -167,6 +167,7 @@ if start_comp; then
 	fi
 
 	env -i $ENVV WAYLAND_DISPLAY="$WD" "$T/keyclient" alpha DodgeWindow "$T/k.log" >/dev/null 2>&1 &
+	WCLIENT1=$!
 	PIDS="$PIDS $!"
 	WID=""
 	for _ in $(seq 1 80); do
@@ -205,6 +206,34 @@ if start_comp; then
 		ctl move "$WID" 100 400 >/dev/null
 		wait_hidden 0 40 && note "dodge: bar returns with delay 0" ||
 			fail "dodge: bar did not return with delay 0 (hidden='$(bar_hidden)')"
+		# close the overlapping window: bar must come back
+		ctl set-config bar_hide_delay_ms 250 >/dev/null; sleep 0.15
+		ctl move "$WID" 100 8 >/dev/null
+		wait_hidden 1 60 || fail "dodge(close): bar did not hide again (hidden='$(bar_hidden)')"
+		# keyclient ignores xdg close; killing it exercises destroy/unmap
+		kill "$WCLIENT1" 2>/dev/null || true
+		for _ in $(seq 1 40); do ctl windows | grep -q DodgeWindow || break; sleep 0.05; done
+		if wait_hidden 0 60; then note "dodge: bar returns after the overlapping window closes"; else fail "dodge: bar stayed hidden after window close (hidden='$(bar_hidden)')"; fi
+		# workspace switch: overlapping window on ws2 hides bar there
+		env -i $ENVV WAYLAND_DISPLAY="$WD" "$T/keyclient" alpha DodgeWindow2 "$T/k2.log" >/dev/null 2>&1 &
+		WCLIENT2=$!
+		PIDS="$PIDS $!"
+		WID2=""
+		for _ in $(seq 1 80); do WID2=$(ctl windows | awk '/DodgeWindow2/{print $1; exit}'); [ -n "$WID2" ] && break; sleep 0.05; done
+		if [ -n "$WID2" ]; then
+			ctl movetoworkspace "$WID2" 2 >/dev/null; sleep 0.2
+			ctl workspace 2 >/dev/null; sleep 0.2
+			ctl move "$WID2" 100 8 >/dev/null
+			wait_hidden 1 60 && note "dodge: overlapping window hides bar on ws2" || fail "dodge(ws): bar visible overlapping on ws2 (hidden='$(bar_hidden)')"
+			ctl workspace 1 >/dev/null; sleep 0.2
+			if wait_hidden 0 60; then note "dodge: bar returns switching away from overlapping window"; else fail "dodge: bar stayed hidden after workspace switch away (hidden='$(bar_hidden)')"; fi
+			ctl workspace 2 >/dev/null; sleep 0.2
+			if wait_hidden 1 60; then note "dodge: bar hides switching to overlapping workspace"; else fail "dodge: bar stayed visible switching to overlapping ws (hidden='$(bar_hidden)')"; fi
+			ctl movetoworkspace "$WID2" 1 >/dev/null; sleep 0.2
+			if wait_hidden 0 60; then note "dodge: bar returns after overlapping window moves workspace"; else fail "dodge: bar stayed hidden after move-to-workspace (hidden='$(bar_hidden)')"; fi
+		else fail "dodge(ws): second test window did not map"; fi
+		kill "${WCLIENT2:-}" 2>/dev/null || true
+
 	fi
 fi
 stop_comp
