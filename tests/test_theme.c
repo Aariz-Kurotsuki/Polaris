@@ -461,6 +461,52 @@ int main(void) {
 	free(wdark);
 	free(wlight);
 
+
+	/* KDE .colors import: BreezeDark-style file maps View bg/fg + accent. */
+	{
+		char kdepath[1024];
+		snprintf(kdepath, sizeof(kdepath), "%s/TestDark.colors", dir);
+		FILE *kf = fopen(kdepath, "w");
+		CHECK(kf != NULL);
+		if (kf) {
+			fputs("[Colors:View]\nBackgroundNormal=20,22,24\nBackgroundAlternate=29,31,34\nForegroundNormal=252,252,252\nForegroundInactive=161,169,177\nDecorationFocus=61,174,233\nForegroundNegative=218,68,83\n", kf);
+			fputs("[Colors:Window]\nBackgroundNormal=32,35,38\n", kf);
+			fclose(kf);
+			struct ptheme kt;
+			CHECK(ptheme_load_kde_colors(&kt, kdepath));
+			CHECK(kt.bg == 0x141618ff);
+			CHECK(kt.bg_alt == 0x1d1f22ff);
+			CHECK(kt.fg == 0xfcfcfcff);
+			CHECK(kt.fg_dim == 0xa1a9b1ff);
+			CHECK(kt.accent == 0x3daee9ff);
+			CHECK(kt.urgent == 0xda4453ff);
+			char *pal = ptheme_import_kde_colors(kdepath);
+			CHECK(pal != NULL);
+			if (pal) {
+				CHECK_STR(pal, "kde-TestDark");
+				char imp[1200];
+				snprintf(imp, sizeof(imp), "%s/polaris/themes/kde-TestDark", dir);
+				struct stat st;
+				CHECK(stat(imp, &st) == 0);
+				struct ptheme rt;
+				CHECK(ptheme_load_file(&rt, imp));
+				CHECK(rt.bg == 0x141618ff);
+				CHECK(rt.accent == 0x3daee9ff);
+				free(pal);
+			}
+			unlink(kdepath);
+			/* No usable View/Window background -> rejection. */
+			kf = fopen(kdepath, "w");
+			CHECK(kf != NULL);
+			if (kf) {
+				fputs("[General]\nName=Nope\n", kf);
+				fclose(kf);
+				CHECK(!ptheme_load_kde_colors(&kt, kdepath));
+				unlink(kdepath);
+			}
+		}
+	}
+
 	/* Colour parser accepts only #rrggbb / #rrggbbaa. */
 	uint32_t col = 0;
 	CHECK(ptheme_parse_color("#3d8bfd", 0, &col) && col == 0x3d8bfdff);

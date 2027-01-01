@@ -933,6 +933,136 @@ void ptheme_load_shell_config(struct ptheme *t, const struct pconfig *cfg) {
 		cfg->shell_glass, cfg->shell_accent_color);
 }
 
+
+/* Parses a "r,g,b" triple into a Polaris 0xRRGGBBAA colour. */
+static bool kde_parse_rgb(const char *v, uint32_t *out) {
+	if (!v || !out)
+		return false;
+	int r = -1, g = -1, b = -1;
+	if (sscanf(v, "%d,%d,%d", &r, &g, &b) != 3)
+		return false;
+	if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255)
+		return false;
+	*out = ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8) | 0xffu;
+	return true;
+}
+
+/* Reads a KDE colour scheme (.colors, the file format behind Plasma's
+ * kcm_colors) into a Polaris theme. Mapping: [Colors:View] supplies the
+ * surface colours, [Colors:Window] the alternate background, and
+ * DecorationFocus/ForegroundActive the accent. Returns false when the file
+ * has no usable [Colors:View] section. KDE schemes cannot be applied
+ * natively (they are C++/KF6 KCM data), so Polaris imports the colours into
+ * a regular Polaris palette file instead. */
+bool ptheme_load_kde_colors(struct ptheme *t, const char *path) {
+	if (!t || !path)
+		return false;
+	size_t len = 0;
+	char *data = read_file(path, THEME_MAX_FILE, &len);
+	if (!data)
+		return false;
+	ptheme_defaults(t);
+	char section[64] = "";
+	bool have_view = false;
+	char *p = data;
+	while (*p) {
+		char *nl = strchr(p, '\n');
+		if (nl)
+			*nl = 0;
+		char *line = trim_inplace(p);
+		if (*line == '[') {
+			char *rb = strchr(line, ']');
+			if (rb) {
+				*rb = 0;
+				snprintf(section, sizeof(section), "%s", line + 1);
+			}
+		} else if (*line && *line != '#' && *line != ';') {
+			char *eq = strchr(line, '=');
+			if (eq) {
+				*eq = 0;
+				char *k = trim_inplace(line);
+				char *v = trim_inplace(eq + 1);
+				uint32_t c;
+				bool view = strcmp(section, "Colors:View") == 0;
+				bool win = strcmp(section, "Colors:Window") == 0;
+				bool btn = strcmp(section, "Colors:Button") == 0;
+				if (view && strcmp(k, "BackgroundNormal") == 0 &&
+				    kde_parse_rgb(v, &c)) {
+					t->bg = c;
+					have_view = true;
+				} else if (view && strcmp(k, "BackgroundAlternate") == 0 &&
+				    kde_parse_rgb(v, &c)) {
+					t->bg_alt = c;
+				} else if (view && strcmp(k, "ForegroundNormal") == 0 &&
+				    kde_parse_rgb(v, &c)) {
+					t->fg = c;
+				} else if (view && strcmp(k, "ForegroundInactive") == 0 &&
+				    kde_parse_rgb(v, &c)) {
+					t->fg_dim = c;
+				} else if ((view || win || btn) &&
+				    strcmp(k, "DecorationFocus") == 0 &&
+				    kde_parse_rgb(v, &c)) {
+					t->accent = c;
+				} else if ((view || win || btn) &&
+				    strcmp(k, "ForegroundNegative") == 0 &&
+				    kde_parse_rgb(v, &c)) {
+					t->urgent = c;
+				} else if (win && strcmp(k, "BackgroundNormal") == 0 &&
+				    kde_parse_rgb(v, &c) && !have_view) {
+					/* Fall back to the window colours only. */
+					t->bg = c;
+					have_view = true;
+				}
+			}
+		}
+		if (!nl)
+			break;
+		p = nl + 1;
+	}
+	free(data);
+	if (!have_view)
+		return false;
+	t->border = theme_blend(t->fg, t->bg, 0.16);
+	t->selection = theme_blend(t->accent, t->bg, 0.22);
+	return true;
+}
+
+/* Imports a KDE colour scheme into $XDG_CONFIG_HOME/polaris/themes/<name>,
+ * where the normal palette machinery picks it up. The imported name keeps a
+ * "kde-" prefix so it can never shadow a built-in palette. Returns the
+ * palette name to select, or NULL on failure. */
+char *ptheme_import_kde_colors(const char *path) {
+	if (!path || !*path)
+		return NULL;
+	const char *base = strrchr(path, '/');
+	base = base ? base + 1 : path;
+	char name[64];
+	snprintf(name, sizeof(name), "kde-%s", base);
+	char *dot = strstr(name, ".colors");
+	if (dot)
+		*dot = 0;
+	for (char *q = name; *q; q++)
+		if (*q == ' ' || *q == '/' || *q == ':')
+			*q = '-';
+	struct ptheme t;
+	if (!ptheme_load_kde_colors(&t, path))
+		return NULL;
+	snprintf(t.name, sizeof(t.name), "%s", name);
+	char *dir = polaris_config_dir();
+	char *tdir = dir ? path_join(dir, "themes") : NULL;
+	free(dir);
+	if (!tdir)
+		return NULL;
+	mkdir_p(tdir, 0700);
+	char *file = path_join(tdir, name);
+	bool ok = file && ptheme_write_file(&t, file);
+	free(file);
+	free(tdir);
+	if (!ok)
+		return NULL;
+	return strdup(name);
+}
+
 bool ptheme_write_file(const struct ptheme *t, const char *path) {
 	if (!t || !path || !*path)
 		return false;

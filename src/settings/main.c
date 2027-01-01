@@ -39,7 +39,8 @@
 #define S_PI 3.14159265358979323846
 #define S_NCARDS (S_NPRESETS + 1) /* presets followed by "Custom" */
 
-enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND, K_POWER, K_IPC, K_APP, K_COLOR };
+enum skind { K_FLOAT, K_INT, K_BOOL, K_ENUM, K_TEXT, K_KEYBIND, K_POWER, K_IPC, K_APP, K_COLOR,
+	K_LIST }; /* K_LIST: cycle through a discovered names list (icons/cursors) */
 
 struct srow {
 	const char *label;      /* plain display name (never a raw key) */
@@ -126,9 +127,9 @@ static const struct srow rows_appearance[] = {
 	{ "Menu corner radius", "Corner rounding for menus", "menu_radius", K_INT, 0, 24, 1, NULL, 0, "Effects", true },
 	{ "Menu opacity", "How transparent menus are", "menu_opacity", K_INT, 30, 100, 5, NULL, 0, "Effects", true },
 	{ "Font", "Interface font and size", "font", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
-	{ "Icon theme", "Empty means automatic", "icon_theme", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
+	{ "Icon theme", "Installed icon themes, plus automatic (empty)", "icon_theme", K_LIST, 0, 0, 0, NULL, 0, "Fonts & icons", false },
 	{ "Start button icon", "Path or icon name for the Start button", "app_icon", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
-	{ "Cursor theme", "Empty means the system default", "cursor_theme", K_TEXT, 0, 0, 0, NULL, 0, "Fonts & icons", false },
+	{ "Cursor theme", "Installed cursor themes, plus system default (empty)", "cursor_theme", K_LIST, 0, 0, 0, NULL, 0, "Fonts & icons", false },
 	{ "Cursor size", "Size of the mouse cursor", "cursor_size", K_INT, 16, 64, 2, NULL, 0, "Fonts & icons", false },
 	{ "Shell theme", "Light, dark or colours derived from the wallpaper; never system apps", "shell_theme", K_ENUM, 0, 0, 1, enum_shell_theme, 3, "Shell", false },
 	{ "Shell palette", "Colour palette for Polaris Shell surfaces", "shell_palette", K_ENUM, 0, 0, 1, NULL, 0, "Shell", false },
@@ -139,6 +140,8 @@ static const struct srow rows_appearance[] = {
 	{ "Shell opacity", "Opacity of the Shell surfaces", "shell_opacity", K_INT, 0, 100, 5, NULL, 0, "Shell", false },
 	{ "Shell background", "Default, opaque (flat, no blur) or translucent (capped at 55%)", "shell_background", K_ENUM, 0, 0, 1, enum_bar_bg, 3, "Shell", false },
 	{ "Shell water flow", "Deep-water colour flow on Shell surfaces (motion follows Animations and Reduced motion)", "shell_flow", K_BOOL, 0, 0, 0, NULL, 0, "Shell", false },
+	{ "Import KDE colour scheme", "Import a Plasma .colors scheme as a Polaris palette", "kde-import", K_LIST, 0, 0, 0, NULL, 0, "Theme", false },
+	{ "Import KDE scheme (Shell)", "Import a Plasma .colors scheme for Shell surfaces", "kde-import-shell", K_LIST, 0, 0, 0, NULL, 0, "Shell", false },
 };
 static const struct srow rows_wallpaper[] = {
 	{ "Wallpaper", "Image file, or empty for the built-in wallpaper", "wallpaper", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
@@ -432,6 +435,11 @@ struct settings_state {
 	char pellets[S_MAX_PELLETS][64];
 	const char *pellet_ptrs[S_MAX_PELLETS];
 	int npellets;
+	/* Discovered on-system lists for K_LIST rows (KDE schemes, icon/cursor
+	 * themes). Entry 0 of icon/cursor lists is "" (automatic/default). */
+	char icon_names[32][64]; const char *icon_ptrs[32]; int nicons;
+	char cursor_names[32][64]; const char *cursor_ptrs[32]; int ncursors;
+	char kde_names[16][64]; char kde_paths[16][512]; const char *kde_ptrs[16]; int nkde;
 
 	/* Appearance hit-test geometry from the last draw */
 	double tcard_y, tcard_h, tcard_w;
@@ -862,7 +870,176 @@ static bool appearance_shell_tab(const struct settings_state *st) {
 	return st && st->page == PG_APPEARANCE && st->tab[PG_APPEARANCE] == 3;
 }
 
+
+/* Scans XDG_DATA_DIRS (+ ~/.local/share) for *.colors schemes and
+ * <theme>/index.theme icon/cursor themes. Used by the K_LIST rows on the
+ * Appearance page. */
+static void set_message(struct settings_state *st, const char *kind, const char *fmt, ...);
+static bool apply_value(struct settings_state *st, const char *key, const char *value);
+static void list_discover(struct settings_state *st) {
+	st->nicons = 0;
+	st->ncursors = 0;
+	st->nkde = 0;
+	st->icon_names[0][0] = 0;
+	st->icon_ptrs[0] = st->icon_names[0];
+	st->nicons = 1;
+	st->cursor_names[0][0] = 0;
+	st->cursor_ptrs[0] = st->cursor_names[0];
+	st->ncursors = 1;
+	const char *dirs_env = getenv("XDG_DATA_DIRS");
+	char dirs_buf[2048];
+	snprintf(dirs_buf, sizeof(dirs_buf), "%s", dirs_env && dirs_env[0] ? dirs_env :
+		"/usr/local/share:/usr/share");
+	const char *home = getenv("HOME");
+	char local_share[1024] = "";
+	if (home && home[0]) {
+		snprintf(local_share, sizeof(local_share), "%s/.local/share", home);
+	}
+	/* Iterate data dirs, plus the user share dir last. */
+	for (int pass = 0; pass < 2; pass++) {
+		char *src = pass == 0 ? dirs_buf : local_share;
+		if (!src[0])
+			continue;
+		char *save = NULL;
+		for (char *dd = strtok_r(src, ":", &save); dd; dd = strtok_r(NULL, ":", &save)) {
+			/* KDE colour schemes: <data>/color-schemes (dot-colors files) */
+			char csdir[1200];
+			snprintf(csdir, sizeof(csdir), "%s/color-schemes", dd);
+			DIR *d = opendir(csdir);
+			if (d) {
+				struct dirent *de;
+				while ((de = readdir(d)) != NULL && st->nkde < 16) {
+					const char *n = de->d_name;
+					size_t nl = strlen(n);
+					if (nl < 8 || strcmp(n + nl - 7, ".colors") != 0)
+						continue;
+					bool dup = false;
+					for (int i = 0; i < st->nkde; i++)
+						if (strcmp(st->kde_names[i], n) == 0)
+							dup = true;
+					if (dup)
+						continue;
+					int at = st->nkde++;
+					snprintf(st->kde_names[at], sizeof(st->kde_names[0]), "%.63s", n);
+					char *full = path_join(csdir, n);
+					snprintf(st->kde_paths[at], sizeof(st->kde_paths[0]), "%s",
+						full ? full : "");
+					free(full);
+					st->kde_ptrs[at] = st->kde_names[at];
+				}
+				closedir(d);
+			}
+			/* Icon/cursor themes: <data>/icons/<name>/index.theme */
+			char idir[1200];
+			snprintf(idir, sizeof(idir), "%s/icons", dd);
+			d = opendir(idir);
+			if (d) {
+				struct dirent *de;
+				while ((de = readdir(d)) != NULL) {
+					const char *n = de->d_name;
+					if (!n || !*n || n[0] == '.')
+						continue;
+					char *full = path_join(idir, n);
+					char *idx = full ? path_join(full, "index.theme") : NULL;
+					bool reg = idx && access(idx, F_OK) == 0;
+					free(full);
+					free(idx);
+					if (!reg)
+						continue;
+					/* A theme with cursors/ (or cursor.theme) counts as a
+					 * cursor theme too; icon themes are the rest. */
+					char cdir[1400];
+					snprintf(cdir, sizeof(cdir), "%s/icons/%s/cursors", dd, n);
+					bool is_cursor = access(cdir, F_OK) == 0;
+					char cfile[1400];
+					snprintf(cfile, sizeof(cfile), "%s/icons/%s/cursor.theme", dd, n);
+					if (access(cfile, F_OK) == 0)
+						is_cursor = true;
+					if (is_cursor && st->ncursors < 32) {
+						bool dup = false;
+						for (int i = 1; i < st->ncursors; i++)
+							if (strcmp(st->cursor_names[i], n) == 0)
+								dup = true;
+						if (!dup) {
+							snprintf(st->cursor_names[st->ncursors],
+								sizeof(st->cursor_names[0]), "%.63s", n);
+							st->cursor_ptrs[st->ncursors] = st->cursor_names[st->ncursors];
+							st->ncursors++;
+						}
+					}
+					if (!is_cursor && st->nicons < 32) {
+						bool dup = false;
+						for (int i = 1; i < st->nicons; i++)
+							if (strcmp(st->icon_names[i], n) == 0)
+								dup = true;
+						if (!dup) {
+							snprintf(st->icon_names[st->nicons],
+								sizeof(st->icon_names[0]), "%.63s", n);
+							st->icon_ptrs[st->nicons] = st->icon_names[st->nicons];
+							st->nicons++;
+						}
+					}
+				}
+				closedir(d);
+			}
+		}
+	}
+}
+
+static const char *const *list_for_row(struct settings_state *st, const struct srow *row, int *n) {
+	if (!st || !row || !row->key) {
+		if (n) *n = 0;
+		return NULL;
+	}
+	if (strcmp(row->key, "icon_theme") == 0) {
+		if (n) *n = st->nicons;
+		return st->icon_ptrs;
+	}
+	if (strcmp(row->key, "cursor_theme") == 0) {
+		if (n) *n = st->ncursors;
+		return st->cursor_ptrs;
+	}
+	if (strcmp(row->key, "kde-import") == 0 || strcmp(row->key, "kde-import-shell") == 0) {
+		if (n) *n = st->nkde;
+		return st->kde_ptrs;
+	}
+	if (n) *n = 0;
+	return NULL;
+}
+
+static void kde_import_apply(struct settings_state *st, const char *rowkey) {
+	int n = 0;
+	const char *const *names = st->kde_ptrs;
+	n = st->nkde;
+	if (n <= 0) {
+		set_message(st, "urgent", "No KDE colour schemes found (.colors)");
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	/* Cycle index stored in kdeimport_idx via rowkey-independent counter. */
+	static int idx_cycle;
+	(void)names;
+	int at = idx_cycle % n;
+	idx_cycle++;
+	if (at < 0)
+		at += n;
+	char *pal = ptheme_import_kde_colors(st->kde_paths[at]);
+	if (!pal) {
+		set_message(st, "urgent", "Could not import %s", st->kde_names[at]);
+		pui_app_request_redraw(st->app);
+		return;
+	}
+	const char *key = strcmp(rowkey, "kde-import-shell") == 0 ? "shell_palette" : "palette";
+	apply_value(st, key, pal);
+	pellets_discover(st);
+	set_message(st, "ok", "Imported %s as palette %s", st->kde_names[at], pal);
+	free(pal);
+	pui_app_request_redraw(st->app);
+}
+
 static const char *const *row_enums(struct settings_state *st, const struct srow *row, int *n) {
+	if (row->kind == K_LIST)
+		return list_for_row(st, row, n);
 	if (strcmp(row->key, "palette") == 0) {
 		*n = st->npellets;
 		return st->pellet_ptrs;
@@ -1689,6 +1866,29 @@ static void adjust_row(struct settings_state *st, int idx, int dir, bool activat
 			apply_value(st, row->key, vals[next]);
 		return;
 	}
+	case K_LIST: {
+		if (strcmp(row->key, "kde-import") == 0 ||
+		    strcmp(row->key, "kde-import-shell") == 0) {
+			if (activate)
+				kde_import_apply(st, row->key);
+			return;
+		}
+		int n = 0;
+		const char *const *vals = list_for_row(st, row, &n);
+		if (n <= 0 || !vals)
+			return;
+		int at = -1;
+		for (int i = 0; i < n; i++)
+			if (vals[i] && strcmp(vals[i], cur) == 0)
+				at = i;
+		int step = (dir == 0) ? 1 : dir;
+		int next = (at < 0) ? 0 : (at + step) % n;
+		if (next < 0)
+			next += n;
+		if (vals[next])
+			apply_value(st, row->key, vals[next]);
+		return;
+	}
 	case K_TEXT:
 		if (activate) {
 			snprintf(st->editing_key, sizeof(st->editing_key), "%s", row->key);
@@ -1782,6 +1982,10 @@ static void get_row_value(const struct settings_state *st, const struct srow *ro
 			format_bind_display(st, st->binds[ai], out, cap);
 		else
 			snprintf(out, cap, "-");
+		return;
+	}
+	if (row->kind == K_LIST && (strcmp(row->key, "kde-import") == 0 || strcmp(row->key, "kde-import-shell") == 0)) {
+		snprintf(out, cap, "%s", st->nkde > 0 ? st->kde_names[0] : "(none found)");
 		return;
 	}
 	if (row->kind == K_POWER || row->kind == K_IPC) {
@@ -3710,6 +3914,24 @@ static void draw_value_cell(cairo_t *cr, const struct settings_state *st, const 
 		pui_rgba(cr, st->theme.border); cairo_set_line_width(cr,1.0); pui_rrect(cr,bx+0.5,y+(row_h-24.0*sc)/2.0+0.5,numw-1,24.0*sc-1,6.0*sc); cairo_stroke(cr);
 		pui_draw_text(cr, st->config.font, sc, val, bx, y+(row_h-24.0*sc)/2.0, numw, 24.0*sc, st->theme.fg, 1, true);
 		{ struct settings_state *mst = (struct settings_state *)st; if (selected) { mst->slider_x = vx; mst->slider_y = y; mst->slider_w = tw; mst->slider_h = row_h; mst->slider_min = row->min; mst->slider_max = row->max; snprintf(mst->slider_key, sizeof(mst->slider_key), "%s", row->key); } }
+		return;
+	}
+	if (row->kind == K_LIST) {
+		bool kde = strcmp(row->key, "kde-import") == 0 || strcmp(row->key, "kde-import-shell") == 0;
+		if (kde) {
+			char shown[160];
+			snprintf(shown, sizeof(shown), "<  %s  >", st->nkde > 0 ? "Import next scheme" : "No .colors found");
+			pui_draw_text(cr, st->config.font, sc, shown, vx, y, vw, row_h,
+				st->nkde > 0 ? st->theme.accent : st->theme.fg_dim, 2, true);
+			return;
+		}
+		char shown[1100];
+		const char *lbl = val;
+		if (!val[0] || strcmp(val, "(not set)") == 0)
+			lbl = strcmp(row->key, "cursor_theme") == 0 ? "(system default)" : "(automatic)";
+		snprintf(shown, sizeof(shown), "<  %s  >", lbl);
+		pui_draw_text(cr, st->config.font, sc, shown, vx, y, vw, row_h,
+			st->theme.accent, 2, true);
 		return;
 	}
 	if (row->kind == K_ENUM) {
@@ -5644,6 +5866,7 @@ int main(int argc, char **argv) {
 	free(dir);
 	ptheme_load_shell_config(&st->theme, &st->config);
 	pellets_discover(st);
+	list_discover(st);
 	binds_init(st);
 	lock_init(st);
 	st->selected = 0;

@@ -69,6 +69,9 @@ bool ptheme_load_wallpaper_config(struct ptheme *t, const struct pconfig *cfg,
  * a built-in palette (dark variant). Returns false when nothing matched. */
 bool ptheme_load(struct ptheme *t, const char *name);
 bool ptheme_load_file(struct ptheme *t, const char *path);
+/* KDE .colors import (Plasma kcm_colors file format). */
+bool ptheme_load_kde_colors(struct ptheme *t, const char *path);
+char *ptheme_import_kde_colors(const char *path);
 bool ptheme_write_file(const struct ptheme *t, const char *path);
 bool ptheme_write_default_file(const char *path);
 bool ptheme_parse_color(const char *s, uint32_t fallback, uint32_t *out);
