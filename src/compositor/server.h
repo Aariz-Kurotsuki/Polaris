@@ -1235,6 +1235,7 @@ void wm_apply_geometry(struct polaris_toplevel *t);
 void wm_apply_activation(struct polaris_server *s);
 void wm_update_bar(struct polaris_server *s);
 void wm_bar_visibility_changed(struct polaris_server *s);
+void wm_bar_reveal(struct polaris_server *s);
 void wm_bar_popup_delta(struct polaris_server *s, int delta);
 void wm_bar_autohide_motion(struct polaris_server *s, double lx, double ly);
 bool wm_bar_mode_is_always(struct polaris_server *s);

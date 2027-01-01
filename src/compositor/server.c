@@ -889,6 +889,9 @@ void server_close_launcher(struct polaris_server *s) {
 	}
 	s->launcher_open = false;
 	s->launcher_menu = false;
+	wm_bar_visibility_changed(s);
+	if (s->cursor)
+		wm_bar_autohide_motion(s, s->cursor->x, s->cursor->y);
 	server_notify_changed(s);
 }
 

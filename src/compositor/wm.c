@@ -1194,6 +1194,8 @@ static void panel_detach(struct polaris_server *s, struct polaris_toplevel *t) {
 	server_notify_changed(s);
 }
 
+static const char *bar_vis_mode(struct polaris_server *s);
+
 void wm_toplevel_destroy(struct polaris_toplevel *t) {
 	if (!t)
 		return;
@@ -1290,6 +1292,9 @@ void wm_toplevel_destroy(struct polaris_toplevel *t) {
 		 * gone; forget it now so a quick close/open always spawns a fresh one. */
 		if (s->launcher_pid > 0)
 			s->launcher_pid = 0;
+		if (strcmp(bar_vis_mode(s), "autohide") == 0 && s->cursor)
+			wm_bar_autohide_motion(s, s->cursor->x, s->cursor->y);
+		wm_bar_visibility_changed(s);
 	}
 	/* The picker process may still be tearing down after its window is gone;
 	 * forget it now so a new "Choose wallpaper..." always spawns a fresh window. */
@@ -1340,6 +1345,9 @@ void wm_toplevel_unmap(struct polaris_toplevel *t) {
 	if (t->is_launcher) {
 		s->launcher_open = false;
 		s->launcher_menu = false;
+		if (strcmp(bar_vis_mode(s), "autohide") == 0 && s->cursor)
+			wm_bar_autohide_motion(s, s->cursor->x, s->cursor->y);
+		wm_bar_visibility_changed(s);
 		server_close_launcher(s);
 		if (s->focused == t) {
 			s->focused = NULL;
@@ -1864,6 +1872,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 			s->panel_prev_focus = s->focused;
 		wm_apply_geometry(t);
 		wm_focus(s, t);
+		wm_bar_reveal(s);
 		server_notify_changed(s);
 		return;
 	}
@@ -1880,6 +1889,7 @@ void wm_toplevel_map(struct polaris_toplevel *t) {
 		wm_apply_geometry(t);
 		wm_focus(s, t);
 		s->launcher_open = true;
+		wm_bar_reveal(s);
 		server_notify_changed(s);
 		return;
 	}
@@ -3445,7 +3455,10 @@ static int bar_vis_delay_ms(struct polaris_server *s) {
 }
 
 static bool bar_vis_keep_visible(struct polaris_server *s) {
-	return s && (wm_menu_is_open(s) || s->bar_vis_popups > 0);
+	/* The launcher (Nova menu, opened with Super) and the panel are anchored
+	 * to the bar, so the bar must stay up while either is open. */
+	return s && (wm_menu_is_open(s) || s->bar_vis_popups > 0 ||
+		s->launcher_open || s->panel_open);
 }
 
 static int bar_vis_travel(struct polaris_server *s, const char *edge) {
@@ -3610,8 +3623,42 @@ static bool bar_vis_window_overlaps(const struct polaris_server *s, struct polar
 	return false;
 }
 
+/* Force every bar slot visible now (used when the launcher/panel opens:
+ * Nova is anchored to the bar, so an auto-hidden/dodged bar must appear). */
+void wm_bar_reveal(struct polaris_server *s) {
+	if (!s)
+		return;
+	bool changed = false;
+	struct polaris_toplevel *bar;
+	wl_list_for_each(bar, &s->toplevels, link) {
+		if (!bar->is_bar || !bar->mapped || !bar->frame_tree)
+			continue;
+		struct polaris_bar *slot = server_bar_slot_for_toplevel(s, bar);
+		if (!slot)
+			continue;
+		slot->vis_deadline_ms = 0;
+		if (slot->vis_target < 0 || slot->hidden || slot->vis_offset > 0) {
+			slot->vis_target = 0;
+			slot->hidden = false;
+			bar_vis_apply_node(s, slot);
+			bar_vis_ensure_timer(s);
+			changed = true;
+		}
+	}
+	bar_vis_update_timer(s);
+	if (changed) {
+		server_bar_sync_mirrors(s);
+		wm_update_launcher(s);
+		wm_update_panel(s);
+	}
+}
+
 void wm_bar_visibility_changed(struct polaris_server *s) {
-	if (!s || strcmp(bar_vis_mode(s), "dodge") != 0)
+	if (!s)
+		return;
+	const char *mode = bar_vis_mode(s);
+	if (strcmp(mode, "dodge") != 0 &&
+		!(strcmp(mode, "autohide") == 0 && bar_vis_keep_visible(s)))
 		return;
 	int64_t now = mono_ms();
 	int delay = bar_vis_delay_ms(s);

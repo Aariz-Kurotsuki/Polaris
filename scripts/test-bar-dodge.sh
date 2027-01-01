@@ -260,6 +260,18 @@ if [ -n "$VPTR" ]; then
 		else
 			fail "autohide: bar stayed visible after pointer left (hidden='$(bar_hidden)')"
 		fi
+		# opening the launcher (Nova, as with Super) must reveal and keep the bar
+		ctl launcher menu >/dev/null 2>&1 || ctl launcher >/dev/null 2>&1 || true
+		sleep 0.5
+		if wait_hidden 0 60; then note "autohide: opening launcher (Super/Nova) reveals the bar"; else fail "autohide: bar stayed hidden with launcher open (hidden='$(bar_hidden)')"; fi
+		env -i $ENVV WAYLAND_DISPLAY="$WD" timeout 5 "$VPTR" move 600 500 >/dev/null 2>&1
+		sleep 0.6
+		[ "$(bar_hidden)" = "0" ] && note "autohide: bar stays visible while launcher is open" || fail "autohide: bar hid under open launcher (hidden='$(bar_hidden)')"
+		ctl launcher close >/dev/null 2>&1 || true
+		sleep 0.3
+		env -i $ENVV WAYLAND_DISPLAY="$WD" timeout 5 "$VPTR" move 600 500 >/dev/null 2>&1
+		if wait_hidden 1 80; then note "autohide: bar hides again after launcher closes and pointer leaves"; else fail "autohide: bar stayed visible after launcher close (hidden='$(bar_hidden)')"; fi
+
 	fi
 	stop_comp
 else
