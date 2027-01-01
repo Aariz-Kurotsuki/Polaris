@@ -538,7 +538,7 @@ can draw over the footer strip.
   `Take screenshot`, `Screenshot area`); the footer reports the result.
 - **Lock screen** — Power & Session has a `Lock screen` switch (`lock_enabled`, off by
   default), the `Screen blank after` row (seconds idle before displays blank, key
-  `blank_timeout`; 0 = 15 s after lock), the `Lock after` row (seconds idle before
+  `blank_timeout`; 0 = never), the `Lock after` row (seconds idle before
   locking, key `idle_timeout`), the `Suspend after` row (seconds idle before suspending,
   key `suspend_timeout`), a
   `Lock quote` text row and switches for the lock screen's system monitor card, session
@@ -881,11 +881,10 @@ line under 256 characters; invalid values are rejected and leave the old value i
   requested locker is missing, `polaris-ctl lock` returns `cannot start locker`; with
   locking disabled it returns `screen lock is disabled`. Unlocking restores layer
   visibility, night light, focus and cursor.
-- `blank_timeout = seconds` (0, the default, = off/fallback): after that many seconds
+- `blank_timeout = seconds` (0, the default, = never): after that many seconds
   with no input, Polaris blanks the displays; any input wakes them and resets the
   timer. When set, it controls idle blanking independently of locking (it can blank
-  before or after the lock engages). When 0, displays still switch off 15 s after the
-  lock engages; with locking disabled, 0 means displays are never blanked on idle.
+  before or after the lock engages). When 0, displays never blank on idle.
   Changes apply immediately on reload.
 - `idle_timeout = seconds` (0, the default, = off): after that many seconds with no input,
   Polaris sets `"idle": true` in `state.json`. If `lock_enabled = on`, the same timer
@@ -1147,7 +1146,7 @@ All keys and defaults are listed in [keybinds.md](keybinds.md#config-file). The 
 | `lock_show_monitor` | `on` | show the system monitor card on the lock screen (rows hide when a source is missing) |
 | `lock_show_session` | `on` | show the session card (user, uptime, power source) on the lock screen |
 | `lock_show_power` | `on` | show the lock screen power button and confirmed Suspend/Restart/Power off/Log out menu |
-| `blank_timeout` | `0` | idle seconds before displays blank, independent of locking; 0 = blank 15 s after lock (or never if locking is off); any input wakes |
+| `blank_timeout` | `0` | idle seconds before displays blank, independent of locking; 0 = never blanks; any input wakes |
 | `idle_timeout` | `0` | idle seconds before locking (with `lock_enabled = on`) and setting `idle`; 0 = off |
 | `suspend_timeout` | `0` | idle seconds before secure suspend (locks first when `lock_enabled = on`); any input resets it; 0 = off |
 | `lid_action` | `ignore` | `ignore`, `suspend`, `lock` (needs `lock_enabled = on`; otherwise logged as disabled) |
@@ -1511,8 +1510,7 @@ absent.
   otherwise a lock request returns `cannot start locker`. Fingerprint unlock is not
   supported (password via PAM only). The locker is not auto-respawned after a crash:
   the session stays locked on the dark red backdrop until a replacement `polaris-lock`
-  is started manually. Idle blanking is controlled by `blank_timeout` (default 0 =
-  15 s after the lock engages, or never when locking is off). Real lid events are
+  is started manually. Idle blanking is controlled by `blank_timeout` (default 0 = never). Real lid events are
   hardware-dependent.
 - While locked, only the harmless probes and the locker's confirmed power/media
   commands listed above are accepted; `lid_action = lock` starts the same locker on lid

@@ -605,11 +605,9 @@ char *services_clipboard_text(struct polaris_server *s) {
 
 /* ------------------------------------------------------------------ idle */
 
-#define IDLE_SCREEN_OFF_MS 15000
 #define SUSPEND_LOCK_GRACE_MS 4000
 #define SUSPEND_LOCK_STEP_MS 250
 
-static struct wl_event_source *screen_off_timer;
 static struct wl_event_source *blank_timer;
 static bool outputs_blanked;
 static struct wl_event_source *suspend_timer;
@@ -637,36 +635,11 @@ static bool outputs_power(struct polaris_server *s, bool on) {
 
 /* Re-enable displays after idle blanking or before unlocking. */
 void services_screen_wake(struct polaris_server *s) {
-	if (screen_off_timer) {
-		wl_event_source_remove(screen_off_timer);
-		screen_off_timer = NULL;
-	}
 	if (!outputs_blanked || !s)
 		return;
 	outputs_blanked = false;
 	outputs_power(s, true);
 	LOG_INFO("idle: displays on");
-}
-
-static int screen_off_cb(void *data) {
-	struct polaris_server *s = data;
-	screen_off_timer = NULL;
-	if (!s || !session_lock_active(s))
-		return 0;
-	if (outputs_power(s, false)) {
-		outputs_blanked = true;
-		LOG_INFO("idle: displays off (screen locked)");
-	}
-	return 0;
-}
-
-static void schedule_screen_off(struct polaris_server *s) {
-	if (!s || !s->loop || screen_off_timer || outputs_blanked)
-		return;
-	screen_off_timer = wl_event_loop_add_timer(s->loop, screen_off_cb, s);
-	if (!screen_off_timer)
-		return;
-	wl_event_source_timer_update(screen_off_timer, IDLE_SCREEN_OFF_MS);
 }
 
 static int blank_cb(void *data) {
@@ -760,13 +733,11 @@ static int idle_timer_cb(void *data) {
 	}
 	/* Auto-lock first, regardless of blank_timeout. (The old short-circuit on
 	 * blank_timeout <= 0 skipped session_lock_request whenever a blank timeout
-	 * was configured, so the display blanked without ever locking.) An
-	 * explicit blank_timeout owns idle blanking; without one, switch the
-	 * displays off 15 s after the lock engages. */
-	bool locked = session_lock_active(s) ||
-		(session_lock_enabled(s) && session_lock_request(s));
-	if (s->config.blank_timeout <= 0 && locked)
-		schedule_screen_off(s);
+	 * was configured, so the display blanked without ever locking.)
+	 * blank_timeout <= 0 means never blank: only an explicit positive value
+	 * arms the separate blank timer, like idle_timeout/suspend_timeout. */
+	if (!session_lock_active(s))
+		session_lock_request(s);
 	return 0;
 }
 

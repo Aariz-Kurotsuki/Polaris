@@ -725,10 +725,9 @@ block the event loop.
   selected entries are not re-captured.
 - **Idle**: `idle_timeout` (seconds, 0 = off) arms a timer; on expiry `idle` becomes true
   in state and `state.json`. When the lock screen is enabled (`lock_enabled = on`) it
-  first requests a lock (`session_lock_request()`). An explicit `blank_timeout` (seconds,
-  0 = off/fallback) arms an independent `blank_timer` off `idle_last_ms` that blanks
-  outputs even while unlocked; when it is 0, once the lock is active display power is
-  switched off 15 s later (`IDLE_SCREEN_OFF_MS`). A separate
+  first requests a lock (`session_lock_request()`). An explicit positive `blank_timeout` (seconds,
+  0 = never) arms an independent `blank_timer` off `idle_last_ms` that blanks
+  outputs even while unlocked; 0 never blanks, locked or not. A separate
   `auto_suspend_timer` (`suspend_timeout`, seconds, 0 = off) runs off the same
   `idle_last_ms` clock; on expiry it logs, restarts the idle window and calls
   `services_run_power("suspend")`, so it uses the same lock-first, wait-up-to-4-s

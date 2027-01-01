@@ -115,7 +115,7 @@ struct pconfig {
 	int lock_background_dim;       /* 0..90 percent darkening */
 	bool lock_background_blur;     /* soften the lock background */
 	int idle_timeout;
-	int blank_timeout;            /* idle seconds before display blanking, 0 = lock fallback */
+	int blank_timeout;            /* idle seconds before display blanking, 0 = never blank */
 	int suspend_timeout;          /* idle seconds before suspend, 0 = never */
 	char lid_action[16];
 	bool notifications_dnd;

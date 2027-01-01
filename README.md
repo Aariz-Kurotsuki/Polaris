@@ -315,7 +315,7 @@ Small services live inside the compositor and are driven through `polaris-ctl`:
 - **Idle** — `idle_timeout = seconds` (0 = off) after which `"idle": true` is set in
   `state.json`; with `lock_enabled = on` the same timer locks the session first.
   `blank_timeout = seconds` blanks displays after idle time independently of locking
-  (0 = 15 s after the lock engages, or never when locking is off).
+  (0 = never blanks).
   `suspend_timeout = seconds` (0 = off) suspends after idle time, locking first
   through the secure suspend path when locking is enabled. Any input resets the
   timers and wakes blanked displays.
