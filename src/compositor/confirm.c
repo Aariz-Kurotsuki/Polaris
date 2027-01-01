@@ -202,6 +202,10 @@ static void confirm_hide_buffer(struct display_confirm *c) {
 	}
 	if (c->shadow)
 		wlr_scene_node_set_enabled(&c->shadow->node, false);
+	if (c->backdrop_blur)
+		wlr_scene_node_set_enabled(&c->backdrop_blur->node, false);
+	if (c->backdrop_dim)
+		wlr_scene_node_set_enabled(&c->backdrop_dim->node, false);
 }
 
 static void confirm_restore_focus(struct polaris_server *s) {
@@ -401,6 +405,11 @@ void confirm_redraw(struct polaris_server *s) {
 		c->buffer = wlr_scene_buffer_create(s->layer_overlay, NULL);
 		if (c->buffer) {
 			c->shadow = fx_shadow_create(s->layer_overlay, 0.0f);
+			c->backdrop_blur = fx_blur_create(s->layer_overlay, NULL);
+			if (c->backdrop_blur)
+				fx_blur_force_live(c->backdrop_blur);
+			float dim[4] = { 0.0f, 0.0f, 0.0f, 0.45f };
+			c->backdrop_dim = wlr_scene_rect_create(s->layer_overlay, 1280, 800, dim);
 		}
 	}
 	if (!c->buffer) {
@@ -436,7 +445,47 @@ void confirm_redraw(struct polaris_server *s) {
 	fx_shadow_sync(c->shadow, px + (int)lround(pxs), py + (int)lround(pys),
 		psw, psh, prad, 0.0f);
 	wlr_scene_node_set_enabled(&c->shadow->node, true);
+	/* Power confirmations blur and dim the whole screen behind the card.
+	 * The display-change card deliberately keeps the plain flat look (it is
+	 * a safety prompt, not a modal power dialog). Geometry follows the
+	 * primary output's overlay area; nodes sit under this card but above
+	 * everything else on layer_overlay. */
+	/* The backdrop covers the WHOLE primary output (including the strip
+	 * behind the bar), not just the bar-free overlay area. */
+	struct wlr_box full = wa;
+	{
+		struct wlr_box ob = server_output_box(s, po->wlr_output);
+		if (ob.width > 0 && ob.height > 0)
+			full = ob;
+	}
+	if (c->mode == CONFIRM_MODE_POWER) {
+		if (c->backdrop_blur) {
+			fx_blur_sync(c->backdrop_blur, full.x, full.y, full.width, full.height, 0);
+			fx_blur_alpha(c->backdrop_blur, 1.0f);
+			wlr_scene_node_set_enabled(&c->backdrop_blur->node, true);
+		}
+		if (c->backdrop_dim) {
+			wlr_scene_rect_set_size(c->backdrop_dim, full.width, full.height);
+			wlr_scene_node_set_position(&c->backdrop_dim->node, full.x, full.y);
+			wlr_scene_node_set_enabled(&c->backdrop_dim->node, true);
+		}
+	} else {
+		if (c->backdrop_blur)
+			wlr_scene_node_set_enabled(&c->backdrop_blur->node, false);
+		if (c->backdrop_dim)
+			wlr_scene_node_set_enabled(&c->backdrop_dim->node, false);
+	}
 	fx_raise(c->shadow, NULL, c->buffer);
+	if (c->mode == CONFIRM_MODE_POWER) {
+		if (c->backdrop_blur)
+			wlr_scene_node_raise_to_top(&c->backdrop_blur->node);
+		if (c->backdrop_dim)
+			wlr_scene_node_raise_to_top(&c->backdrop_dim->node);
+		/* card (and its shadow) must stay above the backdrop */
+		if (c->shadow)
+			wlr_scene_node_raise_to_top(&c->shadow->node);
+		wlr_scene_node_raise_to_top(&c->buffer->node);
+	}
 }
 
 static int confirm_timer_cb(void *data) {
@@ -499,6 +548,8 @@ bool power_confirm_start(struct polaris_server *s, const char *action,
 	memset(&next, 0, sizeof(next));
 	next.buffer = c->buffer;
 	next.shadow = c->shadow;
+	next.backdrop_blur = c->backdrop_blur;
+	next.backdrop_dim = c->backdrop_dim;
 	next.timer = c->timer;
 	next.active = true;
 	next.mode = CONFIRM_MODE_POWER;
@@ -600,6 +651,8 @@ bool confirm_start(struct polaris_server *s, int timeout_ms, int argc, char **ar
 	memset(&next, 0, sizeof(next));
 	next.buffer = c->buffer;
 	next.shadow = c->shadow;
+	next.backdrop_blur = c->backdrop_blur;
+	next.backdrop_dim = c->backdrop_dim;
 	next.timer = c->timer;
 	next.mode = CONFIRM_MODE_DISPLAY;
 	if (c->active && c->mode == CONFIRM_MODE_DISPLAY) {
@@ -828,5 +881,13 @@ void confirm_fini(struct polaris_server *s) {
 	if (c->shadow) {
 		wlr_scene_node_destroy(&c->shadow->node);
 		c->shadow = NULL;
+	}
+	if (c->backdrop_blur) {
+		wlr_scene_node_destroy(&c->backdrop_blur->node);
+		c->backdrop_blur = NULL;
+	}
+	if (c->backdrop_dim) {
+		wlr_scene_node_destroy(&c->backdrop_dim->node);
+		c->backdrop_dim = NULL;
 	}
 }

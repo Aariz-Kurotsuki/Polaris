@@ -207,6 +207,12 @@ void fx_blur_sync(struct wlr_scene_blur *blur, int x, int y, int w, int h, int r
 	fx_blur_sync_corners(blur, x, y, w, h, corner_radii_all(radius));
 }
 
+void fx_blur_force_live(struct wlr_scene_blur *blur) {
+	if (!blur)
+		return;
+	wlr_scene_blur_set_should_only_blur_bottom_layer(blur, false);
+}
+
 void fx_blur_alpha(struct wlr_scene_blur *blur, float alpha) {
 	if (!blur)
 		return;

@@ -547,6 +547,10 @@ struct display_confirm {
 	double revert_x, revert_y, revert_w, revert_h;
 	struct wlr_scene_buffer *buffer;
 	struct wlr_scene_shadow *shadow;
+	/* Power confirmations only: full-output live blur + dim backdrop
+	 * beneath the card (see confirm.c). NULL/disabled for display changes. */
+	struct wlr_scene_blur *backdrop_blur;
+	struct wlr_scene_rect *backdrop_dim;
 	struct wl_event_source *timer;
 };
 

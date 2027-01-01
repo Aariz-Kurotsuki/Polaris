@@ -34,6 +34,10 @@ void fx_blur_sync(struct wlr_scene_blur *blur, int x, int y, int w, int h, int r
 void fx_blur_sync_corners(struct wlr_scene_blur *blur, int x, int y, int w, int h,
 	struct fx_corner_radii corners);
 void fx_blur_alpha(struct wlr_scene_blur *blur, float alpha);
+/* Forces one blur node to live (everything-below) blur regardless of the
+ * global cached mode: a whole-screen backdrop must blur windows, not only
+ * the bottom layer. */
+void fx_blur_force_live(struct wlr_scene_blur *blur);
 void fx_raise(struct wlr_scene_shadow *shadow, struct wlr_scene_blur *blur,
 	struct wlr_scene_buffer *buffer);
 
