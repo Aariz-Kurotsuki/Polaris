@@ -289,7 +289,7 @@ static const struct srow rows_apps[] = {
 	{ "Default file manager", "App used for files, or system default", "default_file_manager", K_APP, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Default editor", "App used for text files, or system default", "default_editor", K_APP, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Terminal", "Command run for a terminal window", "terminal", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
-	{ "Autostart", "Programs to start at login, separated by semicolons", "autostart", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
+	{ "Autostart", "Programs to start at login, separated by semicolons (applies after restart)", "autostart", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Launcher calculator", "Do sums directly in the launcher search", "launcher_calculator", K_BOOL, 0, 0, 0, NULL, 0, NULL, false },
 	{ "Pinned apps", "Taskbar pins, separated by commas", "pinned", K_TEXT, 0, 0, 0, NULL, 0, NULL, false },
 };
@@ -314,7 +314,7 @@ static const struct srow rows_power[] = {
 	{ "Power off", "Shut the computer down", "poweroff", K_POWER, 0, 0, 0, NULL, 0, NULL, false },
 };
 static const struct srow rows_system[] = {
-	{ "XWayland", "Compatibility for older X11 apps", "xwayland", K_ENUM, 0, 0, 1, enum_xwayland, 2, NULL, true },
+	{ "XWayland", "Older X11 apps (applies after restart)", "xwayland", K_ENUM, 0, 0, 1, enum_xwayland, 2, NULL, true },
 	{ "Frame timing log", "Log frame timings for diagnostics", "frame_log", K_BOOL, 0, 0, 0, NULL, 0, NULL, true },
 	{ "About", "Version information", "about", K_IPC, 0, 0, 0, NULL, 0, NULL, true },
 };
@@ -546,8 +546,8 @@ static bool row_is_advanced(const char *key) {
 		/* Desktop */
 		"desktop_icon_size", "desktop_auto_arrange",
 		/* Bar */
-		"bar_length", "bar_alignment", "bar_margin", "bar_radius", "bar_opacity",
-		"bar_blur", "bar_autohide", "bar_icon_size", "bar_spacing", "bar_grouping",
+		"bar_length", "bar_alignment", "bar_margin", "bar_radius", "shell_opacity",
+		"shell_blur", "bar_autohide", "bar_icon_size", "bar_spacing", "bar_grouping",
 		"bar_per_screen", "taskbar_style", "bar_arrangement",
 		/* Windows */
 		"window_button_order", "window_transparency",
@@ -952,9 +952,12 @@ static int64_t mono_ms(void) {
 
 /* Keys on the Display page need Apply / Keep confirmation before they are
  * pushed to the compositor. */
+/* Only output_scale is staged behind Apply/Keep: it can leave the screen
+ * unreadable, so it gets the 15 s confirmation. xwayland and modifier apply
+ * instantly (and survive outside this page), so they are not part of the
+ * display confirmation; see the restart notes on their rows. */
 static bool is_display_key(const char *key) {
-	return key && (strcmp(key, "output_scale") == 0 ||
-		strcmp(key, "xwayland") == 0 || strcmp(key, "modifier") == 0);
+	return key && strcmp(key, "output_scale") == 0;
 }
 
 /* Human label for a config key, used in footer messages so the UI never shows
@@ -1135,10 +1138,10 @@ static bool display_apply(struct settings_state *st) {
 		pui_app_request_redraw(st->app);
 		return true;
 	}
-	static const char *const keys[] = { "output_scale", "xwayland", "modifier" };
-	char vals[3][64] = { "", "", "" };
+	static const char *const keys[] = { "output_scale" };
+	char vals[1][64] = { "" };
 	bool have_all = true;
-	for (size_t i = 0; i < 3; i++) {
+	for (size_t i = 0; i < 1; i++) {
 		if (!pconfig_format_value(&st->config, keys[i], vals[i], sizeof(vals[i]))) {
 			have_all = false;
 			break;
@@ -1147,8 +1150,7 @@ static bool display_apply(struct settings_state *st) {
 	char cmd[512] = "";
 	if (have_all) {
 		snprintf(cmd, sizeof(cmd),
-			"confirm-display 15000 output_scale %.63s xwayland %.63s modifier %.63s",
-			vals[0], vals[1], vals[2]);
+			"confirm-display 15000 output_scale %.63s", vals[0]);
 		char out[512] = "";
 		if (ipc_query(cmd, out, sizeof(out))) {
 			int rem = 15;
@@ -1167,7 +1169,7 @@ static bool display_apply(struct settings_state *st) {
 		}
 	}
 	/* Fallback: no compositor confirm support (or no compositor running). */
-	for (size_t i = 0; i < 3; i++) {
+	for (size_t i = 0; i < 1; i++) {
 		if (vals[i][0])
 			apply_value_now(st, keys[i], vals[i]);
 	}
@@ -1213,7 +1215,7 @@ static void display_revert(struct settings_state *st) {
 	/* Only touch the compositor/config file when an applied change actually
 	 * needs to be rolled back; otherwise this merely discards local edits. */
 	if (was_armed) {
-		static const char *const keys[] = { "output_scale", "xwayland", "modifier" };
+		static const char *const keys[] = { "output_scale" };
 		for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
 			char cur[1024] = "", want[1024] = "";
 			pconfig_format_value(&st->config, keys[i], cur, sizeof(cur));
@@ -1436,7 +1438,7 @@ static const struct npreset numeric_preset_table[] = {
 	{ "notifications_opacity", { "60", "84", "100" }, 3 },
 	{ "osd_opacity", { "60", "84", "100" }, 3 },
 	{ "glass_strength", { "25", "50", "75" }, 3 },
-	{ "bar_opacity", { "60", "84", "100" }, 3 },
+	{ "shell_opacity", { "60", "84", "100" }, 3 },
 	{ "bar_height", { "34", "45", "56" }, 3 },
 	{ NULL, { NULL }, 0 }
 };

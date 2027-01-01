@@ -25,7 +25,9 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
-#define P_MAX_BTNS 24
+#define P_MAX_BTNS 40
+#define P_MAX_WIFI 16
+#define PB_NET_ROW_H 44.0
 #define PANEL_PI 3.14159265358979323846
 
 enum {
@@ -50,6 +52,11 @@ enum {
 	PB_MEDIA_PREV,
 	PB_MEDIA_PP,
 	PB_MEDIA_NEXT,
+	PB_NETWORK_OPEN,
+	PB_NETWORK_BACK,
+	PB_NETWORK_ITEM,
+	PB_NETWORK_RESEND,
+	PB_SETTINGS_NETWORK,
 };
 
 #define P_MAX_NOTIF 8
@@ -99,6 +106,13 @@ static const struct {
 	{ "poweroff", "Power off" },
 };
 
+struct wifi_entry {
+	char ssid[64];
+	int signal;
+	char security[24];
+	bool active;
+};
+
 struct panel_state {
 	struct pui_app *app;
 	struct pconfig config;
@@ -146,6 +160,13 @@ struct panel_state {
 	int pp_count;
 	int64_t next_toggle_at;
 
+	/* Network sub-view (Wi-Fi list via nmcli). */
+	bool network_view;
+	struct wifi_entry wifi_list[P_MAX_WIFI];
+	int nwifi;
+	bool wifi_list_known;
+	int64_t next_wifi_at;
+	char pending_ssid[64];
 	/* Media card (refreshed with the status snapshot). */
 	struct panel_media media;
 	cairo_surface_t *media_art;
@@ -898,6 +919,99 @@ static void refresh_wifi(struct panel_state *st) {
 	}
 }
 
+
+static void refresh_wifi_list(struct panel_state *st) {
+	st->wifi_list_known = false;
+	st->nwifi = 0;
+	if (!st->wifi_known || !st->wifi_enabled)
+		return;
+	char out[8192];
+	if (!run_cmd(out, sizeof(out), 5000, "nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY",
+			"dev", "wifi", "list", "--rescan", "yes", NULL))
+		return;
+	char *save = NULL;
+	for (char *line = strtok_r(out, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+		char *c1 = strchr(line, ':');
+		if (!c1)
+			continue;
+		bool active = (c1 - line == 3 && strncmp(line, "yes", 3) == 0);
+		char *rest = c1 + 1;
+		char *last = strrchr(rest, ':');
+		if (!last)
+			continue;
+		char *sig_start = last;
+		while (sig_start > rest && sig_start[-1] != ':')
+			sig_start--;
+		if (st->nwifi >= P_MAX_WIFI)
+			break;
+		struct wifi_entry *e = &st->wifi_list[st->nwifi];
+		memset(e, 0, sizeof(*e));
+		size_t slen = (size_t)((sig_start > rest ? sig_start - 1 : rest) - rest);
+		size_t j = 0;
+		for (size_t i = 0; i < slen && j + 1 < sizeof(e->ssid); i++) {
+			char c = rest[i];
+			if (c == '\\' && i + 1 < slen)
+				c = rest[++i];
+			e->ssid[j++] = c;
+		}
+		e->ssid[j] = 0;
+		e->signal = atoi(sig_start);
+		snprintf(e->security, sizeof(e->security), "%s", last + 1);
+		e->active = active;
+		st->nwifi++;
+	}
+	st->wifi_list_known = true;
+	for (int i = 1; i < st->nwifi; i++) {
+		struct wifi_entry tmp = st->wifi_list[i];
+		int j = i - 1;
+		while (j >= 0 && st->wifi_list[j].signal < tmp.signal) {
+			st->wifi_list[j + 1] = st->wifi_list[j];
+			j--;
+		}
+		st->wifi_list[j + 1] = tmp;
+	}
+	int w = 0;
+	for (int i = 0; i < st->nwifi; i++) {
+		bool dup = false;
+		for (int k = 0; k < w; k++)
+			if (strcmp(st->wifi_list[k].ssid, st->wifi_list[i].ssid) == 0)
+				dup = true;
+		if (!dup)
+			st->wifi_list[w++] = st->wifi_list[i];
+	}
+	st->nwifi = w;
+}
+
+static void wifi_activate(struct panel_state *st, const char *ssid) {
+	char out[1024];
+	bool ok = run_cmd(out, sizeof(out), 8000, "nmcli", "dev", "wifi", "connect", ssid, NULL);
+	refresh_wifi(st);
+	refresh_network(st);
+	st->next_toggle_at = now_ms() + 30000;
+	st->next_wifi_at = now_ms() + 2500;
+	set_msg(st, ok ? 0 : 1, ok ? "Connecting..." : "Could not connect");
+	pui_app_request_redraw(st->app);
+}
+
+static void wifi_disconnect(struct panel_state *st) {
+	/* "nmcli dev wifi disconnect" does not exist; the device form is
+	 * "nmcli device disconnect <iface>", falling back to bringing the
+	 * connection (by SSID) down. */
+	char out[1024];
+	bool ok = false;
+	if (st->net_iface[0])
+		ok = run_cmd(out, sizeof(out), 8000, "nmcli", "device", "disconnect", st->net_iface, NULL);
+	if (!ok && st->wifi_ssid[0])
+		ok = run_cmd(out, sizeof(out), 8000, "nmcli", "connection", "down", st->wifi_ssid, NULL);
+	refresh_wifi(st);
+	refresh_network(st);
+	st->next_toggle_at = now_ms() + 30000;
+	st->next_wifi_at = now_ms() + 2500;
+	set_msg(st, ok ? 0 : 1, ok ? "Disconnected" : "Disconnect failed");
+	pui_app_request_redraw(st->app);
+}
+
+
 static void refresh_bluetooth(struct panel_state *st) {
 	st->bt_known = false;
 	st->bt_enabled = false;
@@ -1494,7 +1608,11 @@ static void draw_quicksettings(struct panel_state *st, cairo_t *cr, int width, i
 		snprintf(vbuf, sizeof(vbuf), "Offline");
 		snprintf(sbuf, sizeof(sbuf), "No connection");
 	}
-	draw_tile(cr, st, font, sc, pad + tile_w + gap, ty, tile_w, tile_h, "Network", vbuf, sbuf);
+	{
+		double nx = pad + tile_w + gap;
+		draw_tile(cr, st, font, sc, nx, ty, tile_w, tile_h, "Network", vbuf, sbuf);
+		add_button(st, PB_NETWORK_OPEN, 0, nx, ty, tile_w, tile_h);
+	}
 	if (st->bat_ok) {
 		snprintf(vbuf, sizeof(vbuf), "%d%%", st->bat_pct);
 		snprintf(sbuf, sizeof(sbuf), "%s", st->bat_state);
@@ -1611,6 +1729,105 @@ static void draw_x_glyph(cairo_t *cr, double cx, double cy, double s, uint32_t c
 	cairo_move_to(cr, cx + s, cy - s);
 	cairo_line_to(cr, cx - s, cy + s);
 	cairo_stroke(cr);
+}
+
+
+static void draw_network(struct panel_state *st, cairo_t *cr, int width, int height,
+		double sc, const char *font) {
+	double pad = 18.0 * sc;
+	double inner = width - 2.0 * pad;
+	pui_draw_text(cr, font, sc * 1.35, "Network", pad, pad, inner - 130.0 * sc, 28.0 * sc,
+		st->theme.fg, 0, true);
+	int bi = st->nbtns;
+	add_button(st, PB_NETWORK_BACK, 0, width - pad - 104.0 * sc, pad, 104.0 * sc, 28.0 * sc);
+	draw_button(cr, st, font, sc, bi, width - pad - 104.0 * sc, pad, 104.0 * sc, 28.0 * sc, "Back", false);
+
+	char status[128];
+	if (!st->wifi_known)
+		snprintf(status, sizeof(status), "Wi-Fi unavailable (nmcli / NetworkManager)");
+	else if (!st->wifi_enabled)
+		snprintf(status, sizeof(status), "Wi-Fi is off");
+	else if (st->wifi_ssid[0])
+		snprintf(status, sizeof(status), "Connected to %s", st->wifi_ssid);
+	else
+		snprintf(status, sizeof(status), "Wi-Fi on, not connected");
+	if (st->net_known && st->net_up && st->net_kind[0])
+		snprintf(status + strlen(status), sizeof(status) - strlen(status), "  \xe2\x80\xa2  %s %s",
+			st->net_kind, st->net_iface);
+	pui_draw_text(cr, font, sc * 0.9, status, pad, pad + 34.0 * sc, inner, 22.0 * sc,
+		st->theme.fg_dim, 0, true);
+
+	double y = pad + 64.0 * sc;
+	double footer_h = 40.0 * sc;
+	double footer_y = height - pad - footer_h;
+	double list_bottom = footer_y - 10.0 * sc;
+	double row_h = PB_NET_ROW_H * sc;
+
+	if (!st->wifi_known) {
+		pui_draw_text(cr, font, sc * 0.95, "NetworkManager is not available.", pad, y + 10.0 * sc,
+			inner, 24.0 * sc, st->theme.fg_dim, 0, true);
+	} else if (!st->wifi_enabled) {
+		double bw = 150.0 * sc;
+		int idx = st->nbtns;
+		add_button(st, PB_WIFI, 0, pad, y + 6.0 * sc, bw, 34.0 * sc);
+		draw_button(cr, st, font, sc, idx, pad, y + 6.0 * sc, bw, 34.0 * sc, "Turn Wi-Fi on", false);
+	} else {
+		if (st->wifi_ssid[0]) {
+			double bw = 170.0 * sc;
+			int idx = st->nbtns;
+			add_button(st, PB_NETWORK_ITEM, -2, pad, y, bw, 34.0 * sc);
+			draw_button(cr, st, font, sc, idx, pad, y, bw, 34.0 * sc, "Disconnect", false);
+			y += 42.0 * sc;
+		}
+		if (!st->wifi_list_known || st->nwifi == 0) {
+			pui_draw_text(cr, font, sc * 0.95,
+				st->wifi_list_known ? "No Wi-Fi networks found." : "Scanning for networks...",
+				pad, y + 10.0 * sc, inner, 24.0 * sc, st->theme.fg_dim, 0, true);
+		} else {
+			for (int i = 0; i < st->nwifi && y + row_h <= list_bottom; i++, y += row_h + 4.0 * sc) {
+				struct wifi_entry *e = &st->wifi_list[i];
+				int idx = st->nbtns;
+				add_button(st, PB_NETWORK_ITEM, i, pad, y, inner, row_h);
+				bool hov = st->hover == idx;
+				if (e->active)
+					pui_rgba(cr, st->theme.accent);
+				else if (hov)
+					pui_rgba(cr, st->theme.selection);
+				else
+					pui_rgba(cr, st->theme.bg_alt);
+				pui_rrect(cr, pad, y, inner, row_h, 8.0 * sc);
+				cairo_fill(cr);
+				pui_rgba(cr, (e->active || hov) ? st->theme.accent : st->theme.border);
+				cairo_set_line_width(cr, (e->active || hov ? 1.3 : 1.0) * sc);
+				pui_rrect(cr, pad + 0.5 * sc, y + 0.5 * sc, inner - sc, row_h - sc, 8.0 * sc);
+				cairo_stroke(cr);
+				uint32_t ink = e->active ? ptheme_ink_on(st->theme.accent) : st->theme.fg;
+				uint32_t dim = e->active ? ink : st->theme.fg_dim;
+				char name[80];
+				snprintf(name, sizeof(name), "%s", e->ssid[0] ? e->ssid : "(hidden network)");
+				char detail[96];
+				snprintf(detail, sizeof(detail), "%d%%  \xe2\x80\xa2  %s%s",
+					e->signal, e->security[0] ? e->security : "Open",
+					e->active ? "  \xe2\x80\xa2  Connected" : "");
+				char ebuf[96];
+				pui_ellipsize(cr, font, sc * 0.95, name, inner - 20.0 * sc, ebuf, sizeof(ebuf));
+				pui_draw_text(cr, font, sc * 0.95, ebuf, pad + 12.0 * sc, y + 4.0 * sc,
+					inner - 24.0 * sc, 20.0 * sc, ink, 0, true);
+				pui_draw_text(cr, font, sc * 0.82, detail, pad + 12.0 * sc, y + 24.0 * sc,
+					inner - 24.0 * sc, 18.0 * sc, dim, 0, false);
+			}
+		}
+		double ry = list_bottom - 36.0 * sc;
+		if (ry > y) {
+			double bw = 130.0 * sc;
+			int idx = st->nbtns;
+			add_button(st, PB_NETWORK_RESEND, 0, pad, ry, bw, 32.0 * sc);
+			draw_button(cr, st, font, sc, idx, pad, ry, bw, 32.0 * sc, "Rescan", false);
+		}
+	}
+	int si = st->nbtns;
+	add_button(st, PB_SETTINGS_NETWORK, 0, pad, footer_y, inner, footer_h);
+	draw_button(cr, st, font, sc, si, pad, footer_y, inner, footer_h, "Open Wi-Fi settings", false);
 }
 
 static void draw_notifications(struct panel_state *st, cairo_t *cr, int width, int height,
@@ -1896,7 +2113,9 @@ static void draw_panel(struct pui_app *app, cairo_t *cr, int width, int height, 
 	double sc = ui_scale_of(st);
 	const char *font = st->config.font[0] ? st->config.font : "Sans 10";
 	draw_card(st, cr, width, height, sc);
-	if (st->calendar)
+	if (st->network_view)
+		draw_network(st, cr, width, height, sc, font);
+	else if (st->calendar)
 		draw_calendar(st, cr, width, height, sc, font);
 	else if (st->notifications)
 		draw_notifications(st, cr, width, height, sc, font);
@@ -2066,6 +2285,45 @@ static void activate_button(struct panel_state *st, int idx) {
 	case PB_BT:
 		toggle_bluetooth(st);
 		break;
+	case PB_NETWORK_OPEN:
+		st->network_view = true;
+		refresh_wifi(st);
+		refresh_wifi_list(st);
+		st->next_wifi_at = now_ms() + 15000;
+		pui_app_request_redraw(st->app);
+		break;
+	case PB_NETWORK_BACK:
+		st->network_view = false;
+		st->next_wifi_at = INT64_MAX;
+		pui_app_request_redraw(st->app);
+		break;
+	case PB_NETWORK_RESEND:
+		refresh_wifi(st);
+		refresh_wifi_list(st);
+		st->next_wifi_at = now_ms() + 15000;
+		pui_app_request_redraw(st->app);
+		break;
+	case PB_NETWORK_ITEM:
+		if (b.arg == -2) {
+			wifi_disconnect(st);
+		} else if (b.arg >= 0 && b.arg < st->nwifi) {
+			struct wifi_entry *e = &st->wifi_list[b.arg];
+			if (e->active)
+				wifi_disconnect(st);
+			else if (e->ssid[0])
+				wifi_activate(st, e->ssid);
+			else
+				set_msg(st, 1, "Hidden networks cannot be joined here");
+			refresh_wifi_list(st);
+			pui_app_request_redraw(st->app);
+		}
+		break;
+	case PB_SETTINGS_NETWORK:
+		/* No dedicated network page exists in Settings yet; open the
+		 * Quick Settings & OSD page, the closest settings home for this. */
+		panel_ipc("spawn polaris-settings --section Services");
+		pui_app_quit(st->app);
+		break;
 	case PB_POWERPROF:
 		cycle_powerprof(st);
 		break;
@@ -2206,6 +2464,12 @@ static void panel_key(struct pui_app *app, xkb_keysym_t sym, const char *text,
 	struct panel_state *st = user;
 	if (!pressed || sym != XKB_KEY_Escape)
 		return;
+	if (st->network_view) {
+		st->network_view = false;
+		st->next_wifi_at = INT64_MAX;
+		pui_app_request_redraw(st->app);
+		return;
+	}
 	pui_app_quit(st->app);
 }
 
@@ -2279,6 +2543,7 @@ int main(int argc, char **argv) {
 	if (st->notifications)
 		refresh_notifications(st);
 	st->next_notif_at = st->notifications ? now_ms() + 1500 : INT64_MAX;
+	st->next_wifi_at = INT64_MAX;
 
 	double sc = ui_scale_of(st);
 	st->pref_w = (int)lround(380.0 * sc);
@@ -2369,6 +2634,16 @@ int main(int argc, char **argv) {
 		int64_t notif_in = st->next_notif_at - now;
 		if (notif_in < timeout)
 			timeout = notif_in;
+		int64_t wifi_in = st->next_wifi_at - now;
+		if (wifi_in < timeout)
+			timeout = wifi_in;
+		if (st->network_view && now >= st->next_wifi_at) {
+			refresh_wifi(st);
+			refresh_network(st);
+			refresh_wifi_list(st);
+			st->next_wifi_at = now + 10000;
+			redraw = true;
+		}
 		if (st->pending_slider >= 0) {
 			int64_t sin = st->next_slider_at - now;
 			if (sin < timeout)

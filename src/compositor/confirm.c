@@ -557,8 +557,9 @@ bool confirm_start(struct polaris_server *s, int timeout_ms, int argc, char **ar
 				snprintf(err, errcap, "empty display key");
 			return false;
 		}
-		if (strcmp(key, "output_scale") != 0 && strcmp(key, "xwayland") != 0 &&
-				strcmp(key, "modifier") != 0) {
+		/* Only output_scale can strand the user blind, so only it gets the
+		 * Keep/Revert confirmation. xwayland/modifier apply instantly. */
+		if (strcmp(key, "output_scale") != 0) {
 			if (err && errcap)
 				snprintf(err, errcap, "key is not a display setting: %s", key);
 			return false;

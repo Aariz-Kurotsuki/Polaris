@@ -512,12 +512,13 @@ static void fill_view(struct lock_app *app, struct lock_view *v) {
 	 * are quiet glass; menus and confirmation dialogs are denser so their
 	 * text always stays readable over any wallpaper. */
 	const struct pconfig *c = &app->cfg;
-	pshell_style_resolve(&v->card_style, c->bar_background, c->bar_opacity,
-		c->glass, c->bar_blur, c->glass_strength, 0.62);
-	pshell_style_resolve(&v->menu_style, c->bar_background, c->bar_opacity,
-		c->glass, c->bar_blur, c->glass_strength, 0.88);
-	pshell_style_resolve(&v->confirm_style, c->bar_background, c->bar_opacity,
-		c->glass, c->bar_blur, c->glass_strength, 0.94);
+	/* Shell surfaces follow shell_* (legacy bar_* keys mirror into them). */
+	pshell_style_resolve(&v->card_style, c->shell_background, c->shell_opacity,
+		c->shell_glass, c->shell_blur, c->shell_glass_strength, 0.62);
+	pshell_style_resolve(&v->menu_style, c->shell_background, c->shell_opacity,
+		c->shell_glass, c->shell_blur, c->shell_glass_strength, 0.88);
+	pshell_style_resolve(&v->confirm_style, c->shell_background, c->shell_opacity,
+		c->shell_glass, c->shell_blur, c->shell_glass_strength, 0.94);
 	/* User lock-layout opacity applies to the side cards (prompt, menu and
 	 * confirm stay dense so text remains readable). */
 	if (app->has_llayout) {

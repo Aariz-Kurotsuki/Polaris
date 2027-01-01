@@ -440,6 +440,7 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->bar_floating = parse_bool(value, c->bar_floating);
 	} else if (strcmp(key, "bar_blur") == 0) {
 		c->bar_blur = parse_bool(value, c->bar_blur);
+		c->shell_blur = c->bar_blur; /* legacy alias: shell_* is the live key */
 	} else if (strcmp(key, "bar_autohide") == 0) {
 		bool v = parse_bool(value, c->bar_autohide);
 		c->bar_autohide = v;
@@ -473,6 +474,7 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		else if (one_of(value, "opaque", NULL, NULL)) copy_str(c->bar_background, sizeof(c->bar_background), "opaque");
 		else if (one_of(value, "translucent", "transparent", NULL)) copy_str(c->bar_background, sizeof(c->bar_background), "translucent");
 		else { LOG_WARN("config: invalid bar_background '%s' (default|opaque|translucent)", value); return false; }
+		copy_str(c->shell_background, sizeof(c->shell_background), c->bar_background);
 	} else if (strcmp(key, "bar_extra_edges") == 0) {
 		/* Validate comma list of bottom|top|left|right, de-duped, <=3. */
 		char cleaned[24]; cleaned[0] = 0; const char *edges[4] = { "bottom", "top", "left", "right" };
@@ -484,6 +486,7 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->bar_radius = parse_int(value, c->bar_radius, 0, 64);
 	} else if (strcmp(key, "bar_opacity") == 0) {
 		c->bar_opacity = parse_int(value, c->bar_opacity, 0, 100);
+		c->shell_opacity = c->bar_opacity;
 	} else if (strcmp(key, "bar_icon_size") == 0) {
 		c->bar_icon_size = parse_int(value, c->bar_icon_size, 0, 96);
 	} else if (strcmp(key, "bar_spacing") == 0) {
@@ -930,15 +933,18 @@ bool pconfig_apply_kv(struct pconfig *c, const char *key, const char *value) {
 		c->shell_flow = parse_bool(value, c->shell_flow);
 	} else if (strcmp(key, "shell_blur") == 0) {
 		c->shell_blur = parse_bool(value, c->shell_blur);
+		c->bar_blur = c->shell_blur;
 	} else if (strcmp(key, "shell_glass_strength") == 0) {
 		c->shell_glass_strength = parse_int(value, c->shell_glass_strength, 0, 100);
 	} else if (strcmp(key, "shell_opacity") == 0) {
 		c->shell_opacity = parse_int(value, c->shell_opacity, 0, 100);
+		c->bar_opacity = c->shell_opacity;
 	} else if (strcmp(key, "shell_background") == 0) {
 		if (one_of(value, "default", "adaptive", NULL)) copy_str(c->shell_background, sizeof(c->shell_background), "default");
 		else if (one_of(value, "opaque", NULL, NULL)) copy_str(c->shell_background, sizeof(c->shell_background), "opaque");
 		else if (one_of(value, "translucent", "transparent", NULL)) copy_str(c->shell_background, sizeof(c->shell_background), "translucent");
 		else { LOG_WARN("config: invalid shell_background '%s' (default|opaque|translucent)", value); return false; }
+		copy_str(c->bar_background, sizeof(c->bar_background), c->shell_background);
 	} else if (strcmp(key, "menu_radius") == 0) {
 		c->menu_radius = parse_int(value, c->menu_radius, 0, 24);
 	} else if (strcmp(key, "menu_opacity") == 0) {
